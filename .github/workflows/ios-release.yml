@@ -19,9 +19,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - name: Check private adapters secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -z "$ADAPTERS_SSH_KEY" ]; then
+            echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
+            exit 1
+          fi
+
+      - name: Checkout private adapters
+        uses: actions/checkout@v7
+        with:
+          repository: xihale/goke-adapters
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+
+      - name: Verify private adapters mounted
+        run: |
+          if [ ! -f adapters/ios/GokeAdapters/Package.swift ]; then
+            echo "::error::adapters/ios/GokeAdapters/Package.swift 缺失，私有适配器仓库检出异常"
+            exit 1
+          fi
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/GokeCore/.build
+            ios/GokeAdapterLoader/.build
+            adapters/ios/GokeAdapters/.build
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Run GokeCore SwiftPM tests
+        working-directory: ios/GokeCore
+        run: swift test --parallel
+
+      - name: Run GokeAdapters SwiftPM tests
+        working-directory: adapters/ios/GokeAdapters
+        run: swift test --parallel
+
+      - name: Run GokeAdapterLoader SwiftPM tests
+        working-directory: ios/GokeAdapterLoader
+        run: swift test --parallel
+
   build:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 25
     # 私有适配器密钥存放在 release 环境
     environment: release
     env:
@@ -76,32 +131,17 @@ jobs:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
 
-      - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ios/GokeCore/.build
-            ios/GokeAdapterLoader/.build
-            adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Run GokeCore SwiftPM tests
-        working-directory: ios/GokeCore
-        run: swift test --parallel
-
-      - name: Run GokeAdapters SwiftPM tests
-        working-directory: adapters/ios/GokeAdapters
-        run: swift test --parallel
-
-      - name: Run GokeAdapterLoader SwiftPM tests
-        working-directory: ios/GokeAdapterLoader
-        run: swift test --parallel
-
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
+
+      - name: Cache Xcode DerivedData (Release)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData/Goke-Release
+          key: ${{ runner.os }}-dd-release-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-dd-release-
 
       - name: Archive unsigned .ipa
         working-directory: ios
@@ -113,6 +153,8 @@ jobs:
             -scheme GokeApp \
             -configuration Release \
             -destination "generic/platform=iOS" \
+            -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/Goke-Release" \
+            -jobs "$(sysctl -n hw.ncpu)" \
             -archivePath "$RUNNER_TEMP/Goke.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -136,7 +178,7 @@ jobs:
           codesign --force --sign - \
             --entitlements GokeApp/Resources/GokeApp.entitlements \
             "$RUNNER_TEMP/Payload/GokeApp.app"
-          (cd "$RUNNER_TEMP" && zip -9 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
       - name: Prepare release asset
         id: meta
@@ -185,7 +227,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [build]
+    needs: [verify, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
