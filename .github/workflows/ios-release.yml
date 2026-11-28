@@ -11,14 +11,27 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: macos-26
+    timeout-minutes: 35
     # 私有适配器密钥存放在 release 环境
     environment: release
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       asset_name: ${{ steps.meta.outputs.asset_name }}
+      ipa_size: ${{ steps.meta.outputs.ipa_size }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
@@ -49,25 +62,42 @@ jobs:
             exit 1
           fi
 
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: ${{ runner.os }}-brew-xcodegen-v1
+
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Sync iOS version from Git tag
-        run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
-          python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/GokeCore/.build
+            ios/GokeAdapterLoader/.build
+            adapters/ios/GokeAdapters/.build
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
 
       - name: Run GokeCore SwiftPM tests
         working-directory: ios/GokeCore
-        run: swift test
+        run: swift test --parallel
 
       - name: Run GokeAdapters SwiftPM tests
         working-directory: adapters/ios/GokeAdapters
-        run: swift test
+        run: swift test --parallel
 
       - name: Run GokeAdapterLoader SwiftPM tests
         working-directory: ios/GokeAdapterLoader
-        run: swift test
+        run: swift test --parallel
 
       - name: Generate Xcode project
         working-directory: ios
@@ -76,7 +106,9 @@ jobs:
       - name: Archive unsigned .ipa
         working-directory: ios
         run: |
-          xcodebuild archive \
+          set -euo pipefail
+          LOG_FILE="$RUNNER_TEMP/xcodebuild-archive.log"
+          if ! xcodebuild archive \
             -project Goke.xcodeproj \
             -scheme GokeApp \
             -configuration Release \
@@ -84,16 +116,34 @@ jobs:
             -archivePath "$RUNNER_TEMP/Goke.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" > "$LOG_FILE" 2>&1; then
+            echo "::error::iOS Release archive failed; extracted diagnostics:"
+            grep -E '(error:|fatal error:|ld: |Undefined symbols|ARCHIVE FAILED|\*\* )' "$LOG_FILE" | tail -n 80 || true
+            echo "--- Last 60 lines of $LOG_FILE ---"
+            tail -n 60 "$LOG_FILE" || true
+            exit 1
+          fi
+          echo "iOS Release archive succeeded."
 
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$RUNNER_TEMP/Goke.xcarchive/Products/Applications/GokeApp.app" "$RUNNER_TEMP/Payload/"
+          # Embed XML/DER entitlements via ad-hoc codesign (inside-out) so sideloaders
+          # (SideStore/AltStore/TrollStore/Feather/ESign) preserve com.apple.security.application-groups
+          # on BOTH GokeApp and GokeWidgetExtension.
+          codesign --force --sign - \
+            --entitlements GokeWidgetExtension/Resources/GokeWidgetExtension.entitlements \
+            "$RUNNER_TEMP/Payload/GokeApp.app/PlugIns/GokeWidgetExtension.appex"
+          codesign --force --sign - \
+            --entitlements GokeApp/Resources/GokeApp.entitlements \
+            "$RUNNER_TEMP/Payload/GokeApp.app"
           (cd "$RUNNER_TEMP" && zip -9 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
       - name: Prepare release asset
         id: meta
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          set -euo pipefail
           VER="${TAG_NAME#ios-}"
           ASSET_NAME="goke-${VER}-ios-unsigned.ipa"
           mkdir -p release-payload
@@ -102,9 +152,13 @@ jobs:
             exit 1
           fi
           cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
+          IPA_SIZE="$(wc -c < "release-payload/${ASSET_NAME}" | tr -d '[:space:]')"
           ls -lh "release-payload/${ASSET_NAME}"
-          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=${TAG_NAME}"
+            echo "asset_name=${ASSET_NAME}"
+            echo "ipa_size=${IPA_SIZE}"
+          } >> "$GITHUB_OUTPUT"
           case "$VER" in
             *-alpha*|*-beta*|*-rc*)
               echo "prerelease=true" >> "$GITHUB_OUTPUT"
@@ -121,13 +175,27 @@ jobs:
           path: release-payload
           retention-days: 1
 
+      - name: Upload xcodebuild logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: goke-ios-release-xcodebuild-logs
+          path: ${{ runner.temp }}/xcodebuild-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   publish:
     needs: [build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
       - name: Download release payload
         uses: actions/download-artifact@v8
         with:
@@ -138,11 +206,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.build.outputs.tag }}
+          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
+          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
-          TAG_NAME="${{ needs.build.outputs.tag }}"
-          ASSET="release-payload/${{ needs.build.outputs.asset_name }}"
+          set -euo pipefail
+          ASSET="release-payload/${ASSET_NAME}"
           FLAGS=(--title "$TAG_NAME" --generate-notes)
-          if [ "${{ needs.build.outputs.prerelease }}" = "true" ]; then
+          if [ "$IS_PRERELEASE" = "true" ]; then
             FLAGS+=(--prerelease)
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
@@ -150,4 +221,48 @@ jobs:
             gh release edit "$TAG_NAME" --title "$TAG_NAME"
           else
             gh release create "$TAG_NAME" "$ASSET" "${FLAGS[@]}"
+          fi
+
+      - name: Update AltStore / SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.build.outputs.tag }}
+          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
+          IPA_SIZE: ${{ needs.build.outputs.ipa_size }}
+        run: |
+          set -euo pipefail
+          IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
+
+          gh release view "$TAG_NAME" --json body -q .body > "$RUNNER_TEMP/ios-release-notes.txt" || true
+          RELEASE_DATE="$(gh release view "$TAG_NAME" --json publishedAt -q .publishedAt 2>/dev/null || true)"
+          if [ -z "$RELEASE_DATE" ]; then
+            RELEASE_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          fi
+
+          python3 scripts/generate_altstore_source.py \
+            --from-github-releases \
+            --add-release \
+            --repo "$GH_REPO" \
+            --tag "$TAG_NAME" \
+            --ipa-url "$IPA_URL" \
+            --ipa-size "$IPA_SIZE" \
+            --date "$RELEASE_DATE" \
+            --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
+            --output landing/altstore.json
+
+          python3 -m json.tool landing/altstore.json >/dev/null
+          gh release upload "$TAG_NAME" landing/altstore.json --clobber
+
+          if ! git diff --quiet -- landing/altstore.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add landing/altstore.json
+            git commit -m "chore(landing): update altstore.json for ${TAG_NAME}"
+            if git pull --rebase origin main && git push origin main; then
+              echo "Updated landing/altstore.json on main."
+            else
+              git rebase --abort 2>/dev/null || true
+              echo "::warning::无法自动同步 landing/altstore.json 到 main（可能存在变基冲突或受分支保护限制）；已上传至 Release 附件。"
+            fi
           fi
