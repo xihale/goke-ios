@@ -173,6 +173,10 @@ struct GokeAgendaRow: View {
                 tag: kindTag,
                 onTap: { onOpenEvent(event.id) }
             )
+            .gokeZoomSource(id: "event-\(event.id)")
+            .contextMenu {
+                Button { onOpenEvent(event.id) } label: { Label("编辑", systemImage: "pencil") }
+            }
 
         case .task(let task, let due, let hasTime):
             let listColor: Color? = task.listId
@@ -185,6 +189,13 @@ struct GokeAgendaRow: View {
                 onToggle: { onToggleTask(task, !task.done) },
                 onOpen: { onOpenTask(task.id) }
             )
+            .gokeZoomSource(id: "todo-\(task.id)")
+            .contextMenu {
+                Button { onToggleTask(task, !task.done) } label: {
+                    Label(task.done ? "取消完成" : "完成", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                }
+                Button { onOpenTask(task.id) } label: { Label("编辑", systemImage: "pencil") }
+            }
 
         case .block(let task, let start, let end):
             let colorIndex = task.listId.flatMap { listColors[$0] } ?? 1
@@ -215,6 +226,13 @@ struct GokeAgendaRow: View {
                 tag: kindTag,
                 onTap: { onOpenTask(task.id) }
             )
+            .gokeZoomSource(id: "todo-\(task.id)")
+            .contextMenu {
+                Button { onToggleTask(task, !task.done) } label: {
+                    Label(task.done ? "取消完成" : "完成", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                }
+                Button { onOpenTask(task.id) } label: { Label("编辑", systemImage: "pencil") }
+            }
         }
     }
 }
