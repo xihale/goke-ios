@@ -395,14 +395,18 @@ struct QuickAddSheet: View {
                         HStack(spacing: 8) {
                             Label("识别到：\(suggestion)", systemImage: "sparkles")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.muted)
                                 .lineLimit(2)
                             Spacer(minLength: 0)
                             Button("应用") {
                                 withAnimation(.snappy) { apply(resolved) }
                             }
-                            .buttonStyle(.borderless)
-                            .fontWeight(.semibold)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.onAccentContainer)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(theme.accentContainer))
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -412,8 +416,15 @@ struct QuickAddSheet: View {
                         Button {
                             handOffToBatch()
                         } label: {
-                            Label("转为批量添加（\(batchLines.count) 条）", systemImage: "text.badge.plus")
+                            Label {
+                                Text("转为批量添加（\(batchLines.count) 条）")
+                                    .foregroundStyle(theme.ink)
+                            } icon: {
+                                Image(systemName: "text.badge.plus")
+                                    .foregroundStyle(theme.accent)
+                            }
                         }
+                        .foregroundStyle(theme.ink)
                     }
                 }
 
@@ -479,6 +490,7 @@ struct QuickAddSheet: View {
                     }
                 }
             }
+            .tint(theme.accent)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("新建待办")
             .navigationBarTitleDisplayMode(.inline)
@@ -910,6 +922,7 @@ struct BatchAddSheet: View {
                     }
                 }
             }
+            .tint(theme.accent)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("批量添加")
             .navigationBarTitleDisplayMode(.inline)
