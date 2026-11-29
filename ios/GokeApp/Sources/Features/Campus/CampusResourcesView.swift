@@ -208,7 +208,7 @@ public struct CampusResourcesView: View {
                 }
             }
         }
-        .background(theme.paper.ignoresSafeArea())
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("校园资料与快传")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -287,7 +287,7 @@ public struct CampusResourcesView: View {
         VStack(spacing: 0) {
             HStack(spacing: GokeSpacing.sm) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(theme.muted)
 
                 TextField("搜索资料名称或路径", text: $searchQuery)
@@ -300,7 +300,7 @@ public struct CampusResourcesView: View {
                         searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
+                            .font(.callout)
                             .foregroundStyle(theme.muted)
                     }
                     .buttonStyle(.mintCompact)
@@ -443,7 +443,7 @@ public struct CampusResourcesView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "folder.fill")
-                        .font(.system(size: 18))
+                        .font(.title3)
                         .foregroundStyle(theme.accent)
                         .frame(width: 24)
 
@@ -467,7 +467,7 @@ public struct CampusResourcesView: View {
                 openExternal(DropRelayLogic.dirZipUrl(baseUrl: shareUrl, dirPath: path))
             } label: {
                 Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 18))
+                    .font(.title3)
                     .foregroundStyle(theme.muted)
                     .frame(width: 36, height: 36)
             }
@@ -486,7 +486,7 @@ public struct CampusResourcesView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "doc")
-                    .font(.system(size: 18))
+                    .font(.title3)
                     .foregroundStyle(theme.muted)
                     .frame(width: 24)
 
@@ -514,7 +514,7 @@ public struct CampusResourcesView: View {
                 Spacer(minLength: 4)
 
                 Image(systemName: file.size > DropRelayLogic.directDownloadLimitBytes ? "arrow.up.right.square" : "arrow.down.circle")
-                    .font(.system(size: 16))
+                    .font(.callout)
                     .foregroundStyle(theme.muted.opacity(0.75))
             }
             .contentShape(Rectangle())
@@ -555,7 +555,7 @@ public struct CampusResourcesView: View {
                 Spacer()
             }
             .padding(GokeSpacing.lg)
-            .background(theme.paper.ignoresSafeArea())
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("大文件下载提示")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

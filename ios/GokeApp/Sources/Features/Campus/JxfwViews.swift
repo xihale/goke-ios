@@ -726,7 +726,7 @@ public struct GradesView: View {
                 }
             }
         }
-        .background(theme.paper.ignoresSafeArea())
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("成绩与绩点")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

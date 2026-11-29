@@ -312,7 +312,7 @@ public struct JxfwNoticesView: View {
                 }
             }
         }
-        .background(theme.paper.ignoresSafeArea())
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("教务通知")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

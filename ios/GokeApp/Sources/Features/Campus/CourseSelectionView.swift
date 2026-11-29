@@ -210,7 +210,7 @@ public struct CourseSelectionView: View {
                 }
             }
         }
-        .background(theme.paper.ignoresSafeArea())
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("选课")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
