@@ -246,6 +246,7 @@ actor ReminderScheduler {
     private var lastScheduledChime: ReminderChime?
     private var lastScheduledTimeZoneId: String?
     private var lastDailyDigestSignature: Int?
+    private var lastClosedTaskIds: Set<String> = []
 
     init(horizonDays: Int = 7) {
         self.horizonDays = horizonDays
@@ -459,7 +460,7 @@ actor ReminderScheduler {
         if settings.remindTask || settings.remindExam {
             let sem = live.currentSemester
             let horizonCutoff = endDate.atTime(.endOfDay)
-            for task in TaskLogic.topLevel(live.tasks) where !task.done {
+            for task in TaskLogic.topLevel(live.tasks) where !task.done && !task.dropped {
                 let isExam = task.isExam
                 let enabled = (isExam && settings.remindExam) || settings.remindTask
                 guard enabled else { continue }
@@ -572,13 +573,48 @@ actor ReminderScheduler {
             today: now.date,
             timeZone: timeZone
         )
+        let closedTaskIds = Set(
+            snapshot.tasks
+                .filter { $0.done || $0.dropped || $0.deletedAt != nil }
+                .map(\.id)
+        )
+        let liveUndoneTaskIds = Set(
+            snapshot.tasks
+                .filter { !$0.done && !$0.dropped && $0.deletedAt == nil }
+                .map(\.id)
+        )
+        let hasNewlyClosedTasks = !closedTaskIds.subtracting(lastClosedTaskIds).isEmpty
+        lastClosedTaskIds = closedTaskIds
+
         if !force && signature == lastScheduleSignature {
+            #if canImport(UserNotifications)
+            if hasNewlyClosedTasks {
+                let center = UNUserNotificationCenter.current()
+                let pending = await center.pendingNotificationRequests()
+                let staleSnoozeIds = Self.staleSnoozeIdentifiers(
+                    in: pending,
+                    closedTaskIds: closedTaskIds,
+                    liveUndoneTaskIds: liveUndoneTaskIds
+                )
+                if !staleSnoozeIds.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
+                }
+            }
+            #endif
             return planned.count + (settings.dailyDigest ? 1 : 0)
         }
 
         #if canImport(UserNotifications)
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
+        let staleSnoozeIds = Self.staleSnoozeIdentifiers(
+            in: pending,
+            closedTaskIds: closedTaskIds,
+            liveUndoneTaskIds: liveUndoneTaskIds
+        )
+        if !staleSnoozeIds.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
+        }
         let managedIds = pending
             .map(\.identifier)
             .filter { $0.hasPrefix(Self.managedPrefix) }
@@ -749,6 +785,7 @@ actor ReminderScheduler {
         lastScheduledChime = nil
         lastScheduledTimeZoneId = nil
         lastDailyDigestSignature = nil
+        lastClosedTaskIds = []
         #if canImport(UserNotifications)
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
@@ -760,6 +797,28 @@ actor ReminderScheduler {
         }
         #endif
     }
+
+    #if canImport(UserNotifications)
+    private static func staleSnoozeIdentifiers(
+        in pending: [UNNotificationRequest],
+        closedTaskIds: Set<String>,
+        liveUndoneTaskIds: Set<String>
+    ) -> [String] {
+        pending.compactMap { req in
+            guard req.identifier.hasPrefix(Self.snoozePrefix) else { return nil }
+            let info = req.content.userInfo
+            guard let entityId = info["entityId"] as? String, !entityId.isEmpty else { return nil }
+            if closedTaskIds.contains(entityId) {
+                return req.identifier
+            }
+            let categoryRaw = (info["category"] as? String) ?? req.content.categoryIdentifier
+            if categoryRaw == ReminderCategory.task.rawValue && !liveUndoneTaskIds.contains(entityId) {
+                return req.identifier
+            }
+            return nil
+        }
+    }
+    #endif
 
     // MARK: - Helpers
 
