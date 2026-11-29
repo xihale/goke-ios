@@ -7,7 +7,7 @@ import UIKit
 #endif
 
 /// Sideload-friendly iOS update prompt supporting SideStore source subscription, direct IPA install,
-/// AltStore fallback, and GitHub Release inspection in the Mint Paper visual language.
+/// AltStore fallback, and GitHub Release inspection, presented as a native inset-grouped sheet.
 struct AppUpdateSheet: View {
     let update: AppUpdateInfo
     let currentVersion: String
@@ -31,47 +31,47 @@ struct AppUpdateSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: GokeSpacing.lg) {
-                    headerCard
-                    releaseNotesCard
-                    installActionsSection
-                    footerActionsRow
+            List {
+                Section { headerRow }
+
+                Section("更新内容") {
+                    Text(notesText)
+                        .font(.subheadline)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, GokeSpacing.lg)
-                .padding(.top, GokeSpacing.sm)
-                .padding(.bottom, GokeSpacing.xl)
+
+                installSection
+
+                Section {
+                    Button("忽略此版本", action: onIgnore)
+                        .foregroundStyle(.secondary)
+                    Button("稍后再说", action: onDismiss)
+                }
             }
-            .background(theme.paper.ignoresSafeArea())
+            .listStyle(.insetGrouped)
             .navigationTitle("发现新版本")
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", action: onDismiss)
-                        .foregroundStyle(theme.muted)
                 }
             }
         }
+        .tint(theme.accent)
     }
 
-    private var headerCard: some View {
-        HStack(spacing: 14) {
+    private var headerRow: some View {
+        HStack(spacing: GokeSpacing.md) {
             GokeBrandMark(size: 48)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+                HStack(spacing: GokeSpacing.sm) {
                     Text("v\(update.version)")
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(theme.ink)
 
-                    if update.isPrerelease {
-                        GokeBadge("内测版", tone: .accent)
-                    } else {
-                        GokeBadge("正式版", tone: .accent)
-                    }
+                    GokeBadge(update.isPrerelease ? "内测版" : "正式版", tone: .accent)
                 }
 
                 HStack(spacing: 6) {
@@ -83,138 +83,61 @@ struct AppUpdateSheet: View {
                             .monospacedDigit()
                     }
                 }
-                .font(GokeTypography.labelMedium)
-                .foregroundStyle(theme.muted)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 0)
         }
-        .padding(GokeSpacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                .fill(theme.surface)
-        )
+        .padding(.vertical, GokeSpacing.xs)
+        .accessibilityElement(children: .combine)
     }
 
-    private var releaseNotesCard: some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            Text("更新内容")
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 4)
-
-            Text(notesText)
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.ink)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(GokeSpacing.md)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                        .fill(theme.surface)
-                )
-        }
-    }
-
-    private var installActionsSection: some View {
-        VStack(spacing: GokeSpacing.sm) {
-            if let sideStoreURL = update.sideStoreInstallURL {
+    @ViewBuilder
+    private var installSection: some View {
+        if let sideStoreURL = update.sideStoreInstallURL {
+            Section {
                 Button {
                     openURL(sideStoreURL)
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("用 SideStore 安装此版本")
-                            .font(GokeTypography.bodyLarge.weight(.semibold))
-                    }
-                    .foregroundStyle(theme.onAccent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                            .fill(theme.accent)
-                    )
+                    Label("用 SideStore 安装此版本", systemImage: "arrow.down.circle.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
+        }
 
+        Section("安装方式") {
             if let sideStoreSourceURL = UpdateChecker.sideStoreAddSourceURL() {
                 Button {
                     openURL(sideStoreSourceURL)
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus.app")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("添加到 SideStore 源（后续自动检测更新）")
-                            .font(GokeTypography.bodyMedium.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .foregroundStyle(theme.accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .padding(.horizontal, GokeSpacing.sm)
-                    .background(
-                        RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                            .fill(theme.accent.opacity(0.1))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                                    .stroke(theme.accent.opacity(0.35), lineWidth: 0.75)
-                            )
-                    )
+                    Label("添加到 SideStore 源（后续自动检测更新）", systemImage: "plus.app")
                 }
-                .buttonStyle(.mintCompact)
             }
 
-            Button {
-                copySourceURL()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: copiedSourceURL ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 14, weight: .medium))
-                    Text(copiedSourceURL ? "已复制源地址" : "复制源地址")
-                        .font(GokeTypography.bodyMedium.weight(.medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(copiedSourceURL ? theme.accent : theme.ink)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                        .fill(theme.surface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                                .stroke(theme.outlineVariant.opacity(0.6), lineWidth: 0.75)
-                        )
+            Button(action: copySourceURL) {
+                Label(
+                    copiedSourceURL ? "已复制源地址" : "复制源地址",
+                    systemImage: copiedSourceURL ? "checkmark" : "doc.on.doc"
                 )
+                .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.mintCompact)
 
             if isAltStoreInstalled, let altStoreURL = update.altStoreInstallURL {
-                secondaryActionButton(
-                    title: "用 AltStore 安装",
-                    systemImage: "square.and.arrow.down",
-                    url: altStoreURL
-                )
+                linkRow(title: "用 AltStore 安装", systemImage: "square.and.arrow.down", url: altStoreURL)
             }
 
-            HStack(spacing: GokeSpacing.sm) {
-                if let ipaURL = update.ipaURL {
-                    secondaryActionButton(
-                        title: "下载 IPA",
-                        systemImage: "doc.zipper",
-                        url: ipaURL
-                    )
-                }
+            if let ipaURL = update.ipaURL {
+                linkRow(title: "下载 IPA", systemImage: "doc.zipper", url: ipaURL)
+            }
 
-                if let releaseURL = update.releasePageURL {
-                    secondaryActionButton(
-                        title: "查看 Release",
-                        systemImage: "safari",
-                        url: releaseURL
-                    )
-                }
+            if let releaseURL = update.releasePageURL {
+                linkRow(title: "查看 Release", systemImage: "safari", url: releaseURL)
             }
 
             if !isAltStoreInstalled,
@@ -236,15 +159,7 @@ struct AppUpdateSheet: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text("更多安装方式")
-                            .font(GokeTypography.labelLarge)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(theme.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    Label("更多安装方式", systemImage: "ellipsis.circle")
                 }
             }
         }
@@ -261,57 +176,11 @@ struct AppUpdateSheet: View {
         }
     }
 
-    private func secondaryActionButton(
-        title: String,
-        systemImage: String,
-        url: URL
-    ) -> some View {
+    private func linkRow(title: String, systemImage: String, url: URL) -> some View {
         Button {
             openURL(url)
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 14, weight: .medium))
-                Text(title)
-                    .font(GokeTypography.bodyMedium.weight(.medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(theme.ink)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                    .fill(theme.surface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                            .stroke(theme.outlineVariant.opacity(0.6), lineWidth: 0.75)
-                    )
-            )
-        }
-        .buttonStyle(.mintCompact)
-    }
-
-    private var footerActionsRow: some View {
-        HStack {
-            Button(action: onIgnore) {
-                Text("忽略此版本")
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.muted)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-            }
-            .buttonStyle(.mintCompact)
-
-            Spacer()
-
-            Button(action: onDismiss) {
-                Text("稍后再说")
-                    .font(GokeTypography.bodyMedium.weight(.medium))
-                    .foregroundStyle(theme.accent)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-            }
-            .buttonStyle(.mintCompact)
+            Label(title, systemImage: systemImage)
         }
     }
 }

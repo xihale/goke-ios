@@ -101,28 +101,17 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     }
     #endif
 
+    /// Hairline rim: system separator, brightened at the top-leading edge like a material highlight.
     private var specularRimGradient: LinearGradient {
-        if colorScheme == .dark {
-            LinearGradient(
-                stops: [
-                    .init(color: Color.white.opacity(0.26), location: 0.0),
-                    .init(color: theme.outlineVariant.opacity(0.32), location: 0.48),
-                    .init(color: Color.white.opacity(0.06), location: 1.0),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            LinearGradient(
-                stops: [
-                    .init(color: Color.white.opacity(0.62), location: 0.0),
-                    .init(color: theme.outlineVariant.opacity(0.35), location: 0.52),
-                    .init(color: theme.outlineVariant.opacity(0.48), location: 1.0),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
+        LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(colorScheme == .dark ? 0.18 : 0.5), location: 0.0),
+                .init(color: theme.separator.opacity(0.5), location: 0.5),
+                .init(color: theme.separator.opacity(0.7), location: 1.0),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 
     private func fallbackSurface(_ content: Content) -> some View {
@@ -137,9 +126,9 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
                 shape.stroke(specularRimGradient, lineWidth: 0.5)
             }
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.07),
-                radius: 10,
-                y: 4
+                color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06),
+                radius: 8,
+                y: 2
             )
     }
 
@@ -163,9 +152,9 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
                 )
             }
             .shadow(
-                color: colorScheme == .light && !reduceTransparency ? Color.black.opacity(0.05) : .clear,
-                radius: 6,
-                y: 2
+                color: colorScheme == .light && !reduceTransparency ? Color.black.opacity(0.04) : .clear,
+                radius: 4,
+                y: 1
             )
     }
 }
@@ -191,7 +180,7 @@ public extension View {
 
     /// Applies adaptive Liquid Glass clipped to a continuous `RoundedRectangle`.
     func gokeGlassCard(
-        cornerRadius: CGFloat = GokeRadius.lg,
+        cornerRadius: CGFloat = GokeRadius.card,
         style: GokeGlassStyle = .regular,
         tint: Color? = nil
     ) -> some View {
@@ -260,8 +249,8 @@ public extension View {
         modifier(GokeZoomSourceModifier(id: id, cornerRadius: cornerRadius))
     }
 
-    /// Applies native modal sheet chrome: system drag indicator, optional presentation detents,
-    /// and `GokeRadius.xl` corner radius for custom-detent sheets (leaving full sheets at system geometry).
+    /// Applies native modal sheet chrome: system drag indicator + optional presentation detents.
+    /// Corner radius and background stay at system geometry (Liquid Glass on iOS 26).
     @ViewBuilder
     func gokeSheetChrome(
         detents: Set<PresentationDetent> = [],
@@ -274,12 +263,11 @@ public extension View {
             self
                 .presentationDetents(detents)
                 .presentationDragIndicator(dragIndicator)
-                .presentationCornerRadius(GokeRadius.xl)
         }
     }
 
-    /// Applies cohesive Mint Paper sheet presentation chrome (`presentationBackground(theme.paper)`,
-    /// accent tint, clean drag indicator, and optional detents) so modal sheets never flash stock white/gray.
+    /// Legacy alias of `gokeSheet(detents:dragIndicator:)`; the `theme` is only used for the accent tint.
+    /// The sheet background is the system one (no paper painting).
     func gokePaperSheet(
         _ theme: GokeTheme,
         detents: Set<PresentationDetent> = [],
@@ -287,7 +275,6 @@ public extension View {
     ) -> some View {
         self
             .gokeSheetChrome(detents: detents, dragIndicator: dragIndicator)
-            .presentationBackground(theme.paper)
             .tint(theme.accent)
     }
 
@@ -297,6 +284,30 @@ public extension View {
         dragIndicator: Visibility = .visible
     ) -> some View {
         modifier(GokePaperSheetPresentationModifier(detents: detents, dragIndicator: dragIndicator))
+    }
+
+    /// iOS 26 soft scroll-edge effect for top/bottom floating chrome; no-op on earlier systems.
+    @ViewBuilder
+    func gokeScrollEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            self
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Keeps toolbars on system-provided glass/material: no custom bar background is painted.
+    /// On iOS 26 this lets the scroll-edge effect render; earlier systems use default bar materials.
+    func gokeToolbarGlass() -> some View {
+        self
+            .toolbarBackground(.automatic, for: .navigationBar)
+            .toolbarBackground(.automatic, for: .tabBar)
     }
 }
 

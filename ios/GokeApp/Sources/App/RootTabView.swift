@@ -8,7 +8,7 @@ import UIKit
 // MARK: - RootTabView
 
 /// 5-tab native SwiftUI root shell (`Today`, `Timetable`, `Calendar`, `Todo`, `Me`) with
-/// per-tab `NavigationStack`, global `UndoToastBanner` overlay, and unified sheet host.
+/// per-tab `NavigationStack`, system tab/navigation bars, global `GokeToastHost`, and unified sheet host.
 struct RootTabView: View {
     private let screens: GokeRootScreensWiring
 
@@ -17,8 +17,6 @@ struct RootTabView: View {
     @Environment(AppSettingsStore.self) private var settingsStore
     @Environment(\.gokeTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.gokePerformance) private var performance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Tracks tabs that have been mounted at least once so cold launch only instantiates
     /// the active tab (`.timetable` by default) instead of constructing all 5 root tabs upfront.
@@ -33,26 +31,9 @@ struct RootTabView: View {
         visitedTabs.contains(tab) || router.selectedTab == tab || !router.path(for: tab).isEmpty
     }
 
-    private var activeTabHasFloatingFab: Bool {
-        guard router.activeQuickAddSheet == nil else { return false }
-        guard router.path(for: router.selectedTab).isEmpty else { return false }
-        switch router.selectedTab {
-        case .today, .calendar, .todo:
-            return true
-        case .timetable, .me:
-            return false
-        }
-    }
-
-    private var toastBottomPadding: CGFloat {
-        if router.activeQuickAddSheet != nil {
-            return 16
-        }
-        if activeTabHasFloatingFab {
-            // Docks calmly bottom-leading beside the 56pt bottom-right GokeMintFab on the same baseline.
-            return 70
-        }
-        return router.path(for: router.selectedTab).isEmpty ? 64 : 16
+    /// Tabs are covered by a modal sheet when this is non-nil; the sheet hosts its own toast.
+    private var tabsCoveredBySheet: Bool {
+        router.modalSheetBinding.wrappedValue != nil
     }
 
     private var tabSelectionBinding: Binding<GokeTab> {
@@ -69,113 +50,46 @@ struct RootTabView: View {
         )
     }
 
+    private func tabHost<Root: View>(
+        _ tab: GokeTab,
+        @ViewBuilder root: @escaping () -> Root
+    ) -> some View {
+        GokeTabNavigationHost(
+            path: router.pathBinding(for: tab),
+            isSelectedTab: router.selectedTab == tab,
+            isMounted: isTabMounted(tab),
+            isToastActive: router.selectedTab == tab && !tabsCoveredBySheet,
+            root: root
+        )
+        .tabItem {
+            Label(tab.title, systemImage: tab.systemImage)
+        }
+        .tag(tab)
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
+            // Native TabView: system tab bar (Liquid Glass on iOS 26, standard material before).
+            // The tab bar is never repainted; only the accent tint is applied.
             TabView(selection: tabSelectionBinding) {
-                GokeTabNavigationHost(
-                    path: router.pathBinding(for: .today),
-                    isSelectedTab: router.selectedTab == .today,
-                    isMounted: isTabMounted(.today),
-                    tabBarPaper: theme.paper
-                ) {
-                    screens.makeTodayView()
-                }
-                .tabItem {
-                    Label(GokeTab.today.title, systemImage: GokeTab.today.systemImage)
-                }
-                .tag(GokeTab.today)
-
-                GokeTabNavigationHost(
-                    path: router.pathBinding(for: .timetable),
-                    isSelectedTab: router.selectedTab == .timetable,
-                    isMounted: isTabMounted(.timetable),
-                    tabBarPaper: theme.paper
-                ) {
-                    screens.makeTimetableView()
-                }
-                .tabItem {
-                    Label(GokeTab.timetable.title, systemImage: GokeTab.timetable.systemImage)
-                }
-                .tag(GokeTab.timetable)
-
-                GokeTabNavigationHost(
-                    path: router.pathBinding(for: .calendar),
-                    isSelectedTab: router.selectedTab == .calendar,
-                    isMounted: isTabMounted(.calendar),
-                    tabBarPaper: theme.paper
-                ) {
-                    screens.makeCalendarView()
-                }
-                .tabItem {
-                    Label(GokeTab.calendar.title, systemImage: GokeTab.calendar.systemImage)
-                }
-                .tag(GokeTab.calendar)
-
-                GokeTabNavigationHost(
-                    path: router.pathBinding(for: .todo),
-                    isSelectedTab: router.selectedTab == .todo,
-                    isMounted: isTabMounted(.todo),
-                    tabBarPaper: theme.paper
-                ) {
-                    screens.makeTodoView()
-                }
-                .tabItem {
-                    Label(GokeTab.todo.title, systemImage: GokeTab.todo.systemImage)
-                }
-                .tag(GokeTab.todo)
-
-                GokeTabNavigationHost(
-                    path: router.pathBinding(for: .me),
-                    isSelectedTab: router.selectedTab == .me,
-                    isMounted: isTabMounted(.me),
-                    tabBarPaper: theme.paper
-                ) {
-                    screens.makeMeView()
-                }
-                .tabItem {
-                    Label(GokeTab.me.title, systemImage: GokeTab.me.systemImage)
-                }
-                .tag(GokeTab.me)
+                tabHost(.today) { screens.makeTodayView() }
+                tabHost(.timetable) { screens.makeTimetableView() }
+                tabHost(.calendar) { screens.makeCalendarView() }
+                tabHost(.todo) { screens.makeTodoView() }
+                tabHost(.me) { screens.makeMeView() }
             }
             .tint(theme.accent)
             .gokeAdaptiveTabBarMinimize()
             // Attached to the TabView sibling (NOT the enclosing ZStack) so modal sheets never shadow
             // inner sheets presented from the sibling GokeOverlaySheetContainer (QuickAdd).
             .sheet(item: router.modalSheetBinding) { sheet in
-                let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-                ZStack(alignment: .bottom) {
-                    screens.makeSheetContent(for: sheet)
-                        .tint(theme.accent)
-
-                    GokeGlassContainer(spacing: GokeSpacing.sm) {
-                        if let toast = actions.toast {
-                            UndoToastBanner(
-                                message: toast.message,
-                                actionTitle: toast.canUndo ? toast.actionTitle : nil,
-                                duration: 4.5,
-                                onAction: toast.canUndo ? {
-                                    let opId = toast.opId
-                                    Task {
-                                        _ = await actions.undo(opId: opId)
-                                    }
-                                } : nil,
-                                onDismiss: {
-                                    actions.dismissToast()
-                                }
-                            )
-                            .id(toast.id)
-                            .padding(.horizontal, GokeSpacing.lg)
-                            .padding(.bottom, 16)
-                            .transition(UndoToastBanner.transition(reduceMotion: simplifyMotion))
-                        }
-                    }
-                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: actions.toast?.id)
-                    .zIndex(20)
-                }
-                .gokePaperSheet(theme)
+                screens.makeSheetContent(for: sheet)
+                    .gokeToastHost()
+                    .tint(theme.accent)
             }
 
-            // Keyboard-docked QuickAdd overlay (item-retaining: stays rendered through crisp 0.16s exit)
+            // Keyboard-docked QuickAdd overlay (item-retaining: stays rendered through crisp 0.16s exit).
+            // TODO(Phase 2): replaced by a native `.sheet` once QuickAddSheet sets its own detents.
             GokeOverlaySheetContainer(
                 item: router.activeQuickAddSheet,
                 scrimAlpha: 0.22,
@@ -188,35 +102,6 @@ struct RootTabView: View {
                     .tint(theme.accent)
             }
             .zIndex(30)
-
-            let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-            let dockLeadingBesideFab = activeTabHasFloatingFab
-            GokeGlassContainer(spacing: GokeSpacing.sm) {
-                if let toast = actions.toast, router.modalSheetBinding.wrappedValue == nil {
-                    UndoToastBanner(
-                        message: toast.message,
-                        actionTitle: toast.canUndo ? toast.actionTitle : nil,
-                        duration: 4.5,
-                        onAction: toast.canUndo ? {
-                            let opId = toast.opId
-                            Task {
-                                _ = await actions.undo(opId: opId)
-                            }
-                        } : nil,
-                        onDismiss: {
-                            actions.dismissToast()
-                        }
-                    )
-                    .id(toast.id)
-                    .frame(maxWidth: .infinity, alignment: dockLeadingBesideFab ? .leading : .center)
-                    .padding(.leading, dockLeadingBesideFab ? 16 : GokeSpacing.lg)
-                    .padding(.trailing, dockLeadingBesideFab ? 88 : GokeSpacing.lg)
-                    .padding(.bottom, toastBottomPadding)
-                    .transition(UndoToastBanner.transition(reduceMotion: simplifyMotion))
-                }
-            }
-            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: actions.toast?.id)
-            .zIndex(40)
         }
         .onAppear {
             visitedTabs.insert(router.selectedTab)
@@ -238,7 +123,7 @@ struct RootTabView: View {
                         updateManager.dismissSheet()
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
             }
         }
         .onChange(of: router.selectedTab) { _, newTab in
@@ -276,15 +161,16 @@ struct RootTabView: View {
     }
 }
 
-/// Wraps each tab's `NavigationStack`, tinting the root tab bar on Mint Paper and hiding it on pushed routes.
-/// Unvisited tabs render a lightweight Mint Paper placeholder until first selection or deep-link routing.
+/// Wraps each tab's `NavigationStack`: hides the system tab bar on pushed routes and hosts the global toast.
+/// Unvisited tabs render a lightweight system-background placeholder until first selection or deep-link routing.
 private struct GokeTabNavigationHost<Root: View>: View {
     @Binding var path: NavigationPath
     let isSelectedTab: Bool
     let isMounted: Bool
-    let tabBarPaper: Color
+    let isToastActive: Bool
     @ViewBuilder let root: () -> Root
 
+    @Environment(\.gokeTheme) private var theme
     @Namespace private var zoomNamespace
 
     private var shouldHideTabBar: Bool { !path.isEmpty }
@@ -298,18 +184,14 @@ private struct GokeTabNavigationHost<Root: View>: View {
                 if isMounted {
                     root()
                 } else {
-                    tabBarPaper
+                    theme.systemBackground
                         .ignoresSafeArea()
                 }
             }
             .toolbar(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
-            .toolbarBackground(tabBarPaper, for: .tabBar)
-            .toolbarBackground(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
             .navigationDestination(for: GokeRoute.self) { route in
                 GokeRouteDestinationView(route: route)
-                    .toolbar(.hidden, for: .tabBar)
-                    .toolbarBackground(.hidden, for: .tabBar)
-                    .toolbarBackground(tabBarPaper, for: .navigationBar)
+                    .gokeHidesTabBar()
             }
         }
         .toolbar(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
@@ -322,6 +204,7 @@ private struct GokeTabNavigationHost<Root: View>: View {
             .allowsHitTesting(false)
         )
         #endif
+        .gokeToastHost(isActive: isToastActive)
         .environment(\.gokeZoomNamespace, zoomNamespace)
     }
 }
@@ -454,155 +337,54 @@ private struct GokeTabBarVisibilityBridge: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Reactive Global Navigation & Tab Bar Chrome
+#endif
 
-/// Configures global `UINavigationBarAppearance` and `UITabBarAppearance` from `GokeTheme`,
-/// updating both appearance proxies and already-mounted controllers so pushed nav bars stay warm
-/// Mint Paper (`theme.paper`, `theme.ink`, `theme.accent`) instead of harsh `#000000`/`#FFFFFF` or grey blur.
+// MARK: - Accent-only Bar Chrome
+
+#if canImport(UIKit)
+/// Applies only the accent tint to UIKit bars. Bar backgrounds, shadows, and title colors are
+/// intentionally left to the system (default blur on iOS 17–25, Liquid Glass + scroll-edge on iOS 26).
 @MainActor
 enum GokeChromeAppearance {
-    private struct AppliedSignature: Equatable {
-        let theme: GokeTheme
-        let colorScheme: ColorScheme?
-        let appliedLiveChrome: Bool
-    }
+    private static var lastAccent: GokeTheme?
 
-    private static var lastApplied: AppliedSignature?
-
-    /// Launch-time fast path: configures global `UIAppearance` proxies once before any bar mounts,
-    /// skipping live `UIWindowScene` / `UIViewController` traversal.
+    /// Launch-time fast path: configures global `UIAppearance` tint proxies before any bar mounts.
     static func applyProxies(theme: GokeTheme) {
         apply(theme: theme, colorScheme: nil, updateLiveRoots: false)
     }
 
     static func apply(theme: GokeTheme, colorScheme: ColorScheme? = nil, updateLiveRoots: Bool = true) {
-        var liveRoots: [UIViewController] = []
-        if updateLiveRoots {
-            for scene in UIApplication.shared.connectedScenes {
-                guard let windowScene = scene as? UIWindowScene else { continue }
-                for window in windowScene.windows {
-                    if let root = window.rootViewController {
-                        liveRoots.append(root)
-                    }
+        let accentColor = UIColor(theme.accent)
+        UINavigationBar.appearance().tintColor = accentColor
+        UITabBar.appearance().tintColor = accentColor
+
+        guard updateLiveRoots, lastAccent != theme else {
+            lastAccent = theme
+            return
+        }
+        lastAccent = theme
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                if let root = window.rootViewController {
+                    applyLiveTint(in: root, accentColor: accentColor)
                 }
             }
         }
-
-        let effectiveColorScheme = colorScheme ?? lastApplied?.colorScheme
-        let hasLiveRoots = !liveRoots.isEmpty
-        let signature = AppliedSignature(
-            theme: theme,
-            colorScheme: effectiveColorScheme,
-            appliedLiveChrome: hasLiveRoots
-        )
-        if let previous = lastApplied,
-           previous.theme == signature.theme,
-           previous.colorScheme == signature.colorScheme,
-           (previous.appliedLiveChrome || !hasLiveRoots)
-        {
-            return
-        }
-        lastApplied = signature
-
-        let paperColor = UIColor(theme.paper)
-        let inkColor = UIColor(theme.ink)
-        let accentColor = UIColor(theme.accent)
-        let dividerColor = UIColor(theme.outlineVariant).withAlphaComponent(0.35)
-
-        let standardNav = UINavigationBarAppearance()
-        standardNav.configureWithOpaqueBackground()
-        standardNav.backgroundColor = paperColor
-        standardNav.shadowColor = dividerColor
-        standardNav.titleTextAttributes = [.foregroundColor: inkColor]
-        standardNav.largeTitleTextAttributes = [.foregroundColor: inkColor]
-        standardNav.buttonAppearance.normal.titleTextAttributes = [.foregroundColor: accentColor]
-        standardNav.doneButtonAppearance.normal.titleTextAttributes = [.foregroundColor: accentColor]
-
-        let scrollEdgeNav = UINavigationBarAppearance()
-        scrollEdgeNav.configureWithOpaqueBackground()
-        scrollEdgeNav.backgroundColor = paperColor
-        scrollEdgeNav.shadowColor = .clear
-        scrollEdgeNav.titleTextAttributes = [.foregroundColor: inkColor]
-        scrollEdgeNav.largeTitleTextAttributes = [.foregroundColor: inkColor]
-        scrollEdgeNav.buttonAppearance.normal.titleTextAttributes = [.foregroundColor: accentColor]
-        scrollEdgeNav.doneButtonAppearance.normal.titleTextAttributes = [.foregroundColor: accentColor]
-
-        let navProxy = UINavigationBar.appearance()
-        navProxy.standardAppearance = standardNav
-        navProxy.compactAppearance = standardNav
-        navProxy.scrollEdgeAppearance = scrollEdgeNav
-        navProxy.compactScrollEdgeAppearance = scrollEdgeNav
-        navProxy.tintColor = accentColor
-
-        let tabAppearance: UITabBarAppearance?
-        if #available(iOS 26, *) {
-            // Preserve iOS 26 floating Liquid Glass tab bar appearance; only tint the active item.
-            tabAppearance = nil
-        } else {
-            let legacyTabAppearance = UITabBarAppearance()
-            legacyTabAppearance.configureWithOpaqueBackground()
-            legacyTabAppearance.backgroundColor = paperColor
-            legacyTabAppearance.shadowColor = dividerColor
-            tabAppearance = legacyTabAppearance
-        }
-
-        let tabProxy = UITabBar.appearance()
-        if let tabAppearance {
-            tabProxy.standardAppearance = tabAppearance
-            tabProxy.scrollEdgeAppearance = tabAppearance
-        }
-        tabProxy.tintColor = accentColor
-
-        // Also update already-mounted navigation bars & tab bars immediately on runtime theme switches.
-        for root in liveRoots {
-            applyLiveChrome(
-                in: root,
-                standardNav: standardNav,
-                scrollEdgeNav: scrollEdgeNav,
-                tabAppearance: tabAppearance,
-                accentColor: accentColor
-            )
-        }
     }
 
-    private static func applyLiveChrome(
-        in vc: UIViewController,
-        standardNav: UINavigationBarAppearance,
-        scrollEdgeNav: UINavigationBarAppearance,
-        tabAppearance: UITabBarAppearance?,
-        accentColor: UIColor
-    ) {
+    private static func applyLiveTint(in vc: UIViewController, accentColor: UIColor) {
         if let nav = vc as? UINavigationController {
-            nav.navigationBar.standardAppearance = standardNav
-            nav.navigationBar.compactAppearance = standardNav
-            nav.navigationBar.scrollEdgeAppearance = scrollEdgeNav
-            nav.navigationBar.compactScrollEdgeAppearance = scrollEdgeNav
             nav.navigationBar.tintColor = accentColor
         }
         if let tab = vc as? UITabBarController {
-            if let tabAppearance {
-                tab.tabBar.standardAppearance = tabAppearance
-                tab.tabBar.scrollEdgeAppearance = tabAppearance
-            }
             tab.tabBar.tintColor = accentColor
         }
         for child in vc.children {
-            applyLiveChrome(
-                in: child,
-                standardNav: standardNav,
-                scrollEdgeNav: scrollEdgeNav,
-                tabAppearance: tabAppearance,
-                accentColor: accentColor
-            )
+            applyLiveTint(in: child, accentColor: accentColor)
         }
         if let presented = vc.presentedViewController {
-            applyLiveChrome(
-                in: presented,
-                standardNav: standardNav,
-                scrollEdgeNav: scrollEdgeNav,
-                tabAppearance: tabAppearance,
-                accentColor: accentColor
-            )
+            applyLiveTint(in: presented, accentColor: accentColor)
         }
     }
 }

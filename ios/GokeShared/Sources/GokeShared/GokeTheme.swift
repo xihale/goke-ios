@@ -274,10 +274,18 @@ public enum GokeThemePreset: String, CaseIterable, Identifiable, Sendable, Hasha
 // MARK: - Design Metrics, Typography & Motion
 
 public enum GokeRadius {
+    /// Compact system controls (chips, small badges).
+    public static let control: CGFloat = 8
+    /// Inset-grouped list corner radius on iOS 17/18 (iOS 26 uses concentric shapes).
+    public static let grouped: CGFloat = 10
+    /// Standard grouped card / surface.
+    public static let card: CGFloat = 12
     public static let xs: CGFloat = 4
     public static let sm: CGFloat = 12
     public static let md: CGFloat = 16
+    /// Sheets / legacy only — do not use for list-like cards.
     public static let lg: CGFloat = 24
+    /// Sheets / legacy only — do not use for list-like cards.
     public static let xl: CGFloat = 28
     public static let pill: CGFloat = 999
 }
@@ -290,41 +298,59 @@ public enum GokeSpacing {
     public static let xl: CGFloat = 24
 }
 
+/// Dynamic-Type-aware text-style tokens. Prefer the HIG names; the Material-era names are
+/// kept as aliases so existing call sites scale with the user's text size automatically.
 public enum GokeTypography {
-    public static let headlineMedium: Font = .system(size: 26, weight: .semibold)
-    public static let titleLarge: Font = .system(size: 22, weight: .semibold)
-    public static let titleMedium: Font = .system(size: 16, weight: .medium)
-    public static let bodyLarge: Font = .system(size: 16, weight: .regular)
-    public static let bodyMedium: Font = .system(size: 14, weight: .regular)
-    public static let labelLarge: Font = .system(size: 14, weight: .medium)
-    public static let labelMedium: Font = .system(size: 12, weight: .medium)
-    public static let labelSmall: Font = .system(size: 11, weight: .medium)
+    // HIG text styles
+    public static let largeTitle: Font = .largeTitle.weight(.bold)
+    public static let title: Font = .title2.weight(.semibold)
+    public static let headline: Font = .headline
+    public static let body: Font = .body
+    public static let callout: Font = .callout
+    public static let subheadline: Font = .subheadline
+    public static let footnote: Font = .footnote
+    public static let caption: Font = .caption
+
+    // Legacy aliases (re-pointed onto text styles)
+    public static let headlineMedium: Font = .title2.weight(.semibold)
+    public static let titleLarge: Font = .title3.weight(.semibold)
+    public static let titleMedium: Font = .headline
+    public static let bodyLarge: Font = .body
+    public static let bodyMedium: Font = .subheadline
+    public static let labelLarge: Font = .subheadline.weight(.medium)
+    public static let labelMedium: Font = .footnote.weight(.medium)
+    public static let labelSmall: Font = .caption.weight(.medium)
 }
 
 public enum GokeMotion {
-    /// Immediate tactile detent (`0.98x` row / `0.96x` compact control, checkbox draw, segmented thumb,
-    /// row done fade). Critically damped (zero bounce), matching Android M3 fastSpatial (`1400` stiffness).
-    public static let pressSpring: Animation = .spring(duration: 0.11, bounce: 0.0)
-    /// Crisp micro-interactions: chip/tray toggles, calendar day ring, swipe-row snapback, numeric counters.
-    /// Zero overshoot so swipe rows and keyboard-docked panels never wobble past rest.
-    public static let snappySpring: Animation = .spring(duration: 0.18, bounce: 0.0)
+    // System-preset motion (iOS 17+). Names below map the legacy tokens onto these.
+    /// `.snappy` — default for small state changes (toggles, chips, selection).
+    public static let snappy: Animation = .snappy(duration: 0.25)
+    /// `.smooth` — default for layout/panels and content settles.
+    public static let smooth: Animation = .smooth(duration: 0.35)
+    /// `.bouncy` — rare, playful confirmation only (e.g. completion).
+    public static let bouncy: Animation = .bouncy(duration: 0.4, extraBounce: 0.1)
+
+    /// Immediate tactile detent (press-down feedback). Critically damped.
+    public static let pressSpring: Animation = .snappy(duration: 0.12, extraBounce: 0)
+    /// Crisp micro-interactions: chip/tray toggles, calendar day ring, row snap-back, numeric counters.
+    public static let snappySpring: Animation = .snappy(duration: 0.2, extraBounce: 0)
     /// Panels, disclosures, month↔week grid height, and toast entrance.
-    /// Critically damped (zero bounce), matching Android M3 defaultSpatial (`700` stiffness).
-    public static let standardSpring: Animation = .spring(duration: 0.24, bounce: 0.0)
-    /// Direct-manipulation drag follow & snapback (timetable task drag, overlay drag-to-dismiss).
+    public static let standardSpring: Animation = .smooth(duration: 0.28)
+    /// Direct-manipulation drag follow & snapback.
     public static let interactiveDragSpring: Animation = .interactiveSpring(
         response: 0.18,
         dampingFraction: 0.92,
         blendDuration: 0.04
     )
-    /// Calm fluid settles (`TodayProgressRing` arc sweep, progress bars) — decisive, never sluggish.
-    public static let gentleSpring: Animation = .spring(duration: 0.28, bounce: 0.0)
-    /// Fast asymmetric exit curve (zero bounce) for dismissing overlays, toasts, and popovers.
+    /// Calm fluid settles (progress ring sweep, progress bars).
+    public static let gentleSpring: Animation = .smooth(duration: 0.35)
+    /// Fast asymmetric exit curve for dismissing overlays, toasts, and popovers.
     public static let dismissAnimation: Animation = .easeOut(duration: 0.16)
-    /// Critically damped overlay sheet enter (zero upward overshoot / zero bottom gap on open).
-    public static let sheetEnterSpring: Animation = .spring(duration: 0.22, bounce: 0.0)
-    /// Fast asymmetric overlay sheet exit (zero bounce).
-    public static let sheetExitAnimation: Animation = .easeOut(duration: 0.16)
+    /// Overlay sheet enter.
+    public static let sheetEnterSpring: Animation = .smooth(duration: 0.3)
+    /// Overlay sheet exit.
+    public static let sheetExitAnimation: Animation = .easeOut(duration: 0.18)
     /// Subtle opacity-only crossfade for transitions under Reduce Motion or degraded performance.
     public static let reduceMotionCrossfade: Animation = .easeOut(duration: 0.12)
 
@@ -575,6 +601,17 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
         outlineVariant
         #endif
     }
+
+    // MARK: - Chrome Semantic Aliases
+
+    /// Screen canvas for grouped screens (alias of `groupedBackground`).
+    public var canvas: Color { groupedBackground }
+    /// Card/row surface on a grouped canvas (alias of `groupedSurface`).
+    public var card: Color { groupedSurface }
+    /// Primary chrome text (`.primary`).
+    public var primaryLabel: Color { .primary }
+    /// Secondary chrome text (`.secondary`).
+    public var secondaryLabel: Color { .secondary }
 
     // MARK: - UIKit Semantic Signal Helpers
 

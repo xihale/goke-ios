@@ -1,5 +1,6 @@
 import Foundation
 import GokeCore
+import GokeShared
 import SwiftUI
 
 /// Concrete screen factory wiring all 5 root tabs, 25 `GokeRoute` destinations,
@@ -50,7 +51,24 @@ struct GokeRootScreensWiring {
 struct GokeRouteDestinationView: View {
     let route: GokeRoute
 
+    /// Matched-transition source id for this route (features opt in with `gokeZoomSource(id:)`):
+    /// `courseDetail` → explicit `zoomSourceId`, `todoEdit` → `"todo-<id>"`, `eventEdit` → `"event-<id>"`.
+    private var zoomSourceId: String? {
+        switch route {
+        case .courseDetail(_, let zoomSourceId): zoomSourceId
+        case .todoEdit(let taskId?, _, _, _): "todo-\(taskId)"
+        case .eventEdit(let eventId?, _): "event-\(eventId)"
+        default: nil
+        }
+    }
+
     var body: some View {
+        destination
+            .modifier(GokeZoomDestinationModifier(sourceId: zoomSourceId))
+    }
+
+    @ViewBuilder
+    private var destination: some View {
         switch route {
         case .editTimetable:
             EditTimetableView()
@@ -126,11 +144,14 @@ struct GokeSheetContentView: View {
     var body: some View {
         switch sheet {
         case .quickAdd(let initialText, let initialDate):
+            // Detents are owned by QuickAddSheet itself (hosted in the keyboard-docked overlay until Phase 2).
             QuickAddSheet(initialText: initialText, initialDate: initialDate)
         case .batchAdd(let lines):
             BatchAddSheet(lines: lines)
+                .gokeSheet(detents: [.large])
         case .courseEdit(let courseId):
             CourseEditView(courseId: courseId, isSheet: true)
+                .gokeSheet(detents: [.large])
         case .todoEdit(let taskId, let initialTitle, let initialDate, let courseId):
             TodoEditView(
                 taskId: taskId,
@@ -139,18 +160,22 @@ struct GokeSheetContentView: View {
                 courseId: courseId,
                 isSheet: true
             )
+            .gokeSheet(detents: [.large])
         case .eventEdit(let eventId, let initialDate):
             EventEditView(eventId: eventId, initialDate: initialDate, isSheet: true)
+                .gokeSheet(detents: [.large])
         case .morningTidy:
             MorningTidySheet()
+                .gokeSheet(detents: [.medium, .large])
         case .rescheduleTask(let taskId):
             RescheduleTaskSheet(taskId: taskId)
+                .gokeSheet(detents: [.medium, .large])
         case .importFile(let url):
             ImportFileSheetHost(url: url)
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.large])
         case .timetableExport:
             TimetableExportSheet()
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
         }
     }
 }
@@ -169,6 +194,29 @@ private struct ImportFileSheetHost: View {
                         }
                     }
                 }
+        }
+    }
+}
+
+/// Applies `.navigationTransition(.zoom)` (iOS 18+) when a matching `gokeZoomSource(id:)` namespace exists.
+/// Skipped under Reduce Motion / degraded performance / missing source id.
+private struct GokeZoomDestinationModifier: ViewModifier {
+    let sourceId: String?
+
+    @Environment(\.gokeZoomNamespace) private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gokePerformance) private var performance
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *),
+           let sourceId,
+           let zoomNamespace,
+           !reduceMotion,
+           !performance.shouldDisableZoomTransitions {
+            content.navigationTransition(.zoom(sourceID: sourceId, in: zoomNamespace))
+        } else {
+            content
         }
     }
 }

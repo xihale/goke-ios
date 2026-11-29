@@ -425,6 +425,7 @@ extension View {
 /// Floating quick-add button matching Android `MintFab` (`Kit.kt:1211-1226`):
 /// soft `theme.accentContainer` surface + `theme.onAccentContainer` icon + `16pt` continuous corners + subtle `3pt` shadow.
 /// Zero tap haptics per `DESIGN.md`.
+@available(*, deprecated, message: "iOS has no FAB — use gokeAddToolbarItem(label:action:) on the screen's NavigationStack content")
 struct GokeMintFab: View {
     private let accessibilityLabel: String
     private let action: () -> Void
@@ -458,7 +459,8 @@ struct GokeMintFab: View {
 
 // MARK: - GokePaperCard
 
-/// Single-layer Goke semantic surface card (`16pt` continuous corners, zero shadow) on `theme.surface`.
+/// Single-layer grouped card (`GokeRadius.card` continuous corners, zero shadow) on the system
+/// `secondarySystemGroupedBackground` surface. Prefer `gokeGroupedCard()` in new code.
 struct GokePaperCard<Content: View>: View {
     private let padding: CGFloat
     private let cornerRadius: CGFloat
@@ -468,7 +470,7 @@ struct GokePaperCard<Content: View>: View {
 
     init(
         padding: CGFloat = GokeSpacing.lg,
-        cornerRadius: CGFloat = GokeRadius.lg,
+        cornerRadius: CGFloat = GokeRadius.card,
         @ViewBuilder content: () -> Content
     ) {
         self.padding = padding
@@ -482,14 +484,14 @@ struct GokePaperCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(theme.surface)
+                    .fill(theme.groupedSurface)
             }
     }
 }
 
 // MARK: - GokeSectionHeader
 
-/// Section label matching Android `Kit.SectionLabel`: left-aligned `labelLarge` title + right-aligned `labelMedium` count.
+/// Section label in the iOS grouped-header idiom: `.footnote` semibold secondary title + trailing count.
 struct GokeSectionHeader<Trailing: View>: View {
     private let title: String
     private let count: Int?
@@ -510,16 +512,16 @@ struct GokeSectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
             Text(title)
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
 
             Spacer(minLength: GokeSpacing.sm)
 
             if let count {
                 Text("\(count)")
-                    .font(GokeTypography.labelMedium)
+                    .font(.footnote.weight(.medium))
                     .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
             }
 
             trailing
@@ -539,11 +541,12 @@ extension GokeSectionHeader where Trailing == EmptyView {
 
 // MARK: - UndoToastBanner
 
-/// Compact 44pt single-line Deep Forest Ink capsule banner for non-intrusive feedback and single-tap undo.
+/// Compact system-style capsule banner for non-intrusive feedback and single-tap undo.
 ///
-/// Uses a high-contrast dark forest ink surface (`#202D29` light / `#2A3733` dark) over Mint Paper,
-/// concentric 30pt tonal mint undo pill (`7pt` inset inside `44pt` capsule), auto-dismiss timer,
-/// and interactive swipe-down / horizontal flick dismiss with Reduce Motion–aware transitions.
+/// Renders on adaptive Liquid Glass (`gokeGlassCapsule`, material fallback on iOS 17–25) with
+/// semantic label colors and Dynamic Type `.subheadline` text. Rendered only by `GokeToastHost`;
+/// features never instantiate it. Auto-dismisses, supports swipe-down / horizontal flick dismissal,
+/// announces itself to VoiceOver, and honors Reduce Motion.
 struct UndoToastBanner: View {
     private struct TimerKey: Equatable {
         let message: String
@@ -558,7 +561,6 @@ struct UndoToastBanner: View {
     private let onDismiss: (() -> Void)?
 
     @Environment(\.gokeTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -584,7 +586,7 @@ struct UndoToastBanner: View {
         self.onDismiss = onDismiss
     }
 
-    /// Recommended zero-bounce entrance/exit transition for hosting `UndoToastBanner`.
+    /// Recommended entrance/exit transition for hosting `UndoToastBanner`.
     static func transition(reduceMotion: Bool) -> AnyTransition {
         if reduceMotion {
             return .opacity
@@ -592,39 +594,9 @@ struct UndoToastBanner: View {
         return .asymmetric(
             insertion: .move(edge: .bottom)
                 .combined(with: .opacity)
-                .combined(with: .scale(scale: 0.94)),
+                .combined(with: .scale(scale: 0.96)),
             removal: .move(edge: .bottom).combined(with: .opacity)
         )
-    }
-
-    private var surfaceFill: Color {
-        colorScheme == .dark
-            ? Color(hex: 0x2A3733, opacity: 0.98)
-            : Color(hex: 0x202D29, opacity: 0.96)
-    }
-
-    private var rimStrokeColor: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.10)
-            : Color.white.opacity(0.08)
-    }
-
-    private var messageColor: Color {
-        colorScheme == .dark
-            ? Color(hex: 0xE6EEEB)
-            : Color.white.opacity(0.95)
-    }
-
-    private var actionForeground: Color {
-        colorScheme == .dark
-            ? theme.onAccentContainer
-            : Color(hex: 0x8EE0CE)
-    }
-
-    private var actionBackground: Color {
-        colorScheme == .dark
-            ? theme.accentContainer
-            : Color(hex: 0x7CCDBA, opacity: 0.20)
     }
 
     private var dragDismissOpacity: Double {
@@ -637,19 +609,19 @@ struct UndoToastBanner: View {
         let hasAction = actionTitle != nil && onAction != nil
         let timerKey = TimerKey(message: message, actionTitle: actionTitle, duration: duration)
 
-        HStack(spacing: 10) {
+        HStack(spacing: GokeSpacing.sm) {
             if !hasAction {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x7CCDBA))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.accent)
                     .accessibilityHidden(true)
             }
 
             Text(message)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(messageColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
                 .layoutPriority(0)
 
             if let actionTitle, let onAction {
@@ -658,49 +630,31 @@ struct UndoToastBanner: View {
                     hasRequestedDismiss = true
                     onAction()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(actionTitle)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(actionForeground)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(Capsule().fill(actionBackground))
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
+                    Label(actionTitle, systemImage: "arrow.uturn.backward")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(theme.accent)
+                        .padding(.horizontal, GokeSpacing.sm)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.mintCompact)
                 .layoutPriority(1)
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, hasAction ? 7 : 16)
-        .frame(height: 44)
-        .background(
-            Capsule()
-                .fill(surfaceFill)
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(rimStrokeColor, lineWidth: 0.5)
-                .allowsHitTesting(false)
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.16),
-            radius: 12,
-            x: 0,
-            y: 4
-        )
+        .padding(.leading, GokeSpacing.lg)
+        .padding(.trailing, hasAction ? GokeSpacing.sm : GokeSpacing.lg)
+        .frame(minHeight: 44)
+        .gokeGlassCapsule()
         .offset(x: dragOffset.width, y: dragOffset.height)
         .opacity(isDismissing ? 0 : dragDismissOpacity)
         .task(id: timerKey) {
             hasRequestedDismiss = false
             isDismissing = false
             dragOffset = .zero
+            AccessibilityNotification.Announcement(message).post()
             guard duration > 0, let onDismiss else { return }
             try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled, !isDismissing, !hasRequestedDismiss else { return }
@@ -757,12 +711,14 @@ struct UndoToastBanner: View {
             isEnabled: onDismiss != nil
         )
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
 // MARK: - GokeEmptyState
 
-/// Calm Mint Paper empty state (`56pt` `accentContainer` circle icon + short title + up to 2 tactile actions).
+/// Empty / no-results state backed by the system `ContentUnavailableView`
+/// (symbol + title + optional description + up to 2 actions).
 struct GokeEmptyState: View {
     private let systemImage: String
     private let title: String
@@ -771,8 +727,6 @@ struct GokeEmptyState: View {
     private let onPrimaryAction: (() -> Void)?
     private let secondaryActionTitle: String?
     private let onSecondaryAction: (() -> Void)?
-
-    @Environment(\.gokeTheme) private var theme
 
     init(
         systemImage: String,
@@ -793,86 +747,23 @@ struct GokeEmptyState: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Circle()
-                    .fill(theme.accentContainer)
-                    .frame(width: 56, height: 56)
-                Image(systemName: systemImage)
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(theme.onAccentContainer)
-            }
-            .accessibilityHidden(true)
-
-            Text(title)
-                .font(GokeTypography.titleMedium)
-                .foregroundStyle(theme.ink)
-                .multilineTextAlignment(.center)
-                .padding(.top, 12)
-
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.muted)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
             }
-
+        } actions: {
             if let primaryActionTitle, let onPrimaryAction {
-                if let secondaryActionTitle, let onSecondaryAction {
-                    Button(action: onPrimaryAction) {
-                        Text(primaryActionTitle)
-                            .font(GokeTypography.labelLarge.weight(.semibold))
-                            .foregroundStyle(theme.onAccent)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(theme.accent))
-                            .frame(minHeight: 44)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.mintCompact)
-                    .padding(.top, 12)
-
-                    Button(action: onSecondaryAction) {
-                        Text(secondaryActionTitle)
-                            .font(GokeTypography.labelLarge.weight(.medium))
-                            .foregroundStyle(theme.accent)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.mintCompact)
-                    .padding(.top, 2)
-                } else {
-                    Button(action: onPrimaryAction) {
-                        Text(primaryActionTitle)
-                            .font(GokeTypography.labelLarge.weight(.semibold))
-                            .foregroundStyle(theme.onAccent)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(theme.accent))
-                            .frame(minHeight: 44)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.mintCompact)
-                    .padding(.top, 12)
-                }
-            } else if let secondaryActionTitle, let onSecondaryAction {
-                Button(action: onSecondaryAction) {
-                    Text(secondaryActionTitle)
-                        .font(GokeTypography.labelLarge.weight(.medium))
-                        .foregroundStyle(theme.accent)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.mintCompact)
-                .padding(.top, 12)
+                Button(primaryActionTitle, action: onPrimaryAction)
+                    .buttonStyle(.borderedProminent)
+            }
+            if let secondaryActionTitle, let onSecondaryAction {
+                Button(secondaryActionTitle, action: onSecondaryAction)
+                    .buttonStyle(.borderless)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .padding(.horizontal, GokeSpacing.lg)
     }
 }
 
@@ -952,10 +843,9 @@ struct GokeBadge: View {
 
 // MARK: - Completion & Checkbox Helpers
 
-/// Calm paper-grid checkbox matching Android `MintCheck` (`Kit.kt:293-539`):
-/// crisp `22pt` (customizable via `boxSize`) continuous-corner outline inside a full `44×44pt` hit target,
-/// smooth interpolated stroke width + checkmark draw (`0.11s` critically damped), and crisp `180ms`
-/// micro-pop + 6-dot emerald burst on check, `.mintCompact` tactile press, zero tap haptics.
+/// Native-feeling completion control: SF Symbol `circle` ⇄ `checkmark.circle.fill` with a symbol
+/// replace transition inside a >=44pt hit target. Priority is encoded redundantly by color *and*
+/// symbol weight (differentiate-without-color). Zero tap haptics (policy); Reduce Motion safe.
 struct GokeCheckBox: View {
     private let isChecked: Bool
     private let priority: Int
@@ -968,8 +858,7 @@ struct GokeCheckBox: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.gokePerformance) private var performance
 
-    @State private var checkProgress: Double
-    @State private var burstProgress: Double = 0.0
+    @ScaledMetric(relativeTo: .body) private var scaledUnit: CGFloat = 1
 
     init(
         isChecked: Bool,
@@ -985,162 +874,33 @@ struct GokeCheckBox: View {
         self.boxSize = boxSize
         self.accessibilityLabel = accessibilityLabel
         self.onToggle = onToggle
-        self._checkProgress = State(initialValue: isChecked ? 1.0 : 0.0)
     }
 
-    private var uncheckedStrokeWidth: CGFloat {
+    private var uncheckedWeight: Font.Weight {
         switch priority {
-        case 3...: return 3.5
-        case 2: return 2.75
-        default: return 2.0
+        case 3...: return .heavy
+        case 2: return .bold
+        case 1: return .medium
+        default: return .regular
         }
     }
 
     var body: some View {
-        let ringColor = theme.priorityColor(priority) ?? listColor ?? theme.outline
+        let ringColor = theme.priorityColor(priority) ?? listColor ?? Color.secondary
         let simplifyMotion = reduceMotion || performance.shouldSimplifyMotion
         Button(action: onToggle) {
-            MintCheckVisual(
-                checkProgress: checkProgress,
-                burstProgress: burstProgress,
-                boxSize: boxSize,
-                uncheckedStrokeWidth: uncheckedStrokeWidth,
-                checkedStrokeWidth: 2.0,
-                strokeColor: ringColor,
-                checkColor: theme.muted,
-                burstColor: theme.added
-            )
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: (boxSize + 4) * min(scaledUnit, 1.6), weight: isChecked ? .regular : uncheckedWeight))
+                .foregroundStyle(isChecked ? Color.secondary : ringColor)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: simplifyMotion ? false : isChecked)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.mintCompact)
-        .onChange(of: isChecked) { oldValue, newValue in
-            if simplifyMotion {
-                checkProgress = newValue ? 1.0 : 0.0
-                burstProgress = 0.0
-            } else {
-                withAnimation(GokeMotion.pressSpring) {
-                    checkProgress = newValue ? 1.0 : 0.0
-                }
-                if !oldValue && newValue {
-                    var resetTx = Transaction()
-                    resetTx.disablesAnimations = true
-                    withTransaction(resetTx) {
-                        burstProgress = 0.0
-                    }
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        burstProgress = 1.0
-                    } completion: {
-                        var clearTx = Transaction()
-                        clearTx.disablesAnimations = true
-                        withTransaction(clearTx) {
-                            if burstProgress >= 0.999 {
-                                burstProgress = 0.0
-                            }
-                        }
-                    }
-                } else if !newValue {
-                    var resetTx = Transaction()
-                    resetTx.disablesAnimations = true
-                    withTransaction(resetTx) {
-                        burstProgress = 0.0
-                    }
-                }
-            }
-        }
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(isChecked ? "已完成" : "未完成")
         .accessibilityAddTraits(isChecked ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-private struct MintCheckVisual: View, @MainActor Animatable {
-    var checkProgress: Double
-    var burstProgress: Double
-    let boxSize: CGFloat
-    let uncheckedStrokeWidth: CGFloat
-    let checkedStrokeWidth: CGFloat
-    let strokeColor: Color
-    let checkColor: Color
-    let burstColor: Color
-
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(checkProgress, burstProgress) }
-        set {
-            checkProgress = newValue.first
-            burstProgress = newValue.second
-        }
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            let t = min(max(checkProgress, 0.0), 1.0)
-            let b = min(max(burstProgress, 0.0), 1.0)
-            let cx = size.width / 2
-            let cy = size.height / 2
-            let currentStrokeWidth = uncheckedStrokeWidth + (checkedStrokeWidth - uncheckedStrokeWidth) * CGFloat(t)
-            let halfStroke = currentStrokeWidth / 2
-            let rect = CGRect(
-                x: cx - boxSize / 2 + halfStroke,
-                y: cy - boxSize / 2 + halfStroke,
-                width: boxSize - currentStrokeWidth,
-                height: boxSize - currentStrokeWidth
-            )
-            let currentStrokeColor: Color = {
-                if t <= 0.001 { return strokeColor }
-                if t >= 0.999 { return checkColor }
-                return CourseProgressStyle.lerp(strokeColor, checkColor, fraction: t)
-            }()
-            // Crisp early micro-pop (~115ms) while burst dots dissipate cleanly by 180ms (zero sluggish bloat).
-            let popScale: CGFloat = (b > 0.001 && b < 0.65)
-                ? CGFloat(1.0 + 0.08 * sin((b / 0.65) * .pi))
-                : 1.0
-
-            context.drawLayer { layer in
-                if popScale != 1.0 {
-                    layer.translateBy(x: cx, y: cy)
-                    layer.scaleBy(x: popScale, y: popScale)
-                    layer.translateBy(x: -cx, y: -cy)
-                }
-
-                let roundedRect = Path(roundedRect: rect, cornerRadius: GokeRadius.xs, style: .continuous)
-                layer.stroke(roundedRect, with: .color(currentStrokeColor), lineWidth: currentStrokeWidth)
-
-                if t > 0.001 {
-                    let boxLeft = cx - boxSize / 2
-                    let boxTop = cy - boxSize / 2
-                    var checkPath = Path()
-                    checkPath.move(to: CGPoint(x: boxLeft + boxSize * 0.28, y: boxTop + boxSize * 0.52))
-                    checkPath.addLine(to: CGPoint(x: boxLeft + boxSize * 0.44, y: boxTop + boxSize * 0.70))
-                    checkPath.addLine(to: CGPoint(x: boxLeft + boxSize * 0.74, y: boxTop + boxSize * 0.34))
-                    let trimmed = t >= 0.999 ? checkPath : checkPath.trimmedPath(from: 0, to: t)
-
-                    layer.stroke(
-                        trimmed,
-                        with: .color(t >= 0.999 ? checkColor : checkColor.opacity(t)),
-                        style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
-                    )
-                }
-            }
-
-            if b > 0.001 && b < 0.999 {
-                let dotAlpha = (1.0 - b) * 0.85
-                let radius = boxSize * CGFloat(0.56 + 0.42 * b)
-                let dotRadius = CGFloat(2.0 * (1.0 - b * 0.72))
-                let dotColor = burstColor.opacity(dotAlpha)
-                for i in 0..<6 {
-                    let angle = (Double(i) * 60.0 - 30.0) * .pi / 180.0
-                    let dx = CGFloat(cos(angle)) * radius
-                    let dy = CGFloat(sin(angle)) * radius
-                    let dotRect = CGRect(
-                        x: cx + dx - dotRadius,
-                        y: cy + dy - dotRadius,
-                        width: dotRadius * 2,
-                        height: dotRadius * 2
-                    )
-                    context.fill(Path(ellipseIn: dotRect), with: .color(dotColor))
-                }
-            }
-        }
     }
 }
 
@@ -1717,10 +1477,12 @@ extension View {
 
 // MARK: - GokeSegmentedPill
 
-/// Sliding capsule segmented picker (2–4 equal-width options) matching Android `FormKit.SegmentedPill`.
-/// Uses `matchedGeometryEffect` with zero-overshoot `GokeMotion.press` spring (`0.11s`, `4pt` track inset)
-/// and zero tap haptics. Supports optional per-option `activeTint` (e.g. semantic Priority colors).
+/// Segmented picker (2–4 equal-width options). Renders the system `Picker(.segmented)` by default
+/// (native glass on iOS 26); falls back to the custom sliding capsule when `style == .capsule` or any
+/// option carries a per-option `activeTint` (e.g. semantic Priority colors).
 struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
+    enum Style: Sendable { case system, capsule }
+
     struct Option: Identifiable, Sendable {
         let value: Value
         let label: String
@@ -1738,6 +1500,7 @@ struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
     @Binding private var selection: Value
     private let height: CGFloat
     private let onSelect: ((Value) -> Void)?
+    private let style: Style
 
     @Namespace private var pillNamespace
     @Environment(\.gokeTheme) private var theme
@@ -1749,24 +1512,28 @@ struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
         options: [Option],
         selection: Binding<Value>,
         height: CGFloat = 40,
-        onSelect: ((Value) -> Void)? = nil
+        onSelect: ((Value) -> Void)? = nil,
+        style: Style = .system
     ) {
         self.options = options
         self._selection = selection
         self.height = height
         self.onSelect = onSelect
+        self.style = style
     }
 
     init(
         options: [(Value, String)],
         selection: Binding<Value>,
         height: CGFloat = 40,
-        onSelect: ((Value) -> Void)? = nil
+        onSelect: ((Value) -> Void)? = nil,
+        style: Style = .system
     ) {
         self.options = options.map { Option($0.0, $0.1) }
         self._selection = selection
         self.height = height
         self.onSelect = onSelect
+        self.style = style
     }
 
     private var trackColor: Color {
@@ -1779,9 +1546,34 @@ struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
             : theme.surface
     }
 
+    private var usesCapsule: Bool {
+        style == .capsule || options.contains { $0.activeTint != nil }
+    }
+
+    @ViewBuilder
     var body: some View {
+        if usesCapsule {
+            capsuleBody
+        } else {
+            Picker("", selection: Binding(
+                get: { selection },
+                set: { newValue in
+                    selection = newValue
+                    onSelect?(newValue)
+                }
+            )) {
+                ForEach(options) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    private var capsuleBody: some View {
         let simplifyMotion = reduceMotion || performance.shouldSimplifyMotion
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             ForEach(options) { option in
                 let isSelected = option.value == selection
                 let resolvedActiveTint = option.activeTint ?? theme.accent
@@ -1817,7 +1609,7 @@ struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
             }
         }
         .padding(4)
-        .frame(height: height)
+        .frame(minHeight: height)
         .background(Capsule().fill(trackColor))
     }
 }
@@ -1853,10 +1645,10 @@ struct GokeReturnPill: View {
             HStack(spacing: 4) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 Text(title)
-                    .font(GokeTypography.labelMedium.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(theme.onAccentContainer)

@@ -260,13 +260,12 @@ public struct QuickSnoozeOverlayView: View {
 
     private var subtleHairline: some View {
         Rectangle()
-            .fill(theme.outlineVariant.opacity(0.45))
+            .fill(theme.separator)
             .frame(height: 0.5)
     }
 
     @ViewBuilder
     private var cardContent: some View {
-        let shape = RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
         let inner = Group {
             if snoozePanelOpen {
                 quickSnoozePanel
@@ -284,16 +283,9 @@ public struct QuickSnoozeOverlayView: View {
         .padding(GokeSpacing.lg)
         .animation(effectiveAnimation, value: snoozePanelOpen)
 
+        // Floating alert-style card on adaptive Liquid Glass (material on iOS 17–25, flat when degraded).
         inner
-            .background(theme.surface, in: shape)
-            .overlay(
-                shape.strokeBorder(theme.outlineVariant.opacity(0.45), lineWidth: 0.5)
-            )
-            .shadow(
-                color: performance.shouldDisableGlassAndBlur ? .clear : Color.black.opacity(0.08),
-                radius: performance.shouldDisableGlassAndBlur ? 0 : 12,
-                y: performance.shouldDisableGlassAndBlur ? 0 : 4
-            )
+            .gokeGlassCard(cornerRadius: GokeRadius.xl)
     }
 
     private var headerSection: some View {
@@ -305,9 +297,10 @@ public struct QuickSnoozeOverlayView: View {
                 onDismiss()
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(theme.muted)
-                    .frame(width: 44, height: 44)
+                    .font(.title3)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Circle())
             }
             .buttonStyle(.mintCompact)
@@ -320,22 +313,22 @@ public struct QuickSnoozeOverlayView: View {
     private var previewDetailsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(payload.title)
-                .font(GokeTypography.titleMedium)
-                .foregroundStyle(theme.ink)
+                .font(.headline)
+                .foregroundStyle(.primary)
                 .lineLimit(2)
 
             if !payload.subtitle.isEmpty {
                 Text(payload.subtitle)
-                    .font(GokeTypography.bodyMedium)
+                    .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
 
             if !payload.body.isEmpty {
                 Text(payload.body)
                     .font(.footnote)
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
 
@@ -343,7 +336,7 @@ public struct QuickSnoozeOverlayView: View {
             if let course = linkedCourse, !course.teacher.isEmpty {
                 Label(course.teacher, systemImage: "person")
                     .font(.caption)
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -358,13 +351,12 @@ public struct QuickSnoozeOverlayView: View {
                     }
                 } label: {
                     Label("稍后提醒", systemImage: "alarm")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                        .foregroundStyle(theme.onAccentContainer)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(theme.accentContainer, in: Capsule())
-                        .contentShape(Capsule())
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .disabled(isWorking)
 
                 if let task = linkedTask, !task.done {
@@ -372,26 +364,24 @@ public struct QuickSnoozeOverlayView: View {
                         completeLinkedTask(id: task.id)
                     } label: {
                         Label("标记完成", systemImage: "checkmark.circle.fill")
-                            .font(GokeTypography.labelLarge.weight(.semibold))
-                            .foregroundStyle(theme.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(theme.accent, in: Capsule())
-                            .contentShape(Capsule())
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(isWorking)
                 } else {
                     Button {
                         openDetail()
                     } label: {
                         Label("查看详情", systemImage: "arrow.up.forward.app")
-                            .font(GokeTypography.labelLarge.weight(.semibold))
-                            .foregroundStyle(theme.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(theme.accent, in: Capsule())
-                            .contentShape(Capsule())
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(isWorking)
                 }
             }
@@ -401,13 +391,12 @@ public struct QuickSnoozeOverlayView: View {
                     openDetail()
                 } label: {
                     Text("查看详情")
-                        .font(GokeTypography.labelLarge)
-                        .foregroundStyle(theme.accent)
+                        .font(.subheadline.weight(.medium))
                         .frame(minHeight: 36)
                         .padding(.horizontal, GokeSpacing.md)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .disabled(isWorking)
             }
         }
@@ -429,9 +418,9 @@ public struct QuickSnoozeOverlayView: View {
                         }
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(theme.muted)
-                            .frame(width: 44, height: 44)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.mintCompact)
@@ -441,8 +430,8 @@ public struct QuickSnoozeOverlayView: View {
                 }
 
                 Text("快捷延后")
-                    .font(GokeTypography.titleMedium.weight(.semibold))
-                    .foregroundStyle(theme.ink)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
             }
 
             LazyVGrid(columns: columns, spacing: 6) {
@@ -456,11 +445,11 @@ public struct QuickSnoozeOverlayView: View {
                     } badge: {
                         if option.isAtTarget {
                             Image(systemName: "alarm")
-                                .font(.system(size: 24, weight: .medium))
+                                .font(.title2.weight(.medium))
                                 .foregroundStyle(theme.accent)
                         } else if option.isTomorrowMorning {
                             Image(systemName: "moon.stars")
-                                .font(.system(size: 24, weight: .medium))
+                                .font(.title2.weight(.medium))
                                 .foregroundStyle(theme.accent)
                         } else {
                             SnoozeClockBadge(
@@ -482,7 +471,7 @@ public struct QuickSnoozeOverlayView: View {
                     customFieldFocused = showCustomInput
                 } badge: {
                     Image(systemName: "pencil")
-                        .font(.system(size: 22, weight: .medium))
+                        .font(.title2.weight(.medium))
                         .foregroundStyle(theme.accent)
                 }
             }
@@ -493,14 +482,14 @@ public struct QuickSnoozeOverlayView: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
-                        .font(GokeTypography.bodyMedium)
+                        .font(.body)
                         .monospacedDigit()
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, 12)
                         .frame(minHeight: 44)
                         .background(
-                            theme.surfaceHighest,
-                            in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
+                            theme.secondaryFill,
+                            in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
                         )
                         .focused($customFieldFocused)
                         .submitLabel(.done)
@@ -516,7 +505,7 @@ public struct QuickSnoozeOverlayView: View {
                         Text("将于 \(previewAt.date.month)月\(previewAt.date.day)日 \(previewAt.time.description) 再次提醒")
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     } else if !customMinutesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text("请输入 1 到 \(GokeSnoozePlanner.maxCustomMinutes) 之间的整数分钟")
                             .font(.caption)
@@ -532,12 +521,12 @@ public struct QuickSnoozeOverlayView: View {
                             }
                         } label: {
                             Text("取消")
-                                .font(GokeTypography.labelLarge)
-                                .foregroundStyle(theme.muted)
+                                .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 40)
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
 
                         let canConfirmCustom = customMinutes != nil && !isWorking
                         Button {
@@ -547,17 +536,11 @@ public struct QuickSnoozeOverlayView: View {
                             }
                         } label: {
                             Text("确定")
-                                .font(GokeTypography.labelLarge.weight(.semibold))
-                                .foregroundStyle(canConfirmCustom ? theme.onAccent : theme.muted)
-                                .padding(.horizontal, 18)
-                                .frame(minHeight: 40)
-                                .background(
-                                    canConfirmCustom ? theme.accent : theme.surfaceHighest,
-                                    in: Capsule()
-                                )
-                                .contentShape(Capsule())
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 6)
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
                         .disabled(!canConfirmCustom)
                     }
                 }
@@ -579,12 +562,12 @@ public struct QuickSnoozeOverlayView: View {
                 ZStack {
                     badge()
                 }
-                .frame(height: 38)
+                .frame(minHeight: 38)
 
                 Text(label)
-                    .font(GokeTypography.labelMedium.weight(selected ? .medium : .regular))
+                    .font(.footnote.weight(selected ? .semibold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(selected ? theme.accent : theme.muted)
+                    .foregroundStyle(selected ? theme.accent : Color.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -592,10 +575,10 @@ public struct QuickSnoozeOverlayView: View {
             .padding(.vertical, 10)
             .padding(.horizontal, 4)
             .background(
-                selected ? theme.accentContainer.opacity(0.45) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                selected ? theme.accent.opacity(0.16) : Color.clear,
+                in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
         }
         .buttonStyle(.mintCompact)
         .disabled(isWorking)
@@ -756,7 +739,7 @@ private struct SnoozeClockBadge: View {
             .frame(width: 30, height: 16)
 
             Text(text)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
