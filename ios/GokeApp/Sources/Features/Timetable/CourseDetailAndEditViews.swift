@@ -2931,9 +2931,22 @@ struct PeriodsEditView: View {
 
 // MARK: - 5. TimetableExportSheet
 
-/// Native SwiftUI `Form` sheet for timetable PNG, structured `.xlsx`, timetable-only `.ics`,
-/// and Quick Share (`goke.xeed.ink` + QR + browser preview).
+/// Native SwiftUI `Form` sheet for Timetable Quick Share (`goke.xeed.ink` + QR) and local exports
+/// (PNG, `.xlsx`, `.ics`, `.json`), separated into two focused modes to avoid vertical bloat.
 struct TimetableExportSheet: View {
+    private enum Mode: Int, CaseIterable, Identifiable {
+        case quickShare = 0
+        case localExport = 1
+
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .quickShare: "课表快传"
+            case .localExport: "导出文件"
+            }
+        }
+    }
+
     let initialWeek: Int?
 
     @Environment(AppContainer.self) private var container
@@ -2948,6 +2961,7 @@ struct TimetableExportSheet: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
+    @State private var mode: Mode = .quickShare
     @State private var selectedWeek: Int = 1
     @State private var didInit: Bool = false
     @State private var showTeacher: Bool = true
@@ -2955,6 +2969,7 @@ struct TimetableExportSheet: View {
     @State private var showWeekend: Bool = true
     @State private var useDarkScheme: Bool = false
     @State private var watermark: String = "Goke · 工课"
+    @State private var showImageOptions: Bool = false
     @State private var exportedPNGURL: URL?
     @State private var exportedXLSXURL: URL?
     @State private var exportedICSURL: URL?
@@ -2964,7 +2979,9 @@ struct TimetableExportSheet: View {
     // Quick Share (`goke.xeed.ink`) state
     @State private var shareDisplayName: String = ""
     @State private var shareStudentId: String = ""
+    @State private var boundJxfwStudentId: String?
     @State private var shareServerURL: String = ""
+    @State private var showCustomServer: Bool = false
     @State private var selectedExpiryKey: String = "semesterEnd"
     @State private var activeShare: TimetableShareRecord?
     @State private var shareBusy: Bool = false
@@ -2978,6 +2995,7 @@ struct TimetableExportSheet: View {
     #endif
 
     private struct RenderKey: Equatable {
+        let mode: Mode
         let semesterId: String?
         let week: Int
         let showTeacher: Bool
@@ -2992,6 +3010,7 @@ struct TimetableExportSheet: View {
 
     init(initialWeek: Int? = nil) {
         self.initialWeek = initialWeek
+        self._mode = State(initialValue: initialWeek == nil ? .quickShare : .localExport)
     }
 
     private var semester: Semester? {
@@ -3020,6 +3039,7 @@ struct TimetableExportSheet: View {
 
     private var renderKey: RenderKey {
         RenderKey(
+            mode: mode,
             semesterId: semester?.id,
             week: selectedWeek,
             showTeacher: showTeacher,
@@ -3042,22 +3062,39 @@ struct TimetableExportSheet: View {
         NavigationStack {
             Group {
                 if let sem = semester {
-                    exportForm(semester: sem)
+                    VStack(spacing: 0) {
+                        Picker("模式", selection: $mode) {
+                            ForEach(Mode.allCases) { item in
+                                Text(item.title).tag(item)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, GokeSpacing.lg)
+                        .padding(.vertical, GokeSpacing.sm)
+
+                        if mode == .quickShare {
+                            quickShareForm(semester: sem)
+                        } else {
+                            localExportForm(semester: sem)
+                        }
+                    }
+                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
                 } else {
                     GokeEmptyState(
-                        systemImage: "photo",
-                        title: "暂无可导出的课表",
+                        systemImage: "qrcode",
+                        title: "暂无可分享的课表",
                         subtitle: nil
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.paper.ignoresSafeArea())
+                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
                 }
             }
-            .navigationTitle("导出课表")
+            .navigationTitle(mode.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                        .foregroundStyle(theme.ink)
                 }
             }
             .task {
@@ -3076,15 +3113,23 @@ struct TimetableExportSheet: View {
                         shareStudentId = rec.boundStudentId
                     }
                 }
-                if shareStudentId.isEmpty, let jxfwAcc = try? await KeychainStore.shared.get(.jxfwAccount), !jxfwAcc.isEmpty {
-                    shareStudentId = jxfwAcc
+                if let jxfwAcc = try? await KeychainStore.shared.get(.jxfwAccount),
+                   !jxfwAcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    let trimmed = jxfwAcc.trimmingCharacters(in: .whitespacesAndNewlines)
+                    boundJxfwStudentId = trimmed
+                    if shareStudentId.isEmpty {
+                        shareStudentId = trimmed
+                    }
                 }
                 if activeShare != nil {
                     await refreshShareStatus()
                 }
             }
             .task(id: renderKey) {
-                regenerateOutputs()
+                if mode == .localExport {
+                    regenerateOutputs()
+                }
             }
             .confirmationDialog(
                 "撤销在线分享链接？",
@@ -3099,132 +3144,268 @@ struct TimetableExportSheet: View {
                 Text("撤销后当前短链与二维码将立即失效。")
             }
         }
+        .tint(theme.accent)
     }
 
-    private func exportForm(semester: Semester) -> some View {
+    // MARK: - Quick Share Mode
+
+    private func quickShareForm(semester: Semester) -> some View {
         Form {
-            Group {
-                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                    Text("预览")
-                        .font(GokeTypography.labelLarge)
-                        .foregroundStyle(theme.muted)
-                        .padding(.horizontal, 4)
-
-                    previewContainer
-                }
-
-                CoursePaperSection(
-                    "本地导出",
-                    footer: exportError,
-                    footerColor: theme.error
-                ) {
-                    if let pngURL = exportedPNGURL {
-                        ShareLink(
-                            item: pngURL,
-                            subject: Text("\(semester.name) 第 \(selectedWeek) 周课表")
-                        ) {
-                            exportShareRow(
-                                icon: "photo",
-                                title: "导出图片 (PNG)"
-                            )
+            if let rec = activeShare {
+                Section {
+                    Button {
+                        if let url = URL(string: rec.shareUrl) {
+                            openURL(url)
                         }
-                        .buttonStyle(.mintRow)
-                        CoursePaperDivider()
-                    }
-
-                    if let xlsxURL = exportedXLSXURL {
-                        ShareLink(
-                            item: xlsxURL,
-                            subject: Text("\(semester.name) 课表表格")
-                        ) {
-                            exportShareRow(icon: "tablecells", title: "导出 Excel (.xlsx)")
+                    } label: {
+                        HStack(spacing: GokeSpacing.sm) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rec.shareUrl)
+                                    .font(.subheadline.monospaced())
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text("有效期至 \(formatShareTimestamp(rec.expiresAt))")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.callout)
+                                .foregroundStyle(theme.accent)
                         }
-                        .buttonStyle(.mintRow)
-                        CoursePaperDivider()
+                        .contentShape(Rectangle())
                     }
-
-                    if let icsURL = exportedICSURL {
-                        ShareLink(
-                            item: icsURL,
-                            subject: Text("\(semester.name) 纯课表日历")
-                        ) {
-                            exportShareRow(icon: "calendar.badge.plus", title: "导出日历 (.ics)")
-                        }
-                        .buttonStyle(.mintRow)
-                        CoursePaperDivider()
-                    }
-
-                    if let jsonURL = exportedJSONURL {
-                        ShareLink(
-                            item: jsonURL,
-                            subject: Text("\(semester.name) 课表数据 (JSON)")
-                        ) {
-                            exportShareRow(icon: "curlybraces", title: "导出数据 (.json)")
-                        }
-                        .buttonStyle(.mintRow)
-                    }
-                }
-
-                quickShareSection(semester: semester)
-
-                CoursePaperSection("导出选项") {
-                    CoursePaperStepperRow(
-                        title: "导出周次",
-                        valueLabel: "第 \(selectedWeek) 周",
-                        value: $selectedWeek,
-                        range: 1...totalWeeks
-                    )
-
-                    CoursePaperDivider()
-
-                    Toggle(isOn: $showTeacher) {
-                        Text("显示教师")
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                    }
-                    .tint(theme.accent)
-
-                    CoursePaperDivider()
-
-                    Toggle(isOn: $showPeriodTimes) {
-                        Text("节次时间")
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                    }
-                    .tint(theme.accent)
-
-                    CoursePaperDivider()
-
-                    Toggle(isOn: $showWeekend) {
-                        Text("显示周末")
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                    }
-                    .tint(theme.accent)
-
-                    CoursePaperDivider()
-
-                    Toggle(isOn: $useDarkScheme) {
-                        Text("深色样式")
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                    }
-                    .tint(theme.accent)
-
-                    CoursePaperDivider()
+                    .buttonStyle(.plain)
 
                     HStack(spacing: GokeSpacing.sm) {
-                        Text("页脚水印")
-                            .font(GokeTypography.bodyMedium)
+                        Button {
+                            #if canImport(UIKit)
+                            UIPasteboard.general.string = rec.shareUrl
+                            #endif
+                            shareToast = "已复制分享链接"
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.onAccentContainer)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(theme.accentContainer, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        if let url = URL(string: rec.shareUrl) {
+                            ShareLink(item: url) {
+                                Label("分享", systemImage: "square.and.arrow.up")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(theme.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(theme.surfaceHighest, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                showShareQR.toggle()
+                            }
+                        } label: {
+                            Label(showShareQR ? "收起" : "二维码", systemImage: "qrcode")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.ink)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(theme.surfaceHighest, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 2)
+
+                    #if canImport(UIKit) && canImport(CoreImage)
+                    if showShareQR, let qrImage = TimetableQRCodeGenerator.makeUIImage(from: rec.shareUrl) {
+                        HStack {
+                            Spacer()
+                            Image(uiImage: qrImage)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 168, height: 168)
+                                .padding(10)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                        .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                    #endif
+                }
+                .listRowBackground(theme.surface)
+            }
+
+            Section {
+                HStack(spacing: GokeSpacing.sm) {
+                    Text("展示名称")
+                        .foregroundStyle(theme.ink)
+                    TextField("选填", text: $shareDisplayName)
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.trailing)
+                }
+
+                if let boundId = boundJxfwStudentId {
+                    LabeledContent("学号") {
+                        Text(boundId)
+                            .monospacedDigit()
                             .foregroundStyle(theme.muted)
+                    }
+                } else {
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text("学号")
+                            .foregroundStyle(theme.ink)
+                        TextField("用于生成固定短链", text: $shareStudentId)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                    }
+                }
+
+                if !expiryPresets.isEmpty {
+                    Picker("有效期", selection: $selectedExpiryKey) {
+                        ForEach(expiryPresets) { preset in
+                            Text("\(preset.label)（\(preset.date.description)）").tag(preset.key)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(theme.muted)
+                }
+
+                DisclosureGroup(isExpanded: $showCustomServer) {
+                    TextField(TimetableShareClient.defaultServerURL, text: $shareServerURL)
+                        .foregroundStyle(theme.ink)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                } label: {
+                    LabeledContent("分享服务") {
+                        Text(shareServerDisplayHost)
+                            .foregroundStyle(theme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .tint(theme.muted)
+            } footer: {
+                Text(shareError ?? shareToast ?? "仅上传课表数据，不公开学号")
+                    .foregroundStyle(
+                        shareError != nil ? theme.error : (shareToast != nil ? theme.accent : theme.muted)
+                    )
+            }
+            .listRowBackground(theme.surface)
+
+            Section {
+                GokeFormSubmitButton(
+                    activeShare == nil ? "生成分享链接" : "更新在线课表",
+                    systemImage: activeShare == nil ? "link.badge.plus" : "arrow.triangle.2.circlepath",
+                    isLoading: shareBusy,
+                    isDisabled: shareBusy
+                ) {
+                    Task { await publishQuickShare(semester: semester) }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+
+                if activeShare != nil {
+                    Button("撤销在线分享", role: .destructive) {
+                        confirmDeleteShare = true
+                    }
+                    .frame(maxWidth: .infinity)
+                    .disabled(shareBusy)
+                    .listRowBackground(theme.surface)
+                }
+            }
+        }
+        .gokePaperListStyle()
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var shareServerDisplayHost: String {
+        let trimmed = shareServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL {
+            return "默认"
+        }
+        return trimmed
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+    }
+
+    // MARK: - Local Export Mode
+
+    private func localExportForm(semester: Semester) -> some View {
+        Form {
+            Section {
+                previewContainer
+            }
+            .listRowBackground(theme.surface)
+
+            Section {
+                if let pngURL = exportedPNGURL {
+                    ShareLink(
+                        item: pngURL,
+                        subject: Text("\(semester.name) 第 \(selectedWeek) 周课表")
+                    ) {
+                        exportShareRow(icon: "photo", title: "导出图片 (PNG)")
+                    }
+                }
+                if let xlsxURL = exportedXLSXURL {
+                    ShareLink(
+                        item: xlsxURL,
+                        subject: Text("\(semester.name) 课表表格")
+                    ) {
+                        exportShareRow(icon: "tablecells", title: "导出 Excel (.xlsx)")
+                    }
+                }
+                if let icsURL = exportedICSURL {
+                    ShareLink(
+                        item: icsURL,
+                        subject: Text("\(semester.name) 纯课表日历")
+                    ) {
+                        exportShareRow(icon: "calendar.badge.plus", title: "导出日历 (.ics)")
+                    }
+                }
+                if let jsonURL = exportedJSONURL {
+                    ShareLink(
+                        item: jsonURL,
+                        subject: Text("\(semester.name) 课表数据 (JSON)")
+                    ) {
+                        exportShareRow(icon: "curlybraces", title: "导出数据 (.json)")
+                    }
+                }
+            } footer: {
+                if let exportError {
+                    Text(exportError).foregroundStyle(theme.error)
+                }
+            }
+            .listRowBackground(theme.surface)
+
+            Section {
+                DisclosureGroup("图片选项", isExpanded: $showImageOptions) {
+                    Stepper("第 \(selectedWeek) 周", value: $selectedWeek, in: 1...totalWeeks)
+                        .monospacedDigit()
+                    Toggle("显示教师", isOn: $showTeacher)
+                    Toggle("节次时间", isOn: $showPeriodTimes)
+                    Toggle("显示周末", isOn: $showWeekend)
+                    Toggle("深色样式", isOn: $useDarkScheme)
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text("页脚水印")
+                            .foregroundStyle(theme.ink)
                         TextField("Goke · 工课", text: $watermark)
-                            .font(GokeTypography.bodyMedium)
                             .foregroundStyle(theme.ink)
                             .multilineTextAlignment(.trailing)
                     }
                 }
+                .tint(theme.muted)
             }
+            .listRowBackground(theme.surface)
         }
+        .gokePaperListStyle()
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -3243,206 +3424,7 @@ struct TimetableExportSheet: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.muted.opacity(0.6))
         }
-        .frame(minHeight: 40)
         .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private func quickShareSection(semester: Semester) -> some View {
-        CoursePaperSection(
-            "快速分享（实验性）",
-            footer: shareError ?? shareToast ?? "仅上传课表数据，不公开学号",
-            footerColor: shareError != nil ? theme.error : (shareToast != nil ? theme.accent : theme.muted)
-        ) {
-            if let rec = activeShare {
-                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                    HStack {
-                        Label("在线课表已开启", systemImage: "link.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.accent)
-                        Spacer()
-                        Text(rec.code)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.muted)
-                    }
-
-                    Text(rec.shareUrl)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(2)
-
-                    Text("有效期至 \(formatShareTimestamp(rec.expiresAt))")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.muted)
-
-                    HStack(spacing: GokeSpacing.sm) {
-                        Button {
-                            #if canImport(UIKit)
-                            UIPasteboard.general.string = rec.shareUrl
-                            #endif
-                            shareToast = "已复制分享链接"
-                        } label: {
-                            Label("复制链接", systemImage: "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.onAccentContainer)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(theme.accentContainer, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-
-                        if let url = URL(string: rec.shareUrl) {
-                            Button {
-                                openURL(url)
-                            } label: {
-                                Label("浏览器预览", systemImage: "safari")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(theme.ink)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(theme.surfaceHighest, in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                        }
-
-                        Button {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                showShareQR.toggle()
-                            }
-                        } label: {
-                            Label(showShareQR ? "隐藏二维码" : "二维码", systemImage: "qrcode")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.ink)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(theme.surfaceHighest, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
-
-                    #if canImport(UIKit) && canImport(CoreImage)
-                    if showShareQR, let qrImage = TimetableQRCodeGenerator.makeUIImage(from: rec.shareUrl) {
-                        HStack {
-                            Spacer()
-                            // White quiet zone required for reliable QR scanning in dark mode.
-                            Image(uiImage: qrImage)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 176, height: 176)
-                                .padding(10)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                            Spacer()
-                        }
-                        .padding(.top, GokeSpacing.xs)
-                        .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
-                    }
-                    #endif
-                }
-                .padding(.vertical, 4)
-
-                CoursePaperDivider()
-            }
-
-            HStack(spacing: GokeSpacing.sm) {
-                Text("展示名称")
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.muted)
-                TextField("选填", text: $shareDisplayName)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
-                    .multilineTextAlignment(.trailing)
-            }
-
-            CoursePaperDivider()
-
-            HStack(spacing: GokeSpacing.sm) {
-                Text("学号")
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.muted)
-                TextField("请输入学号", text: $shareStudentId)
-                    .font(GokeTypography.bodyMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.ink)
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-            }
-
-            if !expiryPresets.isEmpty {
-                CoursePaperDivider()
-                HStack {
-                    Text("有效期")
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.muted)
-                    Spacer()
-                    Picker("有效期", selection: $selectedExpiryKey) {
-                        ForEach(expiryPresets) { preset in
-                            Text("\(preset.label)（\(preset.date.description)）").tag(preset.key)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(theme.accent)
-                }
-            }
-
-            CoursePaperDivider()
-
-            HStack(spacing: GokeSpacing.sm) {
-                Text("分享服务")
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.muted)
-                TextField(TimetableShareClient.defaultServerURL, text: $shareServerURL)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-            }
-
-            CoursePaperDivider()
-
-            Button {
-                Task { await publishQuickShare(semester: semester) }
-            } label: {
-                HStack(spacing: GokeSpacing.sm) {
-                    if shareBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(theme.onAccent)
-                    }
-                    Text(activeShare == nil ? "生成分享链接" : "更新在线课表")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                }
-                .foregroundStyle(theme.onAccent)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(theme.accent, in: Capsule())
-            }
-            .buttonStyle(.mintCompact)
-            .disabled(shareBusy)
-
-            if activeShare != nil {
-                CoursePaperDivider()
-                Button {
-                    confirmDeleteShare = true
-                } label: {
-                    Text("撤销在线分享")
-                        .font(GokeTypography.bodyMedium.weight(.medium))
-                        .foregroundStyle(theme.error)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(shareBusy)
-            }
-        }
     }
 
     private func publishQuickShare(semester: Semester) async {

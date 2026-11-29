@@ -296,6 +296,7 @@ public struct SyncSettingsView: View {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .gokeSpinningSymbol(isActive: syncCoordinator.isSyncing)
                     }
+                    .foregroundStyle(theme.ink)
                     Spacer()
                     if syncCoordinator.isSyncing {
                         ProgressView()
@@ -373,6 +374,7 @@ public struct SyncSettingsView: View {
                 showChangePasswordSheet = true
             } label: {
                 Label("修改密码", systemImage: "key.horizontal")
+                    .foregroundStyle(theme.ink)
             }
 
             Button(role: .destructive) {
@@ -645,12 +647,14 @@ public struct CalendarSyncView: View {
                     Task { await requestAccess() }
                 } label: {
                     Label("授权访问", systemImage: "calendar.badge.checkmark")
+                        .foregroundStyle(theme.accent)
                 }
             } else if authState == .denied {
                 Button {
                     SyncUIHelpers.openAppSettings()
                 } label: {
                     Label("前往系统设置", systemImage: "gear")
+                        .foregroundStyle(theme.accent)
                 }
             }
 
@@ -773,6 +777,7 @@ public struct CalendarSyncView: View {
                 Task { await ensureDedicatedGokeCalendar() }
             } label: {
                 Label("创建专属 Goke 日历", systemImage: "calendar.badge.plus")
+                    .foregroundStyle(theme.ink)
             }
         } header: {
             Text("写入日历")
@@ -842,6 +847,7 @@ public struct CalendarSyncView: View {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .gokeSpinningSymbol(isActive: isSyncing)
                     }
+                    .foregroundStyle(theme.ink)
                     Spacer()
                     if isSyncing {
                         ProgressView()
@@ -859,6 +865,7 @@ public struct CalendarSyncView: View {
                         isExportingCourses ? "导出中..." : "导出课表",
                         systemImage: "calendar.badge.plus"
                     )
+                    .foregroundStyle(theme.ink)
                     Spacer()
                     if isExportingCourses {
                         ProgressView()

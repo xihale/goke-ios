@@ -71,6 +71,7 @@ final class DropRelayStore {
     }
 
     func saveCustomUrls(share: String, drop: String) {
+        let oldShare = effectiveShareUrl
         let trimmedShare = share.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDrop = drop.trimmingCharacters(in: .whitespacesAndNewlines)
         customShareUrl = trimmedShare
@@ -78,6 +79,14 @@ final class DropRelayStore {
         let ud = AppGroupContainer.shared.userDefaults
         ud.set(trimmedShare, forKey: Keys.customShareUrl)
         ud.set(trimmedDrop, forKey: Keys.customDropUrl)
+        if effectiveShareUrl != oldShare {
+            index = nil
+            indexError = nil
+            indexErrorDetail = nil
+            ud.removeObject(forKey: Keys.cachedIndex)
+            ud.removeObject(forKey: Keys.etag)
+            ud.removeObject(forKey: Keys.lastModified)
+        }
     }
 
     func matchingFiles(forCourse courseName: String) -> [DropRelayFile] {
@@ -123,6 +132,10 @@ final class DropRelayStore {
                 ud.set(lastMod, forKey: Keys.lastModified)
                 ud.set(NSNumber(value: nowMs), forKey: Keys.syncedAtMs)
             }
+        } catch is CancellationError {
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return
         } catch let err as DropRelayError {
             indexError = err.kind
             indexErrorDetail = err.message
@@ -269,9 +282,16 @@ public struct CampusResourcesView: View {
             } else {
                 selectedTab = .share
             }
-            refreshClipboardCode()
+            if selectedTab == .drop {
+                refreshClipboardCode()
+            }
             if hasShare && store.index == nil && !store.loadingIndex {
                 await store.refreshIndex(force: false)
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .drop {
+                refreshClipboardCode()
             }
         }
     }
@@ -325,7 +345,7 @@ public struct CampusResourcesView: View {
                 breadcrumbBar
             }
 
-            if store.loadingIndex && store.index == nil {
+            if store.index == nil && store.indexError == nil {
                 VStack(spacing: GokeSpacing.md) {
                     ProgressView()
                     Text("正在加载资料库索引…")
@@ -335,9 +355,10 @@ public struct CampusResourcesView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.index == nil && store.indexError != nil {
                 let detail = store.indexErrorDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let subtitle = detail.isEmpty
-                    ? "请检查校园网连接或服务器地址配置"
-                    : "请检查校园网连接或服务器地址配置\n\(detail)"
+                let baseHint = store.indexError == .unreachable
+                    ? "请确认已连接校园网，并在系统「设置 → 本地网络」中允许 Goke 访问"
+                    : "请检查校园网连接或服务器地址配置"
+                let subtitle = detail.isEmpty ? baseHint : "\(baseHint)\n\(detail)"
                 GokeEmptyState(
                     systemImage: "wifi.slash",
                     title: "无法连接资料库",
@@ -413,6 +434,7 @@ public struct CampusResourcesView: View {
                 Button("根目录") {
                     currentDir = ""
                 }
+                .buttonStyle(.plain)
                 .font(GokeTypography.labelLarge)
                 .foregroundStyle(theme.accent)
 
@@ -425,6 +447,7 @@ public struct CampusResourcesView: View {
                     Button(seg) {
                         currentDir = targetPath
                     }
+                    .buttonStyle(.plain)
                     .disabled(isLast)
                     .font(GokeTypography.labelLarge)
                     .fontWeight(isLast ? .semibold : .regular)
@@ -547,10 +570,12 @@ public struct CampusResourcesView: View {
                     openExternal(DropRelayLogic.fileWebseedUrl(baseUrl: shareUrl, path: file.normalizedPath))
                 } label: {
                     Label("仍要直接下载", systemImage: "arrow.down.circle")
+                        .foregroundStyle(theme.ink)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(.bordered)
+                .tint(theme.muted)
 
                 Spacer()
             }

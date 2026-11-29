@@ -45,8 +45,21 @@ public actor DropRelayClient {
 
     private let transport: any HTTPTransport
 
-    public init(transport: any HTTPTransport = URLSessionHTTPTransport()) {
-        self.transport = transport
+    public init(transport: (any HTTPTransport)? = nil) {
+        if let transport {
+            self.transport = transport
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = Self.timeoutInterval
+            config.timeoutIntervalForResource = Self.timeoutInterval
+            #if !canImport(FoundationNetworking)
+            // Campus DropRelay hosts may resolve to RFC1918 LAN IPs (e.g. 10.x.x.x).
+            // Waiting for connectivity lets URLSession survive the first-time iOS Local Network
+            // permission prompt instead of immediately failing before the user taps Allow.
+            config.waitsForConnectivity = true
+            #endif
+            self.transport = URLSessionHTTPTransport(configuration: config)
+        }
     }
 
     public func fetchIndex(
@@ -148,6 +161,10 @@ public actor DropRelayClient {
             )
         } catch let err as DropRelayError {
             throw err
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw DropRelayError(kind: .unreachable, message: describeError(error))
         }
