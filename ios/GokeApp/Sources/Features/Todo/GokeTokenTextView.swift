@@ -78,7 +78,7 @@ private final class TokenPillLayoutManager: NSLayoutManager {
                     pillRect.origin.x = 0
                     pillRect.size.width = max(0, pillRect.size.width - shift)
                 }
-                let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 5.0)
+                let path = UIBezierPath(roundedRect: pillRect, cornerRadius: min(6.0, pillRect.height / 2))
                 pillColor.setFill()
                 path.fill()
             }
@@ -121,6 +121,8 @@ private final class TokenComposerTextView: UITextView {
         autocorrectionType = .default
         smartDashesType = .no
         smartQuotesType = .no
+        scrollsToTop = false
+        showsVerticalScrollIndicator = false
 
         addSubview(placeholderLabel)
         let top = placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: textContainerInset.top)
@@ -387,10 +389,13 @@ struct GokeTokenTextView: UIViewRepresentable {
         tv.font = baseFont
         tv.tintColor = UIColor(theme.accent)
         tv.returnKeyType = returnKeyType
+        // Native behaviour: a `.send` / `.done` key stays disabled while the field is empty.
+        tv.enablesReturnKeyAutomatically = returnKeyType == .send
         tv.accessibilityLabel = placeholder
         tv.placeholderLabel.text = placeholder
         tv.placeholderLabel.font = baseFont
-        tv.placeholderLabel.textColor = UIColor(theme.muted.opacity(0.68))
+        tv.placeholderLabel.textColor = .placeholderText
+        tv.placeholderLabel.adjustsFontForContentSizeCategory = true
     }
 
     private func applyHighlights(
@@ -516,6 +521,7 @@ struct GokeTokenTextView: UIViewRepresentable {
             let base = UIFont.systemFont(ofSize: size, weight: weight)
             let scaled = metrics.scaledFont(
                 for: base,
+                maximumPointSize: size * 2,
                 compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
             )
             cachedBaseFontSpec = (size, weight, category)
@@ -535,6 +541,7 @@ struct GokeTokenTextView: UIViewRepresentable {
             let base = UIFont.systemFont(ofSize: size, weight: .medium)
             let scaled = metrics.scaledFont(
                 for: base,
+                maximumPointSize: size * 2,
                 compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
             )
             cachedTokenFontSpec = (size, category)

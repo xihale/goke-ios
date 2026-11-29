@@ -113,6 +113,13 @@ private enum QuickAddModal: Identifiable {
     }
 }
 
+private struct QuickAddContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private enum QuickAddInlinePanel: String, Hashable, Sendable {
     case remind
     case priority
@@ -122,8 +129,9 @@ private enum QuickAddInlinePanel: String, Hashable, Sendable {
 }
 
 /// Compact keyboard-docked Quick Add composer matching Android `QuickAddBar.kt`:
-/// - Hosted directly inside Wave 1's `GokeOverlaySheetContainer` (~128pt collapsed height above keyboard,
-///   no redundant `"取消"` nav bar, no half-screen void).
+/// - Native-sheet ready: root applies `presentationDetents([.height(measured), .medium, .large], selection:)`,
+///   drag indicator, background interaction and `interactiveDismissDisabled(hasDraft)` itself. Under the
+///   legacy `GokeOverlaySheetContainer` host those modifiers are inert and the same content is measured.
 /// - Live inline `GokeTokenTextView` (Chinese IME safe, cursor sync, Android exact token colors).
 /// - Single-source-of-truth token rewriting via `QuickAddParser.rewriteQuickField` / `toggleTag`
 ///   so panels can both set AND clear parsed `!prio`/`#list`/`/course`/`date`/`@tag` tokens.
@@ -235,6 +243,14 @@ struct QuickAddSheet: View {
     @State private var didInit: Bool = false
     @State private var cachedCourseSessions: [CourseOccurrence] = []
     @State private var showEmptyTitleHint: Bool = false
+    /// Measured height of the composer content; drives the compact `.height` detent.
+    @State private var contentHeight: CGFloat = QuickAddSheet.fallbackCompactHeight
+    @State private var detent: PresentationDetent = .height(QuickAddSheet.fallbackCompactHeight)
+
+    private static let fallbackCompactHeight: CGFloat = 200
+    private static let minCompactHeight: CGFloat = 160
+    /// Room for the system drag indicator above the content.
+    private static let dragIndicatorInset: CGFloat = 12
 
     init(
         initialText: String? = nil,
@@ -407,7 +423,7 @@ struct QuickAddSheet: View {
                     fontWeight: .regular,
                     minHeight: 52,
                     maxLines: 4,
-                    returnKeyType: rawNonEmptyLines.count > 1 ? .default : .done,
+                    returnKeyType: rawNonEmptyLines.count > 1 ? .default : .send,
                     onRecomputeSpans: { updated in
                         derivedCache.parse(updated, nowMinute: nowMinute, config: quickAddConfig).1
                     },
@@ -437,6 +453,23 @@ struct QuickAddSheet: View {
                     .lineLimit(1...4)
                 #endif
 
+                // Native sheets cannot intercept swipe-down with a callback, so a draft gets an explicit exit.
+                if hasDraft {
+                    Button {
+                        showDiscardConfirm = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(theme.muted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.mintCompact)
+                    .accessibilityLabel("放弃草稿")
+                    .transition(.scale.combined(with: .opacity))
+                }
+
                 // Right-aligned Expand to full TodoEditView (44x44pt hit area, matching Android)
                 Button {
                     activePanel = nil
@@ -457,9 +490,9 @@ struct QuickAddSheet: View {
                     )
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.body.weight(.medium))
                         .foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mintCompact)
@@ -467,7 +500,7 @@ struct QuickAddSheet: View {
             }
             .padding(.leading, GokeSpacing.lg)
             .padding(.trailing, GokeSpacing.sm)
-            .padding(.top, 12)
+            .padding(.top, 16)
 
             if showEmptyTitleHint && !canSubmit {
                 Text("输入待办名称即可添加")
@@ -492,7 +525,7 @@ struct QuickAddSheet: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "text.badge.plus")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
                         Text("转为批量添加（\(rawNonEmptyLines.count) 条）")
                             .font(GokeTypography.labelLarge)
                             .monospacedDigit()
@@ -557,6 +590,12 @@ struct QuickAddSheet: View {
             }()
 
             let toolbarRow = HStack(spacing: 2) {
+                // 0. Quick date chips (native keyboard-accessory style) — only until a date exists.
+                if whenToolbarLabel == nil {
+                    quickDateChip(title: "今天") { setQuickDate(today) }
+                    quickDateChip(title: "明天") { setQuickDate(today.addingDays(1)) }
+                }
+
                 // 1. Calendar / WhenPanel (no duplicate bell icon; crisp full accent tint)
                 toolbarButton(
                     icon: "calendar",
@@ -591,8 +630,8 @@ struct QuickAddSheet: View {
                 // 3. Priority (icon-only; outline flag when unset, semantic filled flag when set)
                 toolbarButton(
                     icon: parsed.priority > 0 ? "flag.fill" : "flag",
-                    label: nil,
-                    maxLabelWidth: 0,
+                    label: parsed.priority > 0 ? (parsed.priority >= 3 ? "高" : (parsed.priority == 2 ? "中" : "低")) : nil,
+                    maxLabelWidth: 32,
                     tint: theme.priorityColor(parsed.priority) ?? (activePanel == .priority ? theme.accent : theme.muted),
                     isActive: activePanel == .priority || parsed.priority > 0,
                     accessibilityLabel: "优先级"
@@ -642,6 +681,7 @@ struct QuickAddSheet: View {
             }
             .padding(.leading, GokeSpacing.md)
             .padding(.trailing, GokeSpacing.xs)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
 
             HStack(spacing: 0) {
                 ViewThatFits(in: .horizontal) {
@@ -682,7 +722,7 @@ struct QuickAddSheet: View {
                             .fill(canSubmit ? theme.accent : theme.surfaceHighest)
                             .frame(width: 36, height: 36)
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.callout.weight(.bold))
                             .foregroundStyle(canSubmit ? theme.onAccent : theme.muted.opacity(hasDraft ? 0.72 : 0.42))
                     }
                     .frame(width: 44, height: 44)
@@ -696,15 +736,28 @@ struct QuickAddSheet: View {
             .frame(minHeight: 46)
             .padding(.bottom, 8)
         }
-        .background(theme.surface)
-        .gokeOverlayInterceptDismiss {
-            if hasDraft {
-                showDiscardConfirm = true
-                return false
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: QuickAddContentHeightKey.self, value: proxy.size.height)
             }
-            return true
         }
-        .onAppear {
+        .onPreferenceChange(QuickAddContentHeightKey.self) { height in
+            guard height > 0, abs(height - contentHeight) > 0.5 else { return }
+            contentHeight = height
+            if detent != .medium, detent != .large {
+                detent = .height(max(QuickAddSheet.minCompactHeight, height + QuickAddSheet.dragIndicatorInset))
+            }
+        }
+        .presentationDetents(
+            [.height(max(QuickAddSheet.minCompactHeight, contentHeight + QuickAddSheet.dragIndicatorInset)), .medium, .large],
+            selection: $detent
+        )
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled)
+        .presentationContentInteraction(.scrolls)
+        .interactiveDismissDisabled(hasDraft)
+        .animation(simplifyMotion ? nil : GokeMotion.snappy(policy: performance), value: hasDraft)
+        .task {
             guard !didInit else { return }
             didInit = true
             if let initialText, !initialText.isEmpty {
@@ -757,11 +810,11 @@ struct QuickAddSheet: View {
                 ) { result in
                     applyWhenPanelResult(result, parsedTokens: parsed.tokens)
                 }
-                .gokePaperSheet(theme, detents: [.large])
+                .gokeSheet(detents: [.large])
 
             case .remindSettings:
                 QuickAddRemindSettingsSheet()
-                    .gokePaperSheet(theme, detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
 
             case .expandedEditor(let draft):
                 TodoEditView(
@@ -798,7 +851,7 @@ struct QuickAddSheet: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 19, weight: isActive ? .semibold : .medium))
+                    .font(.title3.weight(isActive ? .semibold : .medium))
                 if let label, !label.isEmpty {
                     Text(label)
                         .font(GokeTypography.labelLarge.weight(isActive ? .semibold : .medium))
@@ -808,7 +861,7 @@ struct QuickAddSheet: View {
                 }
                 if let extraIcon {
                     Image(systemName: extraIcon)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                 }
             }
             .foregroundStyle(tint)
@@ -818,6 +871,28 @@ struct QuickAddSheet: View {
         }
         .buttonStyle(.mintCompact)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func quickDateChip(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(GokeTypography.labelMedium)
+                .foregroundStyle(theme.accent)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(Capsule().fill(theme.accentContainer.opacity(0.7)))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.mintCompact)
+        .accessibilityLabel("设为\(title)")
+    }
+
+    private func setQuickDate(_ date: LocalDate) {
+        withAnimation(GokeMotion.snappy(policy: performance)) {
+            explicitClearedDate = false
+            panelWhen = WhenPick(date: date, start: nil, minutes: nil)
+        }
     }
 
     // MARK: - Inline Panels (Keyboard Stays UP!)
@@ -1222,10 +1297,13 @@ struct QuickAddSheet: View {
             }
             .foregroundStyle(fg)
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 36)
             .background(Capsule().fill(bg))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.mintCompact)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Rewriting & WhenPanel Sync
@@ -1865,7 +1943,7 @@ struct BatchAddSheet: View {
                     }
                     if !item.remindMinutesList.isEmpty {
                         Image(systemName: item.remindPersistent ? "bell.badge.fill" : "bell.fill")
-                            .font(.system(size: 10))
+                            .font(.caption2)
                             .foregroundStyle(item.remindPersistent ? theme.error : theme.accent)
                     }
                 }

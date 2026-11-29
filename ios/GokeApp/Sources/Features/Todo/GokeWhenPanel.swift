@@ -453,7 +453,7 @@ struct GokeWhenPanel: View {
         let nextMon = GokeWhenFormatter.nextMonday(after: today)
         let isTonight = datePicked && selectedDate == today && startTime == LocalTime(hour: 20, minute: 0)
 
-        VStack(spacing: 0) {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: GokeSpacing.md) {
                     // Compact 1-row 4-column Quick Chips (matching Android EventTimeSheet.kt)
@@ -469,7 +469,7 @@ struct GokeWhenPanel: View {
                         displayedMonthStart: $displayedMonthStart,
                         selectedDate: datePicked ? selectedDate : nil,
                         today: today,
-                        showCardBackground: false
+                        showCardBackground: true
                     ) { picked in
                         withAnimation(GokeMotion.press(policy: performance)) {
                             selectedDate = picked
@@ -620,62 +620,40 @@ struct GokeWhenPanel: View {
                             }
                         }
                     }
-                    .clipped()
+                    .padding(.horizontal, GokeSpacing.sm)
+                    .background(
+                        theme.groupedSurface,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
                 }
                 .padding(.horizontal, GokeSpacing.lg)
                 .padding(.top, GokeSpacing.md)
                 .padding(.bottom, GokeSpacing.lg)
             }
             .scrollDismissesKeyboard(.interactively)
-
-            // Lightweight Android-Parity TextButton Footer (zero heavy divider, zero bloated capsule)
-            HStack(spacing: GokeSpacing.xs) {
+            .background(theme.groupedBackground.ignoresSafeArea())
+            .navigationTitle("日期与时间")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确定") { commitAndDismiss() }
+                        .fontWeight(.semibold)
+                }
                 if hasAnySet {
-                    Button {
-                        onConfirm(WhenPanelResult(whenPick: nil))
-                        dismiss()
-                    } label: {
-                        Text("清除时间")
-                            .font(GokeTypography.labelLarge.weight(.semibold))
-                            .foregroundStyle(theme.removed)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("清除时间", role: .destructive) {
+                            onConfirm(WhenPanelResult(whenPick: nil))
+                            dismiss()
+                        }
                     }
-                    .buttonStyle(.mintCompact)
                 }
-
-                Spacer(minLength: 0)
-
-                Button {
-                    dismiss()
-                } label: {
-                    Text("取消")
-                        .font(GokeTypography.labelLarge)
-                        .foregroundStyle(theme.muted)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-
-                Button {
-                    commitAndDismiss()
-                } label: {
-                    Text("确定")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
             }
-            .padding(.horizontal, GokeSpacing.lg)
-            .padding(.vertical, GokeSpacing.xs)
-            .background(theme.paper)
         }
-        .background(theme.paper.ignoresSafeArea())
+        .tint(theme.accent)
     }
 
     private var endRepeatLabel: String {
@@ -757,7 +735,7 @@ struct GokeWhenPanel: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.title3.weight(.medium))
                     .foregroundStyle(selected ? theme.accent : theme.ink)
                 Text(title)
                     .font(GokeTypography.labelMedium.weight(selected ? .semibold : .medium))
@@ -767,11 +745,13 @@ struct GokeWhenPanel: View {
             .frame(maxWidth: .infinity, minHeight: 54)
             .background(
                 RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                    .fill(selected ? theme.accentContainer.opacity(0.75) : Color.clear)
+                    .fill(selected ? theme.accentContainer.opacity(0.75) : theme.groupedSurface)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.mintCompact)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Inline Expandable Sections (Zero Nested .sheet Stacks)
@@ -809,7 +789,7 @@ struct GokeWhenPanel: View {
         .padding(GokeSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.surface)
+                .fill(theme.groupedBackground)
         )
         .padding(.bottom, 6)
     }
@@ -881,7 +861,7 @@ struct GokeWhenPanel: View {
         .padding(GokeSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.surface)
+                .fill(theme.groupedBackground)
         )
         .padding(.bottom, 6)
     }
@@ -1010,7 +990,7 @@ struct GokeWhenPanel: View {
         .padding(GokeSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.surface)
+                .fill(theme.groupedBackground)
         )
         .padding(.bottom, 6)
     }
@@ -1122,12 +1102,13 @@ struct GokeWhenPanel: View {
                                 if interval > 1 { interval -= 1 }
                             } label: {
                                 Image(systemName: "minus")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(interval > 1 ? theme.ink : theme.muted.opacity(0.4))
-                                    .frame(width: 44, height: 38)
+                                    .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.mintCompact)
+                            .accessibilityLabel("减少间隔")
                             .disabled(interval <= 1)
 
                             Text("每 \(interval) \(inlineFreqUnit(activeFreq))")
@@ -1140,12 +1121,13 @@ struct GokeWhenPanel: View {
                                 if interval < 99 { interval += 1 }
                             } label: {
                                 Image(systemName: "plus")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.footnote.weight(.semibold))
                                     .foregroundStyle(interval < 99 ? theme.ink : theme.muted.opacity(0.4))
-                                    .frame(width: 44, height: 38)
+                                    .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.mintCompact)
+                            .accessibilityLabel("增加间隔")
                             .disabled(interval >= 99)
                         }
                         .background(Capsule().fill(theme.surfaceHighest))
@@ -1233,7 +1215,7 @@ struct GokeWhenPanel: View {
         .padding(GokeSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.surface)
+                .fill(theme.groupedBackground)
         )
         .padding(.bottom, 6)
     }
@@ -1342,7 +1324,7 @@ struct GokeWhenPanel: View {
         .padding(GokeSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.surface)
+                .fill(theme.groupedBackground)
         )
         .padding(.bottom, 6)
     }
@@ -1358,10 +1340,13 @@ struct GokeWhenPanel: View {
                 .monospacedDigit()
                 .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .frame(minHeight: 34)
                 .background(Capsule().fill(isSelected ? theme.accentContainer : theme.surfaceHighest))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.mintCompact)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func settingRow(
@@ -1377,9 +1362,9 @@ struct GokeWhenPanel: View {
             Button(action: onTap) {
                 HStack(spacing: GokeSpacing.md) {
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(isActive || isExpanded ? theme.accent : theme.muted)
-                        .frame(width: 24)
+                        .frame(width: 28)
                     Text(title)
                         .font(GokeTypography.bodyLarge)
                         .foregroundStyle(theme.ink)
@@ -1390,7 +1375,7 @@ struct GokeWhenPanel: View {
                         .foregroundStyle(isActive ? theme.accent : theme.muted)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(isExpanded ? theme.accent : theme.muted.opacity(0.7))
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
@@ -1400,13 +1385,15 @@ struct GokeWhenPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.mintRow)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(isExpanded ? "收起" : "展开")
 
             if let onClear {
                 Button(action: onClear) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 48)
+                        .frame(minWidth: 44, minHeight: 48)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mintCompact)
@@ -1481,9 +1468,9 @@ struct GokeCompactMonthGrid: View {
                     }
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                        .frame(width: 44, height: 40)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mintCompact)
@@ -1493,6 +1480,7 @@ struct GokeCompactMonthGrid: View {
                     .font(GokeTypography.titleMedium.weight(.semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
+                    .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(theme.ink)
 
                 if !isCurrentMonth {
@@ -1507,10 +1495,11 @@ struct GokeCompactMonthGrid: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(theme.accentContainer))
-                            .frame(minHeight: 36)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.mintCompact)
+                    .accessibilityLabel("回到本月")
                 }
 
                 Spacer(minLength: 0)
@@ -1521,9 +1510,9 @@ struct GokeCompactMonthGrid: View {
                     }
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                        .frame(width: 44, height: 40)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mintCompact)
@@ -1542,7 +1531,7 @@ struct GokeCompactMonthGrid: View {
 
             // Fixed 6×7 day cells with live horizontal swipe feedback
             let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
-            LazyVGrid(columns: columns, spacing: 4) {
+            LazyVGrid(columns: columns, spacing: 0) {
                 ForEach(cells) { cell in
                     let dayDate = cell.date
                     let isSelected = selectedDate == dayDate
@@ -1566,12 +1555,15 @@ struct GokeCompactMonthGrid: View {
                                     Circle().stroke(theme.accent, lineWidth: 1.5)
                                 }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.mintCompact)
+                    .accessibilityLabel("\(dayDate.month)月\(dayDate.day)日")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .offset(x: swipeOffsetX)
             .clipped()
         }
@@ -1580,7 +1572,7 @@ struct GokeCompactMonthGrid: View {
         .background {
             if showCardBackground {
                 RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                    .fill(theme.surface)
+                    .fill(theme.groupedSurface)
             }
         }
         .simultaneousGesture(
