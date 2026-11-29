@@ -338,6 +338,31 @@ private final class TodoEditDerivedCacheBox {
     }
 }
 
+/// New-task chrome: native Cancel/Save + discard confirmation via `gokeEditorToolbar`.
+/// Existing tasks auto-save on dismiss, so they keep their own toolbar and get no wrapper.
+private struct TodoEditNewTaskChrome: ViewModifier {
+    let enabled: Bool
+    let canSave: Bool
+    let isDirty: Bool
+    let onCancel: () -> Void
+    let onSave: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.gokeEditorToolbar(
+                title: nil,
+                canSave: canSave,
+                isDirty: isDirty,
+                onCancel: onCancel,
+                onSave: onSave
+            )
+        } else {
+            content
+        }
+    }
+}
+
 struct TodoEditView: View {
     let taskId: String?
     let initialTitle: String?
@@ -544,12 +569,10 @@ struct TodoEditView: View {
             NavigationStack {
                 editorContent
             }
-            .gokePaperSheet(theme, detents: [.large])
+            .gokeSheet()
         } else {
             editorContent
-                #if os(iOS)
-                .toolbar(.hidden, for: .tabBar)
-                #endif
+                .gokeHidesTabBar()
         }
     }
 
@@ -603,180 +626,151 @@ struct TodoEditView: View {
         }()
 
         ScrollViewReader { scrollProxy in
-            VStack(spacing: 0) {
-                GeometryReader { geo in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            // MARK: Zone 1 — Identity & Context
-                            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                                // Borderless SmartTitle (live inline DATE/TIME/REMIND highlights, IME-safe)
-                                #if canImport(UIKit)
-                                GokeTokenTextView(
-                                    text: $title,
-                                    isFocused: $isTitleFocused,
-                                    cursorRequest: $titleCursorRequest,
-                                    placeholder: "准备做什么？",
-                                    tokenSpans: smartTokenSpans,
-                                    priority: priority,
-                                    remindPersistent: effectivePersistent,
-                                    allowedKinds: [.date, .time, .remind],
-                                    theme: theme,
-                                    fontSize: 22,
-                                    fontWeight: .semibold,
-                                    isStrikethrough: isDone,
-                                    isDimmed: isDone,
-                                    minHeight: 44,
-                                    maxLines: 5,
-                                    returnKeyType: .next,
-                                    onRecomputeSpans: { updated in
-                                        derivedCache.parseTitle(
-                                            updated,
-                                            nowMinute: nowMinute,
-                                            config: quickAddConfig,
-                                            isUntouchedDatelessExisting: isUntouchedDatelessExisting
-                                        ).1
-                                    },
-                                    onSubmit: {
-                                        isTitleFocused = false
-                                        focusedField = .location
-                                    }
-                                )
-                                .padding(.horizontal, GokeSpacing.lg)
-                                .padding(.top, GokeSpacing.xs)
-                                #else
-                                TextField("准备做什么？", text: $title, axis: .vertical)
-                                    .font(GokeTypography.titleLarge)
-                                    .foregroundStyle(isDone ? theme.muted : theme.ink)
-                                    .strikethrough(isDone)
-                                    .lineLimit(1...5)
-                                    .padding(.horizontal, GokeSpacing.lg)
-                                    .padding(.top, GokeSpacing.xs)
-                                #endif
-
-                                // Interactive Attribute Pills Strip (Priority · Course · @tags; zero noise when empty)
-                                if priority > 0 || selectedCourse != nil || !tags.isEmpty {
-                                    attributePillsStrip(selectedCourse: selectedCourse)
-                                        .padding(.horizontal, GokeSpacing.lg)
-                                        .padding(.top, 2)
-                                }
-
-                                // Upgraded WhenRow (berry-red overdue, duration badge, resolved next-class time)
-                                whenRow(
-                                    effectiveWhen: effectiveWhen,
-                                    effectiveRemind: effectiveRemind,
-                                    effectivePersistent: effectivePersistent,
-                                    selectedCourse: selectedCourse,
-                                    targetCourseOcc: targetCourseOcc,
-                                    today: today,
-                                    nowMinute: nowMinute,
-                                    semesterEnd: semesterEnd,
-                                    parsedTokens: parsedTitle.tokens
-                                )
-                                .padding(.horizontal, GokeSpacing.lg)
-
-                                // Time-block conflict alert card (cached 6-month + recurring expansion)
-                                if !conflicts.isEmpty {
-                                    GokeConflictCard(title: "时间冲突（\(conflicts.count) 处）") {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            ForEach(conflicts.prefix(4)) { item in
-                                                Button {
-                                                    handleConflictTap(date: item.date, live: live)
-                                                } label: {
-                                                    HStack(spacing: 6) {
-                                                        Image(systemName: item.isCourse ? "graduationcap.fill" : "clock.fill")
-                                                            .font(.caption2)
-                                                            .foregroundStyle(theme.removed)
-                                                        Text("\(TodoDateFormatter.shortDate(item.date)) \(item.timeRange) · \(item.title)")
-                                                            .font(GokeTypography.labelMedium)
-                                                            .foregroundStyle(theme.ink)
-                                                            .monospacedDigit()
-                                                            .lineLimit(1)
-                                                        Spacer(minLength: 0)
-                                                        Image(systemName: "chevron.right")
-                                                            .font(.caption2)
-                                                            .foregroundStyle(theme.muted)
-                                                    }
-                                                    .padding(.vertical, 4)
-                                                    .contentShape(Rectangle())
-                                                }
-                                                .buttonStyle(.mintRow)
-                                            }
-                                        }
-                                    }
-                                    .padding(.horizontal, GokeSpacing.lg)
-                                }
-
-                                // Icon-aligned Location Row (aligned on the exact 22pt left icon axis as WhenRow)
-                                locationRow
-                                    .padding(.horizontal, GokeSpacing.lg)
-                            }
-                            .padding(.bottom, 12)
-
-                            // Clean 0.5pt hairline separating Zone 1 (Context) and Zone 2 (Details)
-                            Rectangle()
-                                .fill(theme.outlineVariant.opacity(0.35))
-                                .frame(height: 0.5)
-                                .padding(.horizontal, GokeSpacing.lg)
-
-                            // MARK: Zone 2 — Calm Writing, Inline Subtasks & Attachments
-                            VStack(alignment: .leading, spacing: GokeSpacing.md) {
-                                TextField("写点备注…", text: $note, axis: .vertical)
-                                    .font(GokeTypography.bodyLarge)
-                                    .lineSpacing(4)
-                                    .foregroundStyle(theme.ink)
-                                    .focused($focusedField, equals: .note)
-                                    .lineLimit(3...18)
-                                    .padding(.horizontal, GokeSpacing.lg)
-
-                                if !subtasks.isEmpty || showInlineSubtasks {
-                                    inlineSubtasksSection
-                                        .id("inline-subtasks-section")
-                                        .padding(.horizontal, GokeSpacing.lg)
-                                        .padding(.top, 2)
-                                }
-
-                                if !attachments.isEmpty {
-                                    TodoAttachmentEditorView(
-                                        attachments: $attachments,
-                                        imageColumns: $imageCols,
-                                        allowEditing: true,
-                                        showPrimaryPickers: false
-                                    )
-                                    .padding(.horizontal, GokeSpacing.lg)
-                                    .padding(.top, 2)
-                                }
-                            }
-                            .padding(.top, 14)
-
-                            // MARK: Zone 3 — Quiet Metadata Footer (Existing Tasks)
-                            if let existing = existingTask {
-                                quietMetadataFooter(task: existing)
-                                    .padding(.horizontal, GokeSpacing.lg)
-                                    .padding(.top, 20)
-                            }
-
-                            // Full-canvas tap-to-focus empty paper region -> tapping focuses Note!
-                            Color.clear
-                                .frame(maxWidth: .infinity, minHeight: 110)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    closePanel()
-                                    isTitleFocused = false
-                                    focusedField = .note
-                                }
+            Form {
+                // MARK: Identity — SmartTitle, attribute pills
+                Section {
+                    // Borderless SmartTitle (live inline DATE/TIME/REMIND highlights, IME-safe)
+                    #if canImport(UIKit)
+                    GokeTokenTextView(
+                        text: $title,
+                        isFocused: $isTitleFocused,
+                        cursorRequest: $titleCursorRequest,
+                        placeholder: "准备做什么？",
+                        tokenSpans: smartTokenSpans,
+                        priority: priority,
+                        remindPersistent: effectivePersistent,
+                        allowedKinds: [.date, .time, .remind],
+                        theme: theme,
+                        fontSize: 22,
+                        fontWeight: .semibold,
+                        isStrikethrough: isDone,
+                        isDimmed: isDone,
+                        minHeight: 44,
+                        maxLines: 5,
+                        returnKeyType: .next,
+                        onRecomputeSpans: { updated in
+                            derivedCache.parseTitle(
+                                updated,
+                                nowMinute: nowMinute,
+                                config: quickAddConfig,
+                                isUntouchedDatelessExisting: isUntouchedDatelessExisting
+                            ).1
+                        },
+                        onSubmit: {
+                            isTitleFocused = false
+                            focusedField = .location
                         }
-                        .frame(minHeight: geo.size.height, alignment: .top)
+                    )
+                    .accessibilityLabel("标题")
+                    #else
+                    TextField("准备做什么？", text: $title, axis: .vertical)
+                        .font(GokeTypography.titleLarge)
+                        .foregroundStyle(isDone ? theme.muted : theme.ink)
+                        .strikethrough(isDone)
+                        .lineLimit(1...5)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .location }
+                    #endif
+
+                    // Interactive Attribute Pills Strip (Priority · Course · @tags; zero noise when empty)
+                    if priority > 0 || selectedCourse != nil || !tags.isEmpty {
+                        attributePillsStrip(selectedCourse: selectedCourse)
+                            .buttonStyle(.borderless)
+                            .listRowSeparator(.hidden)
                     }
-                    .scrollDismissesKeyboard(.interactively)
                 }
 
-                // Crisp 0.5pt hairline separating scrolling canvas from docked bottom chrome
-                Rectangle()
-                    .fill(theme.outlineVariant.opacity(0.45))
-                    .frame(height: 0.5)
+                // MARK: Context — When, conflicts, location
+                Section {
+                    whenRow(
+                        effectiveWhen: effectiveWhen,
+                        effectiveRemind: effectiveRemind,
+                        effectivePersistent: effectivePersistent,
+                        selectedCourse: selectedCourse,
+                        targetCourseOcc: targetCourseOcc,
+                        today: today,
+                        nowMinute: nowMinute,
+                        semesterEnd: semesterEnd,
+                        parsedTokens: parsedTitle.tokens
+                    )
 
-                // Docked Inline Panel Tray directly above persistent bottom toolbar
+                    // Time-block conflict alert card (cached 6-month + recurring expansion)
+                    if !conflicts.isEmpty {
+                        GokeConflictCard(title: "时间冲突（\(conflicts.count) 处）") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(conflicts.prefix(4)) { item in
+                                    Button {
+                                        handleConflictTap(date: item.date, live: live)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: item.isCourse ? "graduationcap.fill" : "clock.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.removed)
+                                            Text("\(TodoDateFormatter.shortDate(item.date)) \(item.timeRange) · \(item.title)")
+                                                .font(GokeTypography.labelMedium)
+                                                .foregroundStyle(theme.ink)
+                                                .monospacedDigit()
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.muted)
+                                        }
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+
+                    locationRow
+                }
+
+                // MARK: Notes
+                Section {
+                    TextField("写点备注…", text: $note, axis: .vertical)
+                        .font(GokeTypography.bodyLarge)
+                        .foregroundStyle(theme.ink)
+                        .focused($focusedField, equals: .note)
+                        .lineLimit(3...18)
+                }
+
+                // MARK: Subtasks
+                if !subtasks.isEmpty || showInlineSubtasks {
+                    inlineSubtasksSection
+                }
+
+                // MARK: Attachments
+                if !attachments.isEmpty {
+                    Section {
+                        TodoAttachmentEditorView(
+                            attachments: $attachments,
+                            imageColumns: $imageCols,
+                            allowEditing: true,
+                            showPrimaryPickers: false
+                        )
+                        .buttonStyle(.borderless)
+                    }
+                }
+
+                // MARK: Quiet metadata (existing tasks)
+                if let existing = existingTask {
+                    Section {
+                        quietMetadataFooter(task: existing)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Docked panel tray + action bar ride above the keyboard (a `.bottomBar` toolbar would be covered).
                 VStack(spacing: 0) {
+                    Divider()
                     if let panel = activePanel {
                         dockedPanelContent(
                             panel: panel,
@@ -788,7 +782,6 @@ struct TodoEditView: View {
                         .padding(.horizontal, GokeSpacing.lg)
                         .padding(.top, 10)
                         .padding(.bottom, 8)
-                        .background(theme.surface)
                         .transition(
                             simplifyMotion
                                 ? .opacity
@@ -798,66 +791,62 @@ struct TodoEditView: View {
                                 )
                         )
                     }
+
+                    bottomActionToolbar(
+                        selectedList: selectedList,
+                        onTapSubtasks: {
+                            closePanel()
+                            withAnimation(GokeMotion.snappy(policy: performance)) {
+                                showInlineSubtasks = true
+                            }
+                            isTitleFocused = false
+                            focusedField = .newSubtask
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 60_000_000)
+                                withAnimation(GokeMotion.snappy(policy: performance)) {
+                                    scrollProxy.scrollTo("inline-subtasks-add-row", anchor: .bottom)
+                                }
+                            }
+                        }
+                    )
                 }
                 .clipped()
-
-                bottomActionToolbar(
-                    selectedList: selectedList,
-                    onTapSubtasks: {
-                        closePanel()
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            showInlineSubtasks = true
-                        }
-                        isTitleFocused = false
-                        focusedField = .newSubtask
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 60_000_000)
-                            withAnimation(GokeMotion.snappy(policy: performance)) {
-                                scrollProxy.scrollTo("inline-subtasks-section", anchor: .bottom)
+                .background(.bar)
+            }
+        }
+        .navigationTitle(existingTask == nil ? "新建待办" : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(!isSheet && existingTask == nil)
+        .modifier(
+            TodoEditNewTaskChrome(
+                enabled: existingTask == nil,
+                canSave: !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                isDirty: needsDiscardConfirm,
+                onCancel: {
+                    didCommitOrDiscard = true
+                    dismiss()
+                },
+                onSave: { saveTask(shouldDismiss: true) }
+            )
+        )
+        .gokeKeyboardDoneToolbar()
+        .toolbar {
+            if let existing = existingTask {
+                if isSheet {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            handleBackOrClose()
+                        } label: {
+                            if isDirty {
+                                Text("完成").fontWeight(.semibold)
+                            } else {
+                                Text("关闭")
                             }
                         }
                     }
-                )
-            }
-        }
-        .background(theme.paper.ignoresSafeArea())
-        .toolbarBackground(theme.paper, for: .navigationBar)
-        .navigationTitle(existingTask == nil ? "新建待办" : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(!isSheet && needsDiscardConfirm)
-        .interactiveDismissDisabled(needsDiscardConfirm)
-        .toolbar {
-            if isSheet {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        handleBackOrClose()
-                    } label: {
-                        if existingTask == nil {
-                            Text("取消")
-                                .foregroundStyle(theme.muted)
-                        } else if isDirty {
-                            Text("完成")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(theme.accent)
-                        } else {
-                            Text("关闭")
-                                .foregroundStyle(theme.muted)
-                        }
-                    }
                 }
-            } else if needsDiscardConfirm {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        handleBackOrClose()
-                    } label: {
-                        Label("返回", systemImage: "chevron.left")
-                            .foregroundStyle(theme.ink)
-                    }
-                }
-            }
 
-            if let existing = existingTask {
-                // Top-right immediate completion checkbox + crafted More menu
+                // Top-right immediate completion checkbox + More menu
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     GokeCheckBox(
                         isChecked: isDone,
@@ -890,20 +879,8 @@ struct TodoEditView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.muted)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("更多操作")
-                }
-            } else {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        saveTask(shouldDismiss: true)
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
@@ -923,7 +900,7 @@ struct TodoEditView: View {
                 ) { result in
                     applyWhenPanelResult(result, parsedTokens: parsedTitle.tokens)
                 }
-                .gokePaperSheet(theme, detents: [.large])
+                .gokeSheet()
             }
         }
         .fileImporter(
@@ -1052,9 +1029,10 @@ struct TodoEditView: View {
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
                     .background(Capsule().fill(pColor.opacity(0.14)))
-                    .contentShape(Capsule())
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("优先级：\(pTitle)，轻点修改")
             }
 
@@ -1076,9 +1054,10 @@ struct TodoEditView: View {
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
                     .background(Capsule().fill(cPair.background))
-                    .contentShape(Capsule())
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("关联课程：\(label)，轻点修改")
             }
 
@@ -1092,10 +1071,10 @@ struct TodoEditView: View {
                             .foregroundStyle(theme.secondary)
                             .padding(.leading, 12)
                             .padding(.trailing, 4)
-                            .frame(minHeight: 36)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.borderless)
                     .accessibilityLabel("标签 @\(tag)，轻点编辑")
 
                     Button {
@@ -1104,12 +1083,12 @@ struct TodoEditView: View {
                         }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(theme.secondary.opacity(0.75))
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.borderless)
                     .accessibilityLabel("移除标签 @\(tag)")
                 }
                 .background(Capsule().fill(theme.secondaryContainer.opacity(0.55)))
@@ -1222,7 +1201,7 @@ struct TodoEditView: View {
             } label: {
                 HStack(spacing: GokeSpacing.md) {
                     Image(systemName: dueBeforeNextClass ? "bell.badge" : (effectiveWhen?.minutes != nil ? "timer" : "calendar"))
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.body.weight(.medium))
                         .foregroundStyle(leadingTint)
                         .frame(width: 22)
 
@@ -1266,7 +1245,7 @@ struct TodoEditView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
+            .buttonStyle(.borderless)
 
             if hasAnyWhen {
                 Button {
@@ -1274,13 +1253,13 @@ struct TodoEditView: View {
                         clearWhenAndTokens(parsedTokens: parsedTokens)
                     }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.muted)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("清除时间设置")
             }
         }
@@ -1289,7 +1268,7 @@ struct TodoEditView: View {
     private var locationRow: some View {
         HStack(spacing: GokeSpacing.md) {
             Image(systemName: "mappin.and.ellipse")
-                .font(.system(size: 15, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(locationText.isEmpty ? theme.muted.opacity(0.75) : theme.accent)
                 .frame(width: 22)
 
@@ -1299,119 +1278,106 @@ struct TodoEditView: View {
                 .focused($focusedField, equals: .location)
                 .submitLabel(.next)
                 .onSubmit { focusedField = .note }
+                .accessibilityLabel("地点")
 
             if !locationText.isEmpty && focusedField == .location {
                 Button {
                     locationText = ""
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 36, height: 36)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("清除地点")
             }
         }
-        .frame(minHeight: 40)
+        .frame(minHeight: 44)
     }
 
     // MARK: - Zone 2: Integrated Inline-Add Subtasks Section
 
+    @ViewBuilder
     private var inlineSubtasksSection: some View {
         let doneCount = subtasks.filter(\.done).count
         let totalCount = subtasks.count
-        let allDone = totalCount > 0 && doneCount == totalCount
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("子任务")
-                    .font(GokeTypography.labelMedium.weight(.semibold))
-                    .foregroundStyle(theme.muted)
+        Section {
+            ForEach($subtasks) { $sub in
+                HStack(spacing: GokeSpacing.sm) {
+                    GokeCheckBox(
+                        isChecked: sub.done,
+                        priority: 0,
+                        boxSize: 19,
+                        accessibilityLabel: sub.done ? "标记子任务未完成" : "标记子任务已完成"
+                    ) {
+                        withAnimation(GokeMotion.press(policy: performance)) {
+                            sub.done.toggle()
+                        }
+                    }
 
-                Spacer()
-
-                if totalCount > 0 {
-                    Text("\(doneCount)/\(totalCount)")
-                        .font(GokeTypography.labelSmall.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(allDone ? theme.onAccentContainer : theme.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(allDone ? theme.accentContainer : theme.surfaceHighest)
-                        )
+                    TextField("子任务", text: $sub.title)
+                        .font(GokeTypography.bodyLarge)
+                        .foregroundStyle(sub.done ? theme.muted : theme.ink)
+                        .strikethrough(sub.done)
+                        .animation(GokeMotion.press(policy: performance), value: sub.done)
+                }
+                .frame(minHeight: 44)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        let id = sub.id
+                        withAnimation(GokeMotion.snappy(policy: performance)) {
+                            subtasks.removeAll { $0.id == id }
+                        }
+                    } label: {
+                        Label("删除子任务", systemImage: "trash")
+                    }
+                }
+                .accessibilityAction(named: "删除子任务") {
+                    let id = sub.id
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        subtasks.removeAll { $0.id == id }
+                    }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach($subtasks) { $sub in
-                    HStack(spacing: 4) {
-                        GokeCheckBox(
-                            isChecked: sub.done,
-                            priority: 0,
-                            boxSize: 19,
-                            accessibilityLabel: sub.done ? "标记子任务未完成" : "标记子任务已完成"
-                        ) {
-                            withAnimation(GokeMotion.press(policy: performance)) {
-                                sub.done.toggle()
-                            }
-                        }
+            // In-place inline-add subtask row directly inside the checklist
+            HStack(spacing: GokeSpacing.sm) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
 
-                        TextField("子任务", text: $sub.title)
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(sub.done ? theme.muted : theme.ink)
-                            .strikethrough(sub.done)
-                            .animation(GokeMotion.press(policy: performance), value: sub.done)
+                TextField("添加子任务", text: $newSubtaskTitle)
+                    .font(GokeTypography.bodyLarge)
+                    .foregroundStyle(theme.ink)
+                    .focused($focusedField, equals: .newSubtask)
+                    .submitLabel(.done)
+                    .onSubmit { appendSubtask() }
 
-                        Button {
-                            withAnimation(GokeMotion.snappy(policy: performance)) {
-                                subtasks.removeAll { $0.id == sub.id }
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(theme.muted.opacity(0.65))
-                                .frame(width: 40, height: 40)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                        .accessibilityLabel("删除子任务")
+                if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("添加") {
+                        appendSubtask()
                     }
+                    .buttonStyle(.borderless)
+                    .fontWeight(.semibold)
+                    .frame(minHeight: 44)
                 }
-
-                // In-place inline-add subtask row directly inside the checklist
-                HStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 17))
-                        .foregroundStyle(theme.accent)
-                        .frame(width: 24)
-
-                    TextField("添加子任务", text: $newSubtaskTitle)
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.ink)
-                        .focused($focusedField, equals: .newSubtask)
-                        .submitLabel(.done)
-                        .onSubmit { appendSubtask() }
-
-                    if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            appendSubtask()
-                        } label: {
-                            Text("添加")
-                                .font(GokeTypography.labelMedium.weight(.semibold))
-                                .foregroundStyle(theme.onAccentContainer)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 36)
-                                .background(Capsule().fill(theme.accentContainer))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
+            }
+            .frame(minHeight: 44)
+            .id("inline-subtasks-add-row")
+        } header: {
+            HStack {
+                Text("子任务")
+                Spacer()
+                if totalCount > 0 {
+                    Text("\(doneCount)/\(totalCount)")
+                        .monospacedDigit()
+                        .accessibilityLabel("已完成 \(doneCount) 项，共 \(totalCount) 项")
                 }
-                .padding(.leading, 8)
-                .padding(.vertical, 6)
             }
         }
     }
@@ -1424,9 +1390,9 @@ struct TodoEditView: View {
         let line = doneText.map { "更新于 \(updatedText) · 完成于 \($0)" } ?? "更新于 \(updatedText)"
 
         return Text(line)
-            .font(.system(size: 11, weight: .regular))
+            .font(.caption2)
             .monospacedDigit()
-            .foregroundStyle(theme.muted.opacity(0.68))
+            .foregroundStyle(.secondary)
     }
 
     private func formatMetaTimestamp(_ millis: Int64) -> String {
@@ -1742,7 +1708,7 @@ struct TodoEditView: View {
                             .frame(width: 8, height: 8)
                     } else {
                         Image(systemName: "tray")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(activePanel == .list ? theme.accent : theme.muted)
                     }
                     Text(selectedList?.name ?? pendingListName ?? "收集箱")
@@ -1805,7 +1771,7 @@ struct TodoEditView: View {
                     photoLibrary: .shared()
                 ) {
                     Image(systemName: isImportingAttachments ? "hourglass" : "photo")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(attachments.contains(where: \.isImage) ? theme.accent : theme.muted)
                         .frame(width: 42, height: 44)
                         .contentShape(Rectangle())
@@ -1820,7 +1786,7 @@ struct TodoEditView: View {
                     showFileImporter = true
                 } label: {
                     Image(systemName: "doc")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(attachments.contains(where: { !$0.isImage }) ? theme.accent : theme.muted)
                         .frame(width: 42, height: 44)
                         .contentShape(Rectangle())
@@ -1832,7 +1798,6 @@ struct TodoEditView: View {
         }
         .padding(.horizontal, GokeSpacing.sm)
         .padding(.vertical, 2)
-        .background(activePanel != nil ? theme.surface : theme.paper)
     }
 
     private func bottomBarIcon(
@@ -1848,7 +1813,7 @@ struct TodoEditView: View {
             ZStack(alignment: .bottom) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: systemName)
-                        .font(.system(size: 18, weight: (active || semanticTint != nil) ? .semibold : .medium))
+                        .font(.title3.weight((active || semanticTint != nil) ? .semibold : .medium))
                         .foregroundStyle(iconTint)
                         .frame(width: 42, height: 44)
                     if showDotBadge && !active {
