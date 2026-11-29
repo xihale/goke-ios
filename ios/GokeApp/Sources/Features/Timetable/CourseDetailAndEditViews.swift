@@ -26,12 +26,10 @@ private struct CoursePaperSection<Content: View>: View {
         self.content = content()
     }
 
-    /// Native grouped `Section`: one row per section so in-row dividers/steppers keep their layout.
+    /// Native grouped `Section`: each child becomes a genuine Form row with system separators.
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 0) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, GokeSpacing.xs)
+            content
         } header: {
             if let title, !title.isEmpty { Text(title) }
         } footer: {
@@ -42,12 +40,9 @@ private struct CoursePaperSection<Content: View>: View {
     }
 }
 
+/// Native Form rows draw their own separators; kept as a no-op for call-site compatibility.
 private struct CoursePaperDivider: View {
-    @Environment(\.gokeTheme) private var theme
-
-    var body: some View {
-        Divider().padding(.vertical, GokeSpacing.sm)
-    }
+    var body: some View { EmptyView() }
 }
 
 private struct CoursePaperStepperRow: View {
@@ -56,68 +51,10 @@ private struct CoursePaperStepperRow: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
 
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.gokePerformance) private var performance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var simplifyMotion: Bool {
-        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-    }
-
     var body: some View {
-        HStack(spacing: GokeSpacing.sm) {
-            Text(title)
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.ink)
-
-            Spacer(minLength: GokeSpacing.sm)
-
-            HStack(spacing: 0) {
-                Button {
-                    if value > range.lowerBound {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            value -= 1
-                        }
-                    }
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(value > range.lowerBound ? theme.ink : theme.muted.opacity(0.45))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(value <= range.lowerBound)
-                .accessibilityLabel("减少\(title)")
-
-                Text(valueLabel)
-                    .font(GokeTypography.labelLarge.weight(.semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(theme.ink)
-                    .frame(minWidth: 48)
-
-                Button {
-                    if value < range.upperBound {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            value += 1
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(value < range.upperBound ? theme.ink : theme.muted.opacity(0.45))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(value >= range.upperBound)
-                .accessibilityLabel("增加\(title)")
-            }
-            .background {
-                Capsule()
-                    .fill(theme.surfaceHighest)
-                    .frame(height: 36)
+        Stepper(value: $value, in: range) {
+            LabeledContent(title) {
+                Text(valueLabel).monospacedDigit()
             }
         }
     }
@@ -127,19 +64,9 @@ private struct CoursePaperLabeledRow: View {
     let label: String
     let value: String
 
-    @Environment(\.gokeTheme) private var theme
-
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.md) {
-            Text(label)
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.muted)
-            Spacer(minLength: GokeSpacing.sm)
-            Text(value)
-                .font(GokeTypography.bodyMedium.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(theme.ink)
-                .multilineTextAlignment(.trailing)
+        LabeledContent(label) {
+            Text(value).monospacedDigit().multilineTextAlignment(.trailing)
         }
     }
 }

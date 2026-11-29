@@ -1606,7 +1606,7 @@ private struct TimetableWeekPageView: View {
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(path, with: .color(theme.outlineVariant.opacity(0.55)), lineWidth: 0.5)
+                context.stroke(path, with: .color(Color(.separator).opacity(0.5)), lineWidth: 0.5)
             }
         }
         .allowsHitTesting(false)
@@ -1790,12 +1790,10 @@ private struct TimetableWeekPageView: View {
                 } label: {
                     RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
                         .fill(peekBg)
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08),
-                            radius: 1.5,
-                            x: 0.5,
-                            y: 1
-                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
+                                .stroke(Color(.systemBackground).opacity(0.7), lineWidth: 0.5)
+                        }
                         .frame(width: width, height: height)
                 }
                 .buttonStyle(.mintCompact)
@@ -2408,7 +2406,7 @@ private struct TimetableWeekPageView: View {
                     .overlay {
                         if stackedOverlapCount > 1 {
                             RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
-                                .stroke(inkColor.opacity(0.14), lineWidth: 0.75)
+                                .stroke(Color(.systemBackground).opacity(0.6), lineWidth: 0.5)
                         }
                     }
             }
