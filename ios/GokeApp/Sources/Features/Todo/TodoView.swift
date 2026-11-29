@@ -479,6 +479,9 @@ struct TodoView: View {
                     .accessibilityLabel("快速添加待办")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    filterMenu()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     moreMenu(listCount: live.lists.count)
                 }
             }
@@ -523,17 +526,12 @@ struct TodoView: View {
 
     // MARK: - Toolbar
 
-    private func moreMenu(listCount: Int) -> some View {
-        Menu {
-            Button {
-                withAnimation(GokeMotion.snappy(policy: performance)) {
-                    isSelecting = true
-                    selectedIds = []
-                }
-            } label: {
-                Label("批量管理", systemImage: "checklist")
-            }
+    private var filterIsActive: Bool {
+        selectedPriority != nil || sortMode != .standard || !showCompleted
+    }
 
+    private func filterMenu() -> some View {
+        Menu {
             Picker(selection: Binding(
                 get: { sortMode },
                 set: { next in
@@ -544,7 +542,7 @@ struct TodoView: View {
                     Text(mode.title).tag(mode)
                 }
             } label: {
-                Label("排序：\(sortMode.title)", systemImage: "arrow.up.arrow.down")
+                Label("排序", systemImage: "arrow.up.arrow.down")
             }
             .pickerStyle(.menu)
 
@@ -559,25 +557,53 @@ struct TodoView: View {
                 Text("中").tag(Int?.some(2))
                 Text("低").tag(Int?.some(1))
             } label: {
-                Label(
-                    "优先级：\(selectedPriority.map { priorityLabel($0) } ?? "全部")",
-                    systemImage: "flag"
-                )
+                Label("优先级", systemImage: "flag")
             }
             .pickerStyle(.menu)
 
-            Button {
-                withAnimation(GokeMotion.snappy(policy: performance)) {
-                    showCompleted.toggle()
+            Toggle(isOn: Binding(
+                get: { showCompleted },
+                set: { next in
+                    withAnimation(GokeMotion.snappy(policy: performance)) { showCompleted = next }
                 }
-            } label: {
-                Label(
-                    showCompleted ? "隐藏已完成" : "显示已完成",
-                    systemImage: showCompleted ? "eye.slash" : "eye"
-                )
+            )) {
+                Label("显示已完成", systemImage: "checkmark.circle")
             }
 
-            Divider()
+            if filterIsActive {
+                Divider()
+                Button(role: .destructive) {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        selectedPriority = nil
+                        sortMode = .standard
+                        showCompleted = true
+                    }
+                } label: {
+                    Label("清除筛选", systemImage: "xmark.circle")
+                }
+            }
+        } label: {
+            Label(
+                "筛选与排序",
+                systemImage: filterIsActive
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease.circle"
+            )
+        }
+        .accessibilityLabel("筛选与排序")
+        .accessibilityValue(filterIsActive ? "已启用" : "")
+    }
+
+    private func moreMenu(listCount: Int) -> some View {
+        Menu {
+            Button {
+                withAnimation(GokeMotion.snappy(policy: performance)) {
+                    isSelecting = true
+                    selectedIds = []
+                }
+            } label: {
+                Label("批量管理", systemImage: "checklist")
+            }
 
             Button {
                 router.present(.morningTidy)
@@ -689,10 +715,6 @@ struct TodoView: View {
                 }
             }
 
-            if !isSelecting {
-                activeFilterPills(coursesById: coursesById)
-            }
-
             switch selectedFilter {
             case .timeline:
                 ForEach(derived.timelineSections) { section in
@@ -800,81 +822,6 @@ struct TodoView: View {
         }
     }
 
-    // MARK: - Active Filter Pills
-
-    @ViewBuilder
-    private func activeFilterPills(coursesById: [String: Course]) -> some View {
-        let scopeTitle: String? = {
-            switch selectedFilter {
-            case .timeline, .list: return nil
-            case .smart(let smart): return smartListTitle(smart)
-            case .course(let courseId): return coursesById[courseId]?.name ?? "课程待办"
-            }
-        }()
-        let hasPills = scopeTitle != nil || selectedPriority != nil || sortMode != .standard || !showCompleted
-
-        if hasPills {
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GokeSpacing.sm) {
-                        if let scopeTitle {
-                            filterPill(title: scopeTitle, systemImage: "line.3.horizontal.decrease.circle") {
-                                selectedFilter = .timeline
-                            }
-                        }
-                        if let selectedPriority {
-                            filterPill(
-                                title: "优先级：\(priorityLabel(selectedPriority))",
-                                systemImage: "flag",
-                                tint: theme.priorityColor(selectedPriority)
-                            ) {
-                                self.selectedPriority = nil
-                            }
-                        }
-                        if sortMode != .standard {
-                            filterPill(title: sortMode.title, systemImage: "arrow.up.arrow.down") {
-                                sortMode = .standard
-                            }
-                        }
-                        if !showCompleted {
-                            filterPill(title: "隐藏已完成", systemImage: "eye.slash") {
-                                showCompleted = true
-                            }
-                        }
-                    }
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.vertical, GokeSpacing.xs)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-        }
-    }
-
-    private func filterPill(
-        title: String,
-        systemImage: String,
-        tint: Color? = nil,
-        onClear: @escaping () -> Void
-    ) -> some View {
-        Button {
-            withAnimation(GokeMotion.snappy(policy: performance)) { onClear() }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                Text(title).lineLimit(1)
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-            }
-            .font(.subheadline.weight(.medium))
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .tint(tint ?? theme.accent)
-        .accessibilityLabel("清除筛选 \(title)")
-    }
-
     // MARK: - Section Header
 
     private func sectionHeader(
@@ -887,21 +834,18 @@ struct TodoView: View {
         onToggleCollapse: @escaping () -> Void,
         onQuickAdd: @escaping () -> Void
     ) -> some View {
-        let isOverdue = bucket == .OVERDUE
-        let titleStyle: Color = isOverdue ? theme.removed : (bucket == .DONE ? Color.secondary : Color.primary)
+        let titleStyle: Color = bucket == .OVERDUE ? .red : (bucket == .DONE ? .secondary : .primary)
 
-        return HStack(spacing: GokeSpacing.sm) {
+        return HStack(spacing: 8) {
             Button(action: onToggleCollapse) {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isCollapsed ? -90 : 0))
-
                     Text(title)
                         .font(.headline)
                         .foregroundStyle(titleStyle)
-
                     Text("\(count)")
                         .font(.subheadline)
                         .monospacedDigit()
@@ -919,27 +863,24 @@ struct TodoView: View {
 
             if showTidyAction {
                 Button("整理") { router.present(.morningTidy) }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .tint(theme.removed)
+                    .font(.subheadline)
+                    .buttonStyle(.borderless)
+                    .tint(.red)
             }
 
             if showQuickAdd {
                 Button(action: onQuickAdd) {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
-                        .gokeMinTapTarget()
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.accent)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("添加到\(title)")
             }
         }
         .textCase(nil)
     }
-
     // MARK: - Task Row + Inline Subtasks
 
     @ViewBuilder
@@ -993,8 +934,6 @@ struct TodoView: View {
             }
         )
         .gokeZoomSource(id: "todo-\(task.id)")
-        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: GokeSpacing.lg))
-        .listRowBackground(isSelected ? theme.accentContainer.opacity(0.35) : nil)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !isSelecting {
                 if swapSwipe {
@@ -1064,15 +1003,18 @@ struct TodoView: View {
         // Inline expanded subtasks + quick add
         if isExpanded && !subtasks.isEmpty {
             ForEach(subtasks) { sub in
-                HStack(spacing: 2) {
-                    GokeCheckBox(
-                        isChecked: sub.done,
-                        priority: sub.priority,
-                        boxSize: 19,
-                        accessibilityLabel: sub.done ? "标记子任务未完成" : "标记子任务已完成"
-                    ) {
+                HStack(spacing: 12) {
+                    Button {
                         toggleTaskCompletion(sub, now: now)
+                    } label: {
+                        Image(systemName: sub.done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(sub.done ? Color.secondary : Color.accentColor)
+                            .font(.title3)
+                            .frame(minWidth: 28, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(sub.done ? "标记子任务未完成" : "标记子任务已完成")
 
                     Button {
                         router.present(.todoEdit(taskId: sub.id))
@@ -1080,22 +1022,20 @@ struct TodoView: View {
                         Text(sub.title)
                             .font(.subheadline)
                             .foregroundStyle(sub.done ? Color.secondary : Color.primary)
-                            .strikethrough(sub.done)
                             .lineLimit(3)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .animation(GokeMotion.press(policy: performance), value: sub.done)
                 }
-                .listRowInsets(EdgeInsets(top: 0, leading: 36, bottom: 0, trailing: GokeSpacing.lg))
+                .padding(.leading)
             }
 
-            HStack(spacing: GokeSpacing.sm) {
+            HStack(spacing: 12) {
                 Image(systemName: "plus")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 24)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 28)
                 TextField(
                     "添加子任务…",
                     text: Binding(
@@ -1114,10 +1054,9 @@ struct TodoView: View {
                     }
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.borderless)
-                    .frame(minHeight: 44)
                 }
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: 44, bottom: 0, trailing: GokeSpacing.lg))
+            .padding(.leading)
             .frame(minHeight: 44)
         }
     }
@@ -1132,7 +1071,7 @@ struct TodoView: View {
                 systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
             )
         }
-        .tint(task.done ? Color.gray : theme.added)
+        .tint(task.done ? Color.gray : Color.green)
     }
 
     private func rescheduleSwipeButton(_ task: GokeTask) -> some View {
@@ -1142,7 +1081,7 @@ struct TodoView: View {
         } label: {
             Label("改期", systemImage: "calendar.badge.clock")
         }
-        .tint(theme.accent)
+        .tint(.orange)
     }
 
     private func deleteSwipeButton(_ task: GokeTask) -> some View {
@@ -1158,12 +1097,11 @@ struct TodoView: View {
     private func focusFilterBanner(focus: GokeFocusFilterConfiguration) -> some View {
         Label {
             Text(focus.hideNonAcademicTasks ? "仅课程待办" : "仅 #\(focus.focusTag ?? "")")
-                .font(.subheadline.weight(.medium))
         } icon: {
             Image(systemName: "moon.stars.fill")
-                .foregroundStyle(theme.tertiary)
+                .foregroundStyle(.indigo)
         }
-        .listRowBackground(theme.tertiaryContainer.opacity(0.5))
+        .font(.subheadline)
     }
 
     @ViewBuilder
@@ -1171,32 +1109,32 @@ struct TodoView: View {
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ContentUnavailableView.search(text: searchText)
         } else if hasActiveFilter {
-            GokeEmptyState(
-                systemImage: "line.3.horizontal.decrease.circle",
-                title: "无匹配待办",
-                primaryActionTitle: "清除筛选",
-                onPrimaryAction: {
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        selectedFilter = .timeline
-                        selectedPriority = nil
-                        sortMode = .standard
-                        showCompleted = true
-                        isSearching = false
-                        searchText = ""
-                    }
-                },
-                secondaryActionTitle: "新建",
-                onSecondaryAction: { router.present(.quickAdd()) }
-            )
+            ContentUnavailableView {
+                Label("无匹配待办", systemImage: "line.3.horizontal.decrease.circle")
+            } actions: {
+                Button("清除筛选") { clearAllFilters() }
+                    .buttonStyle(.borderedProminent)
+                Button("新建") { router.present(.quickAdd()) }
+            }
         } else {
-            GokeEmptyState(
-                systemImage: "checklist",
-                title: "暂无待办",
-                primaryActionTitle: "快速添加",
-                onPrimaryAction: { router.present(.quickAdd()) },
-                secondaryActionTitle: "批量添加",
-                onSecondaryAction: { router.present(.batchAdd(lines: [])) }
-            )
+            ContentUnavailableView {
+                Label("暂无待办", systemImage: "checklist")
+            } actions: {
+                Button("快速添加") { router.present(.quickAdd()) }
+                    .buttonStyle(.borderedProminent)
+                Button("批量添加") { router.present(.batchAdd(lines: [])) }
+            }
+        }
+    }
+
+    private func clearAllFilters() {
+        withAnimation(GokeMotion.snappy(policy: performance)) {
+            selectedFilter = .timeline
+            selectedPriority = nil
+            sortMode = .standard
+            showCompleted = true
+            isSearching = false
+            searchText = ""
         }
     }
 
@@ -1569,6 +1507,7 @@ enum TodoDateFormatter {
 
 // MARK: - TodoTaskRow
 
+/// Reminders-style row: circle button · title (+ `!` priority marks) · optional note · one caption line.
 private struct TodoTaskRow: View {
     let task: GokeTask
     let effectiveDue: LocalDateTime?
@@ -1585,182 +1524,130 @@ private struct TodoTaskRow: View {
     let onToggleExpandSubtasks: (() -> Void)?
 
     @Environment(\.gokeTheme) private var theme
-    @Environment(\.gokePerformance) private var performance
+
+    private var ringColor: Color {
+        list.map { theme.courseColor(index: $0.colorIndex).foreground } ?? Color.accentColor
+    }
 
     var body: some View {
-        let listTint = list.map { theme.courseColor(index: $0.colorIndex).foreground }
-
-        HStack(alignment: .center, spacing: 2) {
-            if isSelecting {
-                Button(action: onToggleComplete) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Button(action: onToggleComplete) {
+                if isSelecting {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(isSelected ? theme.accent : Color.secondary)
-                        .contentTransition(.symbolEffect(.replace))
-                        .gokeMinTapTarget()
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                } else {
+                    Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(task.done ? Color.secondary : ringColor)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(task.title)
-                .accessibilityValue(isSelected ? "已选中" : "未选中")
-            } else {
-                GokeCheckBox(
-                    isChecked: task.done,
-                    priority: task.priority,
-                    listColor: listTint,
-                    accessibilityLabel: task.done ? "标记为未完成" : "标记为已完成",
-                    onToggle: onToggleComplete
-                )
             }
+            .font(.title2)
+            .imageScale(.large)
+            .buttonStyle(.borderless)
+            .frame(minWidth: 28, minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel(checkAccessibilityLabel)
+            .accessibilityValue(isSelecting ? (isSelected ? "已选中" : "未选中") : (task.done ? "已完成" : "未完成"))
 
             Button(action: onOpenDetail) {
-                VStack(alignment: .leading, spacing: 3) {
-                    headlineView
-
+                VStack(alignment: .leading, spacing: 2) {
+                    titleText
                     if !task.note.isEmpty {
                         Text(task.note)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-
-                    metadataRow
+                    if let caption {
+                        caption
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .gokeCompletedOpacity(task.done)
-            .animation(GokeMotion.press(policy: performance), value: task.done)
-            .accessibilityValue(task.done ? "已完成" : "未完成")
 
-            // Trailing subtask expand chevron (>= 44pt hit target)
             if let onToggleExpandSubtasks, !isSelecting {
                 Button(action: onToggleExpandSubtasks) {
                     Image(systemName: "chevron.down")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isSubtasksExpanded ? 180 : 0))
-                        .gokeMinTapTarget()
+                        .frame(minWidth: 28, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel(isSubtasksExpanded ? "收起子任务" : "展开子任务")
             }
         }
     }
 
-    @ViewBuilder
-    private var headlineView: some View {
-        if task.isExam {
-            // Exam row: split exam badge + clean title
-            let display = JxfwSyncMapper.splitExamDisplay(task.title)
-            HStack(spacing: 6) {
-                GokeBadge(display.badgeShort, tone: .tertiary)
-                titleText(display.title)
-            }
-        } else {
-            titleText(task.title)
-        }
+    private var checkAccessibilityLabel: String {
+        if isSelecting { return task.title }
+        return task.done ? "标记「\(task.title)」为未完成" : "标记「\(task.title)」为已完成"
     }
 
-    private func titleText(_ text: String) -> some View {
-        Text(text)
+    private var titleText: Text {
+        let bangs = String(repeating: "!", count: min(max(task.priority, 0), 3))
+        var display = task.title
+        var exam: Text?
+        if task.isExam {
+            let split = JxfwSyncMapper.splitExamDisplay(task.title)
+            display = split.title
+            exam = Text(split.badgeShort).fontWeight(.semibold).foregroundStyle(.orange)
+        }
+        var result = Text(display)
+        if let exam { result = Text("\(exam) \(result)") }
+        if !bangs.isEmpty {
+            result = Text("\(Text(bangs).foregroundStyle(Color.accentColor)) \(result)")
+        }
+        return result
             .font(.body)
             .foregroundStyle(task.done ? Color.secondary : Color.primary)
-            .strikethrough(task.done)
-            .lineLimit(3)
-            .multilineTextAlignment(.leading)
     }
 
-    @ViewBuilder
-    private var metadataRow: some View {
-        let hasMetadata = task.dropped
-            || effectiveDue != nil
-            || course != nil
-            || list != nil
-            || subtaskProgress != nil
-            || task.`repeat` != nil
-            || task.blockStart != nil
-            || !task.tags.isEmpty
-            || !task.attachments.isEmpty
-
-        if hasMetadata {
-            // Falls back to a vertical stack when the chips no longer fit (large Dynamic Type).
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { metadataItems }
-                VStack(alignment: .leading, spacing: 2) { metadataItems }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var metadataItems: some View {
-        if task.dropped {
-            Text("已放弃")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-        }
-
+    /// Plain secondary caption: due · repeat · subtasks · attachments · block time · course/list · tag.
+    private var caption: Text? {
+        var parts: [Text] = []
+        if task.dropped { parts.append(Text("已放弃")) }
         if let due = effectiveDue {
-            HStack(spacing: 3) {
-                Image(systemName: task.dueBeforeNextClass ? "bell.badge" : "calendar")
-                Text(
-                    TodoDateFormatter.dueLabel(
-                        due: due,
-                        hasTime: task.dueHasTime || task.dueBeforeNextClass,
-                        now: now,
-                        dueBeforeNextClass: task.dueBeforeNextClass
-                    )
-                )
-                .monospacedDigit()
-            }
-            .font(.caption)
-            .foregroundStyle(isOverdue ? theme.removed : (due.date == now.date ? theme.accent : Color.secondary))
-        }
-
-        if task.`repeat` != nil {
-            Image(systemName: "repeat")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("重复")
-        }
-
-        if let subtaskProgress {
-            Label("\(subtaskProgress.done)/\(subtaskProgress.total)", systemImage: "checklist")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-
-        if !task.attachments.isEmpty {
-            let imageCount = task.attachments.filter(\.isImage).count
-            Label(
-                "\(task.attachments.count)",
-                systemImage: imageCount > 0 ? "photo" : "paperclip"
+            let label = TodoDateFormatter.dueLabel(
+                due: due,
+                hasTime: task.dueHasTime || task.dueBeforeNextClass,
+                now: now,
+                dueBeforeNextClass: task.dueBeforeNextClass
             )
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
+            var dueText = Text(label).monospacedDigit()
+            if isOverdue {
+                dueText = dueText.foregroundStyle(.red)
+            } else if due.date == now.date {
+                dueText = dueText.foregroundStyle(Color.accentColor)
+            }
+            parts.append(dueText)
         }
-
+        if task.`repeat` != nil { parts.append(Text("\(Image(systemName: "repeat"))")) }
+        if let subtaskProgress {
+            parts.append(Text("\(Image(systemName: "checklist")) \(subtaskProgress.done)/\(subtaskProgress.total)").monospacedDigit())
+        }
+        if !task.attachments.isEmpty {
+            let symbol = task.attachments.contains(where: \.isImage) ? "photo" : "paperclip"
+            parts.append(Text("\(Image(systemName: symbol)) \(task.attachments.count)").monospacedDigit())
+        }
         if let blockStart = task.blockStart {
-            Label(TodoDateFormatter.hhmm(blockStart.time), systemImage: "clock")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+            parts.append(Text("\(Image(systemName: "clock")) \(TodoDateFormatter.hhmm(blockStart.time))").monospacedDigit())
         }
-
         if let course {
-            let courseLabel = task.courseWeek.map { "\(course.name) · 第\($0)周" } ?? course.name
-            GokeBadge(courseLabel, tone: .course(course.colorIndex))
+            parts.append(Text(task.courseWeek.map { "\(course.name) · 第\($0)周" } ?? course.name))
         } else if let list {
-            GokeBadge(list.name, tone: .muted)
+            parts.append(Text(list.name))
         }
+        if let firstTag = task.tags.first { parts.append(Text("@\(firstTag)")) }
 
-        if let firstTag = task.tags.first {
-            Text("@\(firstTag)")
-                .font(.caption)
-                .foregroundStyle(theme.secondary)
-        }
+        guard var result = parts.first else { return nil }
+        for part in parts.dropFirst() { result = Text("\(result) · \(part)") }
+        return result
     }
 }
 
