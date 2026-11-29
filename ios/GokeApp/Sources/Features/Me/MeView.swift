@@ -14,9 +14,9 @@ private final class MeCampusSummaryCacheBox {
     var physicalScore: String?
 }
 
-/// Root hub for the `Me` tab following Android's "素纸 Goke" frameless paper aesthetic:
-/// 64pt left-aligned paper header with collapsible search, flat `CampusHubCard`,
-/// 4 frameless sections with calm monochrome SF Symbols, and live trailing statuses.
+/// Root hub for the `Me` tab. Native iOS Settings-style `insetGrouped` list: a profile-style campus
+/// hub row, tinted-badge navigation rows with live trailing status, and `.searchable` over the
+/// settings catalog.
 struct MeView: View {
     private static let gradesCacheKey = "app.goke.ios.campus.gradesCache.v1"
     private static let tzcsCacheKey = "app.goke.ios.campus.tzcsCache.v1"
@@ -37,9 +37,7 @@ struct MeView: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
-    @State private var isSearching: Bool = false
     @State private var searchQuery: String = ""
-    @FocusState private var isSearchFieldFocused: Bool
 
     @State private var jxfwStudentId: String?
     @State private var cachedWeightedGpa: Double?
@@ -152,55 +150,50 @@ struct MeView: View {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var isSearchActive: Bool {
+        !trimmedSearchQuery.isEmpty
+    }
+
     private var searchMatches: [MeSettingsSearchItem] {
         MeSettingsSearchCatalog.search(query: trimmedSearchQuery)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            paperHeader
-
-            if isSearching {
-                inlineSearchBar
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.bottom, GokeSpacing.sm)
-                    .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+        ScrollViewReader { proxy in
+            List {
+                if isSearchActive {
+                    searchResultsContent
+                } else {
+                    campusHubSection
+                    campusSection
+                    preferencesSection
+                    syncAndDataSection
+                    moreSection
+                }
             }
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if isSearching && !trimmedSearchQuery.isEmpty {
-                            searchResultsContent
-                        } else {
-                            campusHubCard
-                                .id("me.top")
-                            campusSection
-                            preferencesSection
-                            syncAndDataSection
-                            moreSection
-                        }
-                    }
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.top, 2)
-                    .padding(.bottom, 108)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .refreshable {
-                    await refreshLiveStatuses()
-                    await triggerManualSyncIfSignedIn()
-                }
-                .onChange(of: router.reselectCount(for: .me)) { _, _ in
-                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                        proxy.scrollTo("me.top", anchor: .top)
-                    }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await refreshLiveStatuses()
+                await triggerManualSyncIfSignedIn()
+            }
+            .onChange(of: router.reselectCount(for: .me)) { _, _ in
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    proxy.scrollTo("me.top", anchor: .top)
                 }
             }
         }
-        .background(theme.paper.ignoresSafeArea())
+        .gokeRootScreen(background: .grouped)
+        .navigationTitle("我")
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.automatic)
         #endif
+        .searchable(
+            text: $searchQuery,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: "搜索设置、功能或关键词"
+        )
         .task {
             await refreshLiveStatuses()
         }
@@ -221,135 +214,45 @@ struct MeView: View {
         }
     }
 
-    // MARK: - 64pt Left-Aligned Paper Header & Inline Search Bar
-
-    private var paperHeader: some View {
-        HStack(spacing: GokeSpacing.sm) {
-            Text("我的")
-                .font(GokeTypography.titleLarge)
-                .foregroundStyle(theme.ink)
-                .lineLimit(1)
-
-            Spacer(minLength: GokeSpacing.sm)
-
-            Button {
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    isSearching.toggle()
-                    if isSearching {
-                        isSearchFieldFocused = true
-                    } else {
-                        searchQuery = ""
-                        isSearchFieldFocused = false
-                    }
-                }
-            } label: {
-                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(theme.ink)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.mintCompact)
-            .accessibilityLabel(isSearching ? "关闭搜索" : "搜索设置")
-        }
-        .frame(height: 64)
-        .padding(.leading, GokeSpacing.lg)
-        .padding(.trailing, GokeSpacing.sm)
-    }
-
-    private var inlineSearchBar: some View {
-        HStack(spacing: GokeSpacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(theme.muted)
-
-            TextField("搜索设置、功能或关键词", text: $searchQuery)
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.ink)
-                .focused($isSearchFieldFocused)
-                .submitLabel(.search)
-                .onSubmit {
-                    isSearchFieldFocused = false
-                }
-
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .accessibilityLabel("清空搜索")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, searchQuery.isEmpty ? 14 : 0)
-        .frame(height: 44)
-        .background(theme.surfaceHighest, in: Capsule())
-    }
-
     // MARK: - Search Results
 
     @ViewBuilder
     private var searchResultsContent: some View {
         if searchMatches.isEmpty {
-            GokeEmptyState(
-                systemImage: "magnifyingglass",
-                title: "没有找到相关设置",
-                subtitle: "换个关键词试试",
-                primaryActionTitle: "清空搜索",
-                onPrimaryAction: {
-                    searchQuery = ""
-                }
-            )
-            .frame(maxWidth: .infinity)
-            .padding(.top, 36)
+            ContentUnavailableView.search(text: trimmedSearchQuery)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                GokeSectionHeader("搜索结果", count: searchMatches.count)
-                    .padding(.horizontal, 4)
-
+            Section {
                 ForEach(searchMatches) { item in
-                    Button {
-                        isSearchFieldFocused = false
-                        router.push(item.route, in: .me)
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: item.systemImage)
-                                .font(.system(size: 18, weight: .regular))
-                                .imageScale(.medium)
-                                .symbolRenderingMode(.monochrome)
-                                .foregroundStyle(theme.muted)
-                                .frame(width: 22, height: 24, alignment: .center)
-
+                    NavigationLink(value: item.route) {
+                        Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(highlightedText(item.title, query: trimmedSearchQuery))
-                                    .font(GokeTypography.bodyLarge)
-                                    .foregroundStyle(theme.ink)
+                                    .font(GokeTypography.body)
                                 let metaText = item.subtitle.isEmpty ? item.section : "\(item.section) · \(item.subtitle)"
                                 Text(highlightedText(metaText, query: trimmedSearchQuery))
-                                    .font(GokeTypography.labelMedium)
-                                    .foregroundStyle(theme.muted)
+                                    .font(GokeTypography.footnote)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-
-                            Spacer(minLength: GokeSpacing.sm)
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(theme.muted.opacity(0.55))
+                        } icon: {
+                            MeIconBadge(systemImage: item.systemImage, tint: Self.badgeTint(forSection: item.section))
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
                 }
+            } header: {
+                Text("搜索结果 \(searchMatches.count)")
             }
+        }
+    }
+
+    private static func badgeTint(forSection section: String) -> MeIconBadge.Tint {
+        switch section {
+        case "校园服务": .blue
+        case "偏好设置": .indigo
+        case "同步与数据": .green
+        default: .gray
         }
     }
 
@@ -365,7 +268,7 @@ struct MeView: View {
             var searchRange = attributed.startIndex..<attributed.endIndex
             while let range = attributed[searchRange].range(of: token, options: [.caseInsensitive, .diacriticInsensitive]) {
                 attributed[range].foregroundColor = theme.accent
-                attributed[range].backgroundColor = theme.accentContainer
+                attributed[range].inlinePresentationIntent = .stronglyEmphasized
                 if range.upperBound < attributed.endIndex {
                     searchRange = range.upperBound..<attributed.endIndex
                 } else {
@@ -376,51 +279,15 @@ struct MeView: View {
         return attributed
     }
 
-    // MARK: - Top CampusHubCard (Flat Surface on Paper)
+    // MARK: - Campus Hub (profile-style row)
 
-    private var campusHubCard: some View {
-        Button {
-            router.push(.jxfw, in: .me)
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(theme.accentContainer)
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "graduationcap.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(theme.onAccentContainer)
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(campusHubTitle)
-                        .font(GokeTypography.titleMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-
-                    if let subtitle = campusHubSubtitle {
-                        Text(subtitle)
-                            .font(GokeTypography.bodyMedium)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.muted)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.muted.opacity(0.65))
+    private var campusHubSection: some View {
+        Section {
+            NavigationLink(value: GokeRoute.jxfw) {
+                MeProfileRow(title: campusHubTitle, subtitle: campusHubSubtitle)
             }
-            .padding(GokeSpacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
+            .id("me.top")
         }
-        .buttonStyle(.mintRow)
     }
 
     private var campusHubTitle: String {
@@ -443,49 +310,56 @@ struct MeView: View {
         return "同步课表、考试与成绩"
     }
 
-    // MARK: - 4 Clean Android Frameless Paper Sections
+    // MARK: - Sections
 
     private var campusSection: some View {
-        paperSection("校园服务") {
-            paperNavRow(
+        Section("校园服务") {
+            navRow(
                 "成绩与绩点",
                 systemImage: "chart.bar.doc.horizontal",
+                tint: .blue,
                 detail: cachedWeightedGpa.map { String(format: "均绩 %.2f", $0) },
                 route: .grades
             )
-            paperNavRow(
+            navRow(
                 "体测成绩",
                 systemImage: "figure.run",
+                tint: .orange,
                 detail: cachedPhysicalScore.map { "\($0) 分" },
                 route: .physicalTest
             )
-            paperNavRow(
+            navRow(
                 "空教室",
                 systemImage: "building.2",
+                tint: .teal,
                 route: .classrooms
             )
-            paperNavRow(
+            navRow(
                 "选课",
                 systemImage: "books.vertical",
+                tint: .indigo,
                 route: .courseSelection
             )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
-            paperNavRow(
+            navRow(
                 "教务通知",
                 systemImage: "bell.badge",
+                tint: .red,
                 detail: unreadNotices > 0 ? "\(unreadNotices) 条未读" : nil,
                 detailColor: unreadNotices > 0 ? theme.accent : nil,
                 route: .jxfwNotices
             )
-            paperNavRow(
+            navRow(
                 "校园资料与快传",
                 systemImage: "folder",
+                tint: .cyan,
                 route: .campusResources()
             )
             let hw = hotWaterStatusInfo
-            paperNavRow(
+            navRow(
                 "智慧热水",
                 systemImage: "drop",
+                tint: .blue,
                 detail: hw.text,
                 detailColor: hw.tint,
                 route: .hotWater()
@@ -494,72 +368,82 @@ struct MeView: View {
     }
 
     private var preferencesSection: some View {
-        paperSection("偏好设置") {
-            paperNavRow(
+        Section("偏好设置") {
+            navRow(
                 "外观",
                 systemImage: "paintpalette",
+                tint: .purple,
                 detail: activeThemeName,
                 route: .appearance
             )
-            paperNavRow(
+            navRow(
                 "桌面小组件",
                 systemImage: "square.grid.2x2",
+                tint: .indigo,
                 route: .widgetsGallery
             )
-            paperNavRow(
+            navRow(
                 "显示与交互",
                 systemImage: "slider.horizontal.3",
+                tint: .gray,
                 route: .preferences
             )
-            paperNavRow(
+            navRow(
                 "提醒与通知",
                 systemImage: "bell",
+                tint: .red,
                 detail: reminderStatusText,
                 route: .reminders
             )
-            paperNavRow(
+            navRow(
                 "课表与学期",
                 systemImage: "tablecells",
+                tint: .orange,
                 route: .editTimetable
             )
         }
     }
 
     private var syncAndDataSection: some View {
-        paperSection("同步与数据") {
-            paperNavRow(
+        Section("同步与数据") {
+            navRow(
                 "账号与同步",
                 systemImage: "icloud",
+                tint: .blue,
                 detail: syncStatusText,
                 route: .sync
             )
-            paperNavRow(
+            navRow(
                 "系统日历同步",
                 systemImage: "calendar.badge.clock",
+                tint: .red,
                 detail: calendarSyncStatusText,
                 route: .calendarSync
             )
-            paperNavRow(
+            navRow(
                 "数据与备份",
                 systemImage: "arrow.up.arrow.down",
+                tint: .green,
                 route: .dataManagement
             )
-            paperNavRow(
+            navRow(
                 "回收站",
                 systemImage: "trash",
+                tint: .gray,
                 detail: trashCount > 0 ? "\(trashCount)" : nil,
                 route: .trash
             )
-            paperNavRow(
+            navRow(
                 "操作历史",
                 systemImage: "clock.arrow.circlepath",
+                tint: .gray,
                 route: .history
             )
         }
     }
 
     private var moreSection: some View {
-        paperSection("更多") {
+        Section("更多") {
             Button {
                 if updateManager.availableUpdate != nil {
                     updateManager.presentUpdateSheet()
@@ -577,20 +461,7 @@ struct MeView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 18, weight: .regular))
-                        .imageScale(.medium)
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(updateManager.hasUnreadUpdate ? theme.accent : theme.muted)
-                        .frame(width: 22, height: 24, alignment: .center)
-
-                    Text("检查更新")
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(theme.ink)
-
-                    Spacer(minLength: GokeSpacing.sm)
-
+                LabeledContent {
                     if updateManager.isChecking {
                         ProgressView()
                             .controlSize(.small)
@@ -598,118 +469,61 @@ struct MeView: View {
                         GokeBadge("v\(update.version)", tone: .accent)
                     } else {
                         Text(GokeAppVersion.shortLabel)
-                            .font(GokeTypography.bodyMedium)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.muted.opacity(0.55))
+                } label: {
+                    Label {
+                        Text("检查更新")
+                            .foregroundStyle(.primary)
+                    } icon: {
+                        MeIconBadge(
+                            systemImage: "arrow.down.circle",
+                            tint: updateManager.hasUnreadUpdate ? .blue : .gray
+                        )
+                    }
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
+                .font(GokeTypography.body)
             }
-            .buttonStyle(.mintRow)
             .disabled(updateManager.isChecking)
 
-            Button {
-                router.push(.about, in: .me)
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 18, weight: .regular))
-                        .imageScale(.medium)
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(theme.muted)
-                        .frame(width: 22, height: 24, alignment: .center)
-
-                    Text("关于")
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(theme.ink)
-
-                    Spacer(minLength: GokeSpacing.sm)
-
-                    Text(GokeAppVersion.shortLabel)
-                        .font(GokeTypography.bodyMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.muted.opacity(0.55))
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.mintRow)
+            navRow(
+                "关于",
+                systemImage: "info.circle",
+                tint: .gray,
+                detail: GokeAppVersion.shortLabel,
+                route: .about
+            )
         }
     }
 
-    private func paperSection<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
-
-            VStack(spacing: 0) {
-                content()
-            }
-        }
-    }
-
-    private func paperNavRow(
+    private func navRow(
         _ title: String,
         systemImage: String,
+        tint: MeIconBadge.Tint,
         detail: String? = nil,
         detailColor: Color? = nil,
         route: GokeRoute
     ) -> some View {
-        Button {
-            router.push(route, in: .me)
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 18, weight: .regular))
-                    .imageScale(.medium)
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(theme.muted)
-                    .frame(width: 22, height: 24, alignment: .center)
-
-                Text(title)
-                    .font(GokeTypography.bodyLarge)
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(1)
-
-                Spacer(minLength: GokeSpacing.sm)
-
+        NavigationLink(value: route) {
+            LabeledContent {
                 if let detail {
                     Text(detail)
-                        .font(GokeTypography.bodyMedium)
                         .monospacedDigit()
-                        .foregroundStyle(detailColor ?? theme.muted)
+                        .foregroundStyle(detailColor ?? Color.secondary)
                         .lineLimit(1)
                 }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(theme.muted.opacity(0.55))
+            } label: {
+                Label {
+                    Text(title)
+                        .lineLimit(1)
+                } icon: {
+                    MeIconBadge(systemImage: systemImage, tint: tint)
+                }
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .font(GokeTypography.body)
         }
-        .buttonStyle(.mintRow)
     }
 
     // MARK: - Live Status Refresh
@@ -1261,4 +1075,77 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: false
         ),
     ]
+}
+
+// MARK: - Native Row Components
+
+/// iOS Settings-style leading icon: white SF Symbol on a tinted continuous rounded rect.
+private struct MeIconBadge: View {
+    enum Tint {
+        case blue, indigo, purple, red, orange, green, teal, cyan, gray
+
+        var color: Color {
+            switch self {
+            case .blue: .blue
+            case .indigo: .indigo
+            case .purple: .purple
+            case .red: .red
+            case .orange: .orange
+            case .green: .green
+            case .teal: .teal
+            case .cyan: .cyan
+            case .gray: .gray
+            }
+        }
+    }
+
+    let systemImage: String
+    let tint: Tint
+
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 29
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(GokeTypography.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(tint.color.gradient, in: RoundedRectangle(cornerRadius: side * 0.225, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Apple-ID-style profile row for the campus hub.
+private struct MeProfileRow: View {
+    let title: String
+    let subtitle: String?
+
+    @Environment(\.gokeTheme) private var theme
+    @ScaledMetric(relativeTo: .title) private var avatar: CGFloat = 56
+
+    var body: some View {
+        HStack(spacing: GokeSpacing.md) {
+            Image(systemName: "graduationcap.fill")
+                .font(GokeTypography.title)
+                .foregroundStyle(theme.onAccentContainer)
+                .frame(width: avatar, height: avatar)
+                .background(theme.accentContainer, in: Circle())
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(GokeTypography.headline)
+                    .monospacedDigit()
+                    .lineLimit(1)
+
+                if let subtitle {
+                    Text(subtitle)
+                        .font(GokeTypography.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(.vertical, GokeSpacing.xs)
+    }
 }

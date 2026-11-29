@@ -13,7 +13,7 @@ import UIKit
 import UniformTypeIdentifiers
 #endif
 
-// MARK: - Shared Mint Paper Sub-Screen Primitives (Wave 2)
+// MARK: - Shared native sub-screen primitives
 
 /// Wrapping flow layout so chip groups never clip mid-pill on 414pt screens.
 internal struct GokeMintFlowLayout: Layout, Sendable {
@@ -76,17 +76,13 @@ internal struct GokeMintFlowLayout: Layout, Sendable {
     }
 }
 
-/// Custom Mint `- / +` capsule stepper replacing clashing grey UIKit `Stepper`.
+/// Native `Stepper` row (kept as a thin wrapper so existing call sites keep compiling).
 internal struct GokeMintStepper: View {
     let title: String
     let valueText: String?
     @Binding var value: Int
     let range: ClosedRange<Int>
     let step: Int
-
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.gokePerformance) private var performance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         _ title: String,
@@ -102,111 +98,37 @@ internal struct GokeMintStepper: View {
         self.step = step
     }
 
-    private var canDecrement: Bool { value - step >= range.lowerBound }
-    private var canIncrement: Bool { value + step <= range.upperBound }
-
     var body: some View {
-        let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-        HStack(spacing: GokeSpacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
-                if let valueText {
+        Stepper(value: $value, in: range, step: step) {
+            if let valueText {
+                LabeledContent(title) {
                     Text(valueText)
-                        .font(GokeTypography.labelMedium)
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: valueText)
-                        .foregroundStyle(theme.accent)
                 }
-            }
-
-            Spacer(minLength: GokeSpacing.sm)
-
-            HStack(spacing: 0) {
-                Button {
-                    let next = max(range.lowerBound, value - step)
-                    value = next
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(canDecrement ? theme.ink : theme.muted.opacity(0.35))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(!canDecrement)
-                .accessibilityLabel("减少\(title)")
-
-                Rectangle()
-                    .fill(theme.outlineVariant.opacity(0.55))
-                    .frame(width: 0.75, height: 18)
-
-                Button {
-                    let next = min(range.upperBound, value + step)
-                    value = next
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(canIncrement ? theme.ink : theme.muted.opacity(0.35))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(!canIncrement)
-                .accessibilityLabel("增加\(title)")
-            }
-            .background {
-                Capsule()
-                    .fill(theme.surfaceHighest)
-                    .frame(height: 34)
+            } else {
+                Text(title)
             }
         }
     }
 }
 
-/// Standardized 22pt-wide optical monochrome icon matching `MeView`.
+/// Leading SF Symbol for list rows (Dynamic-Type-scaled, monochrome).
 internal struct GokePaperIcon: View {
     let systemImage: String
     var color: Color? = nil
 
-    @Environment(\.gokeTheme) private var theme
-
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 18, weight: .regular))
-            .imageScale(.medium)
+            .font(.body)
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(color ?? theme.muted)
-            .frame(width: 22, height: 24, alignment: .center)
+            .foregroundStyle(color ?? Color.secondary)
+            .frame(minWidth: 24, alignment: .center)
+            .accessibilityHidden(true)
     }
 }
 
-private struct GokePaperListModifier: ViewModifier {
-    @Environment(\.gokeTheme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .scrollContentBackground(.hidden)
-            .background(theme.paper.ignoresSafeArea())
-            .listRowSeparatorTint(theme.outlineVariant.opacity(0.45))
-            .tint(theme.accent)
-    }
-}
-
-private struct GokePaperSheetChromeModifier: ViewModifier {
-    let detents: Set<PresentationDetent>
-    let dragIndicator: Visibility
-    @Environment(\.gokeTheme) private var theme
-
-    func body(content: Content) -> some View {
-        content.gokePaperSheet(theme, detents: detents, dragIndicator: dragIndicator)
-    }
-}
-
-/// Crisp Mint Paper inline capsule button replacing stock UIKit `.bordered` / `.borderedProminent` controls.
-/// Maintains a `>=44pt` vertical hit zone while rendering a compact visual capsule pill.
+/// Native capsule `Button` (bordered / prominent) used for inline row actions.
 internal struct GokeMintActionPill: View {
     enum Style {
         case prominent
@@ -243,70 +165,50 @@ internal struct GokeMintActionPill: View {
         self.action = action
     }
 
-    private var backgroundColor: Color {
+    private var tint: Color {
         switch style {
-        case .prominent: theme.accent
-        case .tonal: theme.accentContainer
-        case .surface: theme.surface
-        case .destructive: theme.errorContainer
+        case .prominent, .tonal: theme.accent
+        case .surface: Color.secondary
+        case .destructive: Color.red
         }
     }
 
-    private var foregroundColor: Color {
-        switch style {
-        case .prominent: theme.onAccent
-        case .tonal: theme.onAccentContainer
-        case .surface: theme.ink
-        case .destructive: theme.error
+    @ViewBuilder
+    private var label: some View {
+        if isLoading {
+            ProgressView().controlSize(.small)
+        } else if let systemImage {
+            Label(title, systemImage: systemImage)
+        } else {
+            Text(title)
         }
     }
 
     var body: some View {
-        let effectiveDisabled = isDisabled || isLoading
-        Button(role: role, action: action) {
-            HStack(spacing: 5) {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(foregroundColor)
-                } else {
-                    if let systemImage {
-                        Image(systemName: systemImage)
-                            .font(.caption.weight(.semibold))
-                    }
-                    Text(title)
-                        .font(GokeTypography.labelMedium.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(effectiveDisabled ? foregroundColor.opacity(0.55) : foregroundColor)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(effectiveDisabled ? backgroundColor.opacity(0.55) : backgroundColor)
-            )
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        let button = Button(role: role, action: action) {
+            label
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
         }
-        .buttonStyle(.mintCompact)
-        .disabled(effectiveDisabled)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(tint)
+        .disabled(isDisabled || isLoading)
+
+        if style == .prominent {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
     }
 }
 
 internal extension View {
-    /// Applies cohesive Mint Paper canvas background (`theme.paper`), soft separator tint, and accent tint to `List`/`Form`.
+    /// Native inset-grouped `List`/`Form` chrome: system grouped canvas, accent tint.
     func gokePaperListStyle() -> some View {
-        modifier(GokePaperListModifier())
-    }
-
-    /// Applies `gokeSheetChrome` with warm Mint Paper `presentationBackground(theme.paper)`.
-    func gokePaperSheetChrome(
-        detents: Set<PresentationDetent> = [],
-        dragIndicator: Visibility = .visible
-    ) -> some View {
-        modifier(GokePaperSheetChromeModifier(detents: detents, dragIndicator: dragIndicator))
+        scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
     }
 }
 
@@ -485,22 +387,13 @@ public struct AppearanceSettingsView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.xl) {
-                themeColorSection
-                darkModeSection
-            }
-            .padding(.horizontal, GokeSpacing.lg)
-            .padding(.top, GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Form {
+            themeColorSection
+            darkModeSection
         }
-        .background(theme.paper.ignoresSafeArea())
-        .navigationTitle("外观")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokePaperListStyle()
+        .scrollDismissesKeyboard(.interactively)
+        .gokeDetailScreen(title: "外观")
         .alert("HEX 颜色", isPresented: $showHexAlert) {
             TextField("#2E776C", text: $hexDraft)
                 #if os(iOS)
@@ -528,28 +421,27 @@ public struct AppearanceSettingsView: View {
         }
     }
 
+    @ViewBuilder
     private var themeColorSection: some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.md) {
-            Text("主题色")
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 4)
-
-            GokeSegmentedPill(
-                options: [
-                    (ThemeSource.PRESET, "预设"),
-                    (ThemeSource.CUSTOM, "自定义"),
-                ],
-                selection: themeSourceBinding
-            )
-
-            if effectiveThemeSource == .PRESET {
-                presetGrid
-                    .padding(.top, 4)
-            } else {
-                customSeedControls
-                    .padding(.top, 4)
+        Section {
+            Picker("主题色来源", selection: themeSourceBinding) {
+                Text("预设").tag(ThemeSource.PRESET)
+                Text("自定义").tag(ThemeSource.CUSTOM)
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        } header: {
+            Text("主题色")
+        }
+
+        if effectiveThemeSource == .PRESET {
+            Section {
+                presetGrid
+            } footer: {
+                Text("选择一个主题色，应用于整个 App。")
+            }
+        } else {
+            customSeedControls
         }
     }
 
@@ -566,7 +458,7 @@ public struct AppearanceSettingsView: View {
                         }
                     }
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 6) {
                         ZStack {
                             if selected {
                                 Circle()
@@ -579,11 +471,11 @@ public struct AppearanceSettingsView: View {
                                 .frame(width: 44, height: 44)
                             if selected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.body.weight(.bold))
                                     .foregroundStyle(
                                         SettingsUIHelpers.isLightColor(hex: preset.seedHex)
-                                            ? Color(hex: 0x1E2A26)
-                                            : Color(hex: 0xFFFFFF)
+                                            ? Color.black.opacity(0.78)
+                                            : Color.white
                                     )
                                     .transition(simplifyMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
                             }
@@ -591,20 +483,22 @@ public struct AppearanceSettingsView: View {
                         .frame(width: 52, height: 52)
 
                         Text(preset.displayName)
-                            .font(GokeTypography.labelSmall)
-                            .foregroundStyle(theme.muted)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
-                .accessibilityLabel("\(preset.displayName)\(selected ? "，已选中" : "")")
+                .buttonStyle(.plain)
+                .accessibilityLabel(preset.displayName)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
+    @ViewBuilder
     private var customSeedControls: some View {
         let preview = customPreviewTheme
         let swatches: [(String, Color)] = [
@@ -614,69 +508,58 @@ public struct AppearanceSettingsView: View {
             ("辅助", preview.secondaryContainer),
         ]
 
-        return VStack(alignment: .leading, spacing: GokeSpacing.md) {
-            VStack(spacing: 0) {
-                ColorPicker("选取颜色", selection: customColorBinding, supportsOpacity: false)
-                    .font(GokeTypography.bodyLarge)
-                    .foregroundStyle(theme.ink)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 10)
+        Section {
+            ColorPicker("选取颜色", selection: customColorBinding, supportsOpacity: false)
 
-                Button {
-                    hexDraft = SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB)
-                    showHexAlert = true
-                } label: {
-                    HStack {
-                        Text("HEX 颜色")
-                            .font(GokeTypography.bodyLarge)
-                            .foregroundStyle(theme.ink)
-                        Spacer()
-                        Text(SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB))
-                            .font(.subheadline.monospaced())
-                            .foregroundStyle(theme.accent)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(theme.muted.opacity(0.65))
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
+            Button {
+                hexDraft = SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB)
+                showHexAlert = true
+            } label: {
+                LabeledContent("HEX 颜色") {
+                    Text(SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB))
+                        .monospaced()
                 }
-                .buttonStyle(.mintRow)
+                .foregroundStyle(.primary)
             }
+        }
 
-            // Compact 4-capsule tonal strip matching Android AppearanceScreen
+        Section {
             HStack(spacing: GokeSpacing.sm) {
                 ForEach(swatches, id: \.0) { item in
-                    Capsule()
-                        .fill(item.1)
-                        .frame(height: 28)
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(theme.outlineVariant.opacity(0.55), lineWidth: 0.75)
-                        }
-                        .accessibilityLabel(item.0)
+                    VStack(spacing: 4) {
+                        Capsule()
+                            .fill(item.1)
+                            .frame(height: 28)
+                            .overlay {
+                                Capsule().strokeBorder(Color(.separator), lineWidth: 0.75)
+                            }
+                        Text(item.0)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
                 }
             }
-            .padding(.top, 2)
+            .padding(.vertical, 4)
+        } header: {
+            Text("配色预览")
         }
     }
 
     private var darkModeSection: some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.md) {
+        Section {
+            Picker("深色模式", selection: darkModeBinding) {
+                Text("跟随系统").tag(DarkMode.SYSTEM)
+                Text("浅色").tag(DarkMode.LIGHT)
+                Text("深色").tag(DarkMode.DARK)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
             Text("深色模式")
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 4)
-
-            GokeSegmentedPill(
-                options: [
-                    (DarkMode.SYSTEM, "跟随系统"),
-                    (DarkMode.LIGHT, "浅色"),
-                    (DarkMode.DARK, "深色"),
-                ],
-                selection: darkModeBinding
-            )
         }
     }
 }
@@ -724,32 +607,23 @@ public struct PreferencesSettingsView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.xl) {
-                scheduleSection
-                todoSection
-                feedbackSection
-                fluencySection
-            }
-            .padding(.horizontal, GokeSpacing.lg)
-            .padding(.top, GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Form {
+            scheduleSection
+            todoSection
+            feedbackSection
+            fluencySection
         }
-        .background(theme.paper.ignoresSafeArea())
-        .navigationTitle("显示与交互")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokePaperListStyle()
+        .scrollDismissesKeyboard(.interactively)
+        .gokeDetailScreen(title: "显示与交互")
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
         }
     }
 
     private var scheduleSection: some View {
-        paperSection("课表与日历") {
-            paperToggleRow(
+        Section("课表与日历") {
+            Toggle(
                 "课表显示教师",
                 isOn: Binding(
                     get: { settingsStore.settings.showTeacher },
@@ -757,7 +631,7 @@ public struct PreferencesSettingsView: View {
                 )
             )
 
-            paperToggleRow(
+            Toggle(
                 "周一作为一周开始",
                 isOn: Binding(
                     get: { settingsStore.settings.weekStartsMonday },
@@ -767,74 +641,62 @@ public struct PreferencesSettingsView: View {
         }
     }
 
+    private var blockMinutesOptions: [Int] {
+        let current = settingsStore.settings.defaultBlockMinutes
+        return blockDurationPresets.contains(current)
+            ? blockDurationPresets
+            : (blockDurationPresets + [current]).sorted()
+    }
+
     private var todoSection: some View {
-        paperSection("待办与手势") {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center) {
-                    Text("默认时间块时长")
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(theme.ink)
-                    Spacer(minLength: GokeSpacing.sm)
-                    Text("\(settingsStore.settings.defaultBlockMinutes) 分钟")
-                        .font(GokeTypography.bodyMedium.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(theme.accent)
-                }
-
-                GokeMintFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-                    ForEach(blockDurationPresets, id: \.self) { mins in
-                        let selected = settingsStore.settings.defaultBlockMinutes == mins
-                        Button {
-                            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                settingsStore.update { $0.defaultBlockMinutes = mins }
-                            }
-                        } label: {
-                            Text("\(mins)分")
-                                .font(GokeTypography.labelMedium.weight(selected ? .semibold : .regular))
-                                .monospacedDigit()
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(
-                                    selected ? theme.accentContainer : theme.surfaceHighest,
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(selected ? theme.onAccentContainer : theme.ink)
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
-                }
-
-                GokeMintStepper(
-                    "微调时长",
-                    value: Binding(
-                        get: { settingsStore.settings.defaultBlockMinutes },
-                        set: { val in settingsStore.update { $0.defaultBlockMinutes = val } }
-                    ),
-                    in: 5...240,
-                    step: 5
+        Section {
+            Picker(
+                "默认时间块时长",
+                selection: Binding(
+                    get: { settingsStore.settings.defaultBlockMinutes },
+                    set: { val in settingsStore.update { $0.defaultBlockMinutes = val } }
                 )
-                .padding(.top, 4)
+            ) {
+                ForEach(blockMinutesOptions, id: \.self) { mins in
+                    Text("\(mins) 分钟").tag(mins)
+                }
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 10)
+            .pickerStyle(.menu)
 
-            paperToggleRow(
-                "交换滑动方向",
-                subtitle: "左滑完成，右滑改期",
+            Stepper(
+                value: Binding(
+                    get: { settingsStore.settings.defaultBlockMinutes },
+                    set: { val in settingsStore.update { $0.defaultBlockMinutes = val } }
+                ),
+                in: 5...240,
+                step: 5
+            ) {
+                LabeledContent("微调时长") {
+                    Text("\(settingsStore.settings.defaultBlockMinutes) 分钟")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+            }
+
+            Toggle(
                 isOn: Binding(
                     get: { settingsStore.settings.swapSwipe },
                     set: { val in settingsStore.update { $0.swapSwipe = val } }
                 )
-            )
+            ) {
+                Text("交换滑动方向")
+            }
+        } header: {
+            Text("待办与手势")
+        } footer: {
+            Text("开启后：左滑完成，右滑改期")
         }
     }
 
     private var feedbackSection: some View {
-        paperSection("交互反馈") {
-            paperToggleRow(
+        Section {
+            Toggle(
                 "震动反馈",
-                subtitle: "长按、拖拽与滑动提交时轻震",
                 isOn: Binding(
                     get: { settingsStore.settings.hapticFeedback },
                     set: { val in
@@ -846,9 +708,8 @@ public struct PreferencesSettingsView: View {
                 )
             )
 
-            paperToggleRow(
+            Toggle(
                 "音效反馈",
-                subtitle: "完成待办时播放轻提示音",
                 isOn: Binding(
                     get: { settingsStore.settings.soundFeedback },
                     set: { val in
@@ -859,92 +720,35 @@ public struct PreferencesSettingsView: View {
                     }
                 )
             )
+        } header: {
+            Text("交互反馈")
+        } footer: {
+            Text("震动用于长按、拖拽与滑动提交；音效在完成待办时播放轻提示音。")
         }
     }
 
     private var fluencySection: some View {
-        paperSection("显示与流畅度", footer: fluencyStatusSummary) {
-            let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-            ForEach(GokePerformanceMode.allCases) { mode in
-                let isSelected = selectedPerformanceMode == mode
-                Button {
-                    withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                        performanceModeRaw = mode.rawValue
+        Section {
+            Picker("显示模式", selection: $performanceModeRaw) {
+                ForEach(GokePerformanceMode.allCases) { mode in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(mode.displayName)
+                        Text(friendlyModeDescription(mode))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                } label: {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(mode.displayName)
-                                .font(GokeTypography.bodyLarge)
-                                .foregroundStyle(theme.ink)
-                            Text(friendlyModeDescription(mode))
-                                .font(.caption)
-                                .foregroundStyle(theme.muted)
-                        }
-                        Spacer(minLength: 8)
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(theme.accent)
-                                .transition(simplifyMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintRow)
-            }
-        }
-    }
-
-    private func paperSection<Content: View>(
-        _ title: String,
-        footer: String? = nil,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(GokeTypography.labelLarge)
-                .foregroundStyle(theme.muted)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
-
-            VStack(alignment: .leading, spacing: 2) {
-                content()
-            }
-
-            if let footer, !footer.isEmpty {
-                Text(footer)
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 4)
-            }
-        }
-    }
-
-    private func paperToggleRow(
-        _ title: String,
-        subtitle: String? = nil,
-        isOn: Binding<Bool>
-    ) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(GokeTypography.bodyLarge)
-                    .foregroundStyle(theme.ink)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(theme.muted)
+                    .tag(mode.rawValue)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("显示与流畅度")
+        } footer: {
+            if let summary = fluencyStatusSummary {
+                Text(summary)
+            }
         }
-        .tint(theme.accent)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 10)
     }
 }
 
@@ -994,23 +798,16 @@ public struct ReminderSettingsView: View {
 
     public var body: some View {
         Form {
-            Group {
-                permissionSection
-                reminderSwitchesSection
-                quickAddRemindSection
-                alertChimeAndSnoozeSection
-                dailyDigestSection
-                liveActivitySection
-                upcomingQueueSection
-            }
-            .listRowBackground(theme.surface)
+            permissionSection
+            reminderSwitchesSection
+            quickAddRemindSection
+            alertChimeAndSnoozeSection
+            dailyDigestSection
+            liveActivitySection
+            upcomingQueueSection
         }
         .gokePaperListStyle()
-        .navigationTitle("提醒与通知")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "提醒与通知")
         .task {
             await refreshStatusAndPlan()
         }
@@ -1108,7 +905,7 @@ public struct ReminderSettingsView: View {
                     LabeledContent("提前时间") {
                         Text(formatLeadSummary(settingsStore.settings.effectiveCourseRemindMinutes))
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -1145,7 +942,7 @@ public struct ReminderSettingsView: View {
                     LabeledContent("提前时间") {
                         Text(formatLeadSummary(settingsStore.settings.effectiveExamRemindMinutes))
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -1231,7 +1028,7 @@ public struct ReminderSettingsView: View {
                 LabeledContent("提前时间") {
                     Text(formatLeadSummary(qCfg.effectiveRemindMinutes))
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -1262,7 +1059,7 @@ public struct ReminderSettingsView: View {
                     LabeledContent("强提醒提前") {
                         Text(formatLeadSummary(qCfg.effectivePersistentRemindMinutes))
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -1315,10 +1112,10 @@ public struct ReminderSettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(chime.displayName)
                                     .font(.body)
-                                    .foregroundStyle(theme.ink)
+                                    .foregroundStyle(.primary)
                                 Text(chime.subtitle)
                                     .font(.caption)
-                                    .foregroundStyle(theme.muted)
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 8)
                             if isSelected {
@@ -1329,7 +1126,7 @@ public struct ReminderSettingsView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
+                    .buttonStyle(.plain)
 
                     if chime != .silent {
                         Button {
@@ -1341,7 +1138,7 @@ public struct ReminderSettingsView: View {
                                 .frame(width: 36, height: 36)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.borderless)
                         .accessibilityLabel("试听\(chime.displayName)")
                     }
                 }
@@ -1420,11 +1217,11 @@ public struct ReminderSettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)
                                 .font(.body)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Text(item.body)
                                 .font(.caption)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
@@ -1511,6 +1308,13 @@ public struct DataManagementView: View {
 
     private let backupKeepPresets = [7, 14, 30]
 
+    private var backupKeepOptions: [Int] {
+        let current = settingsStore.settings.backupKeep
+        return backupKeepPresets.contains(current)
+            ? backupKeepPresets
+            : (backupKeepPresets + [current]).sorted()
+    }
+
     public init() {}
 
     private var live: AppSnapshot { container.liveSnapshot }
@@ -1529,15 +1333,10 @@ public struct DataManagementView: View {
                 localBackupsListSection
                 resetSection
             }
-            .listRowBackground(theme.surface)
         }
         .listStyle(.insetGrouped)
         .gokePaperListStyle()
-        .navigationTitle("数据与备份")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "数据与备份")
         .confirmationDialog(
             "恢复默认偏好设置？",
             isPresented: $showResetPrefsConfirm,
@@ -1646,39 +1445,32 @@ public struct DataManagementView: View {
                 )
             )
 
-            VStack(alignment: .leading, spacing: 10) {
-                GokeMintStepper(
-                    "保留份数",
-                    valueText: "\(settingsStore.settings.backupKeep) 份",
-                    value: Binding(
-                        get: { settingsStore.settings.backupKeep },
-                        set: { val in settingsStore.update { $0.backupKeep = val } }
-                    ),
-                    in: 1...365
+            Picker(
+                "保留份数",
+                selection: Binding(
+                    get: { settingsStore.settings.backupKeep },
+                    set: { val in settingsStore.update { $0.backupKeep = val } }
                 )
-
-                GokeMintFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    ForEach(backupKeepPresets, id: \.self) { count in
-                        let selected = settingsStore.settings.backupKeep == count
-                        Button {
-                            settingsStore.update { $0.backupKeep = count }
-                        } label: {
-                            Text("\(count) 份")
-                                .font(GokeTypography.labelMedium.weight(selected ? .semibold : .regular))
-                                .monospacedDigit()
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(
-                                    selected ? theme.accentContainer : theme.surfaceHighest,
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(selected ? theme.onAccentContainer : theme.ink)
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
+            ) {
+                ForEach(backupKeepOptions, id: \.self) { count in
+                    Text("\(count) 份").tag(count)
                 }
             }
-            .padding(.vertical, 4)
+            .pickerStyle(.menu)
+
+            Stepper(
+                value: Binding(
+                    get: { settingsStore.settings.backupKeep },
+                    set: { val in settingsStore.update { $0.backupKeep = val } }
+                ),
+                in: 1...365
+            ) {
+                LabeledContent("微调份数") {
+                    Text("\(settingsStore.settings.backupKeep) 份")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+            }
 
             Button {
                 createLocalBackupNow()
@@ -1704,12 +1496,12 @@ public struct DataManagementView: View {
                             Text(file.name)
                                 .font(.body)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Text(SettingsUIHelpers.formatFileSize(file.sizeBytes))
                                 .font(.caption)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -1830,7 +1622,7 @@ private struct ReminderLeadMultiPickerView: View {
                         HStack {
                             Text(minutes == 0 ? "准时提醒" : "提前 \(ReminderScheduler.formatLeadTime(minutes))")
                                 .monospacedDigit()
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark")
@@ -1840,19 +1632,14 @@ private struct ReminderLeadMultiPickerView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
+                    .buttonStyle(.plain)
                 }
             } footer: {
                 Text("可多选，至少保留 1 项")
             }
-            .listRowBackground(theme.surface)
         }
         .gokePaperListStyle()
-        .navigationTitle(title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: title)
     }
 
     private func toggle(_ minutes: Int) {
@@ -1934,7 +1721,6 @@ public struct ImportFileView: View {
                     }
                 }
             }
-            .listRowBackground(theme.surface)
         }
         .gokePaperListStyle()
         .overlay {
@@ -1950,11 +1736,7 @@ public struct ImportFileView: View {
                 )
             }
         }
-        .navigationTitle("导入文件")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "导入文件")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("选取文件") {
@@ -2159,7 +1941,7 @@ public struct ImportFileView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(course.name)
                             .font(.body)
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                         let detail = [
                             "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
                             course.room.isEmpty ? nil : course.room,
@@ -2168,7 +1950,7 @@ public struct ImportFileView: View {
                         Text(detail)
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -2419,14 +2201,14 @@ public struct TrashView: View {
                                     GokeBadge(SettingsUIHelpers.entityTypeLabel(record.entityType), tone: .muted)
                                     Text(record.displayTitle.isEmpty ? "(无标题)" : record.displayTitle)
                                         .font(.body)
-                                        .foregroundStyle(theme.ink)
+                                        .foregroundStyle(.primary)
                                         .lineLimit(1)
                                 }
                                 if let deletedAt = record.deletedAt {
                                     Text("删除于 \(SettingsUIHelpers.formatDateTime(millis: deletedAt))")
                                         .font(.caption)
                                         .monospacedDigit()
-                                        .foregroundStyle(theme.muted)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             Spacer(minLength: 8)
@@ -2455,7 +2237,6 @@ public struct TrashView: View {
                 } footer: {
                     Text("保留 30 天后自动清理")
                 }
-                .listRowBackground(theme.surface)
             }
         }
         .listStyle(.insetGrouped)
@@ -2484,11 +2265,7 @@ public struct TrashView: View {
                 }
             }
         }
-        .navigationTitle("回收站")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "回收站")
         .toolbar {
             if !deletedRecords.isEmpty {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -2613,24 +2390,24 @@ public struct ChangeHistoryView: View {
                                             Text(SettingsUIHelpers.formatDateTime(millis: op.createdAt))
                                                 .font(.caption)
                                                 .monospacedDigit()
-                                                .foregroundStyle(theme.muted)
+                                                .foregroundStyle(.secondary)
                                         }
                                         Text(op.description.isEmpty ? "数据变更" : op.description)
                                             .font(.body)
-                                            .foregroundStyle(theme.ink)
+                                            .foregroundStyle(.primary)
                                             .multilineTextAlignment(.leading)
 
                                         if let cs {
                                             Text("+\(cs.addCount) 新增 · ~\(cs.modifyCount) 修改 · -\(cs.removeCount) 删除")
                                                 .font(.caption)
                                                 .monospacedDigit()
-                                                .foregroundStyle(theme.muted)
+                                                .foregroundStyle(.secondary)
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.mintRow)
+                                .buttonStyle(.plain)
 
                                 if canUndo {
                                     GokeMintActionPill("撤销", style: .tonal) {
@@ -2659,10 +2436,10 @@ public struct ChangeHistoryView: View {
                                                 .foregroundStyle(changeBadgeColor(change))
                                             Text(SettingsUIHelpers.entityTypeLabel(change.record.entityType))
                                                 .font(.caption)
-                                                .foregroundStyle(theme.muted)
+                                                .foregroundStyle(.secondary)
                                             Text(change.record.displayTitle)
                                                 .font(.subheadline)
-                                                .foregroundStyle(theme.ink)
+                                                .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                         }
                                     }
@@ -2670,7 +2447,7 @@ public struct ChangeHistoryView: View {
                                         Text("以及其余 \(cs.changes.count - 20) 条变更...")
                                             .font(.caption)
                                             .monospacedDigit()
-                                            .foregroundStyle(theme.muted)
+                                            .foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -2678,7 +2455,6 @@ public struct ChangeHistoryView: View {
                         .padding(.vertical, 2)
                     }
                 }
-                .listRowBackground(theme.surface)
             }
         }
         .listStyle(.insetGrouped)
@@ -2694,11 +2470,7 @@ public struct ChangeHistoryView: View {
                 )
             }
         }
-        .navigationTitle("操作历史")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "操作历史")
         .refreshable {
             await reloadHistory()
         }
@@ -2790,15 +2562,10 @@ public struct ReliabilityView: View {
                 platformHealthSection
                 errorHistorySection
             }
-            .listRowBackground(theme.surface)
         }
         .listStyle(.insetGrouped)
         .gokePaperListStyle()
-        .navigationTitle("权限与自检")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "权限与自检")
         .refreshable {
             await runDiagnostics()
         }
@@ -2812,7 +2579,7 @@ public struct ReliabilityView: View {
         }
         .sheet(isPresented: $showDiagnosticSheet) {
             diagnosticReportSheet
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
         }
         .confirmationDialog("清空异常日志", isPresented: $showClearErrorsConfirm, titleVisibility: .visible) {
             Button("清空全部日志", role: .destructive) {
@@ -2839,10 +2606,10 @@ public struct ReliabilityView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(healthy ? "核心服务运行正常" : "部分权限待开启")
                         .font(.headline)
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                     Text(healthy ? "已就绪" : "请检查下方未授权项")
                         .font(.subheadline)
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 4)
@@ -2974,7 +2741,7 @@ public struct ReliabilityView: View {
                         .foregroundStyle(theme.success)
                     Text("暂无异常")
                         .font(.body)
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                 }
                 .padding(.vertical, 2)
             } else {
@@ -2995,18 +2762,18 @@ public struct ReliabilityView: View {
                                 Text(entry.formattedDateTime)
                                     .font(.caption2)
                                     .monospacedDigit()
-                                    .foregroundStyle(theme.muted)
+                                    .foregroundStyle(.secondary)
                             }
                             Text(entry.summary)
                                 .font(.subheadline)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
                         .padding(.vertical, 2)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -3018,7 +2785,7 @@ public struct ReliabilityView: View {
                         .font(.subheadline)
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -3047,7 +2814,7 @@ public struct ReliabilityView: View {
                             Text("\(container.recentErrors.count) 条记录")
                                 .font(.caption)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
 
                         if !container.recentErrors.isEmpty {
@@ -3060,12 +2827,11 @@ public struct ReliabilityView: View {
                     Section("诊断详情") {
                         Text(diagnosticReportText)
                             .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .padding(.vertical, 4)
                     }
                 }
-                .listRowBackground(theme.surface)
             }
             .listStyle(.insetGrouped)
             .gokePaperListStyle()
@@ -3118,7 +2884,7 @@ public struct ReliabilityView: View {
                         .foregroundStyle(statusColor)
                     Text(title)
                         .font(.body)
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                     Text(statusText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(statusColor)
@@ -3126,7 +2892,7 @@ public struct ReliabilityView: View {
                 Text(detail)
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
@@ -3195,15 +2961,10 @@ public struct WidgetsGalleryView: View {
                 liveActivitySection
                 setupGuideSection
             }
-            .listRowBackground(theme.surface)
         }
         .listStyle(.insetGrouped)
         .gokePaperListStyle()
-        .navigationTitle("桌面小组件")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "桌面小组件")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("刷新小组件") {
@@ -3252,18 +3013,18 @@ public struct WidgetsGalleryView: View {
                 if let next = nextUp {
                     Text(next.occurrence.course.name)
                         .font(.headline)
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                         .lineLimit(2)
                     if !next.occurrence.room.isEmpty {
                         Text(next.occurrence.room)
                             .font(.subheadline)
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 } else {
                     Text("暂无课程")
                         .font(.headline)
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                 }
             }
             .padding(.vertical, 4)
@@ -3285,7 +3046,7 @@ public struct WidgetsGalleryView: View {
             if todayAgenda.isEmpty {
                 Text("今天没有安排")
                     .font(.subheadline)
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
             } else {
                 ForEach(Array(todayAgenda.prefix(3).enumerated()), id: \.offset) { _, item in
                     HStack(spacing: 10) {
@@ -3294,13 +3055,13 @@ public struct WidgetsGalleryView: View {
                             .frame(width: 7, height: 7)
                         Text(agendaItemTitle(item))
                             .font(.body)
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         Text(agendaItemTime(item))
                             .font(.footnote)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -3354,11 +3115,11 @@ public struct WidgetsGalleryView: View {
                     .frame(width: 20)
                 Text(title)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(.primary)
             }
             Text(subtitle)
                 .font(.footnote)
-                .foregroundStyle(theme.muted)
+                .foregroundStyle(.secondary)
             Text(families)
                 .font(.caption)
                 .foregroundStyle(theme.accent)
@@ -3495,15 +3256,10 @@ public struct AboutView: View {
                 communityAndDiagnosticsSection
                 licenseAndAckSection
             }
-            .listRowBackground(theme.surface)
         }
         .listStyle(.insetGrouped)
         .gokePaperListStyle()
-        .navigationTitle("关于")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "关于")
         .task {
             errorLogs = await container.errorLog.entries()
         }
@@ -3511,16 +3267,16 @@ public struct AboutView: View {
             switch sheet {
             case .qqGroup:
                 qqGroupSheet
-                    .gokePaperSheet(detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
             case .license:
                 licenseSheet
-                    .gokePaperSheet(detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
             case .oss:
                 ossAcknowledgmentsSheet
-                    .gokePaperSheet(detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
             case .errorLogs:
                 errorLogsSheet
-                    .gokePaperSheet(detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
     }
@@ -3534,12 +3290,12 @@ public struct AboutView: View {
                     HStack(spacing: 8) {
                         Text("工课 · Goke")
                             .font(.title3.weight(.bold))
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                         GokeBadge(GokeAppVersion.shortLabel, tone: .accent)
                     }
                     Text("广工课表与日程")
                         .font(.subheadline)
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 0)
@@ -3572,12 +3328,12 @@ public struct AboutView: View {
                     } else if updateManager.status == .upToDate {
                         Text("已是最新")
                             .font(.subheadline)
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     } else {
                         Text(GokeAppVersion.shortLabel)
                             .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     }
                 } label: {
                     HStack(spacing: 14) {
@@ -3587,7 +3343,7 @@ public struct AboutView: View {
                         )
                         Text("检查更新")
                             .font(.body)
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -3611,10 +3367,10 @@ public struct AboutView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SideStore 软件源")
                                 .font(.body)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             Text(updateManager.isSideStoreInstalled ? "一键订阅，后续自动检测更新" : "点击复制源地址，在 SideStore 中添加")
                                 .font(.caption)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -3640,13 +3396,13 @@ public struct AboutView: View {
                     LabeledContent {
                         Text("GitHub")
                             .font(.subheadline)
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                     } label: {
                         HStack(spacing: 14) {
                             GokePaperIcon(systemImage: "chevron.left.forwardslash.chevron.right", color: theme.muted)
                             Text("项目主页")
                                 .font(.body)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                         }
                     }
                 }
@@ -3667,17 +3423,17 @@ public struct AboutView: View {
                     Text(Self.qqGroupNumber)
                         .font(.subheadline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 } label: {
                     HStack(spacing: 14) {
                         GokePaperIcon(systemImage: "person.2", color: theme.muted)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Goke 会员制餐厅")
                                 .font(.body)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             Text("QQ 交流群")
                                 .font(.caption)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -3699,7 +3455,7 @@ public struct AboutView: View {
                         GokePaperIcon(systemImage: "doc.text.magnifyingglass", color: theme.muted)
                         Text("异常日志")
                             .font(.body)
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -3714,17 +3470,17 @@ public struct AboutView: View {
                 LabeledContent {
                     Text("Goke-NC-SA-2.0")
                         .font(.subheadline)
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 } label: {
                     HStack(spacing: 14) {
                         GokePaperIcon(systemImage: "doc.text", color: theme.muted)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("开源协议")
                                 .font(.body)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             Text("非商业开源")
                                 .font(.caption)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -3737,13 +3493,13 @@ public struct AboutView: View {
                     Text("\(Self.ossLibraries.count) 项")
                         .font(.subheadline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 } label: {
                     HStack(spacing: 14) {
                         GokePaperIcon(systemImage: "heart.text.square", color: theme.muted)
                         Text("开源致谢")
                             .font(.body)
-                            .foregroundStyle(theme.ink)
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -3771,21 +3527,20 @@ public struct AboutView: View {
                                 Text(entry.formattedDateTime)
                                     .font(.caption2)
                                     .monospacedDigit()
-                                    .foregroundStyle(theme.muted)
+                                    .foregroundStyle(.secondary)
                             }
                             Text(entry.summary)
                                 .font(.subheadline)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             if !entry.detail.isEmpty {
                                 Text(entry.detail)
                                     .font(.caption2.monospaced())
-                                    .foregroundStyle(theme.muted)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(4)
                             }
                         }
                         .padding(.vertical, 2)
                     }
-                    .listRowBackground(theme.surface)
                 }
             }
             .listStyle(.insetGrouped)
@@ -3832,15 +3587,15 @@ public struct AboutView: View {
                                 LabeledContent {
                                     Text(item.license)
                                         .font(.caption)
-                                        .foregroundStyle(theme.muted)
+                                        .foregroundStyle(.secondary)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.name)
                                             .font(.body)
-                                            .foregroundStyle(theme.ink)
+                                            .foregroundStyle(.primary)
                                         Text(item.url)
                                             .font(.caption)
-                                            .foregroundStyle(theme.muted)
+                                            .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                 }
@@ -3848,14 +3603,12 @@ public struct AboutView: View {
                         }
                     }
                 }
-                .listRowBackground(theme.surface)
 
                 Section("社区致谢") {
                     Text("感谢所有参与工课测试、提交反馈、分享教务适配与配色建议的广工同学和开源社区贡献者。")
                         .font(.subheadline)
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 }
-                .listRowBackground(theme.surface)
             }
             .listStyle(.insetGrouped)
             .gokePaperListStyle()
@@ -3880,17 +3633,17 @@ public struct AboutView: View {
                         qrCodeView(payload: Self.qqGroupURLString)
                             .frame(width: 200, height: 200)
                             .padding(10)
-                            .background(Color(hex: 0xFFFFFF), in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
                             .accessibilityLabel("Goke 会员制餐厅二维码，QQ \(Self.qqGroupNumber)")
 
                         VStack(spacing: 4) {
                             Text("Goke 会员制餐厅")
                                 .font(.headline)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                             Text("QQ \(Self.qqGroupNumber)")
                                 .font(.subheadline)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
 
                         HStack(spacing: GokeSpacing.md) {
@@ -3914,14 +3667,13 @@ public struct AboutView: View {
                                         .frame(minHeight: 44)
                                         .contentShape(Capsule())
                                 }
-                                .buttonStyle(.mintCompact)
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, GokeSpacing.md)
                 }
-                .listRowBackground(theme.surface)
             }
             .listStyle(.insetGrouped)
             .gokePaperListStyle()
@@ -3949,12 +3701,12 @@ public struct AboutView: View {
         } else {
             Image(systemName: "qrcode")
                 .font(.system(size: 72))
-                .foregroundStyle(theme.muted)
+                .foregroundStyle(.secondary)
         }
         #else
         Image(systemName: "qrcode")
             .font(.system(size: 72))
-            .foregroundStyle(theme.muted)
+            .foregroundStyle(.secondary)
         #endif
     }
 
@@ -3985,12 +3737,12 @@ public struct AboutView: View {
             ScrollView {
                 Text(Self.gokeLicenseText)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(GokeSpacing.lg)
             }
-            .background(theme.paper.ignoresSafeArea())
+            .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("Goke-NC-SA-2.0")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
