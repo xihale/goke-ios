@@ -341,8 +341,6 @@ struct TimetableView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            timetableHeader
-
             if let sem = currentSemester {
                 timetableBody(semester: sem)
             } else if !container.isHydrated {
@@ -351,8 +349,9 @@ struct TimetableView: View {
                 emptySemesterView
             }
         }
-        .background { theme.paper.ignoresSafeArea() }
-        .toolbar(.hidden, for: .navigationBar)
+        .gokeRootScreen(background: .plain)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { timetableToolbar }
         .sheet(item: $activeSheet, onDismiss: flushPendingSheetAction) { sheet in
             switch sheet {
             case .weekPicker:
@@ -363,11 +362,11 @@ struct TimetableView: View {
                     semester: currentSemester,
                     nonEmptyWeeks: pickerNonEmptyWeeks
                 )
-                .gokePaperSheet(theme, detents: [.medium])
+                .gokeSheet(detents: Set([.medium]))
 
             case .export:
                 TimetableExportSheet(initialWeek: selectedWeek)
-                    .gokePaperSheet(theme, detents: [.large])
+                    .gokeSheet(detents: Set([.large]))
 
             case .previewCourse(let occ):
                 CourseQuickPreviewSheet(
@@ -398,7 +397,7 @@ struct TimetableView: View {
                         activeSheet = nil
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: Set([.medium, .large]))
 
             case .emptySlot(let draft):
                 CourseEditView(
@@ -409,11 +408,11 @@ struct TimetableView: View {
                     initialWeek: draft.week,
                     isSheet: true
                 )
-                .gokePaperSheet(theme, detents: [.large])
+                .gokeSheet(detents: Set([.large]))
 
             case .boxSelectTodo(let draft):
                 BoxSelectTimedTaskSheet(draft: draft)
-                    .gokePaperSheet(theme, detents: [.medium])
+                    .gokeSheet(detents: Set([.medium]))
 
             case .rescheduleConfirm(let draft):
                 ReschedulePickConfirmSheet(
@@ -434,7 +433,7 @@ struct TimetableView: View {
                         }
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: Set([.medium, .large]))
             }
         }
         .task(id: cacheKey) {
@@ -488,115 +487,98 @@ struct TimetableView: View {
         }
     }
 
-    // MARK: - Android 1:1 64pt Left-Aligned Paper Header
+    // MARK: - Native Toolbar
 
-    private var timetableHeader: some View {
-        HStack(alignment: .center, spacing: 8) {
+    private func openWeekPicker() {
+        if let sem = currentSemester {
+            pickerNonEmptyWeeks = TimetableLayout.nonEmptyWeeks(
+                snapshot: container.liveSnapshot,
+                semester: sem
+            )
+        } else {
+            pickerNonEmptyWeeks = []
+        }
+        activeSheet = .weekPicker
+    }
+
+    private var showsReturnToCurrentWeek: Bool {
+        currentSemester != nil && selectedWeek != actualCurrentWeek
+            && actualCurrentWeek >= 1 && actualCurrentWeek <= totalWeeks
+    }
+
+    @ToolbarContentBuilder
+    private var timetableToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
             if currentSemester != nil {
-                HStack(alignment: .center, spacing: 8) {
-                    Button {
-                        if let sem = currentSemester {
-                            pickerNonEmptyWeeks = TimetableLayout.nonEmptyWeeks(
-                                snapshot: container.liveSnapshot,
-                                semester: sem
-                            )
-                        } else {
-                            pickerNonEmptyWeeks = []
+                Button(action: openWeekPicker) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text("第 \(selectedWeek) 周")
+                                .font(.headline)
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        activeSheet = .weekPicker
-                    } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 3) {
-                                Text("第 \(selectedWeek) 周")
-                                    .font(.system(size: 22, weight: .semibold))
-                                    .foregroundStyle(theme.ink)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .contentTransition(.numericText())
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(theme.muted)
-                            }
-                            if !selectedWeekDateRangeText.isEmpty {
-                                Text(selectedWeekDateRangeText)
-                                    .font(.system(size: 12, weight: .regular))
-                                    .foregroundStyle(theme.muted)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                            }
+                        if !selectedWeekDateRangeText.isEmpty {
+                            Text(selectedWeekDateRangeText)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
-                        .padding(.vertical, 2)
-                        .frame(minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintCompact)
-                    .accessibilityLabel("选择周次，当前第 \(selectedWeek) 周 \(selectedWeekDateRangeText)")
-
-                    if selectedWeek != actualCurrentWeek && actualCurrentWeek >= 1 && actualCurrentWeek <= totalWeeks {
-                        GokeReturnPill("回本周") {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                selectedWeekOverride = actualCurrentWeek
-                            }
-                        }
-                        .transition(simplifyMotion ? .opacity : .scale(scale: 0.88).combined(with: .opacity))
-                    }
-                }
-                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedWeek)
-            } else {
-                Text("课表")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(theme.ink)
                     .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 0) {
-                if currentSemester != nil {
-                    Button {
-                        router.present(.courseEdit())
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.ink)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.mintCompact)
-                    .accessibilityLabel("添加课程")
-
-                    Button {
-                        activeSheet = .export
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.ink)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.mintCompact)
-                    .accessibilityLabel("导出与分享课表")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-
-                if currentSemester != nil || container.isHydrated {
-                    Button {
-                        router.push(.editTimetable)
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.ink)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedWeek)
+                .accessibilityLabel("选择周次，当前第 \(selectedWeek) 周 \(selectedWeekDateRangeText)")
+            } else {
+                Text("课表").font(.headline)
+            }
+        }
+        if showsReturnToCurrentWeek {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("回本周") {
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        selectedWeekOverride = actualCurrentWeek
                     }
-                    .buttonStyle(.mintCompact)
-                    .accessibilityLabel("编辑课表与学期管理")
+                }
+                .accessibilityLabel("回到本周")
+            }
+        }
+        if currentSemester != nil {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    router.present(.courseEdit())
+                } label: {
+                    Label("添加课程", systemImage: "plus")
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .frame(height: 64)
-        .background(theme.paper)
+        if currentSemester != nil || container.isHydrated {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if currentSemester != nil {
+                        Button {
+                            activeSheet = .export
+                        } label: {
+                            Label("导出与分享课表", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button {
+                        router.push(.editTimetable)
+                    } label: {
+                        Label("编辑课表与学期管理", systemImage: "pencil")
+                    }
+                } label: {
+                    Label("更多", systemImage: "ellipsis.circle")
+                }
+            }
+        }
     }
 
     private func flushPendingSheetAction() {
@@ -885,19 +867,14 @@ struct TimetableView: View {
     }
 
     private var emptySemesterView: some View {
-        GokeEmptyState(
-            systemImage: "calendar.day.timeline.left",
-            title: "还没有课表",
-            subtitle: nil,
-            primaryActionTitle: "登录教务",
-            onPrimaryAction: {
-                router.push(.jxfw)
-            },
-            secondaryActionTitle: "新建学期",
-            onSecondaryAction: {
-                router.push(.editTimetable)
-            }
-        )
+        ContentUnavailableView {
+            Label("还没有课表", systemImage: "calendar.day.timeline.left")
+        } actions: {
+            Button("登录教务") { router.push(.jxfw) }
+                .buttonStyle(.borderedProminent)
+            Button("新建学期") { router.push(.editTimetable) }
+                .buttonStyle(.bordered)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1546,7 +1523,7 @@ private struct TimetableWeekPageView: View {
                         stackedClusterSlots = nil
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: Set([.medium, .large]))
             }
         }
     }
@@ -3963,6 +3940,6 @@ private struct TimetableStackedClusterSheet: View {
                 }
             }
         }
-        .gokePaperSheet(theme, detents: [.medium, .large])
+        .gokeSheet(detents: Set([.medium, .large]))
     }
 }

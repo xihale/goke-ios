@@ -265,7 +265,7 @@ struct CourseDetailView: View {
                     course: course,
                     semester: semester
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: Set([.medium, .large]))
             }
         }
     }
@@ -1001,6 +1001,7 @@ struct CourseEditView: View {
     @State private var activeSlotIndex: Int = 0
     @State private var originalSiblings: [Course] = []
     @State private var showDeleteConfirm: Bool = false
+    @State private var baselineDraft: DraftSnapshot?
     @FocusState private var isNameFocused: Bool
 
     init(
@@ -1043,6 +1044,27 @@ struct CourseEditView: View {
     private var safeActiveSlotIndex: Int {
         guard !slots.isEmpty else { return 0 }
         return min(max(0, activeSlotIndex), slots.count - 1)
+    }
+
+    private struct DraftSnapshot: Equatable {
+        var name: String
+        var teacher: String
+        var colorIndex: Int
+        var remindPersistent: Bool
+        var note: String
+        var slots: [SlotDraft]
+    }
+
+    private var currentDraft: DraftSnapshot {
+        DraftSnapshot(
+            name: name, teacher: teacher, colorIndex: colorIndex,
+            remindPersistent: remindPersistent, note: note, slots: slots
+        )
+    }
+
+    private var isDirty: Bool {
+        guard let baseline = baselineDraft else { return false }
+        return baseline != currentDraft
     }
 
     private var canSave: Bool {
@@ -1116,8 +1138,15 @@ struct CourseEditView: View {
         if isSheet {
             NavigationStack {
                 editorForm
+                    .gokeEditorToolbar(
+                        title: nil,
+                        canSave: canSave,
+                        isDirty: isDirty,
+                        onCancel: { dismiss() },
+                        onSave: { saveCourse() }
+                    )
             }
-            .gokePaperSheet(theme, detents: [.large])
+            .gokeSheet(detents: Set([.large]))
         } else {
             editorForm
         }
@@ -1474,17 +1503,14 @@ struct CourseEditView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            if isSheet {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+            if !isSheet {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        saveCourse()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(!canSave)
                 }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
-                    saveCourse()
-                }
-                .fontWeight(.semibold)
-                .disabled(!canSave)
             }
         }
         .confirmationDialog("删除此课程？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
@@ -1660,6 +1686,7 @@ struct CourseEditView: View {
             ]
             activeSlotIndex = 0
         }
+        baselineDraft = currentDraft
     }
 
     private func saveCourse() {
@@ -2062,16 +2089,16 @@ struct EditTimetableView: View {
             switch sheet {
             case .createSemester:
                 SemesterFormSheet(semester: nil)
-                    .gokePaperSheet(theme, detents: [.medium, .large])
+                    .gokeSheet(detents: Set([.medium, .large]))
             case .editSemester(let sem):
                 SemesterFormSheet(semester: sem)
-                    .gokePaperSheet(theme, detents: [.medium, .large])
+                    .gokeSheet(detents: Set([.medium, .large]))
             case .copySemester(let sem):
                 CopySemesterSheet(
                     source: sem,
                     courses: live.courses.filter { $0.semesterId == sem.id }
                 )
-                .gokePaperSheet(theme, detents: [.medium])
+                .gokeSheet(detents: Set([.medium]))
             }
         }
         .confirmationDialog(
