@@ -1346,63 +1346,6 @@ struct GokeFeatureHeader: View {
     }
 }
 
-/// Native Apple prominent full-width form submit button (`.borderedProminent`, `.large`, `12pt` radius).
-struct GokePrimaryActionButton: View {
-    private let title: String
-    private let systemImage: String?
-    private let isLoading: Bool
-    private let isDisabled: Bool
-    private let tint: Color?
-    private let action: () -> Void
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        isLoading: Bool = false,
-        isDisabled: Bool = false,
-        tint: Color? = nil,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.isLoading = isLoading
-        self.isDisabled = isDisabled
-        self.tint = tint
-        self.action = action
-    }
-
-    var body: some View {
-        let fillColor = tint ?? theme.accent
-        let labelColor: Color = tint == nil ? theme.onAccent : .white
-        let effectiveDisabled = isDisabled || isLoading
-        Button(action: action) {
-            HStack(spacing: GokeSpacing.sm) {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(labelColor)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.headline)
-                }
-                Text(title)
-                    .font(.headline)
-            }
-            .foregroundStyle(labelColor)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                    .fill(effectiveDisabled ? fillColor.opacity(0.45) : fillColor)
-            )
-        }
-        .buttonStyle(.mintCompact)
-        .disabled(effectiveDisabled)
-    }
-}
-
 // MARK: - iOS 17 Compatible Spinning Symbol Modifier
 
 /// Applies continuous SF Symbol rotation on iOS 18+, graceful `.pulse` feedback on iOS 17,
