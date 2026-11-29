@@ -2424,6 +2424,14 @@ private struct TimetableWeekPageView: View {
             }
         }
         .buttonStyle(.mintCompact)
+        .accessibilityLabel(
+            [
+                occ.course.name,
+                TodayFormatters.weekdayLabel(occ.date.dayOfWeek),
+                span > 1 ? "第\(occ.startPeriod)至\(occ.startPeriod + span - 1)节" : "第\(occ.startPeriod)节",
+                occ.room
+            ].filter { !$0.isEmpty }.joined(separator: "，")
+        )
     }
 
     // MARK: - Current Time Line (Android 1.25pt Rounded Hairline, No Heavy Dot)

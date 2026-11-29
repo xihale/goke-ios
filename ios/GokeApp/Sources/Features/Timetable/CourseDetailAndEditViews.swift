@@ -14,8 +14,6 @@ private struct CoursePaperSection<Content: View>: View {
     let footerColor: Color?
     let content: Content
 
-    @Environment(\.gokeTheme) private var theme
-
     init(
         _ title: String? = nil,
         footer: String? = nil,
@@ -28,32 +26,17 @@ private struct CoursePaperSection<Content: View>: View {
         self.content = content()
     }
 
+    /// Native grouped `Section`: one row per section so in-row dividers/steppers keep their layout.
     var body: some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            if let title, !title.isEmpty {
-                Text(title)
-                    .font(GokeTypography.labelLarge)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.muted)
-                    .padding(.horizontal, 4)
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                content
-            }
-            .padding(GokeSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                    .fill(theme.surface)
-            )
-
+        Section {
+            VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, GokeSpacing.xs)
+        } header: {
+            if let title, !title.isEmpty { Text(title) }
+        } footer: {
             if let footer, !footer.isEmpty {
-                Text(footer)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(footerColor ?? theme.muted)
-                    .padding(.horizontal, 4)
+                Text(footer).foregroundStyle(footerColor ?? Color.secondary)
             }
         }
     }
@@ -63,10 +46,7 @@ private struct CoursePaperDivider: View {
     @Environment(\.gokeTheme) private var theme
 
     var body: some View {
-        Rectangle()
-            .fill(theme.outlineVariant.opacity(0.45))
-            .frame(height: 0.5)
-            .padding(.vertical, GokeSpacing.sm)
+        Divider().padding(.vertical, GokeSpacing.sm)
     }
 }
 
@@ -282,8 +262,8 @@ struct CourseDetailView: View {
             maxWeeks: semester?.totalWeeks ?? CourseNotes.defaultMaxWeeks
         )
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+        return Form {
+            Group {
                 // Botanical Top Header Card
                 VStack(alignment: .leading, spacing: GokeSpacing.sm) {
                     HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
@@ -561,10 +541,8 @@ struct CourseDetailView: View {
                 }
                 .buttonStyle(.mintRow)
             }
-            .padding(GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
         }
-        .background(theme.paper.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func splitLocations(_ raw: String) -> [String] {
@@ -779,8 +757,8 @@ private struct CourseExceptionSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+            Form {
+                Group {
                     CoursePaperSection("原上课周次") {
                         HStack {
                             Text("原周次")
@@ -884,9 +862,7 @@ private struct CourseExceptionSheet: View {
                         }
                     }
                 }
-                .padding(GokeSpacing.lg)
             }
-            .background(theme.paper.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("单周调停课")
             .navigationBarTitleDisplayMode(.inline)
@@ -1153,8 +1129,8 @@ struct CourseEditView: View {
     }
 
     private var editorForm: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+        Form {
+            Group {
                 if !conflicts.isEmpty {
                     GokeConflictCard(title: "与已有课程时间冲突（\(conflicts.count) 处）") {
                         ForEach(conflicts.prefix(4)) { item in
@@ -1494,10 +1470,7 @@ struct CourseEditView: View {
                     .buttonStyle(.mintRow)
                 }
             }
-            .padding(GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
         }
-        .background(theme.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(existingCourse == nil ? "新建课程" : "编辑课程")
         .navigationBarTitleDisplayMode(.inline)
@@ -1907,8 +1880,8 @@ struct EditTimetableView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+        Form {
+            Group {
                 if trimmedQuery.isEmpty {
                     jxfwSyncCard
                 }
@@ -2033,10 +2006,7 @@ struct EditTimetableView: View {
                     }
                 }
             }
-            .padding(GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
         }
-        .background(theme.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .searchable(text: $searchText, prompt: "搜索学期、课程、教室或教师")
         .overlay {
@@ -2472,8 +2442,8 @@ private struct CopySemesterSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+            Form {
+                Group {
                     CoursePaperSection("新学期信息") {
                         TextField("新学期名称", text: $name)
                             .font(GokeTypography.bodyLarge)
@@ -2513,9 +2483,7 @@ private struct CopySemesterSheet: View {
                         .tint(theme.accent)
                     }
                 }
-                .padding(GokeSpacing.lg)
             }
-            .background(theme.paper.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("复制到下学期")
             .navigationBarTitleDisplayMode(.inline)
@@ -2610,8 +2578,8 @@ private struct SemesterFormSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+            Form {
+                Group {
                     CoursePaperSection("学期信息") {
                         TextField("学期名称", text: $name)
                             .font(GokeTypography.bodyLarge)
@@ -2650,9 +2618,7 @@ private struct SemesterFormSheet: View {
                         }
                     }
                 }
-                .padding(GokeSpacing.lg)
             }
-            .background(theme.paper.ignoresSafeArea())
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(semester == nil ? "新建学期" : "编辑学期")
             .navigationBarTitleDisplayMode(.inline)
@@ -2814,8 +2780,8 @@ struct PeriodsEditView: View {
         let afternoonIndices = periods.count > 4 ? Array(4..<min(9, periods.count)) : []
         let eveningIndices = periods.count > 9 ? Array(9..<periods.count) : []
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+        return Form {
+            Group {
                 if !morningIndices.isEmpty {
                     CoursePaperSection("\(semester.name) · 上午（第 1–\(morningIndices.count) 节）") {
                         ForEach(Array(morningIndices.enumerated()), id: \.element) { offset, idx in
@@ -2912,10 +2878,8 @@ struct PeriodsEditView: View {
                     .buttonStyle(.mintRow)
                 }
             }
-            .padding(GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
         }
-        .background(theme.paper.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func periodRow(index: Int, item: EditablePeriod) -> some View {
@@ -3211,8 +3175,8 @@ struct TimetableExportSheet: View {
     }
 
     private func exportForm(semester: Semester) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.lg) {
+        Form {
+            Group {
                 VStack(alignment: .leading, spacing: GokeSpacing.sm) {
                     Text("预览")
                         .font(GokeTypography.labelLarge)
@@ -3333,10 +3297,7 @@ struct TimetableExportSheet: View {
                     }
                 }
             }
-            .padding(GokeSpacing.lg)
-            .padding(.bottom, GokeSpacing.xl)
         }
-        .background(theme.paper.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
     }
 
