@@ -11,6 +11,7 @@ public enum HotWaterErrorCode: String, Sendable, Hashable, Codable {
     case bluetoothDisabled = "BLUETOOTH_DISABLED"
     case deviceNotFound = "DEVICE_NOT_FOUND"
     case deviceDisabled = "DEVICE_DISABLED"
+    case insufficientBalance = "INSUFFICIENT_BALANCE"
     case authFailed = "AUTH_FAILED"
     case networkError = "NETWORK_ERROR"
     case bleError = "BLE_ERROR"

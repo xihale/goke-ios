@@ -572,6 +572,11 @@ public final class HotWaterClient {
         bleInFlight = true
         defer { bleInFlight = false }
 
+        let prevPhase = state.phase
+        let needPrecheckBalance =
+            prevPhase != .valveOpen
+                && state.lastCheckAt > 0
+                && (state.canUseAmount <= 0 || state.isArrearage)
         let balanceBeforeCents = state.canUseAmount
         let openedAtMs = store.readValveOpenedAt()
 
@@ -580,6 +585,45 @@ public final class HotWaterClient {
         state.errorCode = .none
         state.errorDetail = ""
         store.syncWidgetSnapshot(from: state)
+
+        if needPrecheckBalance {
+            let uuid = await store.ensureUuid()
+            switch await backend.fetchAccountStatus(userId: userId, uuid: uuid, currentConfig: cfg) {
+            case .err(let code, let detail):
+                let actionAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let err = HotWaterOpResult(ok: false, phase: .error, errorCode: code, detail: detail)
+                state.phase = err.phase
+                state.errorCode = err.errorCode
+                state.errorDetail = err.detail
+                state.lastActionAt = actionAtMs
+                state.busy = false
+                store.writeLastActionAt(actionAtMs)
+                store.syncWidgetSnapshot(from: state)
+                return err
+            case .ok(let statusData):
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                store.writeArrearsSnapshot(
+                    isArrearage: statusData.isArrearage,
+                    arrearsYuan: 0.0,
+                    canUseAmount: statusData.canUseAmount,
+                    checkedAt: nowMs
+                )
+                state.isArrearage = statusData.isArrearage
+                state.canUseAmount = statusData.canUseAmount
+                state.lastCheckAt = nowMs
+                if statusData.canUseAmount <= 0 || statusData.isArrearage {
+                    let err = HotWaterOpResult(ok: false, phase: .error, errorCode: .insufficientBalance)
+                    state.phase = err.phase
+                    state.errorCode = err.errorCode
+                    state.errorDetail = ""
+                    state.lastActionAt = nowMs
+                    state.busy = false
+                    store.writeLastActionAt(nowMs)
+                    store.syncWidgetSnapshot(from: state)
+                    return err
+                }
+            }
+        }
 
         let toggleResult = await backend.toggleValve(
             userId: userId,
@@ -601,6 +645,17 @@ public final class HotWaterClient {
             store.writeValveOpen(true, openedAt: actionAtMs)
         } else if result.ok, result.phase == .idle {
             store.writeValveOpen(false, openedAt: 0)
+        }
+
+        if !result.ok, result.errorCode == .insufficientBalance {
+            state.canUseAmount = min(state.canUseAmount, 0)
+            store.writeArrearsSnapshot(
+                isArrearage: state.isArrearage,
+                arrearsYuan: 0.0,
+                canUseAmount: state.canUseAmount,
+                checkedAt: actionAtMs
+            )
+            state.lastCheckAt = actionAtMs
         }
 
         state.phase = result.phase

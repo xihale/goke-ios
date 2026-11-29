@@ -1108,6 +1108,8 @@ private enum HotWaterUIFormat {
             return "附近未搜索到宿舍水表，请靠近水表后重试"
         case .deviceDisabled:
             return "当前水表不可用或处于欠费停用状态"
+        case .insufficientBalance:
+            return "当前余额不足（¥0.00），请先充值后再开水"
         case .authFailed:
             return "账号认证失败，请检查手机号、密码或验证码"
         case .networkError:
