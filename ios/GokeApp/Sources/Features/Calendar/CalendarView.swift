@@ -222,17 +222,15 @@ private enum CalendarActiveSheet: Identifiable {
 
 // MARK: - CalendarView (Android CalendarScreen.kt 1:1 Parity)
 
-/// Unified paper-surface Calendar screen matching Android `CalendarScreen.kt`.
-/// Features a 64pt paper header with date picker dialog & `GokeSegmentedPill` (`月 / 周`),
-/// a 24pt rounded `theme.surface` grid card with UIKit-backed `GokeHorizontalPager` month/week paging,
-/// dynamic 4/5/6 rows, `1.5pt` today ring, 3-shape Canvas indicators, long-press day preview sheet,
-/// live minute ticker, and unified botanical pastel `GokeAgendaRow` blocks + frameless paper `GokeTaskRow`s.
+/// Native Apple Calendar style screen: toolbar date-jump (`.graphical` DatePicker sheet) and `月 / 周` menu,
+/// an inset-grouped grid with `GokeHorizontalPager` month/week paging (selected-day circle, accent today,
+/// small event dots), long-press day preview sheet, live minute ticker, and an inset-grouped agenda
+/// list of `GokeAgendaRow`s for the selected day.
 struct CalendarView: View {
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -327,7 +325,7 @@ struct CalendarView: View {
         let listColors = Dictionary(uniqueKeysWithValues: live.lists.map { ($0.id, $0.colorIndex) })
 
         ScrollView {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+            VStack(alignment: .leading, spacing: 20) {
                 calendarGridCard(activeGrid: grid)
                 dayAgendaSection(
                     date: selectedDate,
@@ -336,9 +334,9 @@ struct CalendarView: View {
                     listColors: listColors
                 )
             }
-            .padding(.horizontal, GokeSpacing.lg)
-            .padding(.top, GokeSpacing.xs)
-            .padding(.bottom, GokeSpacing.lg)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
         .gokeRootScreen()
         .navigationTitle(grid.headerTitle)
@@ -508,7 +506,7 @@ struct CalendarView: View {
         }
     }
 
-    // MARK: - 24pt Rounded White Calendar Grid Card
+    // MARK: - Inset-Grouped Calendar Grid
 
     private func calendarGridCard(activeGrid: CalendarGridData) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
@@ -518,8 +516,8 @@ struct CalendarView: View {
             HStack(spacing: 0) {
                 ForEach(weekdayHeaders, id: \.self) { label in
                     Text(label)
-                        .font(GokeTypography.labelSmall)
-                        .foregroundStyle(theme.muted)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
@@ -558,11 +556,11 @@ struct CalendarView: View {
             .clipped()
             .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: gridHeight)
         }
-        .padding(.horizontal, GokeSpacing.sm)
+        .padding(.horizontal, 8)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                .fill(theme.surface)
+            Color(.secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         )
         .clipped()
     }
@@ -582,19 +580,19 @@ struct CalendarView: View {
         if counts.pending > 0 { detailParts.append("\(counts.pending) 项待办") }
         if counts.done > 0 { detailParts.append("\(counts.done) 项已完成") }
 
-        return VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            HStack(alignment: .center, spacing: GokeSpacing.sm) {
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(titleText)
-                        .font(GokeTypography.titleMedium)
+                        .font(.headline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     if !detailParts.isEmpty {
                         Text(detailParts.joined(separator: " · "))
-                            .font(.caption)
+                            .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -610,7 +608,9 @@ struct CalendarView: View {
                 }
                 .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: date == today)
             }
-            .padding(.top, GokeSpacing.xs)
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isHeader)
 
             if items.isEmpty {
                 GokeEmptyState(
@@ -619,7 +619,7 @@ struct CalendarView: View {
                 )
                 .frame(maxWidth: .infinity)
             } else {
-                ForEach(items) { item in
+                GokeInsetGroup(items: items) { item in
                     GokeAgendaRow(
                         item: item,
                         now: now,
@@ -751,7 +751,6 @@ private struct CalendarDayCellView: View, Equatable {
     let onTap: () -> Void
     let onLongPress: () -> Void
 
-    @Environment(\.gokeTheme) private var theme
     @State private var didTriggerLongPress: Bool = false
 
     nonisolated static func == (lhs: CalendarDayCellView, rhs: CalendarDayCellView) -> Bool {
@@ -766,10 +765,10 @@ private struct CalendarDayCellView: View, Equatable {
 
     var body: some View {
         let fgColor: Color = {
-            if isSelected { return theme.onAccent }
-            if cell.isToday { return theme.accent }
-            if !cell.isCurrentMonth { return theme.muted.opacity(0.45) }
-            return theme.ink
+            if isSelected { return .white }
+            if cell.isToday { return .accentColor }
+            if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
+            return .primary
         }()
         let markAlpha: Double = cell.isCurrentMonth ? 1.0 : 0.45
 
@@ -784,29 +783,25 @@ private struct CalendarDayCellView: View, Equatable {
                 ZStack {
                     if isSelected {
                         Circle()
-                            .fill(theme.accent)
-                            .frame(width: 30, height: 30)
+                            .fill(cell.isToday ? Color.accentColor : Color.primary)
+                            .frame(width: 32, height: 32)
                             .transition(simplifyMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-                    } else if cell.isToday {
-                        Circle()
-                            .strokeBorder(theme.accent, lineWidth: 1.5)
-                            .frame(width: 30, height: 30)
                     }
 
                     Text("\(cell.date.day)")
-                        .font(.callout.weight((cell.isToday || isSelected) ? .bold : .regular))
+                        .font(.body.weight((cell.isToday || isSelected) ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(fgColor)
+                        .foregroundStyle(isSelected && !cell.isToday ? Color(.systemBackground) : fgColor)
                 }
-                .frame(width: 30, height: 30)
+                .frame(width: 32, height: 32)
                 .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: isSelected)
 
                 if hasMarks {
                     CalendarThreeShapeIndicators(
                         marks: cell.marks,
-                        scheduleColor: theme.accent.opacity(markAlpha),
-                        pendingColor: theme.accent.opacity(markAlpha),
-                        doneColor: theme.muted.opacity(0.85 * markAlpha)
+                        scheduleColor: Color.secondary.opacity(markAlpha),
+                        pendingColor: Color.secondary.opacity(markAlpha),
+                        doneColor: Color(.tertiaryLabel).opacity(markAlpha)
                     )
                     .frame(width: 36, height: 9)
                 } else {
@@ -833,7 +828,7 @@ private struct CalendarDayCellView: View, Equatable {
 }
 
 /// 3-shape Canvas indicators matching Android `CalendarScreen.kt:CalendarIndicators`:
-/// 1. `scheduled > 0`: 1 capsule bar (`6×3pt`)
+/// 1. `scheduled > 0`: 1 filled dot (`r = 2pt`)
 /// 2. `tasks > 0`: up to `3 - count` hollow rings (`r = 2.6pt`, `1pt` stroke)
 /// 3. `doneTasks > 0`: up to `3 - count` filled dots (`r = 2pt`)
 private struct CalendarThreeShapeIndicators: View {
@@ -862,15 +857,13 @@ private struct CalendarThreeShapeIndicators: View {
         let shapes = indicators
         Canvas { context, size in
             guard !shapes.isEmpty else { return }
-            let barW: CGFloat = 6.0
-            let barH: CGFloat = 3.0
-            let ringR: CGFloat = 2.6
+            let ringR: CGFloat = 2.5
             let dotR: CGFloat = 2.0
             let gap: CGFloat = 3.0
 
             var total: CGFloat = 0
             for k in shapes {
-                total += (k == 0 ? barW : (k == 1 ? ringR * 2 : dotR * 2))
+                total += (k == 1 ? ringR * 2 : dotR * 2)
             }
             total += gap * CGFloat(shapes.count - 1)
 
@@ -880,12 +873,12 @@ private struct CalendarThreeShapeIndicators: View {
             for k in shapes {
                 switch k {
                 case 0:
-                    let rect = CGRect(x: x, y: midY - barH / 2.0, width: barW, height: barH)
+                    let rect = CGRect(x: x, y: midY - dotR, width: dotR * 2, height: dotR * 2)
                     context.fill(
-                        Path(roundedRect: rect, cornerRadius: barH / 2.0),
+                        Path(ellipseIn: rect),
                         with: .color(scheduleColor)
                     )
-                    x += barW + gap
+                    x += dotR * 2 + gap
                 case 1:
                     let rect = CGRect(x: x, y: midY - ringR, width: ringR * 2, height: ringR * 2)
                     context.stroke(
@@ -914,7 +907,6 @@ private struct CalendarDatePickerSheet: View {
     let onSelect: (LocalDate) -> Void
     let onCancel: () -> Void
 
-    @Environment(\.gokeTheme) private var theme
     @State private var pickedDate: Date
 
     init(
@@ -942,12 +934,17 @@ private struct CalendarDatePickerSheet: View {
                     displayedComponents: [.date]
                 )
                 .datePickerStyle(.graphical)
-                .tint(theme.accent)
-                .padding(.horizontal, GokeSpacing.md)
-                .padding(.bottom, GokeSpacing.md)
+                .padding(8)
+                .background(
+                    Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(theme.paper.ignoresSafeArea())
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("跳转日期")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -986,7 +983,6 @@ private struct CalendarDayPreviewSheet: View {
     let onCreateNew: () -> Void
     let onViewDay: () -> Void
 
-    @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -999,23 +995,24 @@ private struct CalendarDayPreviewSheet: View {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }()
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: GokeSpacing.sm) {
+            HStack(alignment: .center, spacing: 8) {
                 Text("\(date.month)月\(date.day)日 \(TodayFormatters.weekdayLabel(date.dayOfWeek))")
-                    .font(GokeTypography.titleLarge)
+                    .font(.title3.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(theme.muted.opacity(0.85))
+                        .font(.title3)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.plain)
                 .padding(.trailing, -10)
                 .padding(.vertical, -8)
                 .accessibilityLabel("关闭")
@@ -1024,9 +1021,9 @@ private struct CalendarDayPreviewSheet: View {
 
             if let detailText {
                 Text(detailText)
-                    .font(GokeTypography.bodyMedium)
+                    .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .padding(.top, 4)
                     .padding(.bottom, 12)
             }
@@ -1040,56 +1037,40 @@ private struct CalendarDayPreviewSheet: View {
                 .frame(maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: GokeSpacing.sm) {
-                        ForEach(entries) { entry in
-                            GokeAgendaRow(
-                                item: entry,
-                                now: now,
-                                showTeacher: showTeacher,
-                                listColors: listColors,
-                                onOpenCourse: onOpenCourse,
-                                onOpenEvent: onOpenEvent,
-                                onOpenTask: onOpenTask,
-                                onToggleTask: onToggleTask
-                            )
-                        }
+                    GokeInsetGroup(items: entries) { entry in
+                        GokeAgendaRow(
+                            item: entry,
+                            now: now,
+                            showTeacher: showTeacher,
+                            listColors: listColors,
+                            onOpenCourse: onOpenCourse,
+                            onOpenEvent: onOpenEvent,
+                            onOpenTask: onOpenTask,
+                            onToggleTask: onToggleTask
+                        )
                     }
-                    .padding(.bottom, GokeSpacing.sm)
+                    .padding(.bottom, 8)
                 }
             }
 
-            Rectangle()
-                .fill(theme.outlineVariant.opacity(0.45))
-                .frame(height: 0.5)
+            Divider()
 
             HStack {
-                Button(action: onCreateNew) {
-                    Text("新建")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, GokeSpacing.sm)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
+                Button("新建", action: onCreateNew)
+                    .font(.body)
+                    .frame(minHeight: 44)
 
                 Spacer()
 
-                Button(action: onViewDay) {
-                    Text("查看当天")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, GokeSpacing.sm)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
+                Button("查看当天", action: onViewDay)
+                    .font(.body.weight(.semibold))
+                    .frame(minHeight: 44)
             }
-            .padding(.top, GokeSpacing.xs)
+            .padding(.top, 4)
         }
-        .padding(.horizontal, GokeSpacing.lg)
+        .padding(.horizontal, 16)
         .padding(.top, 20)
-        .padding(.bottom, GokeSpacing.md)
-        .background(theme.paper.ignoresSafeArea())
+        .padding(.bottom, 12)
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 }

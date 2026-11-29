@@ -15,8 +15,6 @@ public struct EventEditView: View {
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
-    @Environment(\.gokePerformance) private var performance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
 
     @State private var didLoadInitialState: Bool = false
@@ -73,10 +71,6 @@ public struct EventEditView: View {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var simplifyMotion: Bool {
-        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-    }
-
     private var navTitle: String { existingEvent == nil ? "新建日程" : "编辑日程" }
 
     private var signature: String {
@@ -119,26 +113,107 @@ public struct EventEditView: View {
 
     private var editorForm: some View {
         Form {
-            Section("基本信息") {
+            Section {
                 TextField("日程标题", text: $title)
+                    .font(.title3)
                     .focused($isTitleFocused)
+                    .submitLabel(.next)
 
+                TextField(kind == .EXAM ? "考场 / 座位号" : "地点", text: $location)
+            }
+
+            Section {
                 Picker("类型", selection: $kind) {
                     Text("日程").tag(EventKind.NORMAL)
                     Text("考试").tag(EventKind.EXAM)
                     Text("倒数日").tag(EventKind.COUNTDOWN)
                 }
                 .pickerStyle(.segmented)
-                .padding(.vertical, 2)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 .onChange(of: kind) { _, newKind in
                     if newKind == .COUNTDOWN {
                         allDay = true
                     }
                 }
+            }
 
-                TextField(kind == .EXAM ? "考场 / 座位号" : "地点", text: $location)
+            Section {
+                if kind != .COUNTDOWN {
+                    Toggle("全天", isOn: $allDay)
+                }
 
-                HStack(spacing: GokeSpacing.sm) {
+                DatePicker(
+                    kind == .COUNTDOWN ? "目标日期" : "开始",
+                    selection: $startDate,
+                    displayedComponents: (allDay || kind == .COUNTDOWN) ? [.date] : [.date, .hourAndMinute]
+                )
+                .onChange(of: startDate) { _, newStart in
+                    if endDate < newStart {
+                        endDate = (allDay || kind == .COUNTDOWN) ? newStart : newStart.addingTimeInterval(3600)
+                    }
+                }
+
+                if kind != .COUNTDOWN {
+                    DatePicker(
+                        "结束",
+                        selection: $endDate,
+                        in: startDate...,
+                        displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]
+                    )
+                }
+
+                if !allDay && kind != .COUNTDOWN {
+                    LabeledContent("时长") {
+                        durationMenu
+                    }
+                }
+            }
+
+            Section {
+                Picker("重复", selection: repeatChoice) {
+                    Text("永不").tag(0)
+                    Text("每天").tag(1)
+                    Text("每周").tag(2)
+                    Text("每月").tag(3)
+                    Text("每年").tag(4)
+                }
+
+                if repeatEnabled {
+                    Stepper(value: $repeatInterval, in: 1...30) {
+                        LabeledContent("间隔", value: "每 \(repeatInterval) \(freqUnit(repeatFreq))")
+                            .monospacedDigit()
+                    }
+
+                    if repeatFreq == .WEEKLY {
+                        weekdayPicker
+                    }
+
+                    Picker("结束重复", selection: $repeatEndMode) {
+                        ForEach(RepeatEndMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+
+                    switch repeatEndMode {
+                    case .never:
+                        EmptyView()
+                    case .until:
+                        DatePicker("截止日期", selection: $repeatUntilDate, displayedComponents: [.date])
+                    case .count:
+                        Stepper(value: $repeatCount, in: 1...200) {
+                            LabeledContent("次数", value: "共 \(repeatCount) 次")
+                                .monospacedDigit()
+                        }
+                    }
+                }
+
+                GokeMultiReminderPicker("提醒", selection: $remindMinutesList)
+            }
+
+            Section {
+                colorPicker
+
+                HStack(spacing: 8) {
                     TextField("分类", text: $category)
 
                     Menu {
@@ -169,160 +244,20 @@ public struct EventEditView: View {
                 }
             }
 
-            Section("时间与重复") {
-                if kind != .COUNTDOWN {
-                    Toggle("全天", isOn: $allDay)
-                }
-
-                DatePicker(
-                    kind == .COUNTDOWN ? "目标日期" : "开始",
-                    selection: $startDate,
-                    displayedComponents: (allDay || kind == .COUNTDOWN) ? [.date] : [.date, .hourAndMinute]
-                )
-                .onChange(of: startDate) { _, newStart in
-                    if endDate < newStart {
-                        endDate = (allDay || kind == .COUNTDOWN) ? newStart : newStart.addingTimeInterval(3600)
-                    }
-                }
-
-                if kind != .COUNTDOWN {
-                    DatePicker(
-                        "结束",
-                        selection: $endDate,
-                        in: startDate...,
-                        displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]
-                    )
-                }
-
-                if !allDay && kind != .COUNTDOWN {
-                    LabeledContent("时长") {
-                        HStack(spacing: 6) {
-                            durationButton(minutes: 30, label: "30分")
-                            durationButton(minutes: 60, label: "1小时")
-                            durationButton(minutes: 120, label: "2小时")
-                        }
-                    }
-                }
-
-                Toggle("重复", isOn: $repeatEnabled)
-
-                if repeatEnabled {
-                    Picker("频率", selection: $repeatFreq) {
-                        Text("每天").tag(Freq.DAILY)
-                        Text("每周").tag(Freq.WEEKLY)
-                        Text("每月").tag(Freq.MONTHLY)
-                        Text("每年").tag(Freq.YEARLY)
-                    }
-
-                    Stepper(value: $repeatInterval, in: 1...30) {
-                        LabeledContent("间隔", value: "每 \(repeatInterval) \(freqUnit(repeatFreq))")
-                            .monospacedDigit()
-                    }
-
-                    if repeatFreq == .WEEKLY {
-                        VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-                            Text("星期")
-                                .font(GokeTypography.labelMedium)
-                                .foregroundStyle(theme.muted)
-                            HStack(spacing: 6) {
-                                ForEach(1...7, id: \.self) { dow in
-                                    let active = repeatWeekdays.contains(dow)
-                                    Button {
-                                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                            if active {
-                                                repeatWeekdays.remove(dow)
-                                            } else {
-                                                repeatWeekdays.insert(dow)
-                                            }
-                                        }
-                                    } label: {
-                                        Text(Self.weekdayLabels[dow - 1])
-                                            .font(GokeTypography.labelMedium.weight(active ? .semibold : .regular))
-                                            .foregroundStyle(active ? theme.onAccent : theme.muted)
-                                            .frame(width: 32, height: 32)
-                                            .background {
-                                                Circle()
-                                                    .fill(active ? theme.accent : theme.surfaceHighest)
-                                            }
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.mintCompact)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-
-                    Picker("结束", selection: $repeatEndMode) {
-                        ForEach(RepeatEndMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-
-                    switch repeatEndMode {
-                    case .never:
-                        EmptyView()
-                    case .until:
-                        DatePicker("截止日期", selection: $repeatUntilDate, displayedComponents: [.date])
-                    case .count:
-                        Stepper(value: $repeatCount, in: 1...200) {
-                            LabeledContent("次数", value: "共 \(repeatCount) 次")
-                                .monospacedDigit()
-                        }
-                    }
-                }
-
-                GokeMultiReminderPicker("提醒", selection: $remindMinutesList)
-            }
-
-            Section("配色与备注") {
-                HStack(spacing: 0) {
-                    ForEach(theme.courseColors, id: \.index) { pair in
-                        let isSelected = colorIndex == pair.index
-                        Button {
-                            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                colorIndex = pair.index
-                            }
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(pair.background)
-                                    .frame(width: 32, height: 32)
-                                    .overlay {
-                                        Circle()
-                                            .strokeBorder(
-                                                isSelected ? pair.foreground : theme.outlineVariant.opacity(0.6),
-                                                lineWidth: isSelected ? 2 : 0.75
-                                            )
-                                    }
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(pair.foreground)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                        .accessibilityLabel("配色 \(pair.name)")
-                    }
-                }
-
+            Section("备注") {
                 TextField("备注", text: $note, axis: .vertical)
                     .lineLimit(3...8)
             }
 
             if existingEvent != nil {
                 Section {
-                    Button("删除", role: .destructive) {
+                    Button("删除日程", role: .destructive) {
                         showDeleteConfirm = true
                     }
-                                    }
+                    .frame(maxWidth: .infinity)
+                }
             }
         }
-        .tint(theme.accent)
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
@@ -339,25 +274,119 @@ public struct EventEditView: View {
         }
     }
 
-    private func durationButton(minutes: Int, label: String) -> some View {
-        let currentMins = Int(round(endDate.timeIntervalSince(startDate) / 60))
-        let active = currentMins == minutes
-        return Button {
-            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                endDate = startDate.addingTimeInterval(TimeInterval(minutes * 60))
+    /// Single-select Repeat row (Apple Calendar parity) mapped onto `repeatEnabled` + `repeatFreq`.
+    private var repeatChoice: Binding<Int> {
+        Binding(
+            get: {
+                guard repeatEnabled else { return 0 }
+                switch repeatFreq {
+                case .DAILY: return 1
+                case .WEEKLY: return 2
+                case .MONTHLY: return 3
+                case .YEARLY: return 4
+                }
+            },
+            set: { choice in
+                switch choice {
+                case 1: repeatFreq = .DAILY
+                case 2: repeatFreq = .WEEKLY
+                case 3: repeatFreq = .MONTHLY
+                case 4: repeatFreq = .YEARLY
+                default: break
+                }
+                repeatEnabled = choice != 0
+            }
+        )
+    }
+
+    private var durationMenu: some View {
+        let mins = Int(round(endDate.timeIntervalSince(startDate) / 60))
+        return Menu {
+            ForEach([30, 60, 90, 120], id: \.self) { minutes in
+                Button {
+                    endDate = startDate.addingTimeInterval(TimeInterval(minutes * 60))
+                } label: {
+                    if mins == minutes {
+                        Label(durationLabel(minutes), systemImage: "checkmark")
+                    } else {
+                        Text(durationLabel(minutes))
+                    }
+                }
             }
         } label: {
-            Text(label)
-                .font(GokeTypography.labelMedium.weight(active ? .semibold : .regular))
+            Text(durationLabel(mins))
                 .monospacedDigit()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(active ? theme.accentContainer : theme.surfaceHighest, in: Capsule())
-                .foregroundStyle(active ? theme.onAccentContainer : theme.muted)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.mintCompact)
+    }
+
+    private func durationLabel(_ minutes: Int) -> String {
+        if minutes < 60 { return "\(max(0, minutes)) 分钟" }
+        let h = minutes / 60
+        let m = minutes % 60
+        return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分钟"
+    }
+
+    private var weekdayPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(1...7, id: \.self) { dow in
+                let active = repeatWeekdays.contains(dow)
+                Button {
+                    if active {
+                        repeatWeekdays.remove(dow)
+                    } else {
+                        repeatWeekdays.insert(dow)
+                    }
+                } label: {
+                    Text(Self.weekdayLabels[dow - 1])
+                        .font(.subheadline.weight(active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.white : Color.primary)
+                        .frame(width: 32, height: 32)
+                        .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Circle())
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .accessibilityLabel("星期")
+    }
+
+    private var colorPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(theme.courseColors, id: \.index) { pair in
+                let isSelected = colorIndex == pair.index
+                Button {
+                    colorIndex = pair.index
+                } label: {
+                    Circle()
+                        .fill(pair.foreground)
+                        .frame(width: 28, height: 28)
+                        .overlay {
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color(.secondarySystemGroupedBackground), lineWidth: 2)
+                                .padding(-3)
+                                .overlay {
+                                    if isSelected {
+                                        Circle().strokeBorder(pair.foreground, lineWidth: 2).padding(-5)
+                                    }
+                                }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("配色 \(pair.name)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
     }
 
     // MARK: - Persistence

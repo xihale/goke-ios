@@ -87,11 +87,72 @@ enum GokeTaskToggle {
     }
 }
 
-// MARK: - Shared Agenda & Task Row Views (Android Rows.kt 1:1 Parity)
+// MARK: - Native Inset-Grouped Chrome (Apple Reminders / Calendar)
 
-/// Unified agenda row matching Android `Rows.kt:AgendaRow`.
-/// Renders botanical pastel `GokeAgendaRowShell` blocks (with horizontal `CourseProgressBackground` wipe)
-/// for courses/events/time blocks, and frameless paper `GokeTaskRow`s for due tasks.
+/// Row highlight identical to a native table cell: system fill flash on press, no scale, no border.
+struct GokeCellPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Color(.systemFill) : Color.clear)
+    }
+}
+
+/// Inset-grouped container: rows on `secondarySystemGroupedBackground`, 10pt continuous corners,
+/// hairline `Divider`s inset by `dividerInset`. Used instead of per-row bordered cards.
+struct GokeInsetGroup<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    var dividerInset: CGFloat = 16
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                row(item)
+                if index < items.count - 1 {
+                    Divider().padding(.leading, dividerInset)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color(.secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous))
+    }
+}
+
+/// Reminders-style circular completion control (44pt hit target, 24pt glyph).
+struct GokeReminderCheck: View {
+    let isDone: Bool
+    let tint: Color
+    let label: String
+    let simplifyMotion: Bool
+    let onToggle: () -> Void
+
+    @ScaledMetric(relativeTo: .title2) private var glyph: CGFloat = 24
+
+    var body: some View {
+        Button(action: onToggle) {
+            Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: glyph, weight: .light))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: simplifyMotion ? false : isDone)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isDone ? "已完成" : "未完成")
+        .accessibilityAddTraits(isDone ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+// MARK: - Shared Agenda & Task Row Views
+
+/// Unified agenda row: Apple Calendar style event rows (time column, 3pt colour bar, title + location)
+/// for courses/events/time blocks, and Apple Reminders style rows (circle check) for due tasks.
 struct GokeAgendaRow: View {
     let item: AgendaItem
     let now: LocalDateTime
@@ -137,8 +198,7 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: occ.start.time.description,
                 endTime: occ.end.time.description,
-                bg: pair.background,
-                fg: pair.foreground,
+                barColor: pair.foreground,
                 title: examDisplay?.title ?? occ.course.name,
                 subtitle: subtitle,
                 phase: phase,
@@ -165,8 +225,7 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: timeLabel,
                 endTime: endLabel,
-                bg: pair.background,
-                fg: pair.foreground,
+                barColor: pair.foreground,
                 title: examDisplay?.title ?? event.title,
                 subtitle: TodayFormatters.smartFoldRoom(event.location),
                 phase: phase,
@@ -218,8 +277,7 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: start.time.description,
                 endTime: end > start ? end.time.description : nil,
-                bg: pair.background,
-                fg: pair.foreground,
+                barColor: pair.foreground,
                 title: examDisplay?.title ?? task.title,
                 subtitle: location,
                 phase: phase,
@@ -237,53 +295,57 @@ struct GokeAgendaRow: View {
     }
 }
 
-/// Botanical pastel time-block row matching Android `Rows.kt:RowShell`.
-/// Uses horizontal `CourseProgressBackground` desaturation wipe, elastic `minWidth: 48` time column,
-/// and right-aligned trailing tag pill.
+/// Apple Calendar style event row: start/end time column, crisp 3pt vertical colour bar,
+/// `.body` title with `.subheadline` secondary location, optional plain secondary kind tag.
+/// Finished items fade; the ongoing item tints its start time with the accent colour.
 struct GokeAgendaRowShell: View {
     let time: String
     let endTime: String?
-    let bg: Color
-    let fg: Color
+    let barColor: Color
     let title: String
     let subtitle: String
     let phase: TimePhase
     let tag: String?
     let onTap: () -> Void
 
-    @Environment(\.gokeTheme) private var theme
+    @ScaledMetric(relativeTo: .subheadline) private var timeColumnWidth: CGFloat = 46
 
     var body: some View {
-        let textFg = CourseProgressStyle.foreground(activeFg: fg, phase: phase, theme: theme)
+        let finished = phase == .finished
+        let ongoing = phase.isOngoing
         Button(action: onTap) {
-            HStack(alignment: .center, spacing: GokeSpacing.sm) {
+            HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(time)
-                        .font(.footnote.weight(.bold))
+                        .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(textFg)
+                        .foregroundStyle(ongoing ? Color.accentColor : Color.primary)
                         .lineLimit(1)
                     if let endTime {
                         Text(endTime)
-                            .font(GokeTypography.labelSmall)
+                            .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(textFg.opacity(0.78))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-                .frame(minWidth: 48, alignment: .leading)
+                .frame(width: timeColumnWidth, alignment: .leading)
+
+                Capsule()
+                    .fill(barColor)
+                    .frame(width: 3)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(GokeTypography.titleMedium)
-                        .foregroundStyle(textFg)
-                        .lineLimit(1)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
                         .truncationMode(.tail)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(textFg.opacity(0.8))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -292,32 +354,23 @@ struct GokeAgendaRowShell: View {
 
                 if let tag, !tag.isEmpty {
                     Text(tag)
-                        .font(GokeTypography.labelMedium)
-                        .monospacedDigit()
-                        .foregroundStyle(textFg)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(textFg.opacity(0.15))
-                        )
                 }
             }
-            .padding(.horizontal, GokeSpacing.md)
-            .padding(.vertical, GokeSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                CourseProgressBackground(activeBg: bg, phase: phase, axis: .horizontal)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .opacity(finished ? 0.45 : 1)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.mintRow)
+        .buttonStyle(GokeCellPressStyle())
     }
 }
 
-/// Frameless paper task row matching Android `Rows.kt:TaskRow`.
+/// Apple Reminders style row: circle check, `.body` title, `.subheadline` secondary metadata.
 struct GokeTaskRow: View {
     let task: GokeTask
     let subtitle: String?
@@ -331,16 +384,17 @@ struct GokeTaskRow: View {
     @Environment(\.gokePerformance) private var performance
 
     var body: some View {
-        let rowAlpha: Double = task.done ? 0.45 : 1.0
-        let resolvedSubtitleColor = (subtitleColor ?? theme.muted).opacity(rowAlpha)
         let simplify = reduceMotion || performance.shouldSimplifyMotion
+        let tint: Color = task.done
+            ? (listColor ?? Color.accentColor)
+            : (theme.priorityColor(task.priority) ?? listColor ?? Color.secondary)
 
-        HStack(alignment: .center, spacing: GokeSpacing.sm) {
-            GokeCheckBox(
-                isChecked: task.done,
-                priority: task.priority,
-                listColor: listColor,
-                accessibilityLabel: task.done ? "标为未完成：\(task.title)" : "完成：\(task.title)",
+        HStack(spacing: 0) {
+            GokeReminderCheck(
+                isDone: task.done,
+                tint: tint,
+                label: task.done ? "标为未完成：\(task.title)" : "完成：\(task.title)",
+                simplifyMotion: simplify,
                 onToggle: onToggle
             )
 
@@ -349,52 +403,38 @@ struct GokeTaskRow: View {
                     let examDisplay: JxfwSyncMapper.ExamDisplay? = task.isExam
                         ? JxfwSyncMapper.splitExamDisplay(task.title, fallbackBadge: "考试")
                         : nil
-                    if let examDisplay {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(examDisplay.title)
-                                .font(GokeTypography.bodyLarge)
-                                .foregroundStyle((task.done ? theme.muted : theme.ink).opacity(rowAlpha))
-                                .strikethrough(task.done, color: theme.muted)
-                                .lineLimit(2)
-                                .truncationMode(.tail)
-                            Text(examDisplay.badgeFull)
-                                .font(GokeTypography.labelSmall.weight(.semibold))
-                                .foregroundStyle(theme.onTertiaryContainer.opacity(rowAlpha))
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(theme.tertiaryContainer.opacity(rowAlpha))
-                                )
-                        }
-                    } else {
-                        Text(task.title)
-                            .font(GokeTypography.bodyLarge)
-                            .foregroundStyle((task.done ? theme.muted : theme.ink).opacity(rowAlpha))
-                            .strikethrough(task.done, color: theme.muted)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(examDisplay?.title ?? task.title)
+                            .font(.body)
+                            .foregroundStyle(task.done ? Color.secondary : Color.primary)
+                            .strikethrough(task.done, color: .secondary)
                             .lineLimit(2)
                             .truncationMode(.tail)
+                        if let examDisplay {
+                            Text(examDisplay.badgeFull)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                        }
                     }
 
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.subheadline)
                             .monospacedDigit()
-                            .foregroundStyle(resolvedSubtitleColor)
+                            .foregroundStyle(task.done ? Color.secondary : (subtitleColor ?? Color.secondary))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
+            .buttonStyle(GokeCellPressStyle())
         }
-        .padding(.leading, 2)
-        .padding(.trailing, GokeSpacing.sm)
-        .padding(.vertical, 2)
-        .frame(minHeight: 50)
+        .padding(.leading, 6)
         .animation(GokeMotion.press(reduceMotion: simplify), value: task.done)
     }
 }
@@ -454,39 +494,37 @@ struct GokeEventDetailSheet: View {
             HStack(alignment: .center, spacing: 10) {
                 Capsule()
                     .fill(pair.foreground)
-                    .frame(width: 4, height: 22)
+                    .frame(width: 3, height: 24)
                 Text(event.title)
-                    .font(GokeTypography.titleLarge)
-                    .foregroundStyle(theme.ink)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let kindLabel {
                     Text(kindLabel)
-                        .font(GokeTypography.labelSmall.weight(.semibold))
-                        .foregroundStyle(pair.foreground)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(pair.background))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Button {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title3.weight(.medium))
-                        .foregroundStyle(theme.muted.opacity(0.85))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.plain)
                 .padding(.trailing, -10)
                 .padding(.vertical, -8)
                 .accessibilityLabel("关闭")
             }
 
             Text(timeText)
-                .font(GokeTypography.bodyMedium)
+                .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(theme.muted)
-                .padding(.leading, 14)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 15)
 
             if !event.location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 infoRow(label: "地点", value: event.location.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -499,14 +537,14 @@ struct GokeEventDetailSheet: View {
             let trimmedNote = event.note.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedNote.isEmpty {
                 Text(trimmedNote)
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .background(
-                        RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                            .fill(theme.surfaceHighest.opacity(0.6))
+                        Color(.secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
                     )
             }
 
@@ -534,13 +572,14 @@ struct GokeEventDetailSheet: View {
                     }
                 } label: {
                     Text("删除")
-                        .font(GokeTypography.labelLarge.weight(.medium))
-                        .foregroundStyle(theme.error)
-                        .frame(minHeight: 48)
-                        .padding(.horizontal, 14)
+                        .frame(minHeight: 28)
+                        .padding(.horizontal, 6)
                 }
                 .disabled(isWorking)
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .tint(.red)
 
                 Button {
                     guard !isWorking else { return }
@@ -569,37 +608,34 @@ struct GokeEventDetailSheet: View {
                     }
                 } label: {
                     Text("转为待办")
-                        .font(GokeTypography.labelLarge.weight(.semibold))
-                        .foregroundStyle(theme.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(
-                            Capsule()
-                                .fill(theme.accent)
-                        )
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .disabled(isWorking)
-                .buttonStyle(.mintRow)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .background(theme.paper.ignoresSafeArea())
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 
     private func infoRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(theme.muted)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
                 .frame(width: 40, alignment: .leading)
             Text(value)
-                .font(GokeTypography.bodyMedium)
+                .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(theme.ink)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, 14)
+        .padding(.leading, 15)
     }
 
     /// Mirrors Android `Unify.eventToTask(e, id, sortOrder)`.
@@ -1159,7 +1195,7 @@ struct TodayView: View {
     private func todayPageView(offset: Int, data: TodayDisplaySnapshot) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                VStack(alignment: .leading, spacing: 20) {
                     Color.clear
                         .frame(height: 0)
                         .id("today-top")
@@ -1186,9 +1222,9 @@ struct TodayView: View {
                         emptyDayView(data: data)
                     }
                 }
-                .padding(.horizontal, GokeSpacing.lg)
-                .padding(.top, GokeSpacing.xs)
-                .padding(.bottom, GokeSpacing.lg)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
             .onChange(of: scrollToTopToken) { _, _ in
                 guard offset == scrollToTopTargetOffset else { return }
@@ -1242,32 +1278,32 @@ struct TodayView: View {
         }
     }
 
-    // MARK: - Flat Summary Card (No Card-in-Card, One-Number Rule)
+    // MARK: - Summary (inset-grouped)
 
     private func summaryCard(data: TodayDisplaySnapshot) -> some View {
-        HStack(alignment: .center, spacing: GokeSpacing.md) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(data.summaryText)
-                    .font(GokeTypography.titleMedium)
+                    .font(.title3.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .contentTransition(simplifyMotion ? .identity : .numericText())
 
                 if let nextLine = data.nextLine {
                     Text(nextLine)
-                        .font(.caption)
+                        .font(.subheadline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
                 if let dueBeforeClass = data.dueBeforeClassLine {
                     Text(dueBeforeClass)
-                        .font(.caption)
+                        .font(.subheadline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -1283,79 +1319,100 @@ struct TodayView: View {
                 .frame(width: 44, height: 44)
             }
         }
-        .padding(GokeSpacing.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                .fill(theme.surface)
+            Color(.secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         )
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: - Sections
 
-    private func singleOverdueSection(task: GokeTask, data: TodayDisplaySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
-                Text("已逾期")
-                    .font(GokeTypography.labelLarge)
-                    .foregroundStyle(theme.muted)
-                Spacer(minLength: GokeSpacing.sm)
-                Text("1")
-                    .font(GokeTypography.labelMedium)
+    private func sectionHeader(
+        _ title: String,
+        count: Int? = nil,
+        color: Color = .secondary
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(color)
+            Spacer(minLength: 8)
+            if let count {
+                Text("\(count)")
+                    .font(.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(theme.removed)
+                    .foregroundStyle(color)
             }
-            .padding(.vertical, GokeSpacing.xs)
-            .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func singleOverdueSection(task: GokeTask, data: TodayDisplaySnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionHeader("已逾期", count: 1, color: .red)
 
             let resolvedDue = data.overdueEffectiveDues[task.id] ?? task.due
             let overdueSub: String? = resolvedDue.map {
                 "\(String(format: "%02d-%02d", $0.date.month, $0.date.day)) 起逾期"
             }
-            GokeTaskRow(
-                task: task,
-                subtitle: overdueSub,
-                subtitleColor: theme.removed,
-                listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
-                onToggle: { toggleTask(task, done: !task.done, now: data.now) },
-                onOpen: { router.present(.todoEdit(taskId: task.id)) }
-            )
+            GokeInsetGroup(items: [task], dividerInset: 50) { task in
+                GokeTaskRow(
+                    task: task,
+                    subtitle: overdueSub,
+                    subtitleColor: .red,
+                    listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
+                    onToggle: { toggleTask(task, done: !task.done, now: data.now) },
+                    onOpen: { router.present(.todoEdit(taskId: task.id)) }
+                )
+            }
         }
     }
 
     private func overdueTidyBanner(count: Int) -> some View {
-        HStack(alignment: .center, spacing: GokeSpacing.md) {
-            Text("已逾期 · \(count)")
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(theme.removed)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                router.present(.morningTidy)
-            } label: {
+        Button {
+            router.present(.morningTidy)
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                Text("已逾期 · \(count)")
+                    .font(.body)
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("去整理")
-                    .font(GokeTypography.labelLarge.weight(.semibold))
-                    .foregroundStyle(theme.removed)
-                    .lineLimit(1)
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, GokeSpacing.sm)
+                    .font(.body)
+                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .buttonStyle(.mintCompact)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, GokeSpacing.lg)
-        .padding(.vertical, GokeSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(GokeCellPressStyle())
         .background(
-            RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                .fill(theme.conflictBg)
+            Color(.secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         )
+        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous))
+        .accessibilityLabel("已逾期 \(count) 项")
+        .accessibilityHint("去整理")
     }
 
     private func timelineSection(data: TodayDisplaySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            GokeSectionHeader(data.isToday ? "今日安排" : "当日安排", count: data.pendingItems.count)
-            ForEach(data.pendingItems) { item in
+        VStack(alignment: .leading, spacing: 6) {
+            sectionHeader(data.isToday ? "今日安排" : "当日安排", count: data.pendingItems.count)
+            GokeInsetGroup(items: data.pendingItems) { item in
                 GokeAgendaRow(
                     item: item,
                     now: data.now,
@@ -1380,7 +1437,8 @@ struct TodayView: View {
 
     private func doneSection(data: TodayDisplaySnapshot) -> some View {
         let isExpanded = expandedDoneDates.contains(data.date)
-        return VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+        let doneTasks = data.doneItems.compactMap { extractTask(from: $0) }
+        return VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
                     if isExpanded {
@@ -1390,39 +1448,36 @@ struct TodayView: View {
                     }
                 }
             } label: {
-                HStack(alignment: .center, spacing: GokeSpacing.xs) {
+                HStack(alignment: .center, spacing: 6) {
                     Text("已完成")
-                        .font(GokeTypography.labelLarge)
-                        .foregroundStyle(theme.muted)
-                    Spacer(minLength: GokeSpacing.sm)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     Text("\(data.doneItems.count)")
-                        .font(GokeTypography.labelMedium)
+                        .font(.footnote)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
                     Image(systemName: "chevron.down")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(isExpanded ? 0 : -90))
                 }
-                .padding(.horizontal, 4)
-                .frame(minHeight: 48)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "已展开" : "已折叠")
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-                    ForEach(data.doneItems) { item in
-                        if let task = extractTask(from: item) {
-                            GokeTaskRow(
-                                task: task,
-                                subtitle: nil,
-                                listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
-                                onToggle: { toggleTask(task, done: !task.done, now: data.now) },
-                                onOpen: { router.present(.todoEdit(taskId: task.id)) }
-                            )
-                        }
-                    }
+                GokeInsetGroup(items: doneTasks, dividerInset: 50) { task in
+                    GokeTaskRow(
+                        task: task,
+                        subtitle: nil,
+                        listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
+                        onToggle: { toggleTask(task, done: !task.done, now: data.now) },
+                        onOpen: { router.present(.todoEdit(taskId: task.id)) }
+                    )
                 }
                 .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
@@ -1528,7 +1583,6 @@ private struct TodayProgressRing: View, Equatable {
     let done: Int
     let total: Int
 
-    @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.gokePerformance) private var performance
     @State private var pulseScale: CGFloat = 1.0
@@ -1543,20 +1597,20 @@ private struct TodayProgressRing: View, Equatable {
         let clamped = min(max(progress, 0.0), 1.0)
         let complete = clamped >= 1.0 && total > 0
         let simplify = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-        let barColor = complete ? theme.added : theme.accent
+        let barColor: Color = complete ? .green : .accentColor
 
         ZStack {
             Circle()
-                .stroke(theme.surfaceHighest, lineWidth: 4)
+                .stroke(Color(.systemFill), lineWidth: 4)
             Circle()
                 .trim(from: 0, to: clamped)
                 .stroke(barColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(GokeMotion.standard(reduceMotion: simplify), value: clamped)
             Text("\(done)/\(total)")
-                .font(GokeTypography.labelSmall)
+                .font(.caption2.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(complete ? theme.added : theme.ink)
+                .foregroundStyle(complete ? Color.green : Color.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .contentTransition(simplify ? .identity : .numericText())
