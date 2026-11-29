@@ -162,7 +162,9 @@ private struct GokeHorizontalPagerRepresentable<
 // MARK: - Custom Directional-Priority Paging UIScrollView
 
 @MainActor
-private final class GokePagingScrollView: UIScrollView {
+private final class GokePagingScrollView: UIScrollView, UIGestureRecognizerDelegate {
+    private let competingVerticalScrollViews = NSHashTable<UIScrollView>.weakObjects()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isPagingEnabled = true
@@ -196,6 +198,10 @@ private final class GokePagingScrollView: UIScrollView {
         if isDecelerating {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
+        // Never hijack an already-active vertical scroll if the thumb drifts sideways mid-scroll.
+        if isCompetingVerticalScrollActive() {
+            return false
+        }
 
         let translation = panGestureRecognizer.translation(in: self)
         let velocity = panGestureRecognizer.velocity(in: self)
@@ -216,13 +222,70 @@ private final class GokePagingScrollView: UIScrollView {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
 
-        // Only claim strictly horizontal-dominant pans so vertical ScrollViews
-        // (both ancestor in Calendar and descendant in Timetable/Today) respond
-        // with 0ms delay and never deadlock waiting for a horizontal pan to fail.
-        guard primaryX > primaryY else {
+        // Claim horizontal-leaning thumb arcs (up to ~54° off horizontal) while immediately
+        // yielding vertical scrolls (0ms delay, zero require(toFail:) deadlock).
+        guard primaryX > primaryY * 0.72 else {
             return false
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === panGestureRecognizer,
+              let otherScrollView = otherGestureRecognizer.view as? UIScrollView,
+              otherScrollView !== self,
+              otherGestureRecognizer === otherScrollView.panGestureRecognizer,
+              !isHorizontalCarousel(otherScrollView)
+        else {
+            return false
+        }
+        // Allow simultaneous recognition with nested/ancestor vertical ScrollViews so
+        // descendant vertical ScrollViews (Timetable, Today) cannot prematurely cancel
+        // horizontal swipes; the moment horizontal paging begins, we cancel the loser.
+        competingVerticalScrollViews.add(otherScrollView)
+        return true
+    }
+
+    func cancelCompetingVerticalScrolls() {
+        var candidates: [UIScrollView] = competingVerticalScrollViews.allObjects
+        var ancestor = superview
+        while let view = ancestor {
+            if let sv = view as? UIScrollView, sv !== self, !isHorizontalCarousel(sv) {
+                candidates.append(sv)
+            }
+            ancestor = view.superview
+        }
+        for sv in candidates {
+            let pan = sv.panGestureRecognizer
+            switch pan.state {
+            case .began, .changed, .possible:
+                pan.isEnabled = false
+                pan.isEnabled = true
+            default:
+                break
+            }
+        }
+    }
+
+    private func isCompetingVerticalScrollActive() -> Bool {
+        for sv in competingVerticalScrollViews.allObjects {
+            let pan = sv.panGestureRecognizer
+            guard pan.state == .changed else { continue }
+            let t = pan.translation(in: sv)
+            if abs(t.y) > 12 && abs(t.y) > abs(t.x) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func isHorizontalCarousel(_ scrollView: UIScrollView) -> Bool {
+        scrollView.alwaysBounceHorizontal
+            && !scrollView.alwaysBounceVertical
+            && scrollView.contentSize.width > scrollView.bounds.width + 1
     }
 }
 
@@ -446,6 +509,10 @@ private final class GokeHorizontalPagerController<
     }
 
     // MARK: - UIScrollViewDelegate
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        self.scrollView.cancelCompetingVerticalScrolls()
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !isAdjustingOffset, lastLayoutSize.width > 0 else { return }
