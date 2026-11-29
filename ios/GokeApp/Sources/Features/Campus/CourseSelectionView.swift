@@ -247,7 +247,7 @@ public struct CourseSelectionView: View {
             switch sheet {
             case .login:
                 casLoginSheet
-                    .gokePaperSheet(detents: [.medium, .large])
+                    .gokeSheet(detents: [.medium, .large])
             case .detail(let item):
                 XkCourseDetailSheet(
                     item: item,
@@ -266,7 +266,7 @@ public struct CourseSelectionView: View {
                         activeSheet = nil
                     }
                 )
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
             }
         }
         .confirmationDialog(

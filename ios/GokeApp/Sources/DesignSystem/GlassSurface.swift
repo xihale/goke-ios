@@ -266,26 +266,6 @@ public extension View {
         }
     }
 
-    /// Legacy alias of `gokeSheet(detents:dragIndicator:)`; the `theme` is only used for the accent tint.
-    /// The sheet background is the system one (no paper painting).
-    func gokePaperSheet(
-        _ theme: GokeTheme,
-        detents: Set<PresentationDetent> = [],
-        dragIndicator: Visibility = .visible
-    ) -> some View {
-        self
-            .gokeSheetChrome(detents: detents, dragIndicator: dragIndicator)
-            .tint(theme.accent)
-    }
-
-    /// Environment-backed variant of `gokePaperSheet` reading `@Environment(\.gokeTheme)`.
-    func gokePaperSheet(
-        detents: Set<PresentationDetent> = [],
-        dragIndicator: Visibility = .visible
-    ) -> some View {
-        modifier(GokePaperSheetPresentationModifier(detents: detents, dragIndicator: dragIndicator))
-    }
-
     /// iOS 26 soft scroll-edge effect for top/bottom floating chrome; no-op on earlier systems.
     @ViewBuilder
     func gokeScrollEdge() -> some View {
@@ -308,16 +288,5 @@ public extension View {
         self
             .toolbarBackground(.automatic, for: .navigationBar)
             .toolbarBackground(.automatic, for: .tabBar)
-    }
-}
-
-private struct GokePaperSheetPresentationModifier: ViewModifier {
-    let detents: Set<PresentationDetent>
-    let dragIndicator: Visibility
-
-    @Environment(\.gokeTheme) private var theme
-
-    func body(content: Content) -> some View {
-        content.gokePaperSheet(theme, detents: detents, dragIndicator: dragIndicator)
     }
 }

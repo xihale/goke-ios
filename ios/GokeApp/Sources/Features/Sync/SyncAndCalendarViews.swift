@@ -144,7 +144,7 @@ public struct SyncSettingsView: View {
         #endif
         .sheet(isPresented: $showChangePasswordSheet) {
             changePasswordSheet
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
         }
         .alert("退出登录？", isPresented: $showLogoutConfirm) {
             Button("取消", role: .cancel) {}

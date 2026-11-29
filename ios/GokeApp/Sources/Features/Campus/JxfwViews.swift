@@ -753,7 +753,7 @@ public struct GradesView: View {
         }
         .sheet(isPresented: $showLoginSheet) {
             casLoginSheet
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
         }
         .task {
             loadCachedGrades()
@@ -1838,7 +1838,7 @@ public struct EmptyClassroomsView: View {
             set: { inspectedRoom = $0?.room }
         )) { item in
             roomDetailSheet(room: item.room)
-                .gokePaperSheet(detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
         }
         .task {
             let defaults = currentDefaultPeriodRange()

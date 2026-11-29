@@ -349,7 +349,7 @@ public struct JxfwNoticesView: View {
         }
         .sheet(isPresented: $showSourcesSheet) {
             sourcesConfigSheet
-                .gokePaperSheet(detents: [.medium])
+                .gokeSheet(detents: [.medium])
         }
         .task {
             store.hydrate()

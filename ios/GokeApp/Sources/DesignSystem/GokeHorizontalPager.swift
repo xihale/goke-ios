@@ -68,14 +68,12 @@ private struct GokePagerEnvironment {
     let theme: GokeTheme
     let performance: GokePerformancePolicy
     let zoomNamespace: Namespace.ID?
-    let overlayDismissBridge: GokeOverlayDismissBridge?
 
     var signature: GokePagerEnvironmentSignature {
         GokePagerEnvironmentSignature(
             theme: theme,
             performance: performance,
-            zoomNamespace: zoomNamespace,
-            hasOverlayBridge: overlayDismissBridge != nil
+            zoomNamespace: zoomNamespace
         )
     }
 }
@@ -84,7 +82,6 @@ private struct GokePagerEnvironmentSignature: Equatable {
     let theme: GokeTheme
     let performance: GokePerformancePolicy
     let zoomNamespace: Namespace.ID?
-    let hasOverlayBridge: Bool
 }
 
 private struct GokePagerPageWrapper<PageContent: View>: View {
@@ -99,7 +96,6 @@ private struct GokePagerPageWrapper<PageContent: View>: View {
             .environment(\.gokeTheme, environment.theme)
             .environment(\.gokePerformance, environment.performance)
             .environment(\.gokeZoomNamespace, environment.zoomNamespace)
-            .environment(\.gokeOverlayDismissBridge, environment.overlayDismissBridge)
     }
 }
 
@@ -160,8 +156,7 @@ private struct GokeHorizontalPagerRepresentable<
         GokePagerEnvironment(
             theme: env.gokeTheme,
             performance: env.gokePerformance,
-            zoomNamespace: env.gokeZoomNamespace,
-            overlayDismissBridge: env.gokeOverlayDismissBridge
+            zoomNamespace: env.gokeZoomNamespace
         )
     }
 }

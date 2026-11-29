@@ -2544,7 +2544,7 @@ struct MorningTidySheet: View {
                 if isEmpty && sawNonEmpty { dismiss() }
             }
         }
-        .gokePaperSheet(theme, detents: [.medium, .large])
+        .gokeSheet(detents: [.medium, .large])
     }
 
     private func tidyBatchPill(_ title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -3002,7 +3002,7 @@ struct RescheduleTaskSheet: View {
                 }
             }
         }
-        .gokePaperSheet(theme, detents: [.medium, .large])
+        .gokeSheet(detents: [.medium, .large])
     }
 
     private var rowDivider: some View {

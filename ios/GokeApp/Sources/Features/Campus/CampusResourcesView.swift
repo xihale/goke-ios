@@ -250,11 +250,11 @@ public struct CampusResourcesView: View {
                     Task { await store.refreshIndex(force: true) }
                 }
             }
-            .gokePaperSheet(detents: [.medium])
+            .gokeSheet(detents: [.medium])
         }
         .sheet(item: $p2pConfirmFile) { file in
             p2pFileConfirmSheet(file)
-                .gokePaperSheet(detents: [.medium])
+                .gokeSheet(detents: [.medium])
         }
         .task {
             store.hydrate()

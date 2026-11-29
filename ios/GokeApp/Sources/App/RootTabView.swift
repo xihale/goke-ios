@@ -31,9 +31,12 @@ struct RootTabView: View {
         visitedTabs.contains(tab) || router.selectedTab == tab || !router.path(for: tab).isEmpty
     }
 
-    /// Tabs are covered by a modal sheet when this is non-nil; the sheet hosts its own toast.
+    /// Tabs are covered by a full modal sheet that hosts its own toast. QuickAdd is a compact,
+    /// intrinsically sized sheet, so the root toast stays active behind/above it.
     private var tabsCoveredBySheet: Bool {
-        router.modalSheetBinding.wrappedValue != nil
+        guard let sheet = router.activeSheet else { return false }
+        if case .quickAdd = sheet { return false }
+        return true
     }
 
     private var tabSelectionBinding: Binding<GokeTab> {
@@ -67,6 +70,20 @@ struct RootTabView: View {
         .tag(tab)
     }
 
+    /// `.quickAdd` is presented bare (it owns its detents, background interaction, and dismiss guard);
+    /// every other sheet gets the toast host.
+    @ViewBuilder
+    private func sheetContent(for sheet: GokeSheet) -> some View {
+        if case .quickAdd = sheet {
+            screens.makeSheetContent(for: sheet)
+                .tint(theme.accent)
+        } else {
+            screens.makeSheetContent(for: sheet)
+                .gokeToastHost()
+                .tint(theme.accent)
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             // Native TabView: system tab bar (Liquid Glass on iOS 26, standard material before).
@@ -80,28 +97,9 @@ struct RootTabView: View {
             }
             .tint(theme.accent)
             .gokeAdaptiveTabBarMinimize()
-            // Attached to the TabView sibling (NOT the enclosing ZStack) so modal sheets never shadow
-            // inner sheets presented from the sibling GokeOverlaySheetContainer (QuickAdd).
-            .sheet(item: router.modalSheetBinding) { sheet in
-                screens.makeSheetContent(for: sheet)
-                    .gokeToastHost()
-                    .tint(theme.accent)
+            .sheet(item: router.sheetBinding) { sheet in
+                sheetContent(for: sheet)
             }
-
-            // Keyboard-docked QuickAdd overlay (item-retaining: stays rendered through crisp 0.16s exit).
-            // TODO(Phase 2): replaced by a native `.sheet` once QuickAddSheet sets its own detents.
-            GokeOverlaySheetContainer(
-                item: router.activeQuickAddSheet,
-                scrimAlpha: 0.22,
-                cornerRadius: GokeRadius.lg,
-                onDismiss: {
-                    router.dismissSheet()
-                }
-            ) { quickAddSheet in
-                screens.makeSheetContent(for: quickAddSheet)
-                    .tint(theme.accent)
-            }
-            .zIndex(30)
         }
         .onAppear {
             visitedTabs.insert(router.selectedTab)

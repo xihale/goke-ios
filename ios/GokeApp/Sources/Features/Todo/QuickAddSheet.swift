@@ -130,8 +130,8 @@ private enum QuickAddInlinePanel: String, Hashable, Sendable {
 
 /// Compact keyboard-docked Quick Add composer matching Android `QuickAddBar.kt`:
 /// - Native-sheet ready: root applies `presentationDetents([.height(measured), .medium, .large], selection:)`,
-///   drag indicator, background interaction and `interactiveDismissDisabled(hasDraft)` itself. Under the
-///   legacy `GokeOverlaySheetContainer` host those modifiers are inert and the same content is measured.
+///   drag indicator, background interaction and `interactiveDismissDisabled(hasDraft)` itself; the root
+///   shell presents it in a plain native `.sheet` (no NavigationStack, no host chrome).
 /// - Live inline `GokeTokenTextView` (Chinese IME safe, cursor sync, Android exact token colors).
 /// - Single-source-of-truth token rewriting via `QuickAddParser.rewriteQuickField` / `toggleTag`
 ///   so panels can both set AND clear parsed `!prio`/`#list`/`/course`/`date`/`@tag` tokens.
@@ -214,7 +214,6 @@ struct QuickAddSheet: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.gokeDismissOverlay) private var dismissOverlay
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var derivedCache = QuickAddDerivedCacheBox()
@@ -266,11 +265,7 @@ struct QuickAddSheet: View {
 
     private func closeComposer() {
         isInputFocused = false
-        if let dismissOverlay {
-            dismissOverlay()
-        } else {
-            dismiss()
-        }
+        dismiss()
     }
 
     private var hasDraft: Bool {
@@ -1871,7 +1866,7 @@ struct BatchAddSheet: View {
                 }
             }
         }
-        .gokePaperSheet(theme, detents: [.medium, .large])
+        .gokeSheet(detents: [.medium, .large])
     }
 
     private func batchPreviewRow(

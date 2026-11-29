@@ -283,7 +283,7 @@ public final class AppRouter {
         activeSheet = sheet
     }
 
-    /// Presents the keyboard-docked QuickAdd overlay with rich default placement context.
+    /// Presents the native QuickAdd sheet with rich default placement context.
     func presentQuickAdd(
         initialText: String? = nil,
         anchorDate: LocalDate? = nil,
@@ -309,12 +309,6 @@ public final class AppRouter {
         quickAddContext = nil
     }
 
-    /// Active `.quickAdd` sheet, hosted in `GokeOverlaySheetContainer` instead of a system modal `.sheet`.
-    var activeQuickAddSheet: GokeSheet? {
-        if case .quickAdd = activeSheet { return activeSheet }
-        return nil
-    }
-
     var sheetBinding: Binding<GokeSheet?> {
         Binding(
             get: { self.activeSheet },
@@ -322,29 +316,6 @@ public final class AppRouter {
                 self.activeSheet = next
                 if next == nil {
                     self.quickAddContext = nil
-                }
-            }
-        )
-    }
-
-    /// Modal `.sheet` binding excluding `.quickAdd` (which uses the keyboard-docked overlay host).
-    var modalSheetBinding: Binding<GokeSheet?> {
-        Binding(
-            get: {
-                guard let sheet = self.activeSheet else { return nil }
-                if case .quickAdd = sheet { return nil }
-                return sheet
-            },
-            set: { next in
-                if next == nil {
-                    if case .quickAdd = self.activeSheet {
-                        return
-                    }
-                    self.activeSheet = nil
-                    self.quickAddContext = nil
-                } else {
-                    self.quickAddContext = nil
-                    self.activeSheet = next
                 }
             }
         )
