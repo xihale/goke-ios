@@ -313,6 +313,7 @@ public final class AppContainer {
     @ObservationIgnored private var lastTimetablePayload: LaunchTimetableCache?
     @ObservationIgnored private var isBootstrapping: Bool = false
     @ObservationIgnored private var hasEnteredBackground: Bool = false
+    @ObservationIgnored private var lastKnownExternalMutationMillis: Int64 = 0
     @ObservationIgnored private var hasRegisteredBackgroundTasks: Bool = false
     @ObservationIgnored private var isRootViewMounted: Bool = false
     @ObservationIgnored private var pendingQuickSnoozePayload: QuickSnoozePayload?
@@ -457,14 +458,15 @@ public final class AppContainer {
     /// Single-entry snapshot publisher updating `snapshot`, cached `liveSnapshot`, `deletedRecordCount`,
     /// monotonic `snapshotRevision`, and Timetable-scoped `timetableRevision` while deduplicating
     /// identical assignments and keeping Frame-1 Timetable stable when initial hydration matches the launch cache.
+    @discardableResult
     private func applySnapshot(
         _ next: AppSnapshot,
         precomputedLive: AppSnapshot? = nil,
         precomputedDeletedCount: Int? = nil,
         precomputedTimetablePayload: LaunchTimetableCache? = nil
-    ) {
+    ) -> Bool {
         if hasAppliedSnapshot, next == snapshot {
-            return
+            return false
         }
         let nextLive = precomputedLive ?? next.live()
         let nextDeletedCount = precomputedDeletedCount ?? next.deletedRecordCount
@@ -491,6 +493,7 @@ public final class AppContainer {
         if timetableChanged {
             timetableRevision &+= 1
         }
+        return true
     }
 
     private func emitMutationFeedback(
@@ -601,6 +604,7 @@ public final class AppContainer {
         }
 
         isHydrated = true
+        lastKnownExternalMutationMillis = appGroup.externalMutationMillis()
         consumePendingControlDeepLink()
         router.consumePendingIntentTab(from: intentBridge)
         isBootstrapped = true
@@ -661,13 +665,16 @@ public final class AppContainer {
     /// when returning to foreground from `.background`. Skips cold-launch duplicate reload and transient `.inactive` wakes.
     func handleForegroundRefresh() async {
         guard isBootstrapped, !isBootstrapping, !isForegroundRefreshing else { return }
-        guard hasEnteredBackground else {
+        let latestExternalMutation = appGroup.externalMutationMillis()
+        let hasExternalMutation = latestExternalMutation > lastKnownExternalMutationMillis
+        guard hasEnteredBackground || hasExternalMutation else {
             router.consumePendingIntentTab(from: intentBridge)
             consumePendingControlDeepLink()
             return
         }
 
         hasEnteredBackground = false
+        lastKnownExternalMutationMillis = max(lastKnownExternalMutationMillis, latestExternalMutation)
         isForegroundRefreshing = true
         defer { isForegroundRefreshing = false }
 
@@ -722,6 +729,7 @@ public final class AppContainer {
         // pre-hydration LaunchTimetableCache (which lacks regular todos, events, and other semesters).
         guard isHydrated else { return }
 
+        actions.cancelPendingSideEffects()
         let currentLiveSnapshot = liveSnapshot
         let currentFullSnapshot = snapshot
         let currentSettings = settingsStore.settings
@@ -768,6 +776,7 @@ public final class AppContainer {
 
     /// Handles external mutations posted by AppIntents (`.gokeIntentDidMutateData`).
     func handleExternalDataMutation() async {
+        lastKnownExternalMutationMillis = max(lastKnownExternalMutationMillis, appGroup.externalMutationMillis())
         settingsStore.reloadFromDisk()
         let repo = self.repository
         do {
@@ -841,10 +850,10 @@ public final class AppContainer {
         }
     }
 
-    /// Refreshes reminders, widgets, and Live Activity after the user changes `AppSettings`.
+    /// Refreshes reminders, widgets, and Live Activity immediately after the user changes `AppSettings`.
     func notifySettingsChanged() {
         guard isHydrated else { return }
-        actions.refreshSideEffects(snapshot: liveSnapshot, triggerSync: false)
+        actions.refreshSideEffects(snapshot: liveSnapshot, triggerSync: false, debounce: .zero)
     }
 
     /// Syncs persisted Hot Water binding/balance state into `AppGroupContainer` (`hotwater-widget.json`
@@ -1120,7 +1129,10 @@ public final class AppContainer {
             let stream = await repo.snapshotStream()
             for await next in stream {
                 guard !Task.isCancelled else { break }
-                self?.applySnapshot(next)
+                guard let self else { break }
+                if self.applySnapshot(next), self.isHydrated {
+                    self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+                }
             }
         }
     }

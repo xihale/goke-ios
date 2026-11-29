@@ -21,9 +21,9 @@ private final class WidgetTimelineBuilder {
     private var dayAgendaCache: [LocalDate: [AgendaItem]] = [:]
     private var upcomingCoursesCacheByDay: [LocalDate: [CourseOccurrence]] = [:]
 
-    init(payload: WidgetSnapshotPayload?) {
+    init(payload: WidgetSnapshotPayload?, settingsOverride: AppSettings? = nil) {
         let live = (payload?.snapshot ?? AppSnapshot()).live()
-        let settings = payload?.settings ?? .default
+        let settings = settingsOverride ?? payload?.settings ?? .default
         self.liveSnapshot = live
         self.settings = settings
         self.theme = GokeTheme.resolve(settings: settings)
@@ -69,7 +69,7 @@ private final class WidgetTimelineBuilder {
                 semester: currentSemester,
                 week: displayWeekNumber,
                 defaultBlockMinutes: settings.defaultBlockMinutes,
-                includeTimedEvents: false
+                includeTimedEvents: true
             ) {
                 weekLayoutCache[displayWeekNumber] = built
                 weekLayout = built
@@ -121,7 +121,13 @@ private final class WidgetTimelineBuilder {
                         .block(WidgetTimedBlock(task: task, start: start, end: end, colorIndex: colorIdx))
                     )
                 }
-            case .event, .task:
+            case .event(let event, let start, let end, let allDay):
+                if !allDay && end > localNow {
+                    remainingSchedule.append(
+                        .event(WidgetTimedEvent(event: event, start: start, end: end))
+                    )
+                }
+            case .task:
                 break
             }
         }
@@ -151,28 +157,80 @@ private final class WidgetTimelineBuilder {
         let upcoming = Array(horizonCourses.filter { $0.end > localNow }.prefix(5))
         let nextUp: NextUp?
         if let firstOcc = upcoming.first {
-            let related = liveSnapshot.tasks
-                .filter { !$0.done && $0.deletedAt == nil && $0.source != .PARCEL && $0.courseId == firstOcc.course.id }
-                .sorted { lhs, rhs in
-                    switch (lhs.due, rhs.due) {
-                    case (let a?, let b?): return a < b
-                    case (_?, nil): return true
-                    case (nil, _?): return false
-                    case (nil, nil): return lhs.priority > rhs.priority
-                    }
+            let related = TaskLogic.forOccurrence(
+                liveSnapshot.tasks,
+                semester: currentSemester,
+                courses: liveSnapshot.courses,
+                exceptions: liveSnapshot.exceptions,
+                occurrence: firstOcc,
+                now: localNow
+            )
+            .filter { $0.source != .PARCEL }
+            .sorted { lhs, rhs in
+                let ld = TaskLogic.effectiveDue(
+                    task: lhs,
+                    semester: currentSemester,
+                    courses: liveSnapshot.courses,
+                    exceptions: liveSnapshot.exceptions,
+                    now: localNow
+                )
+                let rd = TaskLogic.effectiveDue(
+                    task: rhs,
+                    semester: currentSemester,
+                    courses: liveSnapshot.courses,
+                    exceptions: liveSnapshot.exceptions,
+                    now: localNow
+                )
+                switch (ld, rd) {
+                case (let a?, let b?): return a < b
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return lhs.priority > rhs.priority
                 }
+            }
             nextUp = NextUp(occurrence: firstOcc, tasks: related)
         } else {
             nextUp = nil
         }
 
-        // Today/overdue open tasks (for TodayOverviewWidget) vs all open checklist tasks (for TodoChecklistWidget).
-        let todayTasks = TaskLogic.filter(liveSnapshot.tasks, smartList: .TODAY, now: localNow)
-            .filter { !$0.done && $0.source != .PARCEL }
+        // Today/overdue open tasks (for TodayOverviewWidget) vs all open checklist tasks (for TodoChecklistWidget),
+        // resolving `dueBeforeNextClass` deadlines against the active semester just like TodayView / TodoView.
+        let todayTasks = TaskLogic.filter(
+            liveSnapshot.tasks,
+            smartList: .TODAY,
+            semester: currentSemester,
+            courses: liveSnapshot.courses,
+            exceptions: liveSnapshot.exceptions,
+            now: localNow
+        ).filter { !$0.done && $0.source != .PARCEL }
         let todayIds = Set(todayTasks.map(\.id))
-        let restTasks = TaskLogic.filter(liveSnapshot.tasks, smartList: .ALL, now: localNow)
-            .filter { !$0.done && $0.source != .PARCEL && !todayIds.contains($0.id) }
+        let restTasks = TaskLogic.filter(
+            liveSnapshot.tasks,
+            smartList: .ALL,
+            semester: currentSemester,
+            courses: liveSnapshot.courses,
+            exceptions: liveSnapshot.exceptions,
+            now: localNow
+        ).filter { !$0.done && $0.source != .PARCEL && !todayIds.contains($0.id) }
         let checklistTasks = todayTasks + restTasks
+
+        var effectiveDueByTaskId: [String: LocalDateTime] = [:]
+        var overdueTaskIds = Set<String>()
+        effectiveDueByTaskId.reserveCapacity(checklistTasks.count)
+        for task in checklistTasks {
+            if let resolvedDue = TaskLogic.effectiveDue(
+                task: task,
+                semester: currentSemester,
+                courses: liveSnapshot.courses,
+                exceptions: liveSnapshot.exceptions,
+                now: localNow
+            ) {
+                effectiveDueByTaskId[task.id] = resolvedDue
+                if TaskLogic.isOverdue(task, due: resolvedDue, now: localNow) {
+                    overdueTaskIds.insert(task.id)
+                }
+            }
+        }
 
         return GokeWidgetEntry(
             date: date,
@@ -191,6 +249,8 @@ private final class WidgetTimelineBuilder {
             remainingTodaySchedule: remainingSchedule,
             todayTasks: todayTasks,
             checklistTasks: checklistTasks,
+            effectiveDueByTaskId: effectiveDueByTaskId,
+            overdueTaskIds: overdueTaskIds,
             currentWeekLayout: weekLayout
         )
     }
@@ -220,6 +280,10 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
     let todayTasks: [GokeTask]
     /// All open tasks (today/overdue first, followed by upcoming/inbox; non-parcel).
     let checklistTasks: [GokeTask]
+    /// Resolved effective deadlines (including `dueBeforeNextClass`) keyed by `task.id`.
+    let effectiveDueByTaskId: [String: LocalDateTime]
+    /// Precomputed overdue task IDs matching `TaskLogic.isOverdue(..., due: effectiveDue, now: localNow)`.
+    let overdueTaskIds: Set<String>
     let currentWeekLayout: TimetableWeekLayout?
 
     init(
@@ -239,6 +303,8 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         remainingTodaySchedule: [WidgetScheduleSlot],
         todayTasks: [GokeTask],
         checklistTasks: [GokeTask],
+        effectiveDueByTaskId: [String: LocalDateTime] = [:],
+        overdueTaskIds: Set<String> = [],
         currentWeekLayout: TimetableWeekLayout?
     ) {
         self.date = date
@@ -257,17 +323,33 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         self.remainingTodaySchedule = remainingTodaySchedule
         self.todayTasks = todayTasks
         self.checklistTasks = checklistTasks
+        self.effectiveDueByTaskId = effectiveDueByTaskId
+        self.overdueTaskIds = overdueTaskIds
         self.currentWeekLayout = currentWeekLayout
     }
 
     init(
         date: Date,
         payload: WidgetSnapshotPayload?,
+        settingsOverride: AppSettings? = nil,
         isPlaceholder: Bool = false,
         timeZone: TimeZone = .current
     ) {
-        self = WidgetTimelineBuilder(payload: payload)
+        self = WidgetTimelineBuilder(payload: payload, settingsOverride: settingsOverride)
             .buildEntry(date: date, isPlaceholder: isPlaceholder, timeZone: timeZone)
+    }
+
+    /// Returns the resolved effective due timestamp (including `dueBeforeNextClass`) for `task`.
+    func effectiveDue(for task: GokeTask) -> LocalDateTime? {
+        effectiveDueByTaskId[task.id] ?? task.due
+    }
+
+    /// Returns whether `task` is overdue at `localNow`, respecting `dueBeforeNextClass`.
+    func isOverdue(_ task: GokeTask) -> Bool {
+        if overdueTaskIds.contains(task.id) {
+            return true
+        }
+        return TaskLogic.isOverdue(task, due: effectiveDue(for: task), now: localNow)
     }
 
     /// Upcoming (or ongoing) courses within the next 7 days, precomputed chronologically.
@@ -301,19 +383,24 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
     func getSnapshot(in context: Context, completion: @escaping (GokeWidgetEntry) -> Void) {
         let now = Date()
-        if let payload = AppGroupContainer.shared.readWidgetSnapshot() {
-            completion(GokeWidgetEntry(date: now, payload: payload, isPlaceholder: false))
+        let appGroup = AppGroupContainer.shared
+        if let payload = appGroup.readWidgetSnapshot() {
+            let liveSettings = appGroup.readAppSettings(fallback: payload.settings)
+            completion(GokeWidgetEntry(date: now, payload: payload, settingsOverride: liveSettings, isPlaceholder: false))
         } else if context.isPreview {
             completion(Self.samplePlaceholderEntry(now: now))
         } else {
-            completion(GokeWidgetEntry(date: now, payload: nil, isPlaceholder: false))
+            let liveSettings = appGroup.readAppSettings(fallback: .default)
+            completion(GokeWidgetEntry(date: now, payload: nil, settingsOverride: liveSettings, isPlaceholder: false))
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<GokeWidgetEntry>) -> Void) {
         let now = Date()
-        let payload = AppGroupContainer.shared.readWidgetSnapshot()
-        let builder = WidgetTimelineBuilder(payload: payload)
+        let appGroup = AppGroupContainer.shared
+        let payload = appGroup.readWidgetSnapshot()
+        let liveSettings = appGroup.readAppSettings(fallback: payload?.settings ?? .default)
+        let builder = WidgetTimelineBuilder(payload: payload, settingsOverride: liveSettings)
         let transitionDates = Self.computeTransitionDates(
             now: now,
             liveSnapshot: builder.liveSnapshot,
@@ -359,7 +446,8 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
     ) -> [Date] {
         let localNow = LocalDateTime.fromDate(now, in: timeZone)
         let tomorrowStart = localNow.date.addingDays(1).atStartOfDay().toDate(in: timeZone)
-        var intraDayCandidates: [Date] = []
+        var boundaryCandidates: [Date] = []
+        var tickCandidates: [Date] = []
 
         func appendOngoingTicks(start: Date, end: Date) {
             guard start <= now && end > now else { return }
@@ -367,52 +455,90 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             var tick = now.addingTimeInterval(tickInterval)
             var count = 0
             while tick < end.addingTimeInterval(-60) && count < 4 {
-                intraDayCandidates.append(tick)
+                tickCandidates.append(tick)
                 tick = tick.addingTimeInterval(tickInterval)
                 count += 1
             }
         }
 
-        if let sem = snapshot.currentSemester {
-            let todayCourses = CourseExpander.occurrences(
-                semester: sem,
-                courses: snapshot.courses,
-                exceptions: snapshot.exceptions,
-                from: localNow.date,
-                to: localNow.date
-            )
-            for occ in todayCourses {
+        // Expand today's courses, timed blocks, and timed events in a single pass.
+        let dayItems = AgendaEngine.forDay(
+            snapshot: snapshot,
+            date: localNow.date,
+            defaultBlockMinutes: settings.defaultBlockMinutes,
+            includeDoneTasks: false
+        )
+        for item in dayItems {
+            switch item {
+            case .course(let occ):
                 let startDate = occ.start.toDate(in: timeZone)
                 let endDate = occ.end.toDate(in: timeZone)
                 if startDate > now && startDate < tomorrowStart {
-                    intraDayCandidates.append(startDate)
+                    boundaryCandidates.append(startDate)
                 }
                 if endDate > now && endDate < tomorrowStart {
-                    intraDayCandidates.append(endDate)
+                    boundaryCandidates.append(endDate)
                 }
                 appendOngoingTicks(start: startDate, end: endDate)
+            case .block(let task, let start, let end):
+                guard !task.done && task.source != .PARCEL else { continue }
+                let startDate = start.toDate(in: timeZone)
+                let endDate = end.toDate(in: timeZone)
+                if startDate > now && startDate < tomorrowStart {
+                    boundaryCandidates.append(startDate)
+                }
+                if endDate > now && endDate < tomorrowStart {
+                    boundaryCandidates.append(endDate)
+                }
+                appendOngoingTicks(start: startDate, end: endDate)
+            case .event(_, let start, let end, let allDay):
+                guard !allDay else { continue }
+                let startDate = start.toDate(in: timeZone)
+                let endDate = end.toDate(in: timeZone)
+                if startDate > now && startDate < tomorrowStart {
+                    boundaryCandidates.append(startDate)
+                }
+                if endDate > now && endDate < tomorrowStart {
+                    boundaryCandidates.append(endDate)
+                }
+                appendOngoingTicks(start: startDate, end: endDate)
+            case .task:
+                break
             }
         }
 
-        // Timed task blocks work regardless of whether a semester is configured.
-        let blockDefaultMinutes = settings.defaultBlockMinutes
-        for task in snapshot.tasks where task.deletedAt == nil && !task.done && task.source != .PARCEL {
-            guard let blockStart = task.blockStart,
-                  blockStart.date == localNow.date,
-                  let blockEnd = TaskLogic.blockEnd(task: task, defaultMinutes: blockDefaultMinutes)
+        // Timed task deadlines today so tasks flip to overdue immediately when due passes.
+        let activeSemester = snapshot.currentSemester
+        for task in snapshot.tasks where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
+            guard task.dueHasTime || task.dueBeforeNextClass,
+                  let resolvedDue = TaskLogic.effectiveDue(
+                      task: task,
+                      semester: activeSemester,
+                      courses: snapshot.courses,
+                      exceptions: snapshot.exceptions,
+                      now: localNow
+                  ),
+                  resolvedDue.date == localNow.date
             else { continue }
-            let startDate = blockStart.toDate(in: timeZone)
-            let endDate = blockEnd.toDate(in: timeZone)
-            if startDate > now && startDate < tomorrowStart {
-                intraDayCandidates.append(startDate)
+            let dueDate = resolvedDue.toDate(in: timeZone)
+            if dueDate > now && dueDate < tomorrowStart {
+                boundaryCandidates.append(dueDate)
             }
-            if endDate > now && endDate < tomorrowStart {
-                intraDayCandidates.append(endDate)
-            }
-            appendOngoingTicks(start: startDate, end: endDate)
         }
 
-        var result = Array(Set(intraDayCandidates).sorted().prefix(15))
+        // Prioritize exact boundary transitions over 15-min ongoing progress ticks so evening classes
+        // and overdue transitions are never truncated by earlier progress ticks.
+        let maxIntraDay = 24
+        let sortedBoundaries = Array(Set(boundaryCandidates).sorted().prefix(maxIntraDay))
+        let remainingBudget = max(0, maxIntraDay - sortedBoundaries.count)
+        let boundarySet = Set(sortedBoundaries)
+        let selectedTicks = Array(
+            Set(tickCandidates)
+                .filter { !boundarySet.contains($0) }
+                .sorted()
+                .prefix(remainingBudget)
+        )
+        var result = (sortedBoundaries + selectedTicks).sorted()
         if tomorrowStart > now {
             result.append(tomorrowStart)
         }
@@ -514,6 +640,10 @@ enum WidgetDeepLink {
 
     static func course(_ id: String) -> URL {
         URL(string: "goke://course?id=\(id)") ?? timetable
+    }
+
+    static func event(_ id: String) -> URL {
+        URL(string: "goke://event/\(id)") ?? today
     }
 }
 
@@ -785,15 +915,26 @@ struct WidgetTimedBlock: Sendable, Hashable, Identifiable {
     }
 }
 
-/// Unified remaining-today schedule entry (course or timed `.block`) for `TodayOverviewWidget`.
+/// Timed calendar event projected for WidgetKit today schedule rows.
+struct WidgetTimedEvent: Sendable, Hashable, Identifiable {
+    let event: Event
+    let start: LocalDateTime
+    let end: LocalDateTime
+
+    var id: String { "event:\(event.id)#\(start.description)" }
+}
+
+/// Unified remaining-today schedule entry (course, timed `.block`, or timed `.event`) for `TodayOverviewWidget`.
 enum WidgetScheduleSlot: Sendable, Hashable, Identifiable {
     case course(CourseOccurrence)
     case block(WidgetTimedBlock)
+    case event(WidgetTimedEvent)
 
     var id: String {
         switch self {
         case .course(let occ): return "course:\(occ.id)"
         case .block(let block): return block.id
+        case .event(let timedEvent): return timedEvent.id
         }
     }
 
@@ -801,6 +942,7 @@ enum WidgetScheduleSlot: Sendable, Hashable, Identifiable {
         switch self {
         case .course(let occ): return occ.start
         case .block(let block): return block.start
+        case .event(let timedEvent): return timedEvent.start
         }
     }
 
@@ -808,6 +950,22 @@ enum WidgetScheduleSlot: Sendable, Hashable, Identifiable {
         switch self {
         case .course(let occ): return occ.end
         case .block(let block): return block.end
+        case .event(let timedEvent): return timedEvent.end
+        }
+    }
+}
+
+extension View {
+    /// Applies explicit Light/Dark appearance when `AppSettings.darkMode` overrides system mode.
+    @ViewBuilder
+    func widgetPreferredColorScheme(_ darkMode: DarkMode) -> some View {
+        switch darkMode {
+        case .SYSTEM:
+            self
+        case .LIGHT:
+            self.environment(\.colorScheme, .light)
+        case .DARK:
+            self.environment(\.colorScheme, .dark)
         }
     }
 }

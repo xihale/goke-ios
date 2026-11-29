@@ -316,6 +316,12 @@ final class ActionDispatcher {
         scheduleSideEffects(snapshot: snapshot, triggerSync: triggerSync, debounce: debounce)
     }
 
+    /// Cancels any pending debounced side-effect write (called before an immediate background flush).
+    func cancelPendingSideEffects() {
+        sideEffectTask?.cancel()
+        sideEffectTask = nil
+    }
+
     private func presentToast(
         _ next: UndoToastState,
         duration: Duration = ActionDispatcher.toastDuration

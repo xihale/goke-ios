@@ -16,6 +16,7 @@ struct WeeklyTimetableWidget: Widget {
                 .containerBackground(for: .widget) {
                     entry.theme.paper
                 }
+                .widgetPreferredColorScheme(entry.settings.darkMode)
         }
         .contentMarginsDisabled()
         .configurationDisplayName("本周课表")

@@ -15,6 +15,7 @@ struct TodayOverviewWidget: Widget {
                 .containerBackground(for: .widget) {
                     entry.theme.paper
                 }
+                .widgetPreferredColorScheme(entry.settings.darkMode)
         }
         .contentMarginsDisabled()
         .configurationDisplayName("今日概览")
@@ -145,7 +146,7 @@ private struct TodayOverviewWidgetView: View {
 
                 // Bottom quiet agenda line: top today task or calm count text
                 if let topTask = entry.todayTasks.first {
-                    let overdue = TaskLogic.isOverdue(topTask, now: entry.localNow)
+                    let overdue = entry.isOverdue(topTask)
                     let boxColor = isAccented
                         ? (overdue ? Color.primary : Color.secondary)
                         : (overdue ? theme.error : (theme.priorityColor(topTask.priority) ?? theme.outline))
@@ -447,11 +448,58 @@ private struct TodayOverviewWidgetView: View {
                     }
                 }
             }
+
+        case .event(let timedEvent):
+            let ev = timedEvent.event
+            let pair = theme.courseColor(index: ev.colorIndex)
+            let isOngoing = timedEvent.start <= entry.localNow && timedEvent.end > entry.localNow
+            let isExam = ev.isExam
+            let barColor = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor)
+            let meta = ev.location.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            Link(destination: WidgetDeepLink.event(ev.id)) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(WidgetFormat.hhmm(timedEvent.start.time))
+                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isAccented ? Color.secondary : (isOngoing ? pair.foreground : theme.muted))
+                        .frame(width: WidgetMetrics.timeColumnWidth, alignment: .leading)
+
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(barColor)
+                        .frame(width: 3, height: 18)
+                        .widgetAccentable()
+
+                    Text(ev.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+
+                    Spacer(minLength: 4)
+
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(.system(size: 11))
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, isOngoing ? 4 : 2)
+                .background {
+                    if isOngoing {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isAccented ? Color.primary.opacity(0.08) : pair.background.opacity(0.45))
+                            .padding(.horizontal, -6)
+                    }
+                }
+            }
         }
     }
 
     private func interactiveTodayTaskRow(_ task: GokeTask) -> some View {
-        let overdue = TaskLogic.isOverdue(task, now: entry.localNow)
+        let overdue = entry.isOverdue(task)
+        let resolvedDue = entry.effectiveDue(for: task)
 
         return HStack(spacing: 4) {
             WidgetMintCheckButton(
@@ -470,8 +518,9 @@ private struct TodayOverviewWidgetView: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: 4)
-                    if let due = task.due {
-                        let label = task.dueHasTime && due.date == entry.localNow.date
+                    if let due = resolvedDue {
+                        let hasTime = task.dueHasTime || task.dueBeforeNextClass
+                        let label = hasTime && due.date == entry.localNow.date
                             ? WidgetFormat.hhmm(due.time)
                             : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
                         Text(label)

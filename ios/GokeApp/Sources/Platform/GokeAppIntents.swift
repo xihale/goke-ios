@@ -106,6 +106,7 @@ enum GokeIntentRepositoryHelper {
         try await repo.commit(changeSet, record: true)
         await repo.flushLaunchCacheNow()
         let updated = await repo.snapshot
+        container.markExternalMutation()
         try? container.writeWidgetSnapshot(updated, settings: settings, reloadTimelines: true)
         NotificationCenter.default.post(name: .gokeIntentDidMutateData, object: nil)
     }

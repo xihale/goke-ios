@@ -21,6 +21,7 @@ public final class HotWaterStore: Sendable {
     private static let keyLastCheckAt = "app.goke.ios.hotwater.lastCheckAt.v1"
     private static let keyValveOpen = "app.goke.ios.hotwater.valveOpen.v1"
     private static let keyValveOpenedAt = "app.goke.ios.hotwater.valveOpenedAt.v1"
+    private static let keyLastActionAt = "app.goke.ios.hotwater.lastActionAt.v1"
     private static let keyShowerRecords = "app.goke.ios.hotwater.showerRecords.v1"
     private static let maxShowerRecords = 100
 
@@ -87,7 +88,7 @@ public final class HotWaterStore: Sendable {
     }
 
     public func readLastCheckAt() -> Int64 {
-        Int64(appGroup.userDefaults.object(forKey: Self.keyLastCheckAt) as? Int64 ?? 0)
+        (appGroup.userDefaults.object(forKey: Self.keyLastCheckAt) as? NSNumber)?.int64Value ?? 0
     }
 
     public func writeArrearsSnapshot(
@@ -108,13 +109,21 @@ public final class HotWaterStore: Sendable {
     }
 
     public func readValveOpenedAt() -> Int64 {
-        Int64(appGroup.userDefaults.object(forKey: Self.keyValveOpenedAt) as? Int64 ?? 0)
+        (appGroup.userDefaults.object(forKey: Self.keyValveOpenedAt) as? NSNumber)?.int64Value ?? 0
+    }
+
+    public func readLastActionAt() -> Int64 {
+        (appGroup.userDefaults.object(forKey: Self.keyLastActionAt) as? NSNumber)?.int64Value ?? 0
     }
 
     public func writeValveOpen(_ open: Bool, openedAt: Int64) {
         let ud = appGroup.userDefaults
         ud.set(open, forKey: Self.keyValveOpen)
         ud.set(openedAt, forKey: Self.keyValveOpenedAt)
+    }
+
+    public func writeLastActionAt(_ timestamp: Int64) {
+        appGroup.userDefaults.set(timestamp, forKey: Self.keyLastActionAt)
     }
 
     public func readShowerRecords() -> [HotWaterShowerRecord] {
@@ -160,7 +169,7 @@ public final class HotWaterStore: Sendable {
             isArrearage: readIsArrearage(),
             phase: phase,
             lastCheckAt: readLastCheckAt(),
-            lastActionAt: readValveOpenedAt()
+            lastActionAt: max(readLastActionAt(), readValveOpenedAt())
         )
         appGroup.writeHotWaterWidgetSnapshot(snapshot, reloadTimelines: reloadTimelines)
     }
@@ -177,6 +186,7 @@ public final class HotWaterStore: Sendable {
             Self.keyLastCheckAt,
             Self.keyValveOpen,
             Self.keyValveOpenedAt,
+            Self.keyLastActionAt,
             Self.keyShowerRecords,
         ] {
             ud.removeObject(forKey: key)
@@ -598,6 +608,7 @@ public final class HotWaterClient {
         state.errorDetail = result.detail
         state.lastActionAt = actionAtMs
         state.busy = false
+        store.writeLastActionAt(actionAtMs)
         store.syncWidgetSnapshot(from: state)
 
         if result.ok, result.phase == .idle {

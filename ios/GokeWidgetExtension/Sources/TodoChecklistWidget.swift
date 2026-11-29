@@ -63,8 +63,12 @@ struct ToggleWidgetTaskIntent: AppIntent {
             changes: changes
         )
         try await repo.commit(cs, record: true)
+        await repo.flushLaunchCacheNow()
         let updated = await repo.snapshot
-        let settings = container.readWidgetSnapshot()?.settings ?? .default
+        let settings = container.readAppSettings(
+            fallback: container.readWidgetSnapshot()?.settings ?? .default
+        )
+        container.markExternalMutation(timestampMillis: nowMillis)
         try? container.writeWidgetSnapshot(updated, settings: settings, reloadTimelines: true)
         return .result()
     }
@@ -83,6 +87,7 @@ struct TodoChecklistWidget: Widget {
                 .containerBackground(for: .widget) {
                     entry.theme.paper
                 }
+                .widgetPreferredColorScheme(entry.settings.darkMode)
         }
         .contentMarginsDisabled()
         .configurationDisplayName("待办清单")
@@ -159,7 +164,8 @@ private struct TodoChecklistWidgetView: View {
     }
 
     private func interactiveTaskRow(_ task: GokeTask) -> some View {
-        let overdue = TaskLogic.isOverdue(task, now: entry.localNow)
+        let overdue = entry.isOverdue(task)
+        let resolvedDue = entry.effectiveDue(for: task)
 
         return HStack(spacing: 4) {
             WidgetMintCheckButton(
@@ -178,8 +184,9 @@ private struct TodoChecklistWidgetView: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: 4)
-                    if let due = task.due {
-                        let label = task.dueHasTime && due.date == entry.localNow.date
+                    if let due = resolvedDue {
+                        let hasTime = task.dueHasTime || task.dueBeforeNextClass
+                        let label = hasTime && due.date == entry.localNow.date
                             ? WidgetFormat.hhmm(due.time)
                             : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
                         Text(label)

@@ -10,6 +10,7 @@ struct HotWaterWidgetEntry: TimelineEntry, Sendable {
     let date: Date
     let snapshot: HotWaterWidgetSnapshot
     let theme: GokeTheme
+    let darkMode: DarkMode
     let isPlaceholder: Bool
 
     static func placeholder(date: Date = Date()) -> HotWaterWidgetEntry {
@@ -25,6 +26,7 @@ struct HotWaterWidgetEntry: TimelineEntry, Sendable {
                 lastActionAt: 0
             ),
             theme: GokeTheme.forPreset(.mint),
+            darkMode: .SYSTEM,
             isPlaceholder: true
         )
     }
@@ -57,9 +59,15 @@ struct HotWaterWidgetProvider: TimelineProvider, Sendable {
     private func loadLiveEntry(now: Date) -> HotWaterWidgetEntry {
         let appGroup = AppGroupContainer.shared
         let hw = appGroup.readHotWaterWidgetSnapshot()
-        let settings = appGroup.readWidgetSnapshot()?.settings ?? .default
+        let settings = appGroup.readAppSettings(fallback: appGroup.readWidgetSnapshot()?.settings ?? .default)
         let theme = GokeTheme.resolve(settings: settings)
-        return HotWaterWidgetEntry(date: now, snapshot: hw, theme: theme, isPlaceholder: false)
+        return HotWaterWidgetEntry(
+            date: now,
+            snapshot: hw,
+            theme: theme,
+            darkMode: settings.darkMode,
+            isPlaceholder: false
+        )
     }
 }
 
@@ -77,6 +85,7 @@ struct HotWaterWidget: Widget {
                 .containerBackground(for: .widget) {
                     entry.theme.paper
                 }
+                .widgetPreferredColorScheme(entry.darkMode)
         }
         .contentMarginsDisabled()
         .configurationDisplayName("智慧热水")

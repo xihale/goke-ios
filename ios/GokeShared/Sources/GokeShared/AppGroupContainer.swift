@@ -36,10 +36,14 @@ public final class AppGroupContainer: Sendable {
     public let isAppGroupAvailable: Bool
     public let rootURL: URL
 
+    public static let settingsStorageKey = "app.goke.ios.settings.v1"
+    public static let externalMutationFileName = "external-mutation.ts"
+
     private let cachedDatabaseURL: URL
     private let cachedWidgetSnapshotURL: URL
     private let cachedHotWaterWidgetSnapshotURL: URL
     private let cachedLaunchTimetableCacheURL: URL
+    private let cachedExternalMutationURL: URL
     private let cachedAttachmentsDirectoryURL: URL
     private nonisolated(unsafe) let cachedUserDefaults: UserDefaults
     private let dirLock = NSLock()
@@ -79,6 +83,10 @@ public final class AppGroupContainer: Sendable {
         )
         self.cachedLaunchTimetableCacheURL = rootURL.appendingPathComponent(
             LaunchTimetableCache.defaultFileName,
+            isDirectory: false
+        )
+        self.cachedExternalMutationURL = rootURL.appendingPathComponent(
+            Self.externalMutationFileName,
             isDirectory: false
         )
         self.cachedAttachmentsDirectoryURL = rootURL.appendingPathComponent("attachments", isDirectory: true)
@@ -145,6 +153,11 @@ public final class AppGroupContainer: Sendable {
                 return (candidate, url)
             }
         }
+        for candidate in embeddedMachOAppGroupIdentifiers(in: bundle) where candidate != preferred {
+            if let url = fileManager.containerURL(forSecurityApplicationGroupIdentifier: candidate) {
+                return (candidate, url)
+            }
+        }
         return nil
     }
 
@@ -156,6 +169,38 @@ public final class AppGroupContainer: Sendable {
               let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
               let entitlements = plist["Entitlements"] as? [String: Any],
               let groups = entitlements["com.apple.security.application-groups"] as? [String]
+        else {
+            return []
+        }
+        return groups.filter { !$0.isEmpty }
+    }
+
+    /// Fallback for ad-hoc / TrollStore / custom-resigned builds where `embedded.mobileprovision` is absent:
+    /// extracts `com.apple.security.application-groups` from the executable's embedded Mach-O `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xFADE7171`).
+    public static func embeddedMachOAppGroupIdentifiers(in bundle: Bundle = .main) -> [String] {
+        guard let execURL = bundle.executableURL,
+              let data = try? Data(contentsOf: execURL, options: .mappedIfSafe)
+        else {
+            return []
+        }
+        let magic = Data([0xFA, 0xDE, 0x71, 0x71])
+        guard let magicRange = data.range(of: magic, options: .backwards) else {
+            return []
+        }
+        let lenStart = magicRange.upperBound
+        let payloadStart = lenStart + 4
+        guard payloadStart <= data.endIndex else { return [] }
+        let length = Int(
+            (UInt32(data[lenStart]) << 24)
+                | (UInt32(data[lenStart + 1]) << 16)
+                | (UInt32(data[lenStart + 2]) << 8)
+                | UInt32(data[lenStart + 3])
+        )
+        let payloadEnd = magicRange.lowerBound + length
+        guard length > 8, payloadEnd <= data.endIndex else { return [] }
+        let xmlData = data.subdata(in: payloadStart..<payloadEnd)
+        guard let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
+              let groups = plist["com.apple.security.application-groups"] as? [String]
         else {
             return []
         }
@@ -276,6 +321,39 @@ public final class AppGroupContainer: Sendable {
         return try? MintJSON.makeDecoder().decode(WidgetSnapshotPayload.self, from: data)
     }
 
+    /// Reads the latest persisted `AppSettings` directly from the shared App Group `UserDefaults`
+    /// so widgets and AppIntents immediately see theme/display changes even before `widget-snapshot.json` flushes.
+    public func readAppSettings(fallback: AppSettings = .default) -> AppSettings {
+        guard let data = cachedUserDefaults.data(forKey: Self.settingsStorageKey),
+              let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
+        else {
+            return fallback
+        }
+        return decoded
+    }
+
+    /// Records an atomic cross-process mutation timestamp (e.g. from an interactive widget `AppIntent`)
+    /// so `GokeApp` knows to reload SQLite even across `.inactive -> .active` transitions without `.background`.
+    public func markExternalMutation(
+        timestampMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        ensureDirectoryOnce(rootURL)
+        if let data = String(timestampMillis).data(using: .utf8) {
+            try? data.write(to: cachedExternalMutationURL, options: .atomic)
+        }
+    }
+
+    /// Returns the latest cross-process mutation timestamp recorded by widgets or extensions (`0` if none).
+    public func externalMutationMillis() -> Int64 {
+        guard let data = try? Data(contentsOf: cachedExternalMutationURL),
+              let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let value = Int64(raw)
+        else {
+            return 0
+        }
+        return value
+    }
+
     /// Shared JSON snapshot file for `HotWaterWidget` (`hotwater-widget.json`).
     public var hotWaterWidgetSnapshotURL: URL {
         ensureDirectoryOnce(rootURL)
@@ -305,26 +383,16 @@ public final class AppGroupContainer: Sendable {
         }
     }
 
-    /// Reads the latest `HotWaterWidgetSnapshot`, preferring the atomic shared JSON file and falling back
-    /// to `userDefaults` (picking the fresher entry if both exist).
+    /// Reads the latest `HotWaterWidgetSnapshot`, always preferring the atomic shared JSON file
+    /// (immune to `cfprefsd` cross-process caching lag) and falling back to `userDefaults` only when absent.
     public func readHotWaterWidgetSnapshot() -> HotWaterWidgetSnapshot {
-        let fromFile = HotWaterWidgetSnapshot.load(from: cachedHotWaterWidgetSnapshotURL)
-        let fromDefaults = HotWaterWidgetSnapshot.loadIfPresent(from: cachedUserDefaults)
-        switch (fromFile, fromDefaults) {
-        case let (fileSnap?, defaultsSnap?):
-            let fileTs = max(fileSnap.lastCheckAt, fileSnap.lastActionAt)
-            let defaultsTs = max(defaultsSnap.lastCheckAt, defaultsSnap.lastActionAt)
-            if defaultsTs > fileTs {
-                return defaultsSnap
-            }
+        if let fileSnap = HotWaterWidgetSnapshot.load(from: cachedHotWaterWidgetSnapshotURL) {
             return fileSnap
-        case let (fileSnap?, nil):
-            return fileSnap
-        case let (nil, defaultsSnap?):
-            return defaultsSnap
-        case (nil, nil):
-            return HotWaterWidgetSnapshot()
         }
+        if let defaultsSnap = HotWaterWidgetSnapshot.loadIfPresent(from: cachedUserDefaults) {
+            return defaultsSnap
+        }
+        return HotWaterWidgetSnapshot()
     }
 
     /// Triggers WidgetKit to refresh `HotWaterWidget` immediately (plus all timelines as fallback).

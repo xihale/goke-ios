@@ -15,6 +15,7 @@ struct NextClassWidget: Widget {
                 .containerBackground(for: .widget) {
                     entry.theme.paper
                 }
+                .widgetPreferredColorScheme(entry.settings.darkMode)
         }
         .contentMarginsDisabled()
         .configurationDisplayName("下节课程")
