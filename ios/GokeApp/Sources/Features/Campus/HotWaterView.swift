@@ -220,7 +220,6 @@ public struct HotWaterView: View {
                     selection: $bindMode,
                     height: 40
                 )
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -302,14 +301,13 @@ public struct HotWaterView: View {
 
             Section {
                 let isSubmitDisabled = state.busy || !canSubmitBind
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     state.busy ? "绑定中…" : "绑定账号",
                     isLoading: state.busy,
                     isDisabled: isSubmitDisabled
                 ) {
                     Task { await submitBind() }
                 }
-                .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } footer: {
@@ -417,7 +415,7 @@ public struct HotWaterView: View {
             .listRowBackground(theme.surface)
 
             Section {
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     isWorking
                         ? "通信中…"
                         : (state.phase == .valveOpen ? "关水结算" : "一键开水"),
@@ -439,7 +437,6 @@ public struct HotWaterView: View {
                         }
                     }
                 }
-                .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }

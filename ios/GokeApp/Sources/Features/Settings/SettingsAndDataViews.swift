@@ -204,6 +204,51 @@ internal struct GokeMintActionPill: View {
     }
 }
 
+/// Full-width native form submit `Button` (`.borderedProminent`, `.large`) for use inside a clear `Section` row.
+internal struct GokeFormSubmitButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var isLoading: Bool = false
+    var isDisabled: Bool = false
+    var tint: Color? = nil
+    let action: () -> Void
+
+    init(
+        _ title: String,
+        systemImage: String? = nil,
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.tint = tint
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if isLoading {
+                    ProgressView()
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                }
+                Text(title)
+            }
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(tint)
+        .disabled(isDisabled || isLoading)
+    }
+}
+
 internal extension View {
     /// Native inset-grouped `List`/`Form` chrome: system grouped canvas, accent tint.
     func gokePaperListStyle() -> some View {
@@ -279,42 +324,6 @@ private enum SettingsUIHelpers {
         }
     }
 
-    static func argbFromColor(_ color: Color, fallback: UInt32) -> UInt32 {
-        #if canImport(UIKit)
-        let uiColor = UIColor(color)
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 1
-        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
-            let ri = UInt32(max(0, min(255, Int((r * 255.0).rounded()))))
-            let gi = UInt32(max(0, min(255, Int((g * 255.0).rounded()))))
-            let bi = UInt32(max(0, min(255, Int((b * 255.0).rounded()))))
-            return 0xFF00_0000 | (ri << 16) | (gi << 8) | bi
-        }
-        #endif
-        return fallback
-    }
-
-    static func hexString(fromARGB argb: UInt32) -> String {
-        String(format: "#%06X", argb & 0x00FF_FFFF)
-    }
-
-    static func parseHexColor(_ raw: String) -> UInt32? {
-        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-            .uppercased()
-        guard cleaned.count == 6, let rgb = UInt32(cleaned, radix: 16) else { return nil }
-        return 0xFF00_0000 | rgb
-    }
-
-    static func isLightColor(hex: UInt32) -> Bool {
-        let r = Double((hex >> 16) & 0xFF) / 255.0
-        let g = Double((hex >> 8) & 0xFF) / 255.0
-        let b = Double(hex & 0xFF) / 255.0
-        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
-        return luminance > 0.62
-    }
 }
 
 // MARK: - 1. AppearanceSettingsView
@@ -327,28 +336,10 @@ public struct AppearanceSettingsView: View {
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var showHexAlert: Bool = false
-    @State private var hexDraft: String = ""
-
     public init() {}
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-    }
-
-    private var effectiveThemeSource: ThemeSource {
-        settingsStore.settings.themeSource == .CUSTOM ? .CUSTOM : .PRESET
-    }
-
-    private var themeSourceBinding: Binding<ThemeSource> {
-        Binding(
-            get: { effectiveThemeSource },
-            set: { newSource in
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    settingsStore.update { $0.themeSource = newSource }
-                }
-            }
-        )
     }
 
     private var darkModeBinding: Binding<DarkMode> {
@@ -362,196 +353,21 @@ public struct AppearanceSettingsView: View {
         )
     }
 
-    private var customColorBinding: Binding<Color> {
-        Binding(
-            get: { Color(hex: settingsStore.settings.seedColorARGB & 0x00FF_FFFF) },
-            set: { newColor in
-                let fallback = settingsStore.settings.seedColorARGB
-                let encoded = SettingsUIHelpers.argbFromColor(newColor, fallback: fallback)
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    settingsStore.update {
-                        $0.themeSource = .CUSTOM
-                        $0.seedColorARGB = encoded
-                    }
-                }
-            }
-        )
-    }
-
-    private var currentSeedHex: UInt32 {
-        settingsStore.settings.seedColorARGB & 0x00FF_FFFF
-    }
-
-    private var customPreviewTheme: GokeTheme {
-        GokeTheme.custom(seedHex: currentSeedHex)
-    }
-
     public var body: some View {
         Form {
-            themeColorSection
             darkModeSection
         }
         .gokePaperListStyle()
         .scrollDismissesKeyboard(.interactively)
         .gokeDetailScreen(title: "外观")
-        .alert("HEX 颜色", isPresented: $showHexAlert) {
-            TextField("#2E776C", text: $hexDraft)
-                #if os(iOS)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                #endif
-            Button("应用") {
-                if let parsed = SettingsUIHelpers.parseHexColor(hexDraft) {
-                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                        settingsStore.update {
-                            $0.themeSource = .CUSTOM
-                            $0.seedColorARGB = parsed
-                        }
-                    }
-                } else {
-                    actions.showToast(message: "格式：#RRGGBB")
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("格式：#RRGGBB")
-        }
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
         }
     }
 
-    @ViewBuilder
-    private var themeColorSection: some View {
-        Section {
-            Picker("主题色来源", selection: themeSourceBinding) {
-                Text("预设").tag(ThemeSource.PRESET)
-                Text("自定义").tag(ThemeSource.CUSTOM)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        } header: {
-            Text("主题色")
-        }
-
-        if effectiveThemeSource == .PRESET {
-            Section {
-                presetGrid
-            } footer: {
-                Text("选择一个主题色，应用于整个 App。")
-            }
-        } else {
-            customSeedControls
-        }
-    }
-
-    private var presetGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
-        return LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(GokeThemePreset.allCases) { preset in
-                let selected = settingsStore.settings.preset.lowercased() == preset.rawValue
-                Button {
-                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                        settingsStore.update {
-                            $0.themeSource = .PRESET
-                            $0.preset = preset.rawValue
-                        }
-                    }
-                } label: {
-                    VStack(spacing: 6) {
-                        ZStack {
-                            if selected {
-                                Circle()
-                                    .strokeBorder(preset.seedColor, lineWidth: 2)
-                                    .frame(width: 52, height: 52)
-                                    .transition(simplifyMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-                            }
-                            Circle()
-                                .fill(preset.seedColor)
-                                .frame(width: 44, height: 44)
-                            if selected {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.bold))
-                                    .foregroundStyle(
-                                        SettingsUIHelpers.isLightColor(hex: preset.seedHex)
-                                            ? Color.black.opacity(0.78)
-                                            : Color.white
-                                    )
-                                    .transition(simplifyMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
-                            }
-                        }
-                        .frame(width: 52, height: 52)
-
-                        Text(preset.displayName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(preset.displayName)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    @ViewBuilder
-    private var customSeedControls: some View {
-        let preview = customPreviewTheme
-        let swatches: [(String, Color)] = [
-            ("种子色", Color(hex: currentSeedHex)),
-            ("主色", preview.accent),
-            ("容器", preview.accentContainer),
-            ("辅助", preview.secondaryContainer),
-        ]
-
-        Section {
-            ColorPicker("选取颜色", selection: customColorBinding, supportsOpacity: false)
-
-            Button {
-                hexDraft = SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB)
-                showHexAlert = true
-            } label: {
-                LabeledContent("HEX 颜色") {
-                    Text(SettingsUIHelpers.hexString(fromARGB: settingsStore.settings.seedColorARGB))
-                        .monospaced()
-                }
-                .foregroundStyle(.primary)
-            }
-        }
-
-        Section {
-            HStack(spacing: GokeSpacing.sm) {
-                ForEach(swatches, id: \.0) { item in
-                    VStack(spacing: 4) {
-                        Capsule()
-                            .fill(item.1)
-                            .frame(height: 28)
-                            .overlay {
-                                Capsule().strokeBorder(Color(.separator), lineWidth: 0.75)
-                            }
-                        Text(item.0)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .padding(.vertical, 4)
-        } header: {
-            Text("配色预览")
-        }
-    }
-
     private var darkModeSection: some View {
         Section {
-            Picker("深色模式", selection: darkModeBinding) {
+            Picker("外观", selection: darkModeBinding) {
                 Text("跟随系统").tag(DarkMode.SYSTEM)
                 Text("浅色").tag(DarkMode.LIGHT)
                 Text("深色").tag(DarkMode.DARK)
@@ -559,7 +375,9 @@ public struct AppearanceSettingsView: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } header: {
-            Text("深色模式")
+            Text("外观")
+        } footer: {
+            Text("“跟随系统”将与 iOS 的浅色/深色外观保持一致。")
         }
     }
 }
@@ -1349,7 +1167,7 @@ public struct DataManagementView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("仅重置主题、提醒与显示偏好，不会删除课表、日程或待办数据。")
+            Text("仅重置外观、提醒与显示偏好，不会删除课表、日程或待办数据。")
         }
         .task(id: container.snapshotRevision) {
             reloadBackupFiles()
@@ -3605,7 +3423,7 @@ public struct AboutView: View {
                 }
 
                 Section("社区致谢") {
-                    Text("感谢所有参与工课测试、提交反馈、分享教务适配与配色建议的广工同学和开源社区贡献者。")
+                    Text("感谢所有参与工课测试、提交反馈、分享教务适配与使用建议的广工同学和开源社区贡献者。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

@@ -534,7 +534,7 @@ public struct CampusResourcesView: View {
                     .font(GokeTypography.bodyMedium)
                     .foregroundStyle(theme.muted)
 
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     "在浏览器中 P2P 下载",
                     systemImage: "arrow.up.right.square"
                 ) {
@@ -594,7 +594,7 @@ public struct CampusResourcesView: View {
                     }
                 }
 
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     "在浏览器中取件",
                     systemImage: "arrow.up.right.square",
                     isDisabled: parsedCode == nil
@@ -603,7 +603,6 @@ public struct CampusResourcesView: View {
                         openExternal(DropRelayLogic.dropRoomUrl(baseUrl: dropUrl, code: code))
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             } header: {
                 Text("接收文件")
             } footer: {
@@ -616,13 +615,12 @@ public struct CampusResourcesView: View {
                     .font(GokeTypography.bodyMedium)
                     .foregroundStyle(theme.muted)
 
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     "在浏览器中发件",
                     systemImage: "paperplane"
                 ) {
                     openExternal(dropUrl)
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             } header: {
                 Text("发送文件")
             }

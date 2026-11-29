@@ -71,12 +71,11 @@ struct MeView: View {
         container.deletedRecordCount
     }
 
-    private var activeThemeName: String {
-        switch settingsStore.settings.themeSource {
-        case .CUSTOM:
-            return "自定义"
-        case .PRESET, .DYNAMIC:
-            return GokeThemePreset.from(key: settingsStore.settings.preset).displayName
+    private var appearanceName: String {
+        switch settingsStore.settings.darkMode {
+        case .SYSTEM: "跟随系统"
+        case .LIGHT: "浅色"
+        case .DARK: "深色"
         }
     }
 
@@ -371,9 +370,9 @@ struct MeView: View {
         Section("偏好设置") {
             navRow(
                 "外观",
-                systemImage: "paintpalette",
+                systemImage: "circle.lefthalf.filled",
                 tint: .purple,
-                detail: activeThemeName,
+                detail: appearanceName,
                 route: .appearance
             )
             navRow(
@@ -776,9 +775,9 @@ private enum MeSettingsSearchCatalog {
             id: "appearance",
             title: "外观",
             section: "偏好设置",
-            subtitle: "深浅色与主题色",
-            keywords: ["外观", "主题", "深色", "暗黑", "配色", "颜色", "色板", "hex", "theme", "dark"],
-            systemImage: "paintpalette",
+            subtitle: "跟随系统 / 浅色 / 深色",
+            keywords: ["外观", "深色", "浅色", "暗黑", "夜间", "appearance", "dark", "light"],
+            systemImage: "circle.lefthalf.filled",
             route: .appearance,
             isTopLevel: true
         ),
@@ -952,16 +951,6 @@ private enum MeSettingsSearchCatalog {
             keywords: ["性能", "省电", "流畅", "模糊", "动效", "卡顿"],
             systemImage: "gauge.with.dots.needle.33percent",
             route: .preferences,
-            isTopLevel: false
-        ),
-        MeSettingsSearchItem(
-            id: "sub.customHex",
-            title: "HEX 颜色",
-            section: "外观",
-            subtitle: "自定义主题色",
-            keywords: ["自定义颜色", "十六进制", "hex", "色值", "种子色"],
-            systemImage: "eyedropper",
-            route: .appearance,
             isTopLevel: false
         ),
         MeSettingsSearchItem(

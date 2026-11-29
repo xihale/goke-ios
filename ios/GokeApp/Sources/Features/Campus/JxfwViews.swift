@@ -417,7 +417,7 @@ public struct JxfwImportView: View {
 
     private var fetchActionSection: some View {
         Section {
-            GokePrimaryActionButton(
+            GokeFormSubmitButton(
                 isBusy
                     ? "获取中…"
                     : (syncMode == .full ? "获取课表" : "校准第 \(selectedWeek) 周"),
@@ -430,7 +430,6 @@ public struct JxfwImportView: View {
                 Task { await runFetchAndPreview() }
             }
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowSeparator(.hidden)
         }
     }
@@ -1338,7 +1337,7 @@ public struct PhysicalTestView: View {
             .listRowBackground(theme.surface)
 
             Section {
-                GokePrimaryActionButton(
+                GokeFormSubmitButton(
                     isLoading ? "查询中…" : "登录并查询",
                     systemImage: "figure.run",
                     isLoading: isLoading,
@@ -1349,7 +1348,6 @@ public struct PhysicalTestView: View {
                 ) {
                     Task { await loginAndFetchReports() }
                 }
-                .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }

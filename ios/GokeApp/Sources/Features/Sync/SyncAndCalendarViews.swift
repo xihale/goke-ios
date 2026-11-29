@@ -218,7 +218,7 @@ public struct SyncSettingsView: View {
         .listRowBackground(theme.surface)
 
         Section {
-            GokePrimaryActionButton(
+            GokeFormSubmitButton(
                 syncCoordinator.isSyncing ? "登录中..." : "登录并同步",
                 systemImage: "icloud.and.arrow.up",
                 isLoading: syncCoordinator.isSyncing,
@@ -227,7 +227,6 @@ public struct SyncSettingsView: View {
                 Task { await performLogin() }
             }
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         }
 
         if syncCoordinator.needsRelogin {
