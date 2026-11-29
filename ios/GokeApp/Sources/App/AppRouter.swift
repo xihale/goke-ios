@@ -56,7 +56,6 @@ enum GokeRoute: Hashable, Sendable {
     case campusResources(initialTab: Int = 0, initialQuery: String = "", initialCode: String = "")
     case hotWater(autoToggle: Bool = false)
     case hotWaterBills
-    case sync
     case calendarSync
     case dataManagement
     case importFile(url: URL? = nil)
@@ -493,11 +492,6 @@ public final class AppRouter {
             } else {
                 applyRoutes()
             }
-            return true
-
-        case "sync":
-            selectTab(.me, popToRoot: true)
-            push(.sync, in: .me)
             return true
 
         case "widgets":

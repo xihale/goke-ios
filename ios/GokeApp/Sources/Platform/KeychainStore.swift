@@ -6,9 +6,6 @@ import Security
 /// Strongly typed Keychain account identifiers for Goke secrets.
 /// Secrets are never written to `UserDefaults` or SQLite snapshots.
 public enum KeychainKey: Sendable, Hashable {
-    case syncBearerToken
-    case syncServerURL
-    case syncUsername
     case jxfwAccount
     case jxfwPassword
     case tzcsPassword
@@ -16,9 +13,6 @@ public enum KeychainKey: Sendable, Hashable {
 
     public var account: String {
         switch self {
-        case .syncBearerToken: "sync.bearerToken"
-        case .syncServerURL: "sync.serverURL"
-        case .syncUsername: "sync.username"
         case .jxfwAccount: "campus.jxfw.account"
         case .jxfwPassword: "campus.jxfw.password"
         case .tzcsPassword: "campus.tzcs.password"

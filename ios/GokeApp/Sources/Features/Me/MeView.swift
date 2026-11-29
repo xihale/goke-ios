@@ -27,7 +27,6 @@ struct MeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(SyncStateCoordinator.self) private var syncCoordinator
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -129,22 +128,6 @@ struct MeView: View {
         return ("¥\(String(format: "%.2f", state.balanceYuan))", state.balanceYuan <= 3.0 ? theme.error : nil)
     }
 
-    private var syncStatusText: String {
-        if syncCoordinator.isSyncing {
-            return "同步中"
-        }
-        if !syncCoordinator.isSignedIn {
-            return "未登录"
-        }
-        if syncCoordinator.needsRelogin {
-            return "需重登"
-        }
-        if syncCoordinator.lastError != nil {
-            return "有异常"
-        }
-        return "已连接"
-    }
-
     private var trimmedSearchQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -175,7 +158,6 @@ struct MeView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await refreshLiveStatuses()
-                await triggerManualSyncIfSignedIn()
             }
             .onChange(of: router.reselectCount(for: .me)) { _, _ in
                 withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
@@ -405,13 +387,6 @@ struct MeView: View {
     private var syncAndDataSection: some View {
         Section("同步与数据") {
             navRow(
-                "账号与同步",
-                systemImage: "icloud",
-                tint: .blue,
-                detail: syncStatusText,
-                route: .sync
-            )
-            navRow(
                 "系统日历同步",
                 systemImage: "calendar.badge.clock",
                 tint: .red,
@@ -616,18 +591,6 @@ struct MeView: View {
         selectedCalendarCount = savedIds.count
         calendarSyncEnabled = calendarSyncFlag
     }
-
-    private func triggerManualSyncIfSignedIn() async {
-        guard syncCoordinator.isSignedIn, !syncCoordinator.isSyncing else { return }
-        let outcome = await syncCoordinator.syncNow(silent: false)
-        if let outcome {
-            actions.showToast(
-                message: "同步完成：拉取 \(outcome.pulledCount) · 推送 \(outcome.pushedCount)"
-            )
-        } else if let err = syncCoordinator.lastError {
-            actions.showToast(message: "同步失败：\(err)")
-        }
-    }
 }
 
 // MARK: - Settings Keyword Search Index (Parity with Android SettingsSearch.kt)
@@ -818,16 +781,6 @@ private enum MeSettingsSearchCatalog {
             keywords: ["学期", "开学日期", "周数", "课表管理", "复制学期"],
             systemImage: "tablecells",
             route: .editTimetable,
-            isTopLevel: true
-        ),
-        MeSettingsSearchItem(
-            id: "sync",
-            title: "账号与同步",
-            section: "同步与数据",
-            subtitle: "多端同步与 MCP",
-            keywords: ["同步", "云同步", "mcp", "服务器", "账号", "登录", "sync"],
-            systemImage: "icloud",
-            route: .sync,
             isTopLevel: true
         ),
         MeSettingsSearchItem(

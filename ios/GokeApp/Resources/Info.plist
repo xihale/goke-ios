@@ -4,7 +4,6 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>app.goke.ios.sync</string>
 		<string>app.goke.ios.reminders</string>
 		<string>app.goke.ios.hotwater.arrears</string>
 	</array>

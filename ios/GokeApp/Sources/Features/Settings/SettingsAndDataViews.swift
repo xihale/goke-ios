@@ -2359,7 +2359,6 @@ public struct ReliabilityView: View {
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(SyncStateCoordinator.self) private var syncCoordinator
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2545,7 +2544,7 @@ public struct ReliabilityView: View {
 
                 diagnosticRow(
                     title: "后台刷新",
-                    detail: syncCoordinator.isSignedIn ? "已启用云同步与提醒续期" : "已启用提醒续期",
+                    detail: "已启用提醒续期",
                     statusText: "已注册",
                     status: .ok,
                     actionTitle: "重新提交"

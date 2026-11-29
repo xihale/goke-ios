@@ -13,252 +13,15 @@ import UIKit
 import UserNotifications
 #endif
 
-// MARK: - Keychain-Backed SyncStateStore
-
-/// `GokeCore.SyncStateStore` bridge storing secret Bearer credentials exclusively in iOS Keychain
-/// and non-secret sync cursor metadata in `AppGroupContainer.userDefaults`.
-actor KeychainSyncStateStore: SyncStateStore {
-    static let cursorStorageKey = "app.goke.ios.sync.cursorState.v1"
-    private static let roleKeychainKey: KeychainKey = .custom("sync.role")
-
-    private let keychain: KeychainStore
-    private let appGroup: AppGroupContainer
-    private let cursorKey: String
-
-    init(
-        keychain: KeychainStore = .shared,
-        appGroup: AppGroupContainer = .shared,
-        cursorKey: String = KeychainSyncStateStore.cursorStorageKey
-    ) {
-        self.keychain = keychain
-        self.appGroup = appGroup
-        self.cursorKey = cursorKey
-    }
-
-    func loadCredentials() async -> SyncCredentials? {
-        guard let token = (try? await keychain.get(.syncBearerToken)) ?? nil,
-              !token.isEmpty,
-              let serverURL = (try? await keychain.get(.syncServerURL)) ?? nil,
-              !serverURL.isEmpty,
-              let username = (try? await keychain.get(.syncUsername)) ?? nil,
-              !username.isEmpty
-        else {
-            return nil
-        }
-        let role = ((try? await keychain.get(Self.roleKeychainKey)) ?? nil) ?? "user"
-        return SyncCredentials(
-            account: SyncAccount(serverURL: serverURL, username: username, role: role),
-            token: token
-        )
-    }
-
-    func saveCredentials(_ credentials: SyncCredentials?) async {
-        if let credentials {
-            try? await keychain.set(credentials.token, for: .syncBearerToken)
-            try? await keychain.set(credentials.account.serverURL, for: .syncServerURL)
-            try? await keychain.set(credentials.account.username, for: .syncUsername)
-            try? await keychain.set(credentials.account.role, for: Self.roleKeychainKey)
-        } else {
-            try? await keychain.delete(.syncBearerToken)
-            try? await keychain.delete(.syncServerURL)
-            try? await keychain.delete(.syncUsername)
-            try? await keychain.delete(Self.roleKeychainKey)
-        }
-    }
-
-    func loadState() async -> SyncCursorState {
-        guard let data = appGroup.userDefaults.data(forKey: cursorKey),
-              let decoded = try? MintJSON.makeDecoder().decode(SyncCursorState.self, from: data)
-        else {
-            return SyncCursorState()
-        }
-        return decoded
-    }
-
-    func saveState(_ state: SyncCursorState) async {
-        guard let data = try? MintJSON.makeEncoder().encode(state) else { return }
-        appGroup.userDefaults.set(data, forKey: cursorKey)
-    }
-}
-
-// MARK: - SyncStateCoordinator
-
-/// `@MainActor @Observable` coordinator wrapping `GokeCore.SyncEngine` for UI binding,
-/// debounced post-commit sync, and remote-update side-effect notifications.
-@MainActor
-@Observable
-final class SyncStateCoordinator {
-    static let defaultDebounceDelay: Duration = .seconds(4)
-
-    @ObservationIgnored let engine: SyncEngine
-    @ObservationIgnored private let repository: RepositoryActor
-
-    private(set) var account: SyncAccount?
-    private(set) var cursorState: SyncCursorState = SyncCursorState()
-    private(set) var isSyncing: Bool = false
-    private(set) var lastOutcome: SyncOutcome?
-    private(set) var lastError: String?
-
-    var isSignedIn: Bool { account != nil }
-    var needsRelogin: Bool { cursorState.needsRelogin }
-
-    /// Invoked on `@MainActor` whenever a sync pass applies remote changes into `RepositoryActor`.
-    @ObservationIgnored var onRemoteDataApplied: (@MainActor (AppSnapshot) -> Void)?
-
-    @ObservationIgnored private nonisolated(unsafe) var debounceTask: Task<Void, Never>?
-
-    init(engine: SyncEngine, repository: RepositoryActor) {
-        self.engine = engine
-        self.repository = repository
-    }
-
-    deinit {
-        debounceTask?.cancel()
-    }
-
-    /// Loads persisted credentials and cursor state from `SyncEngine` and configures purge tracking.
-    func refreshState() async {
-        let creds = await engine.currentCredentials()
-        let state = await engine.currentState()
-        account = creds?.account
-        cursorState = state
-        lastError = state.lastError
-        await repository.setTrackPurges(creds != nil)
-    }
-
-    /// Schedules a debounced silent sync after local edits (default: 4 seconds).
-    func scheduleDebouncedSync(delay: Duration = SyncStateCoordinator.defaultDebounceDelay) {
-        guard isSignedIn, !needsRelogin else { return }
-        debounceTask?.cancel()
-        debounceTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            _ = await self.syncNow(silent: true)
-        }
-    }
-
-    func cancelDebouncedSync() {
-        debounceTask?.cancel()
-        debounceTask = nil
-    }
-
-    /// Signs into a self-hosted Goke server, persists credentials to Keychain, and runs initial sync.
-    @discardableResult
-    func login(
-        serverURL: String,
-        username: String,
-        password: String,
-        deviceName: String
-    ) async throws -> SyncOutcome {
-        cancelDebouncedSync()
-        isSyncing = true
-        lastError = nil
-        defer { isSyncing = false }
-
-        do {
-            let outcome = try await engine.login(
-                serverURL: serverURL,
-                username: username,
-                password: password,
-                deviceName: deviceName
-            )
-            await syncPostRun(outcome: outcome)
-            return outcome
-        } catch {
-            await refreshState()
-            lastError = error.localizedDescription
-            throw error
-        }
-    }
-
-    /// Revokes the remote token (best-effort), clears local Keychain credentials, and keeps local SQLite data.
-    func logout() async {
-        cancelDebouncedSync()
-        await engine.logout()
-        account = nil
-        cursorState = SyncCursorState()
-        lastOutcome = nil
-        lastError = nil
-    }
-
-    func changePassword(oldPassword: String, newPassword: String) async throws {
-        try await engine.changePassword(oldPassword: oldPassword, newPassword: newPassword)
-    }
-
-    /// Runs a Pull-then-Push LWW sync cycle, returning `nil` on failure (recording `lastError`).
-    @discardableResult
-    func syncNow(silent: Bool = false) async -> SyncOutcome? {
-        do {
-            return try await runSync(silent: silent)
-        } catch {
-            if !silent {
-                lastError = error.localizedDescription
-            }
-            return nil
-        }
-    }
-
-    /// Runs a Pull-then-Push LWW sync cycle, rethrowing `SyncError` for explicit UI feedback.
-    @discardableResult
-    func syncNowThrowing() async throws -> SyncOutcome {
-        try await runSync(silent: false)
-    }
-
-    private func runSync(silent: Bool) async throws -> SyncOutcome {
-        guard isSignedIn else {
-            throw SyncError.notLoggedIn
-        }
-        cancelDebouncedSync()
-        isSyncing = true
-        lastError = nil
-        defer { isSyncing = false }
-
-        do {
-            let outcome = try await engine.syncNow()
-            await syncPostRun(outcome: outcome)
-            if !silent {
-                GokeFeedback.play(.success)
-            }
-            return outcome
-        } catch {
-            await refreshState()
-            lastError = error.localizedDescription
-            throw error
-        }
-    }
-
-    func cloudMCPEndpoint() async -> String? {
-        await engine.cloudMCPEndpoint()
-    }
-
-    func cloudMCPConfigJSON() async -> String? {
-        await engine.cloudMCPConfigJSON()
-    }
-
-    private func syncPostRun(outcome: SyncOutcome) async {
-        lastOutcome = outcome
-        await refreshState()
-        if outcome.appliedCount > 0 {
-            let updated = await repository.snapshot
-            onRemoteDataApplied?(updated)
-        }
-    }
-}
-
 // MARK: - AppContainer
 
 /// Root `@MainActor @Observable` dependency and lifecycle container for `GokeApp`.
 ///
 /// Mirrors Android's ViewModel-free `LocalApp` architecture: holds the single `RepositoryActor`,
-/// `AppSnapshot`, platform bridges, campus clients, `AppRouter`, `ActionDispatcher`, and `SyncStateCoordinator`.
+/// `AppSnapshot`, platform bridges, campus clients, `AppRouter`, and `ActionDispatcher`.
 @MainActor
 @Observable
 public final class AppContainer {
-    static let syncBackgroundTaskIdentifier = "app.goke.ios.sync"
     static let remindersBackgroundTaskIdentifier = "app.goke.ios.reminders"
     private static let examSelfHealVersionKey = "goke_exam_self_heal_v1"
 
@@ -266,7 +29,6 @@ public final class AppContainer {
     @ObservationIgnored let settingsStore: AppSettingsStore
     @ObservationIgnored let keychain: KeychainStore
     @ObservationIgnored let repository: RepositoryActor
-    @ObservationIgnored let syncCoordinator: SyncStateCoordinator
     @ObservationIgnored let campusAdapterFactory: any CampusAdapterFactory = CampusAdapterLoader.makeFactory()
     @ObservationIgnored lazy var jxfwClient: any JxfwAdapterClient = campusAdapterFactory.makeJxfwClient()
     @ObservationIgnored lazy var tzcsClient: any TzcsAdapterClient = campusAdapterFactory.makeTzcsClient()
@@ -278,8 +40,6 @@ public final class AppContainer {
     @ObservationIgnored let errorLog: GokeErrorLog
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher
-
-    var syncEngine: SyncEngine { syncCoordinator.engine }
 
     private(set) var snapshot: AppSnapshot = AppSnapshot()
     private(set) var snapshotRevision: UInt64 = 0
@@ -394,13 +154,6 @@ public final class AppContainer {
             self.lastTimetablePayload = cachedPayload
         }
 
-        let syncStore: any SyncStateStore = inMemory
-            ? InMemorySyncStateStore()
-            : KeychainSyncStateStore(keychain: keychain, appGroup: appGroup)
-        let engine = SyncEngine(repository: repo, stateStore: syncStore)
-        let coordinator = SyncStateCoordinator(engine: engine, repository: repo)
-        self.syncCoordinator = coordinator
-
         let dispatcher = ActionDispatcher(
             repository: repo,
             settingsStore: resolvedSettings,
@@ -432,14 +185,6 @@ public final class AppContainer {
                     isUndo: isUndo
                 )
             }
-        }
-        dispatcher.onRequestDebouncedSync = { [weak coordinator] in
-            coordinator?.scheduleDebouncedSync()
-        }
-        coordinator.onRemoteDataApplied = { [weak self] updatedSnapshot in
-            guard let self else { return }
-            self.applySnapshot(updatedSnapshot)
-            self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
         }
     }
 
@@ -642,26 +387,13 @@ public final class AppContainer {
             await self.refreshErrorLog()
             guard !Task.isCancelled else { return }
 
-            await self.syncCoordinator.refreshState()
-            guard !Task.isCancelled else { return }
-
             self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
             await self.syncHotWaterWidgetSnapshotIfBound()
-
-            if self.syncCoordinator.isSignedIn, !self.syncCoordinator.needsRelogin {
-                if await self.syncCoordinator.syncNow(silent: true) == nil,
-                   let err = self.syncCoordinator.lastError
-                {
-                    await self.errorLog.record(source: "Sync.Bootstrap", summary: err)
-                    await self.refreshErrorLog()
-                }
-            }
-
             await self.checkHotWaterArrearsIfBound()
         }
     }
 
-    /// Refreshes local database, settings, intents, widgets, reminders, Live Activity, and cloud sync
+    /// Refreshes local database, settings, intents, widgets, reminders, and Live Activity
     /// when returning to foreground from `.background`. Skips cold-launch duplicate reload and transient `.inactive` wakes.
     func handleForegroundRefresh() async {
         guard isBootstrapped, !isBootstrapping, !isForegroundRefreshing else { return }
@@ -701,21 +433,9 @@ public final class AppContainer {
         deferredForegroundTask?.cancel()
         deferredForegroundTask = Task(priority: .utility) { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
-            await self.syncCoordinator.refreshState()
-            guard !Task.isCancelled else { return }
 
             self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
             await self.syncHotWaterWidgetSnapshotIfBound()
-
-            if self.syncCoordinator.isSignedIn, !self.syncCoordinator.needsRelogin {
-                if await self.syncCoordinator.syncNow(silent: true) == nil,
-                   let err = self.syncCoordinator.lastError
-                {
-                    await self.errorLog.record(source: "Sync.Foreground", summary: err)
-                    await self.refreshErrorLog()
-                }
-            }
-
             await self.checkHotWaterArrearsIfBound()
         }
     }
@@ -960,7 +680,7 @@ public final class AppContainer {
 
     // MARK: - BGTaskScheduler Registration & Execution
 
-    /// Registers `app.goke.ios.sync`, `app.goke.ios.reminders`, and `app.goke.ios.hotwater.arrears`
+    /// Registers `app.goke.ios.reminders` and `app.goke.ios.hotwater.arrears`
     /// handlers with `BGTaskScheduler` without eagerly instantiating heavy campus clients.
     /// Call once during app launch (`GokeApp.init()`).
     func registerBackgroundTasks() {
@@ -968,17 +688,6 @@ public final class AppContainer {
         hasRegisteredBackgroundTasks = true
 
         #if canImport(BackgroundTasks) && os(iOS)
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.syncBackgroundTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            self?.dispatchSyncBackgroundTask(refreshTask)
-        }
-
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: Self.remindersBackgroundTaskIdentifier,
             using: nil
@@ -1023,45 +732,13 @@ public final class AppContainer {
         #endif
     }
 
-    /// Submits next `BGAppRefreshTaskRequest` entries for background cloud sync and rolling notification refresh.
+    /// Submits next `BGAppRefreshTaskRequest` entry for rolling notification refresh.
     func scheduleBackgroundRefresh() {
         #if canImport(BackgroundTasks) && os(iOS)
-        if syncCoordinator.isSignedIn, !syncCoordinator.needsRelogin {
-            let syncRequest = BGAppRefreshTaskRequest(identifier: Self.syncBackgroundTaskIdentifier)
-            syncRequest.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
-            try? BGTaskScheduler.shared.submit(syncRequest)
-        }
-
         let reminderRequest = BGAppRefreshTaskRequest(identifier: Self.remindersBackgroundTaskIdentifier)
         reminderRequest.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 60 * 60)
         try? BGTaskScheduler.shared.submit(reminderRequest)
         #endif
-    }
-
-    /// Executes a background Pull-then-Push sync cycle and refreshes widgets/reminders if data changed.
-    func performBackgroundSync() async -> Bool {
-        if !isBootstrapped {
-            if let loaded = try? await repository.load() {
-                applySnapshot(loaded)
-            }
-            await syncCoordinator.refreshState()
-        }
-        guard syncCoordinator.isSignedIn, !syncCoordinator.needsRelogin else {
-            return true
-        }
-        let outcome = await syncCoordinator.syncNow(silent: true)
-        if let updated = try? await repository.load() {
-            applySnapshot(updated)
-            let live = liveSnapshot
-            let currentSettings = settingsStore.settings
-            let group = appGroup
-            await Task.detached(priority: .utility) {
-                try? group.writeWidgetSnapshot(live, settings: currentSettings, reloadTimelines: true)
-            }.value
-            _ = await reminderScheduler.reschedule(snapshot: live, settings: currentSettings)
-            await liveActivityManager.sync(snapshot: live)
-        }
-        return outcome != nil
     }
 
     /// Rebuilds the rolling 60-slot local notification window, widget snapshot, and Live Activity in the background.
@@ -1085,22 +762,6 @@ public final class AppContainer {
     #if canImport(BackgroundTasks) && os(iOS)
     private struct UncheckedBGTaskBox: @unchecked Sendable {
         let task: BGAppRefreshTask
-    }
-
-    private nonisolated func dispatchSyncBackgroundTask(_ task: BGAppRefreshTask) {
-        let box = UncheckedBGTaskBox(task: task)
-        let work = Task { @MainActor [weak self] in
-            guard let self else { return false }
-            self.scheduleBackgroundRefresh()
-            return await self.performBackgroundSync()
-        }
-        task.expirationHandler = {
-            work.cancel()
-        }
-        Task {
-            let success = await work.value
-            box.task.setTaskCompleted(success: success)
-        }
     }
 
     private nonisolated func dispatchRemindersBackgroundTask(_ task: BGAppRefreshTask) {

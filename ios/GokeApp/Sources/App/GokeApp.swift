@@ -89,7 +89,6 @@ public struct GokeApp: App {
                 .environment(container.router)
                 .environment(container.actions)
                 .environment(container.settingsStore)
-                .environment(container.syncCoordinator)
                 .gokePerformanceObserver()
                 .gokeQuickSnoozeHost()
                 .preferredColorScheme(container.settingsStore.preferredColorScheme)

@@ -53,7 +53,6 @@ final class ActionDispatcher {
     @ObservationIgnored private let liveActivityManager: LiveActivityManager
 
     @ObservationIgnored var onSnapshotChanged: (@MainActor (AppSnapshot) -> Void)?
-    @ObservationIgnored var onRequestDebouncedSync: (@MainActor () -> Void)?
 
     @ObservationIgnored private nonisolated(unsafe) var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var sideEffectTask: Task<Void, Never>?
@@ -64,8 +63,7 @@ final class ActionDispatcher {
         appGroup: AppGroupContainer = .shared,
         reminderScheduler: ReminderScheduler = .shared,
         liveActivityManager: LiveActivityManager = .shared,
-        onSnapshotChanged: (@MainActor (AppSnapshot) -> Void)? = nil,
-        onRequestDebouncedSync: (@MainActor () -> Void)? = nil
+        onSnapshotChanged: (@MainActor (AppSnapshot) -> Void)? = nil
     ) {
         self.repository = repository
         self.settingsStore = settingsStore
@@ -73,7 +71,6 @@ final class ActionDispatcher {
         self.reminderScheduler = reminderScheduler
         self.liveActivityManager = liveActivityManager
         self.onSnapshotChanged = onSnapshotChanged
-        self.onRequestDebouncedSync = onRequestDebouncedSync
     }
 
     deinit {
@@ -349,10 +346,6 @@ final class ActionDispatcher {
         let appGroup = self.appGroup
         let reminderScheduler = self.reminderScheduler
         let liveActivityManager = self.liveActivityManager
-
-        if triggerSync {
-            onRequestDebouncedSync?()
-        }
 
         sideEffectTask?.cancel()
         sideEffectTask = Task.detached(priority: .utility) {
