@@ -333,6 +333,8 @@ struct CalendarView: View {
                     now: now,
                     listColors: listColors
                 )
+                .contentShape(Rectangle())
+                .simultaneousGesture(horizontalPageSwipeGesture)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -474,6 +476,7 @@ struct CalendarView: View {
                 HStack(spacing: 4) {
                     Text(title)
                         .font(.headline)
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .contentTransition(simplifyMotion ? .identity : .numericText())
@@ -522,6 +525,8 @@ struct CalendarView: View {
                         .padding(.vertical, 4)
                 }
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(horizontalPageSwipeGesture)
 
             GokeHorizontalPager(
                 selection: $pageOffset,
@@ -646,6 +651,27 @@ struct CalendarView: View {
     }
 
     // MARK: - Navigation & Helpers
+
+    /// Non-blocking horizontal swipe fallback for Calendar surfaces outside `GokeHorizontalPager`
+    /// (weekday header and lower agenda section) so swiping left/right anywhere on Calendar
+    /// smoothly advances/rewinds months or weeks without interfering with vertical scrolling.
+    private var horizontalPageSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let predictedDx = value.predictedEndTranslation.width
+                let horizontalMagnitude = max(abs(dx), abs(predictedDx) * 0.65)
+                guard horizontalMagnitude >= 52, abs(dx) > abs(dy) * 1.6 else { return }
+                stepPage(by: dx < 0 ? 1 : -1)
+            }
+    }
+
+    private func stepPage(by delta: Int) {
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            pageOffset += delta
+        }
+    }
 
     private func consumeRequestedDateIfNeeded() {
         guard let requested = router.requestedCalendarDate else { return }
@@ -1058,6 +1084,7 @@ private struct CalendarDayPreviewSheet: View {
             HStack {
                 Button("新建", action: onCreateNew)
                     .font(.body)
+                    .foregroundStyle(.primary)
                     .frame(minHeight: 44)
 
                 Spacer()

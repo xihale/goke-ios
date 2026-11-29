@@ -9,18 +9,16 @@ import UIKit
 /// High-responsiveness horizontal pager backed by a custom `UIScrollView` (`isPagingEnabled = true`)
 /// with a tiny recycled `UIHostingController` pool (at most 3–4 pages mounted at once).
 ///
-/// Designed specifically to eliminate iOS 17 `TabView(.page)` stickiness on real hardware:
+/// Designed specifically to eliminate iOS `TabView(.page)` stickiness on real hardware:
 /// 1. **Directional angle gate**: `GokePagingScrollView.gestureRecognizerShouldBegin` claims
-///    horizontal-leaning thumb arcs (up to ~49° off horizontal) and immediately yields vertical
-///    scrolls (0ms delay) to child or parent vertical `ScrollView`s.
-/// 2. **Automatic nested `ScrollView` arbitration**: Wires `verticalScrollView.panGestureRecognizer
-///    .require(toFail: pagingScrollView.panGestureRecognizer)` on both ancestor (Calendar) and
-///    descendant (Timetable, Today) vertical `UIScrollView`s so slight diagonal swipes never get
-///    hijacked by vertical rubber-banding.
-/// 3. **Zero `ForEach` structural diffing & zero `.id(...)` teardowns**: Uses a fixed-coordinate
+///    strictly horizontal-dominant pans (`|dx| > |dy|`) and immediately yields vertical scrolls
+///    (0ms delay) to child or parent vertical `ScrollView`s without any `require(toFail:)` deadlock.
+/// 2. **Zero `ForEach` structural diffing & zero `.id(...)` teardowns**: Uses a fixed-coordinate
 ///    virtual scroll canvas (`bounds` for finite ranges, or ±120 silent-recenter virtual span for
 ///    unbounded day/month/week streams) so rapid consecutive flicks never hit `_PagingUICollectionView`
 ///    `reloadData()` stalls or mid-deceleration teardown.
+/// 3. **Idle neighbor pre-mounting & deferred reloads**: Keeps already-mounted neighbors warm during
+///    drags, defers off-screen neighbor mounting and `reloadToken` refreshes until deceleration settles.
 /// 4. **Cold-launch Frame 1 fast path**: `preloadNeighbors: false` mounts only the active page on
 ///    Frame 1, then lazily populates `±1` neighbors once enabled.
 struct GokeHorizontalPager<PageContent: View, ReloadToken: Equatable>: View {
@@ -165,9 +163,6 @@ private struct GokeHorizontalPagerRepresentable<
 
 @MainActor
 private final class GokePagingScrollView: UIScrollView {
-    private let wiredScrollViews = NSHashTable<UIScrollView>.weakObjects()
-    private var didWireAncestorsForCurrentWindow: Bool = false
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         isPagingEnabled = true
@@ -190,37 +185,6 @@ private final class GokePagingScrollView: UIScrollView {
 
     override func touchesShouldCancel(in view: UIView) -> Bool {
         true
-    }
-
-    override func didMoveToSuperview() {
-        super.didMoveToSuperview()
-        didWireAncestorsForCurrentWindow = false
-        wireAncestorScrollViews()
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        didWireAncestorsForCurrentWindow = false
-        if window != nil {
-            wireAncestorScrollViews()
-        }
-    }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if !didWireAncestorsForCurrentWindow, window != nil {
-            wireAncestorScrollViews()
-        }
-        let hit = super.hitTest(point, with: event)
-        if let hit {
-            var current: UIView? = hit
-            while let view = current, view !== self {
-                if let sv = view as? UIScrollView {
-                    wireFailureRequirement(on: sv)
-                }
-                current = view.superview
-            }
-        }
-        return hit
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -252,48 +216,13 @@ private final class GokePagingScrollView: UIScrollView {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
 
-        // Claim horizontal-leaning thumb arcs (up to ~49° off horizontal);
-        // fail immediately for vertical scrolls so vertical ScrollViews respond with 0ms delay.
-        guard primaryX > primaryY * 0.85 else {
+        // Only claim strictly horizontal-dominant pans so vertical ScrollViews
+        // (both ancestor in Calendar and descendant in Timetable/Today) respond
+        // with 0ms delay and never deadlock waiting for a horizontal pan to fail.
+        guard primaryX > primaryY else {
             return false
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
-    }
-
-    func wireAncestorScrollViews() {
-        var ancestor = superview
-        while let view = ancestor {
-            if let sv = view as? UIScrollView, sv !== self {
-                wireFailureRequirement(on: sv)
-            }
-            ancestor = view.superview
-        }
-        if window != nil {
-            didWireAncestorsForCurrentWindow = true
-        }
-    }
-
-    func wireDescendantScrollViews(in root: UIView) {
-        var stack: [UIView] = [root]
-        while let view = stack.popLast() {
-            if let sv = view as? UIScrollView, sv !== self {
-                wireFailureRequirement(on: sv)
-            }
-            if !view.subviews.isEmpty {
-                stack.append(contentsOf: view.subviews)
-            }
-        }
-    }
-
-    private func wireFailureRequirement(on scrollView: UIScrollView) {
-        guard scrollView !== self, !wiredScrollViews.contains(scrollView) else { return }
-        let isHorizontalCarousel = scrollView.alwaysBounceHorizontal
-            && !scrollView.alwaysBounceVertical
-            && scrollView.contentSize.width > scrollView.bounds.width + 1
-        guard !isHorizontalCarousel else { return }
-
-        scrollView.panGestureRecognizer.require(toFail: panGestureRecognizer)
-        wiredScrollViews.add(scrollView)
     }
 }
 
@@ -324,6 +253,7 @@ private final class GokeHorizontalPagerController<
     private var lastLayoutSize: CGSize = .zero
     private var isUpdatingFromSwiftUI: Bool = false
     private var isAdjustingOffset: Bool = false
+    private var pendingContentReload: Bool = false
 
     private var mountedPages: [Int: UIHostingController<GokePagerPageWrapper<PageContent>>] = [:]
     private var recycledPool: [UIHostingController<GokePagerPageWrapper<PageContent>>] = []
@@ -413,11 +343,12 @@ private final class GokeHorizontalPagerController<
             )
         }
 
-        syncMountedPages(
-            desired: restingDesiredPages(around: currentPage),
-            forceReloadExisting: false
-        )
-        scrollView.wireAncestorScrollViews()
+        if isFirstLayout || (!scrollView.isDragging && !scrollView.isDecelerating) {
+            syncMountedPages(
+                desired: restingDesiredPages(around: currentPage),
+                forceReloadExisting: false
+            )
+        }
     }
 
     func applyUpdate(
@@ -502,9 +433,10 @@ private final class GokeHorizontalPagerController<
         if preloadChanged || contentNeedsReload {
             if scrollView.isDragging || scrollView.isDecelerating {
                 if contentNeedsReload {
-                    reloadAllMountedPages()
+                    pendingContentReload = true
                 }
             } else {
+                pendingContentReload = false
                 syncMountedPages(
                     desired: restingDesiredPages(around: currentPage),
                     forceReloadExisting: contentNeedsReload
@@ -522,19 +454,19 @@ private final class GokeHorizontalPagerController<
 
         let minSlot = Int(floor(offsetX / width))
         let maxSlot = Int(ceil(offsetX / width))
-        let radius = preloadNeighbors ? 1 : 0
-        let low = max(validWindowRange.lowerBound, originPage + minSlot - radius)
-        let high = min(validWindowRange.upperBound, originPage + maxSlot + radius)
-        guard low <= high else { return }
+        let visibleLow = max(validWindowRange.lowerBound, originPage + minSlot)
+        let visibleHigh = min(validWindowRange.upperBound, originPage + maxSlot)
+        guard visibleLow <= visibleHigh else { return }
 
-        // Keep pages in `low...high` mounted while preserving a 1-page hysteresis margin during rapid flicks.
-        let keepLow = max(validWindowRange.lowerBound, low - 1)
-        let keepHigh = min(validWindowRange.upperBound, high + 1)
+        // Only mount pages actually entering the viewport mid-drag; pre-mounting off-screen
+        // neighbors is deferred to `finishSettle()` so Frame 1 of a swipe never hitches.
+        let keepLow = max(validWindowRange.lowerBound, visibleLow - 2)
+        let keepHigh = min(validWindowRange.upperBound, visibleHigh + 2)
         let pagesToRecycle = mountedPages.keys.filter { $0 < keepLow || $0 > keepHigh }
         for page in pagesToRecycle {
             recyclePage(page)
         }
-        for page in low...high where mountedPages[page] == nil {
+        for page in visibleLow...visibleHigh where mountedPages[page] == nil {
             mountPage(page)
         }
     }
@@ -575,9 +507,11 @@ private final class GokeHorizontalPagerController<
             currentPage = settled
             notifySelectionCommit(settled)
         }
+        let shouldReload = pendingContentReload
+        pendingContentReload = false
         syncMountedPages(
             desired: restingDesiredPages(around: currentPage),
-            forceReloadExisting: false
+            forceReloadExisting: shouldReload
         )
 
         if boundsRange == nil,
@@ -694,19 +628,11 @@ private final class GokeHorizontalPagerController<
                     width: lastLayoutSize.width,
                     height: lastLayoutSize.height
                 )
-                scrollView.wireDescendantScrollViews(in: hc.view)
             }
         }
 
         for page in desired.sorted() where mountedPages[page] == nil {
             mountPage(page)
-        }
-    }
-
-    private func reloadAllMountedPages() {
-        for (page, hc) in mountedPages {
-            hc.rootView = makeWrappedView(for: page)
-            scrollView.wireDescendantScrollViews(in: hc.view)
         }
     }
 
@@ -738,8 +664,9 @@ private final class GokeHorizontalPagerController<
             width: lastLayoutSize.width,
             height: lastLayoutSize.height
         )
-        hc.view.layoutIfNeeded()
-        scrollView.wireDescendantScrollViews(in: hc.view)
+        if !scrollView.isDragging && !scrollView.isDecelerating {
+            hc.view.layoutIfNeeded()
+        }
         mountedPages[page] = hc
     }
 

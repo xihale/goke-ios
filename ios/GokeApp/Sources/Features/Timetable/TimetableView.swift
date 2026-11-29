@@ -515,6 +515,7 @@ struct TimetableView: View {
                         HStack(spacing: 4) {
                             Text("第 \(selectedWeek) 周")
                                 .font(.headline)
+                                .foregroundStyle(.primary)
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                             Image(systemName: "chevron.down")
