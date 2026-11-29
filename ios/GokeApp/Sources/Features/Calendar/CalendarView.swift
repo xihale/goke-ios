@@ -326,41 +326,24 @@ struct CalendarView: View {
         )
         let listColors = Dictionary(uniqueKeysWithValues: live.lists.map { ($0.id, $0.colorIndex) })
 
-        ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                calendarHeader(title: grid.headerTitle)
-                    .padding(.horizontal, GokeSpacing.lg)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                        calendarGridCard(activeGrid: grid)
-                        dayAgendaSection(
-                            date: selectedDate,
-                            items: dayItems,
-                            now: now,
-                            listColors: listColors
-                        )
-                    }
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.top, GokeSpacing.xs)
-                    .padding(.bottom, 104)
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                calendarGridCard(activeGrid: grid)
+                dayAgendaSection(
+                    date: selectedDate,
+                    items: dayItems,
+                    now: now,
+                    listColors: listColors
+                )
             }
-            .background(theme.paper.ignoresSafeArea())
-
-            ZStack {
-                if !isShowingDayPreview {
-                    GokeMintFab {
-                        router.presentQuickAdd(anchorDate: selectedDate)
-                    }
-                    .padding(.trailing, GokeSpacing.lg)
-                    .padding(.bottom, GokeSpacing.lg)
-                    .transition(simplifyMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-                }
-            }
-            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: !isShowingDayPreview)
+            .padding(.horizontal, GokeSpacing.lg)
+            .padding(.top, GokeSpacing.xs)
+            .padding(.bottom, GokeSpacing.lg)
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .gokeRootScreen()
+        .navigationTitle(grid.headerTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { calendarToolbar(title: grid.headerTitle) }
         .task(id: gridWindowKey) {
             recomputeGridWindow()
         }
@@ -424,7 +407,7 @@ struct CalendarView: View {
                         activeSheet = nil
                     }
                 )
-                .gokePaperSheet(theme, detents: [.height(460), .large])
+                .gokeSheet(detents: [.medium, .large])
 
             case .dayPreview(let wrapper):
                 let entries = grid.agendaByDate[wrapper.date] ?? AgendaEngine.forDay(
@@ -466,7 +449,7 @@ struct CalendarView: View {
                         goto(target)
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
 
             case .eventDetail(let event):
                 GokeEventDetailSheet(
@@ -477,44 +460,52 @@ struct CalendarView: View {
                         pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
                     }
                 )
-                .gokePaperSheet(theme, detents: [.medium, .large])
+                .gokeSheet(detents: [.medium, .large])
             }
         }
     }
 
-    // MARK: - 64pt Paper Header
+    // MARK: - Native Toolbar
 
-    private func calendarHeader(title: String) -> some View {
-        HStack(alignment: .center, spacing: GokeSpacing.sm) {
+    @ToolbarContentBuilder
+    private func calendarToolbar(title: String) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
             Button {
                 activeSheet = .datePicker
             } label: {
                 HStack(spacing: 4) {
                     Text(title)
-                        .font(GokeTypography.titleLarge)
+                        .font(.headline)
                         .monospacedDigit()
-                        .foregroundStyle(theme.ink)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                         .contentTransition(simplifyMotion ? .identity : .numericText())
                         .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: title)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.muted)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
-
-            GokeSegmentedPill(
-                options: [(.month, "月"), (.week, "周")],
-                selection: $mode,
-                height: 36
-            )
-            .frame(width: 112)
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityHint("选择日期")
         }
-        .frame(height: 64)
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Picker("视图", selection: $mode) {
+                    Text("月").tag(CalendarDisplayMode.month)
+                    Text("周").tag(CalendarDisplayMode.week)
+                }
+            } label: {
+                Label(mode == .month ? "月" : "周", systemImage: "calendar")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                router.presentQuickAdd(anchorDate: selectedDate)
+            } label: {
+                Label("快速添加", systemImage: "plus")
+            }
+        }
     }
 
     // MARK: - 24pt Rounded White Calendar Grid Card
@@ -803,7 +794,7 @@ private struct CalendarDayCellView: View, Equatable {
                     }
 
                     Text("\(cell.date.day)")
-                        .font(.system(size: 14, weight: (cell.isToday || isSelected) ? .bold : .regular))
+                        .font(.callout.weight((cell.isToday || isSelected) ? .bold : .regular))
                         .monospacedDigit()
                         .foregroundStyle(fgColor)
                 }
@@ -1019,7 +1010,7 @@ private struct CalendarDayPreviewSheet: View {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(theme.muted.opacity(0.85))
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())

@@ -241,7 +241,7 @@ struct GokeAgendaRowShell: View {
             HStack(alignment: .center, spacing: GokeSpacing.sm) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(time)
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.footnote.weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(textFg)
                         .lineLimit(1)
@@ -453,7 +453,7 @@ struct GokeEventDetailSheet: View {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(theme.muted.opacity(0.85))
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
@@ -1078,48 +1078,28 @@ struct TodayView: View {
         let now = LocalDateTime.now()
         let data = resolvedDisplay(for: pageOffset, now: now)
 
-        ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                todayHeader(data: data)
-
-                GokeHorizontalPager(
-                    selection: $pageOffset,
-                    bounds: nil,
-                    preloadNeighbors: true,
-                    isScrollEnabled: true,
-                    reloadToken: TodayPagerReloadToken(
-                        base: baseKey,
-                        expandedDoneDates: expandedDoneDates,
-                        scrollToTopToken: scrollToTopToken,
-                        scrollToTopTargetOffset: scrollToTopTargetOffset,
-                        showTeacher: settingsStore.settings.showTeacher
-                    )
-                ) { offset in
-                    todayPageView(
-                        offset: offset,
-                        data: resolvedDisplay(for: offset, now: now)
-                    )
-                }
-            }
-            .background(theme.paper.ignoresSafeArea())
-
-            ZStack {
-                if !data.dayEmpty {
-                    GokeMintFab {
-                        router.presentQuickAdd(
-                            anchorDate: data.date,
-                            defaultStartDate: data.date,
-                            defaultBucket: data.isToday ? .TODAY : nil
-                        )
-                    }
-                    .padding(.trailing, GokeSpacing.lg)
-                    .padding(.bottom, GokeSpacing.lg)
-                    .transition(simplifyMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
-                }
-            }
-            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: data.dayEmpty)
+        GokeHorizontalPager(
+            selection: $pageOffset,
+            bounds: nil,
+            preloadNeighbors: true,
+            isScrollEnabled: true,
+            reloadToken: TodayPagerReloadToken(
+                base: baseKey,
+                expandedDoneDates: expandedDoneDates,
+                scrollToTopToken: scrollToTopToken,
+                scrollToTopTargetOffset: scrollToTopTargetOffset,
+                showTeacher: settingsStore.settings.showTeacher
+            )
+        ) { offset in
+            todayPageView(
+                offset: offset,
+                data: resolvedDisplay(for: offset, now: now)
+            )
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .gokeRootScreen()
+        .navigationTitle(data.headerTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { todayToolbar(data: data) }
         .task(id: recomputeKey) {
             recomputeDisplayWindow()
         }
@@ -1153,7 +1133,7 @@ struct TodayView: View {
                     pendingSheetAfterEventDismiss = .todoEdit(taskId: taskId)
                 }
             )
-            .gokePaperSheet(theme, detents: [.medium, .large])
+            .gokeSheet(detents: [.medium, .large])
         }
     }
 
@@ -1190,7 +1170,7 @@ struct TodayView: View {
                 }
                 .padding(.horizontal, GokeSpacing.lg)
                 .padding(.top, GokeSpacing.xs)
-                .padding(.bottom, 104)
+                .padding(.bottom, GokeSpacing.lg)
             }
             .onChange(of: scrollToTopToken) { _, _ in
                 guard offset == scrollToTopTargetOffset else { return }
@@ -1201,44 +1181,47 @@ struct TodayView: View {
         }
     }
 
-    // MARK: - Header (Title-Free 64pt Paper Bar)
+    // MARK: - Native Toolbar
 
-    private func todayHeader(data: TodayDisplaySnapshot) -> some View {
-        HStack(alignment: .center, spacing: GokeSpacing.sm) {
-            VStack(alignment: .leading, spacing: 2) {
+    @ToolbarContentBuilder
+    private func todayToolbar(data: TodayDisplaySnapshot) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 0) {
                 Text(data.headerTitle)
-                    .font(GokeTypography.titleLarge)
+                    .font(.headline)
                     .monospacedDigit()
-                    .foregroundStyle(theme.ink)
                     .lineLimit(1)
-                    .truncationMode(.tail)
                     .contentTransition(simplifyMotion ? .identity : .numericText())
                     .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: data.headerTitle)
                 if !data.headerSubtitle.isEmpty {
                     Text(data.headerSubtitle)
-                        .font(.caption)
+                        .font(.caption2)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                         .contentTransition(simplifyMotion ? .identity : .numericText())
                         .animation(GokeMotion.crossfade(reduceMotion: simplifyMotion), value: data.headerSubtitle)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            ZStack {
-                if !data.isToday {
-                    GokeReturnPill("回今天") {
-                        jumpToToday()
-                    }
-                    .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
-                }
-            }
-            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: data.isToday)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
-        .padding(.horizontal, GokeSpacing.lg)
-        .frame(height: 64)
+        if !data.isToday {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("回今天") { jumpToToday() }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                router.presentQuickAdd(
+                    anchorDate: data.date,
+                    defaultStartDate: data.date,
+                    defaultBucket: data.isToday ? .TODAY : nil
+                )
+            } label: {
+                Label("快速添加", systemImage: "plus")
+            }
+        }
     }
 
     // MARK: - Flat Summary Card (No Card-in-Card, One-Number Rule)
@@ -1399,7 +1382,7 @@ struct TodayView: View {
                         .monospacedDigit()
                         .foregroundStyle(theme.muted)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.muted)
                         .rotationEffect(.degrees(isExpanded ? 0 : -90))
                 }

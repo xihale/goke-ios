@@ -41,6 +41,7 @@ public struct EventEditView: View {
     @State private var repeatCount: Int = 10
 
     @State private var showDeleteConfirm: Bool = false
+    @State private var baseline: String?
     @FocusState private var isTitleFocused: Bool
 
     private enum RepeatEndMode: String, CaseIterable, Identifiable {
@@ -76,17 +77,43 @@ public struct EventEditView: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
+    private var navTitle: String { existingEvent == nil ? "新建日程" : "编辑日程" }
+
+    private var signature: String {
+        [
+            title, "\(kind)", "\(allDay)", "\(startDate.timeIntervalSince1970)", "\(endDate.timeIntervalSince1970)",
+            location, category, "\(colorIndex)", "\(remindMinutesList)", note, "\(repeatEnabled)", "\(repeatFreq)",
+            "\(repeatInterval)", "\(repeatWeekdays.sorted())", repeatEndMode.rawValue,
+            "\(repeatUntilDate.timeIntervalSince1970)", "\(repeatCount)",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool { didLoadInitialState && baseline != nil && baseline != signature }
+
     public var body: some View {
         if isSheet {
             NavigationStack {
                 editorForm
+                    .navigationTitle(navTitle)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .gokeEditorToolbar(
+                        title: navTitle,
+                        canSave: canSave,
+                        isDirty: isDirty,
+                        onCancel: { dismiss() },
+                        onSave: { saveEvent() }
+                    )
             }
-            .gokePaperSheet(theme, detents: [.large])
         } else {
             editorForm
-                #if os(iOS)
-                .toolbar(.hidden, for: .tabBar)
-                #endif
+                .gokeDetailScreen(title: navTitle)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { saveEvent() }
+                            .fontWeight(.semibold)
+                            .disabled(!canSave)
+                    }
+                }
         }
     }
 
@@ -94,19 +121,14 @@ public struct EventEditView: View {
         Form {
             Section("基本信息") {
                 TextField("日程标题", text: $title)
-                    .font(GokeTypography.bodyLarge)
-                    .foregroundStyle(theme.ink)
                     .focused($isTitleFocused)
 
-                GokeSegmentedPill(
-                    options: [
-                        (EventKind.NORMAL, "日程"),
-                        (EventKind.EXAM, "考试"),
-                        (EventKind.COUNTDOWN, "倒数日"),
-                    ],
-                    selection: $kind,
-                    height: 40
-                )
+                Picker("类型", selection: $kind) {
+                    Text("日程").tag(EventKind.NORMAL)
+                    Text("考试").tag(EventKind.EXAM)
+                    Text("倒数日").tag(EventKind.COUNTDOWN)
+                }
+                .pickerStyle(.segmented)
                 .padding(.vertical, 2)
                 .onChange(of: kind) { _, newKind in
                     if newKind == .COUNTDOWN {
@@ -115,13 +137,9 @@ public struct EventEditView: View {
                 }
 
                 TextField(kind == .EXAM ? "考场 / 座位号" : "地点", text: $location)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
 
                 HStack(spacing: GokeSpacing.sm) {
                     TextField("分类", text: $category)
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.ink)
 
                     Menu {
                         ForEach(Self.categoryPresets, id: \.self) { preset in
@@ -143,22 +161,17 @@ public struct EventEditView: View {
                         }
                     } label: {
                         Image(systemName: "tag")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(theme.muted)
-                            .frame(width: 44, height: 44)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintCompact)
                     .accessibilityLabel("选择常用分类")
                 }
             }
-            .listRowBackground(theme.surface)
 
             Section("时间与重复") {
                 if kind != .COUNTDOWN {
                     Toggle("全天", isOn: $allDay)
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.ink)
                 }
 
                 DatePicker(
@@ -166,8 +179,6 @@ public struct EventEditView: View {
                     selection: $startDate,
                     displayedComponents: (allDay || kind == .COUNTDOWN) ? [.date] : [.date, .hourAndMinute]
                 )
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.ink)
                 .onChange(of: startDate) { _, newStart in
                     if endDate < newStart {
                         endDate = (allDay || kind == .COUNTDOWN) ? newStart : newStart.addingTimeInterval(3600)
@@ -181,8 +192,6 @@ public struct EventEditView: View {
                         in: startDate...,
                         displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]
                     )
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
                 }
 
                 if !allDay && kind != .COUNTDOWN {
@@ -193,13 +202,9 @@ public struct EventEditView: View {
                             durationButton(minutes: 120, label: "2小时")
                         }
                     }
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
                 }
 
                 Toggle("重复", isOn: $repeatEnabled)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
 
                 if repeatEnabled {
                     Picker("频率", selection: $repeatFreq) {
@@ -208,15 +213,11 @@ public struct EventEditView: View {
                         Text("每月").tag(Freq.MONTHLY)
                         Text("每年").tag(Freq.YEARLY)
                     }
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
 
-                    GokeMintStepper(
-                        "间隔",
-                        valueText: "每 \(repeatInterval) \(freqUnit(repeatFreq))",
-                        value: $repeatInterval,
-                        in: 1...30
-                    )
+                    Stepper(value: $repeatInterval, in: 1...30) {
+                        LabeledContent("间隔", value: "每 \(repeatInterval) \(freqUnit(repeatFreq))")
+                            .monospacedDigit()
+                    }
 
                     if repeatFreq == .WEEKLY {
                         VStack(alignment: .leading, spacing: GokeSpacing.xs) {
@@ -258,29 +259,22 @@ public struct EventEditView: View {
                             Text(mode.rawValue).tag(mode)
                         }
                     }
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
 
                     switch repeatEndMode {
                     case .never:
                         EmptyView()
                     case .until:
                         DatePicker("截止日期", selection: $repeatUntilDate, displayedComponents: [.date])
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
                     case .count:
-                        GokeMintStepper(
-                            "次数",
-                            valueText: "共 \(repeatCount) 次",
-                            value: $repeatCount,
-                            in: 1...200
-                        )
+                        Stepper(value: $repeatCount, in: 1...200) {
+                            LabeledContent("次数", value: "共 \(repeatCount) 次")
+                                .monospacedDigit()
+                        }
                     }
                 }
 
                 GokeMultiReminderPicker("提醒", selection: $remindMinutesList)
             }
-            .listRowBackground(theme.surface)
 
             Section("配色与备注") {
                 HStack(spacing: 0) {
@@ -317,43 +311,21 @@ public struct EventEditView: View {
                 }
 
                 TextField("备注", text: $note, axis: .vertical)
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
                     .lineLimit(3...8)
             }
-            .listRowBackground(theme.surface)
 
             if existingEvent != nil {
                 Section {
                     Button("删除", role: .destructive) {
                         showDeleteConfirm = true
                     }
-                    .font(GokeTypography.bodyMedium)
-                }
-                .listRowBackground(theme.surface)
+                                    }
             }
         }
         .tint(theme.accent)
-        .gokePaperListStyle()
-        .navigationTitle(existingEvent == nil ? "新建日程" : "编辑日程")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if isSheet {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        dismiss()
-                    }
-                }
-            }
-
-            ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
-                    saveEvent()
-                }
-                .fontWeight(.semibold)
-                .disabled(!canSave)
-            }
-        }
+        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .confirmationDialog("删除此日程？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("移入回收站", role: .destructive) {
                 deleteEvent()
@@ -431,6 +403,7 @@ public struct EventEditView: View {
             repeatWeekdays = [baseDate.dayOfWeek]
             isTitleFocused = true
         }
+        baseline = signature
     }
 
     private func saveEvent() {
