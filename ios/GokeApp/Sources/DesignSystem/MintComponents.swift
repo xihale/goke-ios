@@ -1500,13 +1500,11 @@ struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
     }
 
     private var trackColor: Color {
-        colorScheme == .dark ? theme.surfaceHigh : theme.surfaceHighest
+        theme.tertiaryFill
     }
 
     private var thumbColor: Color {
-        colorScheme == .dark
-            ? CourseProgressStyle.lerp(theme.surfaceHigh, theme.ink, fraction: 0.16)
-            : theme.surface
+        colorScheme == .dark ? theme.tertiarySystemBackground : theme.systemBackground
     }
 
     private var usesCapsule: Bool {

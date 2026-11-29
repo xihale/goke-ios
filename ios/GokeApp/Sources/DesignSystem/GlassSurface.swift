@@ -101,19 +101,6 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     }
     #endif
 
-    /// Hairline rim: system separator, brightened at the top-leading edge like a material highlight.
-    private var specularRimGradient: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: Color.white.opacity(colorScheme == .dark ? 0.18 : 0.5), location: 0.0),
-                .init(color: theme.separator.opacity(0.5), location: 0.5),
-                .init(color: theme.separator.opacity(0.7), location: 1.0),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
     private func fallbackSurface(_ content: Content) -> some View {
         content
             .background(.ultraThinMaterial, in: shape)
@@ -123,7 +110,7 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
                 }
             }
             .overlay {
-                shape.stroke(specularRimGradient, lineWidth: 0.5)
+                shape.stroke(theme.separator, lineWidth: 0.5)
             }
             .shadow(
                 color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.06),
@@ -147,15 +134,10 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
             }
             .overlay {
                 shape.stroke(
-                    theme.separator.opacity(colorScheme == .dark ? 0.42 : 0.28),
+                    theme.separator,
                     lineWidth: 0.5
                 )
             }
-            .shadow(
-                color: colorScheme == .light && !reduceTransparency ? Color.black.opacity(0.04) : .clear,
-                radius: 4,
-                y: 1
-            )
     }
 }
 

@@ -15,8 +15,6 @@ struct RootTabView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
 
     /// Tracks tabs that have been mounted at least once so cold launch only instantiates
     /// the active tab (`.timetable` by default) instead of constructing all 5 root tabs upfront.
@@ -76,11 +74,9 @@ struct RootTabView: View {
     private func sheetContent(for sheet: GokeSheet) -> some View {
         if case .quickAdd = sheet {
             screens.makeSheetContent(for: sheet)
-                .tint(theme.accent)
         } else {
             screens.makeSheetContent(for: sheet)
                 .gokeToastHost()
-                .tint(theme.accent)
         }
     }
 
@@ -95,7 +91,6 @@ struct RootTabView: View {
                 tabHost(.todo) { screens.makeTodoView() }
                 tabHost(.me) { screens.makeMeView() }
             }
-            .tint(theme.accent)
             .gokeAdaptiveTabBarMinimize()
             .sheet(item: router.sheetBinding) { sheet in
                 sheetContent(for: sheet)
@@ -135,16 +130,6 @@ struct RootTabView: View {
             if !oldValue && newValue {
                 GokeFeedback.previewSound()
             }
-        }
-        .onChange(of: theme) { _, newTheme in
-            #if canImport(UIKit)
-            GokeChromeAppearance.apply(theme: newTheme, colorScheme: colorScheme)
-            #endif
-        }
-        .onChange(of: colorScheme) { _, newScheme in
-            #if canImport(UIKit)
-            GokeChromeAppearance.apply(theme: theme, colorScheme: newScheme)
-            #endif
         }
     }
 
@@ -335,55 +320,4 @@ private struct GokeTabBarVisibilityBridge: UIViewControllerRepresentable {
     }
 }
 
-#endif
-
-// MARK: - Accent-only Bar Chrome
-
-#if canImport(UIKit)
-/// Applies only the accent tint to UIKit bars. Bar backgrounds, shadows, and title colors are
-/// intentionally left to the system (default blur on iOS 17–25, Liquid Glass + scroll-edge on iOS 26).
-@MainActor
-enum GokeChromeAppearance {
-    private static var lastAccent: GokeTheme?
-
-    /// Launch-time fast path: configures global `UIAppearance` tint proxies before any bar mounts.
-    static func applyProxies(theme: GokeTheme) {
-        apply(theme: theme, colorScheme: nil, updateLiveRoots: false)
-    }
-
-    static func apply(theme: GokeTheme, colorScheme: ColorScheme? = nil, updateLiveRoots: Bool = true) {
-        let accentColor = UIColor(theme.accent)
-        UINavigationBar.appearance().tintColor = accentColor
-        UITabBar.appearance().tintColor = accentColor
-
-        guard updateLiveRoots, lastAccent != theme else {
-            lastAccent = theme
-            return
-        }
-        lastAccent = theme
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                if let root = window.rootViewController {
-                    applyLiveTint(in: root, accentColor: accentColor)
-                }
-            }
-        }
-    }
-
-    private static func applyLiveTint(in vc: UIViewController, accentColor: UIColor) {
-        if let nav = vc as? UINavigationController {
-            nav.navigationBar.tintColor = accentColor
-        }
-        if let tab = vc as? UITabBarController {
-            tab.tabBar.tintColor = accentColor
-        }
-        for child in vc.children {
-            applyLiveTint(in: child, accentColor: accentColor)
-        }
-        if let presented = vc.presentedViewController {
-            applyLiveTint(in: presented, accentColor: accentColor)
-        }
-    }
-}
 #endif

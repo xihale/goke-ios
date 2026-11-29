@@ -79,9 +79,6 @@ public struct GokeApp: App {
         // notification taps and interactive actions are never discarded by iOS.
         appContainer.installNotificationDelegate()
         appContainer.registerBackgroundTasks()
-        #if canImport(UIKit)
-        GokeChromeAppearance.applyProxies(theme: appContainer.settingsStore.resolvedTheme)
-        #endif
         _container = State(initialValue: appContainer)
     }
 

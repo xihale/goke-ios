@@ -18,7 +18,7 @@ enum GokeScreenBackground: Sendable {
 }
 
 extension View {
-    /// Standard sheet chrome: drag indicator, detents, system background (Liquid Glass on iOS 26), accent tint.
+    /// Standard sheet chrome: drag indicator, detents, system background (Liquid Glass on iOS 26).
     func gokeSheet(
         detents: Set<PresentationDetent> = [.large],
         dragIndicator: Visibility = .visible
@@ -120,12 +120,9 @@ private struct GokeSheetModifier: ViewModifier {
     let detents: Set<PresentationDetent>
     let dragIndicator: Visibility
 
-    @Environment(\.gokeTheme) private var theme
-
     func body(content: Content) -> some View {
         content
             .gokeSheetChrome(detents: detents, dragIndicator: dragIndicator)
-            .tint(theme.accent)
     }
 }
 
@@ -140,7 +137,6 @@ private struct GokeRootScreenModifier: ViewModifier {
                 canvas.ignoresSafeArea()
             }
             .gokeScrollEdge()
-            .tint(theme.accent)
     }
 
     private var canvas: Color {

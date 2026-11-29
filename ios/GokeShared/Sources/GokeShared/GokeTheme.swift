@@ -393,14 +393,13 @@ public enum GokeMotion {
 
 // MARK: - GokeTheme
 
-/// Semantic "素纸 Goke (Clean Paper Grid)" color & token palette.
+/// Pure native iOS semantic palette.
 ///
-/// Equality is keyed on `(preset, customSeedHex)` so SwiftUI `@Environment(\.gokeTheme)`
-/// checks remain O(1) for 120Hz ProMotion rendering.
+/// Goke has no custom theme: every token resolves to an authentic iOS system color
+/// (`systemGroupedBackground`, `label`, `separator`, `tintColor`, …) so the app looks and adapts
+/// (Light / Dark / Increased Contrast) exactly like Apple Reminders, Calendar and Settings.
+/// Token names are kept for source compatibility with Features, widgets and Live Activities.
 public struct GokeTheme: Sendable, Equatable, Hashable {
-    public let preset: GokeThemePreset
-    public let customSeedHex: UInt32?
-
     // Paper & Surface hierarchy
     public let paper: Color
     public let surface: Color
@@ -413,7 +412,7 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
     public let outline: Color
     public let outlineVariant: Color
 
-    // Primary Accent
+    // Primary Accent (system tint)
     public let accent: Color
     public let onAccent: Color
     public let accentContainer: Color
@@ -448,38 +447,31 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
     public let priorityMedium: Color
     public let priorityHigh: Color
 
-    // Sticky-Note Reminder Tokens (matching Android Theme.kt)
+    // Sticky-note reminder tokens (system yellow)
     public let stickyBg: Color
     public let stickyBorder: Color
     public let stickyFg: Color
 
-    // 8 Botanical Course Pairs
+    // Course identity colors
     public let courseColors: [CourseColorPair]
 
-    public static func == (lhs: GokeTheme, rhs: GokeTheme) -> Bool {
-        lhs.preset == rhs.preset && lhs.customSeedHex == rhs.customSeedHex
-    }
+    /// There is exactly one (native) theme, so all instances are equal.
+    public static func == (lhs: GokeTheme, rhs: GokeTheme) -> Bool { true }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(preset)
-        hasher.combine(customSeedHex)
+        hasher.combine(0)
     }
 
-    /// Returns the botanical course color pair for `index`, safely wrapping negative and large indices.
+    /// Returns the course color pair for `index`, safely wrapping negative and large indices.
     public func courseColor(index: Int) -> CourseColorPair {
         let count = courseColors.count
         let normalized = ((index % count) + count) % count
         return courseColors[normalized]
     }
 
-    /// Resolves the active `GokeTheme` from `AppSettings` (shared across App, Widgets & Live Activity).
+    /// Always the native theme; `settings` is accepted for call-site compatibility with widgets.
     public static func resolve(settings: AppSettings) -> GokeTheme {
-        switch settings.themeSource {
-        case .CUSTOM:
-            return GokeTheme.custom(seedHex: settings.seedColorARGB & 0x00FF_FFFF)
-        case .PRESET, .DYNAMIC:
-            return GokeTheme.forPreset(GokeThemePreset.from(key: settings.preset))
-        }
+        .native
     }
 
     /// Returns the semantic color for a task priority (`0` = none, `1` = low, `2` = medium, `3+` = high).
@@ -494,113 +486,18 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
 
     // MARK: - iOS Semantic Surface Colors
 
-    /// Native iOS primary canvas background (`UIColor.systemBackground`), falling back to `surface`.
-    public var systemBackground: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemBackground)
-        #else
-        surface
-        #endif
-    }
-
-    /// Native iOS secondary canvas background (`UIColor.secondarySystemBackground`), falling back to `surfaceHigh`.
-    public var secondarySystemBackground: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .secondarySystemBackground)
-        #else
-        surfaceHigh
-        #endif
-    }
-
-    /// Native iOS tertiary canvas background (`UIColor.tertiarySystemBackground`), falling back to `surfaceHighest`.
-    public var tertiarySystemBackground: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .tertiarySystemBackground)
-        #else
-        surfaceHighest
-        #endif
-    }
-
-    /// Native iOS inset-grouped list canvas (`UIColor.systemGroupedBackground`), falling back to `paper`.
-    public var groupedBackground: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemGroupedBackground)
-        #else
-        paper
-        #endif
-    }
-
-    /// Native iOS inset-grouped row/card surface (`UIColor.secondarySystemGroupedBackground`), falling back to `surface`.
-    public var groupedSurface: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .secondarySystemGroupedBackground)
-        #else
-        surface
-        #endif
-    }
-
-    /// Native iOS tertiary inset-grouped surface (`UIColor.tertiarySystemGroupedBackground`), falling back to `surfaceHigh`.
-    public var tertiaryGroupedSurface: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .tertiarySystemGroupedBackground)
-        #else
-        surfaceHigh
-        #endif
-    }
-
-    /// Native iOS primary fill (`UIColor.systemFill`), falling back to `surfaceHighest`.
-    public var fill: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemFill)
-        #else
-        surfaceHighest
-        #endif
-    }
-
-    /// Native iOS secondary fill (`UIColor.secondarySystemFill`), falling back to `surfaceHighest`.
-    public var secondaryFill: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .secondarySystemFill)
-        #else
-        surfaceHighest.opacity(0.8)
-        #endif
-    }
-
-    /// Native iOS tertiary fill (`UIColor.tertiarySystemFill`), falling back to `surfaceHigh`.
-    public var tertiaryFill: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .tertiarySystemFill)
-        #else
-        surfaceHigh
-        #endif
-    }
-
-    /// Native iOS quaternary fill (`UIColor.quaternarySystemFill`), falling back to `surfaceHigh`.
-    public var quaternaryFill: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .quaternarySystemFill)
-        #else
-        surfaceHigh.opacity(0.6)
-        #endif
-    }
-
-    /// Native iOS hairline divider (`UIColor.separator`), falling back to `outlineVariant`.
-    public var separator: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .separator)
-        #else
-        outlineVariant
-        #endif
-    }
-
-    /// Native iOS opaque hairline divider (`UIColor.opaqueSeparator`), falling back to `outlineVariant`.
-    public var opaqueSeparator: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .opaqueSeparator)
-        #else
-        outlineVariant
-        #endif
-    }
+    public var systemBackground: Color { Native.systemBackground }
+    public var secondarySystemBackground: Color { Native.secondarySystemBackground }
+    public var tertiarySystemBackground: Color { Native.tertiarySystemBackground }
+    public var groupedBackground: Color { Native.groupedBackground }
+    public var groupedSurface: Color { Native.groupedSurface }
+    public var tertiaryGroupedSurface: Color { Native.tertiaryGroupedSurface }
+    public var fill: Color { Native.fill }
+    public var secondaryFill: Color { Native.secondaryFill }
+    public var tertiaryFill: Color { Native.tertiaryFill }
+    public var quaternaryFill: Color { Native.quaternaryFill }
+    public var separator: Color { Native.separator }
+    public var opaqueSeparator: Color { Native.opaqueSeparator }
 
     // MARK: - Chrome Semantic Aliases
 
@@ -613,382 +510,110 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
     /// Secondary chrome text (`.secondary`).
     public var secondaryLabel: Color { .secondary }
 
-    // MARK: - UIKit Semantic Signal Helpers
+    // MARK: - The Native Theme
 
-    private static var systemRedColor: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemRed)
-        #else
-        Color(light: 0xFF3B30, dark: 0xFF453A)
-        #endif
-    }
-
-    private static var systemGreenColor: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemGreen)
-        #else
-        Color(light: 0x34C759, dark: 0x30D158)
-        #endif
-    }
-
-    private static var systemOrangeColor: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemOrange)
-        #else
-        Color(light: 0xFF9500, dark: 0xFF9F0A)
-        #endif
-    }
-
-    private static var systemBlueColor: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemBlue)
-        #else
-        Color(light: 0x007AFF, dark: 0x0A84FF)
-        #endif
-    }
-
-    // MARK: - Preset Themes
-
-    /// Hand-tuned Mint brand theme matching Android `Theme.kt` (`brandLight` / `brandDark` + `mintColors`).
-    public static let mint = GokeTheme(
-        preset: .mint,
-        customSeedHex: nil,
-        paper: Color(light: 0xF2F7F5, dark: 0x141A19),
-        surface: Color(light: 0xFFFFFF, dark: 0x1E2624),
-        surfaceHigh: Color(light: 0xF7FAF9, dark: 0x26302D),
-        surfaceHighest: Color(light: 0xE9F1EE, dark: 0x2A3431),
-        ink: Color(light: 0x24312D, dark: 0xE6EEEB),
-        muted: Color(light: 0x5E6F69, dark: 0x93A39E),
-        outline: Color(light: 0x6E7F7A, dark: 0x6C7C77),
-        outlineVariant: Color(light: 0xE4ECE9, dark: 0x2A3431),
-        accent: Color(light: 0x2E776C, dark: 0x7CCDBA),
-        onAccent: Color(light: 0xFFFFFF, dark: 0x0B2A24),
-        accentContainer: Color(light: 0xCDEBE3, dark: 0x24413B),
-        onAccentContainer: Color(light: 0x1B473F, dark: 0xBFEDE2),
-        secondary: Color(light: 0xB4694B, dark: 0xF6D5C3),
-        onSecondary: Color(light: 0xFFFFFF, dark: 0x4A3329),
-        secondaryContainer: Color(light: 0xFBE3D6, dark: 0x4A3329),
-        onSecondaryContainer: Color(light: 0x7A4630, dark: 0xF6D5C3),
-        tertiary: Color(light: 0x6C63B5, dark: 0xC9C3F5),
-        onTertiary: Color(light: 0xFFFFFF, dark: 0x2F2C45),
-        tertiaryContainer: Color(light: 0xE4E0F6, dark: 0x2F2C45),
-        onTertiaryContainer: Color(light: 0x3D3873, dark: 0xE4E0F6),
-        error: Color(light: 0xB23E50, dark: 0xFF8F84),
-        onError: Color(light: 0xFFFFFF, dark: 0x3B0A06),
-        errorContainer: Color(light: 0xFCE9E7, dark: 0x4A2A27),
-        onErrorContainer: Color(light: 0x7A2A22, dark: 0xFCE9E7),
-        success: Color(light: 0x46A171, dark: 0x68C794),
-        added: Color(light: 0x46A171, dark: 0x68C794),
-        modified: Color(light: 0xD5A03B, dark: 0xE8B95B),
-        onModified: Color(light: 0x9A6B12, dark: 0xF1CF8A),
-        removed: Color(light: 0xB23E50, dark: 0xE56458),
-        conflictBg: Color(light: 0xFCE9E7, dark: 0x4A2A27),
-        priorityLow: Color(light: 0x5E6F69, dark: 0x93A39E),
-        priorityMedium: Color(light: 0xB07F1E, dark: 0xE0B45C),
-        priorityHigh: Color(light: 0xB23E50, dark: 0xFF8F84),
-        stickyBg: Color(light: 0xFFF0A8, dark: 0xF6CF65),
-        stickyBorder: Color(light: 0xE6C64C, dark: 0xD9A734),
-        stickyFg: Color(light: 0x4A3404, dark: 0x3B2804),
+    /// The single, system-native theme.
+    public static let native = GokeTheme(
+        paper: Native.groupedBackground,
+        surface: Native.groupedSurface,
+        surfaceHigh: Native.tertiaryGroupedSurface,
+        surfaceHighest: Native.secondaryFill,
+        ink: Native.label,
+        muted: Native.secondaryLabel,
+        outline: Native.opaqueSeparator,
+        outlineVariant: Native.separator,
+        accent: .accentColor,
+        onAccent: .white,
+        accentContainer: Color.accentColor.opacity(0.15),
+        onAccentContainer: .accentColor,
+        secondary: Native.orange,
+        onSecondary: .white,
+        secondaryContainer: Native.orange.opacity(0.15),
+        onSecondaryContainer: Native.orange,
+        tertiary: Native.purple,
+        onTertiary: .white,
+        tertiaryContainer: Native.purple.opacity(0.15),
+        onTertiaryContainer: Native.purple,
+        error: Native.red,
+        onError: .white,
+        errorContainer: Native.red.opacity(0.15),
+        onErrorContainer: Native.red,
+        success: Native.green,
+        added: Native.green,
+        modified: Native.orange,
+        onModified: Native.orange,
+        removed: Native.red,
+        conflictBg: Native.red.opacity(0.15),
+        priorityLow: Native.blue,
+        priorityMedium: Native.orange,
+        priorityHigh: Native.red,
+        stickyBg: Native.yellow.opacity(0.28),
+        stickyBorder: Native.yellow.opacity(0.55),
+        stickyFg: Native.label,
         courseColors: CourseColorPair.botanical
     )
 
-    public static let peach = GokeTheme.presetPalette(
-        preset: .peach,
-        paper: (0xFAF4F1, 0x1A1514),
-        surface: (0xFFFFFF, 0x261F1D),
-        surfaceHigh: (0xFCF8F6, 0x302725),
-        surfaceHighest: (0xF2E9E5, 0x362C29),
-        ink: (0x332724, 0xEFE7E4),
-        muted: (0x75615B, 0xA89690),
-        outline: (0x85716B, 0x7F6E68),
-        outlineVariant: (0xEDE2DD, 0x362C29),
-        accent: (0xB8563E, 0xE0745A),
-        onAccent: (0xFFFFFF, 0x2E0E06),
-        accentContainer: (0xFADFD7, 0x542B21),
-        onAccentContainer: (0x6B2C1D, 0xFDE5DE)
-    )
+    /// Source-compatible alias of `native` (the former default brand theme).
+    public static var mint: GokeTheme { native }
 
-    public static let lavender = GokeTheme.presetPalette(
-        preset: .lavender,
-        paper: (0xF5F4FA, 0x16151C),
-        surface: (0xFFFFFF, 0x201E29),
-        surfaceHigh: (0xF9F8FC, 0x292734),
-        surfaceHighest: (0xECEAF5, 0x2F2D3C),
-        ink: (0x282636, 0xEAE8F2),
-        muted: (0x646078, 0x9C98B0),
-        outline: (0x75718A, 0x75718A),
-        outlineVariant: (0xE6E4F0, 0x2F2D3C),
-        accent: (0x6356AD, 0x8A7CE0),
-        onAccent: (0xFFFFFF, 0x150F33),
-        accentContainer: (0xE5E1F8, 0x362F5E),
-        onAccentContainer: (0x362D6B, 0xECE9FC)
-    )
+    /// Source-compatible: every preset resolves to the native theme.
+    public static func forPreset(_ preset: GokeThemePreset) -> GokeTheme { native }
 
-    public static let sky = GokeTheme.presetPalette(
-        preset: .sky,
-        paper: (0xF2F6FA, 0x13181D),
-        surface: (0xFFFFFF, 0x1C232A),
-        surfaceHigh: (0xF6F9FC, 0x242D36),
-        surfaceHighest: (0xE8EFF6, 0x2A343E),
-        ink: (0x222D38, 0xE5ECF3),
-        muted: (0x5B6B7A, 0x90A0B0),
-        outline: (0x6C7C8C, 0x6B7B8A),
-        outlineVariant: (0xE1EAF2, 0x2A343E),
-        accent: (0x2F6FB2, 0x3B8CE2),
-        onAccent: (0xFFFFFF, 0x06192E),
-        accentContainer: (0xD6E8FA, 0x1F3B59),
-        onAccentContainer: (0x1B416B, 0xE0EFFC)
-    )
+    /// Source-compatible: custom seeds are ignored; the native theme is always returned.
+    public static func custom(seedHex: UInt32) -> GokeTheme { native }
+}
 
-    public static let rose = GokeTheme.presetPalette(
-        preset: .rose,
-        paper: (0xFAF3F5, 0x1B1416),
-        surface: (0xFFFFFF, 0x261E20),
-        surfaceHigh: (0xFCF7F8, 0x302629),
-        surfaceHighest: (0xF3E7EA, 0x372B2E),
-        ink: (0x342429, 0xF0E6E9),
-        muted: (0x765F66, 0xA8939A),
-        outline: (0x866E75, 0x7E6970),
-        outlineVariant: (0xEEE0E4, 0x372B2E),
-        accent: (0xB34260, 0xE05A7C),
-        onAccent: (0xFFFFFF, 0x2E0714),
-        accentContainer: (0xFADCE4, 0x572433),
-        onAccentContainer: (0x6E1F36, 0xFDE4EB)
-    )
-
-    public static let lemon = GokeTheme.presetPalette(
-        preset: .lemon,
-        paper: (0xF9F7F0, 0x191813),
-        surface: (0xFFFFFF, 0x24221B),
-        surfaceHigh: (0xFBFAF5, 0x2D2B22),
-        surfaceHighest: (0xF0ECE0, 0x343127),
-        ink: (0x302D22, 0xEFECE1),
-        muted: (0x706A56, 0xA39D88),
-        outline: (0x807A65, 0x7A7461),
-        outlineVariant: (0xEAE5D7, 0x343127),
-        accent: (0x9B7B16, 0xC79B1E),
-        onAccent: (0xFFFFFF, 0x261D03),
-        accentContainer: (0xF5EBC6, 0x4A3D15),
-        onAccentContainer: (0x5C4808, 0xFAF2D4)
-    )
-
-    /// Resolves a preset theme (Mint is the default).
-    public static func forPreset(_ preset: GokeThemePreset) -> GokeTheme {
-        switch preset {
-        case .mint: .mint
-        case .peach: .peach
-        case .lavender: .lavender
-        case .sky: .sky
-        case .rose: .rose
-        case .lemon: .lemon
-        }
-    }
-
-    private static let customThemeCacheLock = NSLock()
-    private static nonisolated(unsafe) var customThemeCache: [UInt32: GokeTheme] = [:]
-    private static let customThemeCacheMaxEntries = 8
-
-    /// Creates a theme derived from a custom user-selected 24-bit RGB seed color,
-    /// tinting neutral surfaces (`paper`, `surface`, `surfaceHigh`, `surfaceHighest`, `ink`, `muted`, `outline`)
-    /// to match Android `Theme.kt`'s `dynamicColorScheme(seedColor, isDark)`.
-    public static func custom(seedHex: UInt32) -> GokeTheme {
-        customThemeCacheLock.lock()
-        if let cached = customThemeCache[seedHex] {
-            customThemeCacheLock.unlock()
-            return cached
-        }
-        customThemeCacheLock.unlock()
-
-        let base = GokeTheme.mint
-        let lightAccent = Self.tonedHex(seedHex, targetBrightness: 0.48, saturationScale: 0.92)
-        let darkAccent = Self.tonedHex(seedHex, targetBrightness: 0.80, saturationScale: 0.45)
-        let onDarkAccent = Self.tonedHex(seedHex, targetBrightness: 0.16, saturationScale: 0.72)
-        let lightContainer = Self.tonedHex(seedHex, targetBrightness: 0.93, saturationScale: 0.22)
-        let darkContainer = Self.tonedHex(seedHex, targetBrightness: 0.28, saturationScale: 0.48)
-        let onLightContainer = Self.tonedHex(seedHex, targetBrightness: 0.28, saturationScale: 0.85)
-        let onDarkContainer = Self.tonedHex(seedHex, targetBrightness: 0.92, saturationScale: 0.24)
-
-        let lightPaper = Self.tonedHex(seedHex, targetBrightness: 0.97, saturationScale: 0.05)
-        let darkPaper = Self.tonedHex(seedHex, targetBrightness: 0.10, saturationScale: 0.18)
-        let darkSurface = Self.tonedHex(seedHex, targetBrightness: 0.14, saturationScale: 0.18)
-        let lightSurfaceHigh = Self.tonedHex(seedHex, targetBrightness: 0.985, saturationScale: 0.03)
-        let darkSurfaceHigh = Self.tonedHex(seedHex, targetBrightness: 0.18, saturationScale: 0.18)
-        let lightSurfaceHighest = Self.tonedHex(seedHex, targetBrightness: 0.94, saturationScale: 0.07)
-        let darkSurfaceHighest = Self.tonedHex(seedHex, targetBrightness: 0.21, saturationScale: 0.18)
-        let lightInk = Self.tonedHex(seedHex, targetBrightness: 0.19, saturationScale: 0.25)
-        let darkInk = Self.tonedHex(seedHex, targetBrightness: 0.93, saturationScale: 0.05)
-        let lightMuted = Self.tonedHex(seedHex, targetBrightness: 0.44, saturationScale: 0.16)
-        let darkMuted = Self.tonedHex(seedHex, targetBrightness: 0.64, saturationScale: 0.11)
-        let lightOutline = Self.tonedHex(seedHex, targetBrightness: 0.50, saturationScale: 0.14)
-        let darkOutline = Self.tonedHex(seedHex, targetBrightness: 0.48, saturationScale: 0.14)
-        let lightOutlineVariant = Self.tonedHex(seedHex, targetBrightness: 0.92, saturationScale: 0.07)
-        let darkOutlineVariant = Self.tonedHex(seedHex, targetBrightness: 0.21, saturationScale: 0.18)
-
-        let built = GokeTheme(
-            preset: .mint,
-            customSeedHex: seedHex,
-            paper: Color(light: lightPaper, dark: darkPaper),
-            surface: Color(light: 0xFFFFFF, dark: darkSurface),
-            surfaceHigh: Color(light: lightSurfaceHigh, dark: darkSurfaceHigh),
-            surfaceHighest: Color(light: lightSurfaceHighest, dark: darkSurfaceHighest),
-            ink: Color(light: lightInk, dark: darkInk),
-            muted: Color(light: lightMuted, dark: darkMuted),
-            outline: Color(light: lightOutline, dark: darkOutline),
-            outlineVariant: Color(light: lightOutlineVariant, dark: darkOutlineVariant),
-            accent: Color(light: lightAccent, dark: darkAccent),
-            onAccent: Color(light: 0xFFFFFF, dark: onDarkAccent),
-            accentContainer: Color(light: lightContainer, dark: darkContainer),
-            onAccentContainer: Color(light: onLightContainer, dark: onDarkContainer),
-            secondary: base.secondary,
-            onSecondary: base.onSecondary,
-            secondaryContainer: base.secondaryContainer,
-            onSecondaryContainer: base.onSecondaryContainer,
-            tertiary: base.tertiary,
-            onTertiary: base.onTertiary,
-            tertiaryContainer: base.tertiaryContainer,
-            onTertiaryContainer: base.onTertiaryContainer,
-            error: base.error,
-            onError: base.onError,
-            errorContainer: base.errorContainer,
-            onErrorContainer: base.onErrorContainer,
-            success: base.success,
-            added: base.added,
-            modified: base.modified,
-            onModified: base.onModified,
-            removed: base.removed,
-            conflictBg: base.conflictBg,
-            priorityLow: base.priorityLow,
-            priorityMedium: base.priorityMedium,
-            priorityHigh: base.priorityHigh,
-            stickyBg: base.stickyBg,
-            stickyBorder: base.stickyBorder,
-            stickyFg: base.stickyFg,
-            courseColors: CourseColorPair.botanical
-        )
-        customThemeCacheLock.lock()
-        if customThemeCache.count >= customThemeCacheMaxEntries {
-            customThemeCache.removeAll(keepingCapacity: true)
-        }
-        customThemeCache[seedHex] = built
-        customThemeCacheLock.unlock()
-        return built
-    }
-
-    // MARK: - Internal Palette Builders
-
-    private static func presetPalette(
-        preset: GokeThemePreset,
-        paper: (UInt32, UInt32),
-        surface: (UInt32, UInt32),
-        surfaceHigh: (UInt32, UInt32),
-        surfaceHighest: (UInt32, UInt32),
-        ink: (UInt32, UInt32),
-        muted: (UInt32, UInt32),
-        outline: (UInt32, UInt32),
-        outlineVariant: (UInt32, UInt32),
-        accent: (UInt32, UInt32),
-        onAccent: (UInt32, UInt32),
-        accentContainer: (UInt32, UInt32),
-        onAccentContainer: (UInt32, UInt32)
-    ) -> GokeTheme {
-        let base = GokeTheme.mint
-        return GokeTheme(
-            preset: preset,
-            customSeedHex: nil,
-            paper: Color(light: paper.0, dark: paper.1),
-            surface: Color(light: surface.0, dark: surface.1),
-            surfaceHigh: Color(light: surfaceHigh.0, dark: surfaceHigh.1),
-            surfaceHighest: Color(light: surfaceHighest.0, dark: surfaceHighest.1),
-            ink: Color(light: ink.0, dark: ink.1),
-            muted: Color(light: muted.0, dark: muted.1),
-            outline: Color(light: outline.0, dark: outline.1),
-            outlineVariant: Color(light: outlineVariant.0, dark: outlineVariant.1),
-            accent: Color(light: accent.0, dark: accent.1),
-            onAccent: Color(light: onAccent.0, dark: onAccent.1),
-            accentContainer: Color(light: accentContainer.0, dark: accentContainer.1),
-            onAccentContainer: Color(light: onAccentContainer.0, dark: onAccentContainer.1),
-            secondary: base.secondary,
-            onSecondary: base.onSecondary,
-            secondaryContainer: base.secondaryContainer,
-            onSecondaryContainer: base.onSecondaryContainer,
-            tertiary: base.tertiary,
-            onTertiary: base.onTertiary,
-            tertiaryContainer: base.tertiaryContainer,
-            onTertiaryContainer: base.onTertiaryContainer,
-            error: base.error,
-            onError: base.onError,
-            errorContainer: base.errorContainer,
-            onErrorContainer: base.onErrorContainer,
-            success: base.success,
-            added: base.added,
-            modified: base.modified,
-            onModified: base.onModified,
-            removed: base.removed,
-            conflictBg: base.conflictBg,
-            priorityLow: base.priorityLow,
-            priorityMedium: base.priorityMedium,
-            priorityHigh: base.priorityHigh,
-            stickyBg: base.stickyBg,
-            stickyBorder: base.stickyBorder,
-            stickyFg: base.stickyFg,
-            courseColors: CourseColorPair.botanical
-        )
-    }
-
-    private static func tonedHex(
-        _ hex: UInt32,
-        targetBrightness: Double,
-        saturationScale: Double
-    ) -> UInt32 {
-        let r = Double((hex >> 16) & 0xFF) / 255.0
-        let g = Double((hex >> 8) & 0xFF) / 255.0
-        let b = Double(hex & 0xFF) / 255.0
-
-        let maxC = max(r, max(g, b))
-        let minC = min(r, min(g, b))
-        let delta = maxC - minC
-
-        var h = 0.0
-        if delta > 0.0001 {
-            if maxC == r {
-                h = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0)
-            } else if maxC == g {
-                h = ((b - r) / delta) + 2.0
-            } else {
-                h = ((r - g) / delta) + 4.0
-            }
-            h /= 6.0
-            if h < 0 { h += 1.0 }
-        }
-        let s = maxC > 0.0001 ? min(1.0, (delta / maxC) * saturationScale) : 0.0
-        let v = min(1.0, max(0.0, targetBrightness))
-
-        let sector = Int(floor(h * 6.0))
-        let f = h * 6.0 - Double(sector)
-        let p = v * (1.0 - s)
-        let q = v * (1.0 - f * s)
-        let t = v * (1.0 - (1.0 - f) * s)
-
-        let (nr, ng, nb): (Double, Double, Double) = switch sector % 6 {
-        case 0: (v, t, p)
-        case 1: (q, v, p)
-        case 2: (p, v, t)
-        case 3: (p, q, v)
-        case 4: (t, p, v)
-        default: (v, p, q)
-        }
-
-        let ri = UInt32(min(255, max(0, Int((nr * 255.0).rounded()))))
-        let gi = UInt32(min(255, max(0, Int((ng * 255.0).rounded()))))
-        let bi = UInt32(min(255, max(0, Int((nb * 255.0).rounded()))))
-        return (ri << 16) | (gi << 8) | bi
-    }
+/// Authentic iOS system colors (UIKit-backed on iOS, Apple-spec constants elsewhere).
+private enum Native {
+    #if canImport(UIKit)
+    static var systemBackground: Color { Color(uiColor: .systemBackground) }
+    static var secondarySystemBackground: Color { Color(uiColor: .secondarySystemBackground) }
+    static var tertiarySystemBackground: Color { Color(uiColor: .tertiarySystemBackground) }
+    static var groupedBackground: Color { Color(uiColor: .systemGroupedBackground) }
+    static var groupedSurface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+    static var tertiaryGroupedSurface: Color { Color(uiColor: .tertiarySystemGroupedBackground) }
+    static var fill: Color { Color(uiColor: .systemFill) }
+    static var secondaryFill: Color { Color(uiColor: .secondarySystemFill) }
+    static var tertiaryFill: Color { Color(uiColor: .tertiarySystemFill) }
+    static var quaternaryFill: Color { Color(uiColor: .quaternarySystemFill) }
+    static var separator: Color { Color(uiColor: .separator) }
+    static var opaqueSeparator: Color { Color(uiColor: .opaqueSeparator) }
+    static var label: Color { Color(uiColor: .label) }
+    static var secondaryLabel: Color { Color(uiColor: .secondaryLabel) }
+    static var red: Color { Color(uiColor: .systemRed) }
+    static var orange: Color { Color(uiColor: .systemOrange) }
+    static var yellow: Color { Color(uiColor: .systemYellow) }
+    static var green: Color { Color(uiColor: .systemGreen) }
+    static var blue: Color { Color(uiColor: .systemBlue) }
+    static var purple: Color { Color(uiColor: .systemPurple) }
+    #else
+    static var systemBackground: Color { Color(light: 0xFFFFFF, dark: 0x000000) }
+    static var secondarySystemBackground: Color { Color(light: 0xF2F2F7, dark: 0x1C1C1E) }
+    static var tertiarySystemBackground: Color { Color(light: 0xFFFFFF, dark: 0x2C2C2E) }
+    static var groupedBackground: Color { Color(light: 0xF2F2F7, dark: 0x000000) }
+    static var groupedSurface: Color { Color(light: 0xFFFFFF, dark: 0x1C1C1E) }
+    static var tertiaryGroupedSurface: Color { Color(light: 0xF2F2F7, dark: 0x2C2C2E) }
+    static var fill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.2) }
+    static var secondaryFill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.16) }
+    static var tertiaryFill: Color { Color(light: 0x767680, dark: 0x767680).opacity(0.12) }
+    static var quaternaryFill: Color { Color(light: 0x747480, dark: 0x767680).opacity(0.08) }
+    static var separator: Color { Color(light: 0x3C3C43, dark: 0x545458).opacity(0.3) }
+    static var opaqueSeparator: Color { Color(light: 0xC6C6C8, dark: 0x38383A) }
+    static var label: Color { Color(light: 0x000000, dark: 0xFFFFFF) }
+    static var secondaryLabel: Color { Color(light: 0x3C3C43, dark: 0xEBEBF5).opacity(0.6) }
+    static var red: Color { Color(light: 0xFF3B30, dark: 0xFF453A) }
+    static var orange: Color { Color(light: 0xFF9500, dark: 0xFF9F0A) }
+    static var yellow: Color { Color(light: 0xFFCC00, dark: 0xFFD60A) }
+    static var green: Color { Color(light: 0x34C759, dark: 0x30D158) }
+    static var blue: Color { Color(light: 0x007AFF, dark: 0x0A84FF) }
+    static var purple: Color { Color(light: 0xAF52DE, dark: 0xBF5AF2) }
+    #endif
 }
 
 // MARK: - SwiftUI Environment Integration
 
 private struct GokeThemeKey: EnvironmentKey {
-    static let defaultValue: GokeTheme = .mint
+    static let defaultValue: GokeTheme = .native
 }
 
 public extension EnvironmentValues {
