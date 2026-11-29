@@ -706,7 +706,7 @@ private struct AttachmentThumbnailTile: View {
             if allowDelete {
                 Button(role: .destructive, action: onDelete) {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, Color.black.opacity(0.55))
                         .frame(width: 32, height: 32)
@@ -751,6 +751,7 @@ struct TodoImageViewerSheet: View {
     @State private var zoomResetToken: Int = 0
     @State private var dismissDragY: CGFloat = 0
     @State private var saveToastText: String?
+    @State private var saveCount: Int = 0
 
     init(
         images: [Attachment],
@@ -779,6 +780,86 @@ struct TodoImageViewerSheet: View {
     }
 
     var body: some View {
+        NavigationStack {
+            viewerContent
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(images.count > 1 ? "\(currentIndex + 1) / \(images.count)" : "")
+                .toolbar { viewerToolbar }
+                .toolbar(showChrome ? .visible : .hidden, for: .navigationBar)
+                .toolbar(showChrome ? .visible : .hidden, for: .bottomBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbarColorScheme(.dark, for: .navigationBar, .bottomBar)
+                .animation(GokeMotion.snappy(policy: performance), value: showChrome)
+        }
+        .preferredColorScheme(.dark)
+        .sensoryFeedback(.success, trigger: saveCount)
+        .alert(
+            saveToastText ?? "",
+            isPresented: Binding(
+                get: { saveToastText != nil },
+                set: { if !$0 { saveToastText = nil } }
+            )
+        ) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var viewerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("完成") { dismiss() }
+                .accessibilityLabel("关闭预览")
+        }
+        if currentScale > 1.05 {
+            ToolbarItem(placement: .principal) {
+                Button {
+                    zoomResetToken &+= 1
+                } label: {
+                    Text(String(format: "%.1f×", currentScale))
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                }
+                .accessibilityLabel("重置缩放至 1.0 倍")
+            }
+        }
+        if let current = currentAttachment, TodoAttachmentStore.fileExists(for: current) {
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(item: TodoAttachmentStore.fileURL(for: current)) {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                }
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button {
+                    Task {
+                        let msg = await TodoAttachmentStore.saveToPhotoLibrary(current)
+                        saveCount &+= 1
+                        saveToastText = msg
+                    }
+                } label: {
+                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                }
+                Spacer()
+                if onDelete != nil {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        } else if onDelete != nil {
+            ToolbarItemGroup(placement: .bottomBar) {
+                Spacer()
+                Button(role: .destructive) {
+                    showDeleteConfirm = true
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    private var viewerContent: some View {
         ZStack {
             Color.black
                 .opacity(backdropOpacity)
@@ -827,141 +908,6 @@ struct TodoImageViewerSheet: View {
                 .ignoresSafeArea()
             }
 
-            // Top & Bottom Gradient Chrome (toggled by single tap)
-            if showChrome {
-                VStack(spacing: 0) {
-                    // Top Gradient Chrome
-                    HStack(spacing: GokeSpacing.md) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Color.black.opacity(0.5), in: Circle())
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                        .accessibilityLabel("关闭预览")
-
-                        Spacer(minLength: 0)
-
-                        if images.count > 1 {
-                            Text("\(currentIndex + 1) / \(images.count)")
-                                .font(.subheadline.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(Color.black.opacity(0.5), in: Capsule())
-                        }
-
-                        Spacer(minLength: 0)
-
-                        if currentScale > 1.05 {
-                            Button {
-                                zoomResetToken &+= 1
-                            } label: {
-                                Text(String(format: "%.1f×", currentScale))
-                                    .font(.caption.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.black.opacity(0.55), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                            .accessibilityLabel("重置缩放至 1.0 倍")
-                            .transition(.scale.combined(with: .opacity))
-                        } else {
-                            Color.clear.frame(width: 44, height: 44)
-                        }
-                    }
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.top, GokeSpacing.md)
-                    .padding(.bottom, GokeSpacing.lg)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.black.opacity(0.65), Color.clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .ignoresSafeArea(edges: .top)
-                    )
-
-                    Spacer(minLength: 0)
-
-                    // Bottom Gradient Action Bar: Save to Photos · Share · Delete
-                    if let current = currentAttachment {
-                        HStack(spacing: GokeSpacing.xl) {
-                            if TodoAttachmentStore.fileExists(for: current) {
-                                Button {
-                                    Task {
-                                        let msg = await TodoAttachmentStore.saveToPhotoLibrary(current)
-                                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                                            saveToastText = msg
-                                        }
-                                        try? await Task.sleep(for: .seconds(2.2))
-                                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                                            if saveToastText == msg {
-                                                saveToastText = nil
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    viewerActionItem(icon: "square.and.arrow.down", title: "保存")
-                                }
-                                .buttonStyle(.mintCompact)
-
-                                ShareLink(item: TodoAttachmentStore.fileURL(for: current)) {
-                                    viewerActionItem(icon: "square.and.arrow.up", title: "分享")
-                                }
-                                .buttonStyle(.mintCompact)
-                            }
-
-                            if onDelete != nil {
-                                Button(role: .destructive) {
-                                    showDeleteConfirm = true
-                                } label: {
-                                    viewerActionItem(icon: "trash", title: "删除", tint: Color(red: 1.0, green: 0.48, blue: 0.45))
-                                }
-                                .buttonStyle(.mintCompact)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, GokeSpacing.lg)
-                        .padding(.bottom, GokeSpacing.md)
-                        .background(
-                            LinearGradient(
-                                colors: [Color.clear, Color.black.opacity(0.72)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .ignoresSafeArea(edges: .bottom)
-                        )
-                    }
-                }
-                .transition(.opacity)
-            }
-
-            if let saveToastText {
-                VStack {
-                    Spacer()
-                    Text(saveToastText)
-                        .font(GokeTypography.labelLarge)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.78), in: Capsule())
-                        .padding(.bottom, 92)
-                }
-                .allowsHitTesting(false)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
         }
         .onChange(of: currentIndex) { _, _ in
             currentScale = 1.0
@@ -980,19 +926,7 @@ struct TodoImageViewerSheet: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .statusBarHidden(true)
-    }
-
-    private func viewerActionItem(icon: String, title: String, tint: Color = .white) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
-            Text(title)
-                .font(.caption.weight(.medium))
-        }
-        .foregroundStyle(tint)
-        .frame(minWidth: 68, minHeight: 48)
-        .contentShape(Rectangle())
+        .statusBarHidden(!showChrome)
     }
 }
 
