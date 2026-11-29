@@ -126,13 +126,18 @@ def resolve_version(
             return parsed
 
     last_describe = ""
-    for pattern in ("ios-v[0-9]*", "v[0-9]*"):
+    candidates: list[tuple[int, int, IosVersion]] = []
+    for priority, pattern in enumerate(("ios-v[0-9]*", "v[0-9]*")):
         describe = _git_describe(repo_root, pattern)
         if describe:
             last_describe = describe
             parsed = parse_version_string(describe, include_commits=include_commits)
             if parsed is not None:
-                return parsed
+                # Pick the highest monotonic version code; prefer ios-v* on ties.
+                candidates.append((int(parsed.build_number), -priority, parsed))
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return candidates[0][2]
 
     code = compute_version_code(0, 0, 1, "beta.1", 0)
     return IosVersion(

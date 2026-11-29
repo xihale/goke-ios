@@ -981,6 +981,7 @@ public struct ReminderSettingsView: View {
                 )
             } label: {
                 Label("预览稍后提醒", systemImage: "alarm")
+                    .foregroundStyle(.primary)
             }
         } header: {
             Text("提示音")
@@ -1202,17 +1203,20 @@ public struct DataManagementView: View {
                 router.present(.timetableExport)
             } label: {
                 Label("课表快传", systemImage: "qrcode")
+                    .foregroundStyle(.primary)
             }
 
             if let xlsxURL = exportXLSXURL {
                 ShareLink(item: xlsxURL) {
                     Label("导出 Excel (.xlsx)", systemImage: "tablecells")
+                        .foregroundStyle(.primary)
                 }
             }
 
             if let icsURL = exportICSURL {
                 ShareLink(item: icsURL) {
                     Label("导出日历 (.ics)", systemImage: "calendar.badge.plus")
+                        .foregroundStyle(.primary)
                 }
             }
 
@@ -1220,11 +1224,13 @@ public struct DataManagementView: View {
                 router.present(.timetableExport)
             } label: {
                 Label("导出课表图片", systemImage: "photo")
+                    .foregroundStyle(.primary)
             }
 
             if let jsonURL = exportJSONURL {
                 ShareLink(item: jsonURL) {
                     Label("导出备份 (JSON)", systemImage: "doc.badge.arrow.up")
+                        .foregroundStyle(.primary)
                 }
             }
         }
@@ -1294,6 +1300,7 @@ public struct DataManagementView: View {
                 createLocalBackupNow()
             } label: {
                 Label("立即备份", systemImage: "plus.circle")
+                    .foregroundStyle(.primary)
             }
         }
     }
@@ -2605,6 +2612,7 @@ public struct ReliabilityView: View {
                         .contentTransition(.numericText())
                         .foregroundStyle(.secondary)
                 }
+                .foregroundStyle(.primary)
             }
 
             if !container.recentErrors.isEmpty {

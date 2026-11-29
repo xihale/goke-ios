@@ -403,9 +403,13 @@ struct TodoView: View {
             : []
         let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
         let hasSelection = !visibleSelectedTasks.isEmpty
-        let navTitle = isSelecting
-            ? "已选 \(visibleSelectedTasks.count) 项"
-            : activeFilterTitle(listsById: listsById, coursesById: coursesById)
+        let navTitle: String = if isSelecting {
+            "已选 \(visibleSelectedTasks.count) 项"
+        } else if selectedFilter == .timeline {
+            ""
+        } else {
+            activeFilterTitle(listsById: listsById, coursesById: coursesById)
+        }
 
         todoList(
             derived: derived,
@@ -425,16 +429,7 @@ struct TodoView: View {
         .gokeSwipeCommitFeedback(trigger: swipeCommitTrigger)
         .gokeRootScreen(background: .grouped)
         .navigationTitle(navTitle)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarTitleMenu {
-            if !isSelecting {
-                filterMenuItems(
-                    lists: sortedLists,
-                    courses: live.courses,
-                    overdueCount: derived.overdueCount
-                )
-            }
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,
             isPresented: $isSearching,
@@ -469,6 +464,18 @@ struct TodoView: View {
                     )
                 }
             } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        filterMenuItems(
+                            lists: sortedLists,
+                            courses: live.courses,
+                            overdueCount: derived.overdueCount
+                        )
+                    } label: {
+                        Label("切换清单", systemImage: "line.3.horizontal")
+                    }
+                    .accessibilityLabel("切换待办清单")
+                }
                 // Same affordance as `gokeAddToolbarItem`, hidden while multi-selecting.
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

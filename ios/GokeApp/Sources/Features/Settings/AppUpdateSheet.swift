@@ -47,6 +47,7 @@ struct AppUpdateSheet: View {
                     Button("忽略此版本", action: onIgnore)
                         .foregroundStyle(.secondary)
                     Button("稍后再说", action: onDismiss)
+                        .foregroundStyle(.primary)
                 }
             }
             .listStyle(.insetGrouped)
@@ -117,6 +118,7 @@ struct AppUpdateSheet: View {
                     openURL(sideStoreSourceURL)
                 } label: {
                     Label("添加到 SideStore 源（后续自动检测更新）", systemImage: "plus.app")
+                        .foregroundStyle(.primary)
                 }
             }
 
@@ -125,6 +127,7 @@ struct AppUpdateSheet: View {
                     copiedSourceURL ? "已复制源地址" : "复制源地址",
                     systemImage: copiedSourceURL ? "checkmark" : "doc.on.doc"
                 )
+                .foregroundStyle(.primary)
                 .contentTransition(.symbolEffect(.replace))
             }
 
@@ -160,6 +163,7 @@ struct AppUpdateSheet: View {
                     }
                 } label: {
                     Label("更多安装方式", systemImage: "ellipsis.circle")
+                        .foregroundStyle(.primary)
                 }
             }
         }
@@ -181,6 +185,7 @@ struct AppUpdateSheet: View {
             openURL(url)
         } label: {
             Label(title, systemImage: systemImage)
+                .foregroundStyle(.primary)
         }
     }
 }

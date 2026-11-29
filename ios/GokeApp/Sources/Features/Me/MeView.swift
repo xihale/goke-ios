@@ -184,9 +184,8 @@ struct MeView: View {
             }
         }
         .gokeRootScreen(background: .grouped)
-        .navigationTitle("我")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.automatic)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .searchable(
             text: $searchQuery,
