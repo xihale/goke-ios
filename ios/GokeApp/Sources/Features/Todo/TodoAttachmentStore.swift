@@ -294,8 +294,8 @@ struct TodoAttachmentEditorView: View {
     var imageColumns: Binding<Int?>?
     var allowEditing: Bool
     var showPrimaryPickers: Bool
+    var showFiles: Bool
 
-    @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
 
     @State private var pickerItems: [PhotosPickerItem] = []
@@ -311,12 +311,14 @@ struct TodoAttachmentEditorView: View {
         attachments: Binding<[Attachment]>,
         imageColumns: Binding<Int?>? = nil,
         allowEditing: Bool = true,
-        showPrimaryPickers: Bool = true
+        showPrimaryPickers: Bool = true,
+        showFiles: Bool = true
     ) {
         self._attachments = attachments
         self.imageColumns = imageColumns
         self.allowEditing = allowEditing
         self.showPrimaryPickers = showPrimaryPickers
+        self.showFiles = showFiles
     }
 
     private struct ImageViewerSelection: Identifiable, Hashable {
@@ -355,6 +357,7 @@ struct TodoAttachmentEditorView: View {
     var body: some View {
         let hasClipboardImage = allowEditing && UIPasteboard.general.hasImages
         let showHeaderBar = allowEditing && (showPrimaryPickers || hasClipboardImage || images.count > 1)
+        let importingTitle = isImporting ? "正在导入…" : "图片"
 
         VStack(alignment: .leading, spacing: GokeSpacing.sm) {
             if showHeaderBar {
@@ -366,29 +369,19 @@ struct TodoAttachmentEditorView: View {
                             matching: .images,
                             photoLibrary: .shared()
                         ) {
-                            Label(
-                                isImporting ? "正在导入…" : "图片",
-                                systemImage: "photo.badge.plus"
-                            )
-                            .font(GokeTypography.labelLarge)
-                            .foregroundStyle(theme.accent)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 34)
-                            .background(Capsule().fill(theme.accentContainer.opacity(0.55)))
+                            Label(importingTitle, systemImage: "photo.badge.plus")
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(isImporting)
 
                         Button {
                             showFileImporter = true
                         } label: {
                             Label("文件", systemImage: "doc.badge.plus")
-                                .font(GokeTypography.labelLarge)
-                                .foregroundStyle(theme.accent)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 34)
-                                .background(Capsule().fill(theme.accentContainer.opacity(0.55)))
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .disabled(isImporting)
                     }
 
@@ -404,13 +397,9 @@ struct TodoAttachmentEditorView: View {
                             }
                         } label: {
                             Label("粘贴", systemImage: "doc.on.clipboard")
-                                .font(GokeTypography.labelMedium.weight(.medium))
-                                .foregroundStyle(theme.muted)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                                .background(Capsule().fill(theme.surfaceHighest))
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
 
                     Spacer(minLength: 0)
@@ -423,22 +412,18 @@ struct TodoAttachmentEditorView: View {
                             }
                         } label: {
                             Label("\(activeColumns)列", systemImage: gridIconName(for: activeColumns))
-                                .font(GokeTypography.labelMedium)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.muted)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                                .background(Capsule().fill(theme.surfaceHighest))
                         }
-                        .buttonStyle(.mintCompact)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .accessibilityLabel("切换图片网格列数")
                     }
                 }
 
                 if let pasteFeedback {
                     Text(pasteFeedback)
-                        .font(GokeTypography.labelSmall)
-                        .foregroundStyle(theme.muted)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -487,48 +472,30 @@ struct TodoAttachmentEditorView: View {
                 )
             }
 
-            if !files.isEmpty {
-                TodoFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+            if showFiles, !files.isEmpty {
+                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
                     ForEach(files, id: \.file) { file in
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.fill")
-                                .font(.caption)
-                                .foregroundStyle(theme.accent)
-                            Text(file.name)
-                                .font(GokeTypography.labelMedium)
-                                .foregroundStyle(theme.ink)
+                        HStack(spacing: 8) {
+                            Label(file.name, systemImage: "doc")
                                 .lineLimit(1)
-                                .frame(maxWidth: 180, alignment: .leading)
+                            Spacer(minLength: 0)
                             if TodoAttachmentStore.fileExists(for: file) {
                                 ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
                                     Image(systemName: "square.and.arrow.up")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(theme.accent)
-                                        .frame(width: 28, height: 28)
-                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.mintCompact)
+                                .buttonStyle(.borderless)
                             }
                             if allowEditing {
                                 Button(role: .destructive) {
                                     removeAttachment(file)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.muted)
-                                        .frame(width: 28, height: 28)
-                                        .contentShape(Rectangle())
+                                        .foregroundStyle(.secondary)
                                 }
-                                .buttonStyle(.mintCompact)
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("移除附件")
                             }
                         }
-                        .padding(.leading, 10)
-                        .padding(.trailing, 4)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                                .fill(theme.surfaceHigh)
-                        )
                     }
                 }
             }
@@ -655,7 +622,6 @@ private struct AttachmentThumbnailTile: View {
     let onTap: () -> Void
     let onDelete: () -> Void
 
-    @Environment(\.gokeTheme) private var theme
     @State private var image: UIImage?
 
     init(
@@ -689,10 +655,10 @@ private struct AttachmentThumbnailTile: View {
                             .scaledToFill()
                     } else {
                         ZStack {
-                            theme.surfaceHigh
+                            Color(.secondarySystemFill)
                             Image(systemName: "photo")
                                 .font(.title3)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -701,7 +667,7 @@ private struct AttachmentThumbnailTile: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .buttonStyle(.mintCompact)
+            .buttonStyle(.plain)
 
             if allowDelete {
                 Button(role: .destructive, action: onDelete) {
@@ -712,7 +678,7 @@ private struct AttachmentThumbnailTile: View {
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.plain)
                 .padding(2)
                 .accessibilityLabel("移除图片附件")
             }

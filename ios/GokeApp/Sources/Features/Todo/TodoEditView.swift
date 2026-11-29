@@ -69,26 +69,20 @@ struct TodoEditDraft: Identifiable, Sendable, Hashable {
     }
 }
 
-// MARK: - Docked Editor Panel & Modal Enums
+// MARK: - Editor enums
 
-private enum TodoEditModal: Identifiable {
-    case whenPanel
-
-    var id: String {
-        switch self {
-        case .whenPanel: return "whenPanel"
-        }
-    }
-}
-
-private enum TodoEditorPanel: String, Hashable, Sendable {
-    case list
-    case course
-    case priority
-    case tags
+private enum RepeatChoice: Hashable {
+    case off
+    case daily
+    case weekdays
+    case weekly
+    case monthly
+    case yearly
+    case custom
 }
 
 private enum TodoEditFocusField: Hashable {
+    case title
     case location
     case note
     case newSubtask
@@ -103,19 +97,9 @@ private struct ScheduleConflictItem: Identifiable, Hashable, Sendable {
     let isCourse: Bool
 }
 
-// MARK: - TodoEditView (1:1 Android TodoEditScreen.kt Paper Canvas + Docked Panels)
+// MARK: - Derived cache
 
-/// Paper-first Task Editor matching Android `TodoEditScreen.kt`:
-/// - Borderless Mint Paper canvas with zero interior dividers & full-canvas tap-to-focus on notes.
-/// - Live inline `GokeTokenTextView` SmartTitle (`DATE | TIME | REMIND`) with automatic live apply
-///   and Android's untouched-existing guard (zero manual `"识别应用"` friction).
-/// - Borderless `WhenRow` with flush-right `×` clear button, opening unified `GokeWhenPanel`.
-/// - Inline panels (`List`, `Priority`, `Tag`, `Course`, `Subtasks`) docked **directly above the
-///   persistent bottom toolbar** (never off-screen inside ScrollView!).
-/// - 1-tap `PhotosPicker` & `.fileImporter` triggers right on the bottom toolbar.
-/// - 6-month conflict detection expanding both courses AND other recurring block tasks.
-/// - Automatic flush of uncommitted `newSubtaskTitle` on Save, `@tag` rendering, top-right
-///   checkbox + immediate undoable delete for existing tasks, and dirty-draft guard on expanded QuickAdd drafts.
+/// Caches smart-title parsing, snapshot indices and 6-month conflict expansion between renders.
 @MainActor
 private final class TodoEditDerivedCacheBox {
     private struct ParseKey: Equatable {
@@ -363,6 +347,9 @@ private struct TodoEditNewTaskChrome: ViewModifier {
     }
 }
 
+/// Native Reminders-style task editor: an inset-grouped `Form` with title/notes, date & time
+/// (toggle + inline pickers), repeat/reminder, list/priority/course pickers, tags, subtasks and
+/// attachments. Smart-title DATE/TIME/REMIND tokens still derive live values; explicit edits win.
 struct TodoEditView: View {
     let taskId: String?
     let initialTitle: String?
@@ -379,14 +366,11 @@ struct TodoEditView: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var derivedCache = TodoEditDerivedCacheBox()
     @State private var didLoad: Bool = false
     @State private var initialSignature: String = ""
     @State private var title: String = ""
-    @State private var isTitleFocused: Bool = false
-    @State private var titleCursorRequest: GokeCursorRequest?
     @State private var locationText: String = ""
     @State private var note: String = ""
     @State private var priority: Int = 0
@@ -421,9 +405,6 @@ struct TodoEditView: View {
     @State private var subtasks: [SubtaskDraft] = []
     @State private var newSubtaskTitle: String = ""
 
-    @State private var activePanel: TodoEditorPanel?
-    @State private var activeModal: TodoEditModal?
-    @State private var showInlineSubtasks: Bool = false
     @State private var showDiscardConfirm: Bool = false
     @State private var pendingConflictJumpDate: LocalDate?
     @State private var didCommitOrDiscard: Bool = false
@@ -524,10 +505,6 @@ struct TodoEditView: View {
         return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isDirty
     }
 
-    private var simplifyMotion: Bool {
-        reduceMotion || performance.shouldSimplifyMotion
-    }
-
     /// Android untouched-existing guard: an existing dateless task whose title was not edited keeps no auto-derived date.
     private var isUntouchedDatelessExisting: Bool {
         guard let existing = existingTask else { return false }
@@ -564,6 +541,7 @@ struct TodoEditView: View {
         return !isUntouchedDatelessExisting && parsed.remindPersistent
     }
 
+
     var body: some View {
         if isSheet {
             NavigationStack {
@@ -576,28 +554,43 @@ struct TodoEditView: View {
         }
     }
 
-    @ViewBuilder
-    private var editorContent: some View {
+    // MARK: - Derived context
+
+    /// Per-render derived values shared by the form sections.
+    private struct EditContext {
+        let now: LocalDateTime
+        let nowMinute: LocalDateTime
+        let today: LocalDate
+        let live: AppSnapshot
+        let semesterEnd: LocalDate?
+        let lists: [TaskList]
+        let courses: [Course]
+        let existingTagPool: [String]
+        let selectedList: TaskList?
+        let selectedCourse: Course?
+        let tokens: [QuickToken]
+        let effectiveWhen: WhenPick?
+        let effectiveRemind: [Int]
+        let effectivePersistent: Bool
+        let conflicts: [ScheduleConflictItem]
+        let targetCourseOcc: CourseOccurrence?
+    }
+
+    private func makeContext() -> EditContext {
         let now = LocalDateTime.now()
         let nowMinute = LocalDateTime(
             date: now.date,
             time: LocalTime(hour: now.time.hour, minute: now.time.minute, second: 0)
         )
-        let today = nowMinute.date
         let live = container.liveSnapshot
-        let semesterEnd = GokeWhenFormatter.semesterEndDate(live.currentSemester)
         let (lists, courses, existingTagPool) = derivedCache.snapshotIndices(
             revision: container.snapshotRevision,
             live: live
         )
-        let selectedList = listId.flatMap { id in lists.first(where: { $0.id == id }) }
-        let selectedCourse = courseId.flatMap { id in courses.first(where: { $0.id == id }) }
-
-        let quickAddConfig = container.settingsStore.settings.quickAddConfig
-        let (parsedTitle, smartTokenSpans) = derivedCache.parseTitle(
+        let (parsedTitle, _) = derivedCache.parseTitle(
             title,
             nowMinute: nowMinute,
-            config: quickAddConfig,
+            config: container.settingsStore.settings.quickAddConfig,
             isUntouchedDatelessExisting: isUntouchedDatelessExisting
         )
         let effectiveWhen = resolvedWhenPick(from: parsedTitle)
@@ -616,7 +609,6 @@ struct TodoEditView: View {
             preservedRepeatCount: preservedRepeatCount,
             preservedRepeatExDates: preservedRepeatExDates
         )
-
         let targetCourseOcc: CourseOccurrence? = {
             guard dueBeforeNextClass, courseId != nil else { return nil }
             if let cw = courseWeek {
@@ -624,196 +616,47 @@ struct TodoEditView: View {
             }
             return cachedCourseSessions.first(where: { $0.start >= nowMinute }) ?? cachedCourseSessions.last
         }()
+        return EditContext(
+            now: now,
+            nowMinute: nowMinute,
+            today: nowMinute.date,
+            live: live,
+            semesterEnd: GokeWhenFormatter.semesterEndDate(live.currentSemester),
+            lists: lists,
+            courses: courses,
+            existingTagPool: existingTagPool,
+            selectedList: listId.flatMap { id in lists.first(where: { $0.id == id }) },
+            selectedCourse: courseId.flatMap { id in courses.first(where: { $0.id == id }) },
+            tokens: parsedTitle.tokens,
+            effectiveWhen: effectiveWhen,
+            effectiveRemind: effectiveRemind,
+            effectivePersistent: effectivePersistent,
+            conflicts: conflicts,
+            targetCourseOcc: targetCourseOcc
+        )
+    }
 
-        ScrollViewReader { scrollProxy in
-            Form {
-                // MARK: Identity — SmartTitle, attribute pills
+    // MARK: - Form
+
+    @ViewBuilder
+    private var editorContent: some View {
+        let ctx = makeContext()
+        Form {
+            titleSection
+            dateSection(ctx)
+            conflictSection(ctx)
+            repeatRemindSection(ctx)
+            organizeSection(ctx)
+            tagsSection(ctx)
+            subtasksSection
+            attachmentsSection
+            if let existing = existingTask {
                 Section {
-                    // Borderless SmartTitle (live inline DATE/TIME/REMIND highlights, IME-safe)
-                    #if canImport(UIKit)
-                    GokeTokenTextView(
-                        text: $title,
-                        isFocused: $isTitleFocused,
-                        cursorRequest: $titleCursorRequest,
-                        placeholder: "准备做什么？",
-                        tokenSpans: smartTokenSpans,
-                        priority: priority,
-                        remindPersistent: effectivePersistent,
-                        allowedKinds: [.date, .time, .remind],
-                        theme: theme,
-                        fontSize: 22,
-                        fontWeight: .semibold,
-                        isStrikethrough: isDone,
-                        isDimmed: isDone,
-                        minHeight: 44,
-                        maxLines: 5,
-                        returnKeyType: .next,
-                        onRecomputeSpans: { updated in
-                            derivedCache.parseTitle(
-                                updated,
-                                nowMinute: nowMinute,
-                                config: quickAddConfig,
-                                isUntouchedDatelessExisting: isUntouchedDatelessExisting
-                            ).1
-                        },
-                        onSubmit: {
-                            isTitleFocused = false
-                            focusedField = .location
-                        }
-                    )
-                    .accessibilityLabel("标题")
-                    #else
-                    TextField("准备做什么？", text: $title, axis: .vertical)
-                        .font(GokeTypography.titleLarge)
-                        .foregroundStyle(isDone ? theme.muted : theme.ink)
-                        .strikethrough(isDone)
-                        .lineLimit(1...5)
-                        .submitLabel(.next)
-                        .onSubmit { focusedField = .location }
-                    #endif
-
-                    // Interactive Attribute Pills Strip (Priority · Course · @tags; zero noise when empty)
-                    if priority > 0 || selectedCourse != nil || !tags.isEmpty {
-                        attributePillsStrip(selectedCourse: selectedCourse)
-                            .buttonStyle(.borderless)
-                            .listRowSeparator(.hidden)
-                    }
+                    quietMetadataFooter(task: existing)
                 }
-
-                // MARK: Context — When, conflicts, location
-                Section {
-                    whenRow(
-                        effectiveWhen: effectiveWhen,
-                        effectiveRemind: effectiveRemind,
-                        effectivePersistent: effectivePersistent,
-                        selectedCourse: selectedCourse,
-                        targetCourseOcc: targetCourseOcc,
-                        today: today,
-                        nowMinute: nowMinute,
-                        semesterEnd: semesterEnd,
-                        parsedTokens: parsedTitle.tokens
-                    )
-
-                    // Time-block conflict alert card (cached 6-month + recurring expansion)
-                    if !conflicts.isEmpty {
-                        GokeConflictCard(title: "时间冲突（\(conflicts.count) 处）") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(conflicts.prefix(4)) { item in
-                                    Button {
-                                        handleConflictTap(date: item.date, live: live)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: item.isCourse ? "graduationcap.fill" : "clock.fill")
-                                                .font(.caption2)
-                                                .foregroundStyle(theme.removed)
-                                            Text("\(TodoDateFormatter.shortDate(item.date)) \(item.timeRange) · \(item.title)")
-                                                .font(GokeTypography.labelMedium)
-                                                .foregroundStyle(theme.ink)
-                                                .monospacedDigit()
-                                                .lineLimit(1)
-                                            Spacer(minLength: 0)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption2)
-                                                .foregroundStyle(theme.muted)
-                                        }
-                                        .frame(minHeight: 44)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.borderless)
-                                }
-                            }
-                        }
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                    }
-
-                    locationRow
-                }
-
-                // MARK: Notes
-                Section {
-                    TextField("写点备注…", text: $note, axis: .vertical)
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(theme.ink)
-                        .focused($focusedField, equals: .note)
-                        .lineLimit(3...18)
-                }
-
-                // MARK: Subtasks
-                if !subtasks.isEmpty || showInlineSubtasks {
-                    inlineSubtasksSection
-                }
-
-                // MARK: Attachments
-                if !attachments.isEmpty {
-                    Section {
-                        TodoAttachmentEditorView(
-                            attachments: $attachments,
-                            imageColumns: $imageCols,
-                            allowEditing: true,
-                            showPrimaryPickers: false
-                        )
-                        .buttonStyle(.borderless)
-                    }
-                }
-
-                // MARK: Quiet metadata (existing tasks)
-                if let existing = existingTask {
-                    Section {
-                        quietMetadataFooter(task: existing)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    }
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Docked panel tray + action bar ride above the keyboard (a `.bottomBar` toolbar would be covered).
-                VStack(spacing: 0) {
-                    Divider()
-                    if let panel = activePanel {
-                        dockedPanelContent(
-                            panel: panel,
-                            lists: lists,
-                            courses: courses,
-                            existingTagPool: existingTagPool
-                        )
-                        .id(panel)
-                        .padding(.horizontal, GokeSpacing.lg)
-                        .padding(.top, 10)
-                        .padding(.bottom, 8)
-                        .transition(
-                            simplifyMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .opacity.combined(with: .move(edge: .bottom)),
-                                    removal: .opacity
-                                )
-                        )
-                    }
-
-                    bottomActionToolbar(
-                        selectedList: selectedList,
-                        onTapSubtasks: {
-                            closePanel()
-                            withAnimation(GokeMotion.snappy(policy: performance)) {
-                                showInlineSubtasks = true
-                            }
-                            isTitleFocused = false
-                            focusedField = .newSubtask
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 60_000_000)
-                                withAnimation(GokeMotion.snappy(policy: performance)) {
-                                    scrollProxy.scrollTo("inline-subtasks-add-row", anchor: .bottom)
-                                }
-                            }
-                        }
-                    )
-                }
-                .clipped()
-                .background(.bar)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(existingTask == nil ? "新建待办" : "")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(!isSheet && existingTask == nil)
@@ -834,32 +677,24 @@ struct TodoEditView: View {
             if let existing = existingTask {
                 if isSheet {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button {
+                        Button(isDirty ? "完成" : "关闭") {
                             handleBackOrClose()
-                        } label: {
-                            if isDirty {
-                                Text("完成").fontWeight(.semibold)
-                            } else {
-                                Text("关闭")
-                            }
                         }
+                        .fontWeight(isDirty ? .semibold : .regular)
                     }
                 }
 
-                // Top-right immediate completion checkbox + More menu
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    GokeCheckBox(
-                        isChecked: isDone,
-                        priority: priority,
-                        listColor: selectedList.map { theme.courseColor(index: $0.colorIndex).foreground },
-                        accessibilityLabel: isDone ? "标记为未完成" : "标记为已完成"
-                    ) {
-                        toggleExistingCompletionImmediately(task: existing, now: now)
+                    Button {
+                        toggleExistingCompletionImmediately(task: existing, now: ctx.now)
+                    } label: {
+                        Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
                     }
+                    .accessibilityLabel(isDone ? "标记为未完成" : "标记为已完成")
 
                     Menu {
                         Button {
-                            deferToTomorrow(today: today)
+                            deferToTomorrow(today: ctx.today)
                         } label: {
                             Label("延期到明天", systemImage: "calendar.badge.clock")
                         }
@@ -884,25 +719,6 @@ struct TodoEditView: View {
                 }
             }
         }
-        .sheet(item: $activeModal) { modal in
-            switch modal {
-            case .whenPanel:
-                GokeWhenPanel(
-                    initialPick: effectiveWhen ?? preservedStartDate.map { WhenPick(date: $0) },
-                    initialRemindList: effectiveRemind,
-                    initialRemindPersistent: effectivePersistent,
-                    initialFreq: repeatFreq,
-                    initialInterval: repeatInterval,
-                    initialUntil: repeatUntil,
-                    initialByDays: repeatByDays,
-                    initialByMonths: repeatByMonths,
-                    semesterEnd: semesterEnd
-                ) { result in
-                    applyWhenPanelResult(result, parsedTokens: parsedTitle.tokens)
-                }
-                .gokeSheet()
-            }
-        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
@@ -917,14 +733,12 @@ struct TodoEditView: View {
                         imported.append(att)
                     }
                 }
-                await MainActor.run {
-                    if !imported.isEmpty {
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
-                        }
+                if !imported.isEmpty {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        attachments.append(contentsOf: imported)
                     }
-                    isImportingAttachments = false
                 }
+                isImportingAttachments = false
             }
         }
         .onChange(of: photoPickerItems) { _, newItems in
@@ -942,14 +756,12 @@ struct TodoEditView: View {
                         }
                     }
                 }
-                await MainActor.run {
-                    if !imported.isEmpty {
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
-                        }
+                if !imported.isEmpty {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        attachments.append(contentsOf: imported)
                     }
-                    isImportingAttachments = false
                 }
+                isImportingAttachments = false
             }
         }
         .confirmationDialog("放弃这条新待办？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
@@ -957,7 +769,7 @@ struct TodoEditView: View {
                 didCommitOrDiscard = true
                 if let jumpDate = pendingConflictJumpDate {
                     pendingConflictJumpDate = nil
-                    jumpToTimetable(date: jumpDate, live: live)
+                    jumpToTimetable(date: jumpDate, live: ctx.live)
                 } else {
                     dismiss()
                 }
@@ -969,17 +781,7 @@ struct TodoEditView: View {
         .onAppear {
             loadInitialStateIfNeeded()
             if existingTask == nil && draft == nil && (initialTitle?.isEmpty ?? true) {
-                isTitleFocused = true
-            }
-        }
-        .onChange(of: isTitleFocused) { _, focused in
-            if focused && activePanel != nil {
-                closePanel()
-            }
-        }
-        .onChange(of: focusedField) { _, field in
-            if (field == .location || field == .note || field == .newSubtask) && activePanel != nil {
-                closePanel()
+                focusedField = .title
             }
         }
         .onChange(of: courseId, initial: true) { _, newCourseId in
@@ -1004,327 +806,637 @@ struct TodoEditView: View {
         }
     }
 
-    // MARK: - Zone 1: Attribute Pills Strip, Upgraded WhenRow & Location Row
+    // MARK: - Section: title + notes
 
-    private func attributePillsStrip(selectedCourse: Course?) -> some View {
-        TodoFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-            if priority > 0, let pColor = theme.priorityColor(priority) {
-                let pTitle: String = switch priority {
-                case 3: "高优先级"
-                case 2: "中优先级"
-                default: "低优先级"
-                }
-                Button {
-                    togglePanel(.priority)
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(pColor)
-                            .frame(width: 7, height: 7)
-                        Text(pTitle)
-                            .font(GokeTypography.labelMedium.weight(.semibold))
-                            .foregroundStyle(pColor)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background(Capsule().fill(pColor.opacity(0.14)))
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("优先级：\(pTitle)，轻点修改")
-            }
-
-            if let selectedCourse {
-                let cPair = theme.courseColor(index: selectedCourse.colorIndex)
-                let label = courseWeek.map { "\(selectedCourse.name) · 第\($0)周" } ?? selectedCourse.name
-                Button {
-                    togglePanel(.course)
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(cPair.barColor)
-                            .frame(width: 7, height: 7)
-                        Text(label)
-                            .font(GokeTypography.labelMedium.weight(.semibold))
-                            .foregroundStyle(cPair.foreground)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .background(Capsule().fill(cPair.background))
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("关联课程：\(label)，轻点修改")
-            }
-
-            ForEach(tags, id: \.self) { tag in
-                HStack(spacing: 0) {
-                    Button {
-                        togglePanel(.tags)
-                    } label: {
-                        Text("@\(tag)")
-                            .font(GokeTypography.labelMedium.weight(.medium))
-                            .foregroundStyle(theme.secondary)
-                            .padding(.leading, 12)
-                            .padding(.trailing, 4)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("标签 @\(tag)，轻点编辑")
-
-                    Button {
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            tags.removeAll { $0 == tag }
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(theme.secondary.opacity(0.75))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("移除标签 @\(tag)")
-                }
-                .background(Capsule().fill(theme.secondaryContainer.opacity(0.55)))
-            }
-        }
-    }
-
-    private func whenRow(
-        effectiveWhen: WhenPick?,
-        effectiveRemind: [Int],
-        effectivePersistent: Bool,
-        selectedCourse: Course?,
-        targetCourseOcc: CourseOccurrence?,
-        today: LocalDate,
-        nowMinute: LocalDateTime,
-        semesterEnd: LocalDate?,
-        parsedTokens: [QuickToken]
-    ) -> some View {
-        let hasAnyWhen = dueBeforeNextClass
-            || effectiveWhen != nil
-            || preservedStartDate != nil
-            || repeatFreq != nil
-            || !effectiveRemind.isEmpty
-
-        let isOverdue: Bool = {
-            guard !isDone else { return false }
-            if dueBeforeNextClass {
-                if let occ = targetCourseOcc {
-                    return occ.start < nowMinute
-                }
-                return false
-            }
-            if let wp = effectiveWhen {
-                if let start = wp.start {
-                    let dueDT = wp.resolvedDue ?? wp.date.atTime(start)
-                    return dueDT < nowMinute
-                }
-                return wp.date < today
-            }
-            return false
-        }()
-
-        let blockDurationText: String? = {
-            guard !dueBeforeNextClass, let wp = effectiveWhen, wp.start != nil, let mins = wp.minutes, mins > 0 else {
-                return nil
-            }
-            return GokeWhenFormatter.formatShortDuration(mins)
-        }()
-
-        let primaryText: String = {
-            if dueBeforeNextClass {
-                if let w = courseWeek {
-                    return "第 \(w) 周课前截止"
-                }
-                return selectedCourse.map { "「\($0.name)」下节课前截止" } ?? "下节课前截止"
-            }
-            if let wp = effectiveWhen {
-                if let start = wp.start, let mins = wp.minutes, mins > 0 {
-                    let datePart = GokeWhenFormatter.formatWhenPick(WhenPick(date: wp.date), today: today)
-                    let endTime = wp.date.atTime(start).addingMinutes(mins).time
-                    return "\(datePart) \(TodoDateFormatter.hhmm(start))–\(TodoDateFormatter.hhmm(endTime))"
-                }
-                return GokeWhenFormatter.formatWhenPick(wp, today: today)
-            }
-            if let start = preservedStartDate {
-                return start == today ? "计划今天" : "开始于 \(TodoDateFormatter.shortDate(start))"
-            }
-            return "添加日期与时间"
-        }()
-
-        let secondaryParts: [String] = {
-            var parts: [String] = []
-            if dueBeforeNextClass, let occ = targetCourseOcc {
-                let wd = GokeWhenFormatter.weekdayChar(occ.date.dayOfWeek)
-                parts.append("周\(wd) \(occ.date.month)月\(occ.date.day)日 \(TodoDateFormatter.hhmm(occ.start.time))")
-            }
-            if let freq = repeatFreq {
-                parts.append(
-                    GokeWhenFormatter.formatRecurrence(
-                        freq: freq,
-                        interval: repeatInterval,
-                        byDays: repeatByDays,
-                        byMonths: repeatByMonths,
-                        until: repeatUntil,
-                        anchor: effectiveWhen?.date ?? today,
-                        semesterEnd: semesterEnd
-                    )
-                )
-            }
-            if !effectiveRemind.isEmpty {
-                parts.append(
-                    GokeWhenFormatter.formatRemindSummary(
-                        list: effectiveRemind,
-                        persistent: effectivePersistent,
-                        hasTime: effectiveWhen?.start != nil || dueBeforeNextClass
-                    )
-                )
-            }
-            return parts
-        }()
-
-        let leadingTint: Color = isOverdue ? theme.error : (hasAnyWhen ? theme.accent : theme.muted.opacity(0.8))
-
-        return HStack(spacing: 0) {
-            Button {
-                closePanel()
-                isTitleFocused = false
-                focusedField = nil
-                activeModal = .whenPanel
-            } label: {
-                HStack(spacing: GokeSpacing.md) {
-                    Image(systemName: dueBeforeNextClass ? "bell.badge" : (effectiveWhen?.minutes != nil ? "timer" : "calendar"))
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(leadingTint)
-                        .frame(width: 22)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(primaryText)
-                                .font(GokeTypography.bodyMedium.weight(hasAnyWhen ? .semibold : .regular))
-                                .monospacedDigit()
-                                .foregroundStyle(isOverdue ? theme.error : (hasAnyWhen ? theme.ink : theme.muted))
-                                .lineLimit(1)
-
-                            if isOverdue {
-                                Text("已逾期")
-                                    .font(GokeTypography.labelSmall.weight(.semibold))
-                                    .foregroundStyle(theme.error)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(theme.errorContainer))
-                            } else if let blockDurationText {
-                                Text(blockDurationText)
-                                    .font(GokeTypography.labelSmall.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.onAccentContainer)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(theme.accentContainer.opacity(0.75)))
-                            }
-                        }
-
-                        if !secondaryParts.isEmpty {
-                            Text(secondaryParts.joined(separator: " · "))
-                                .font(GokeTypography.labelSmall)
-                                .monospacedDigit()
-                                .foregroundStyle(isOverdue ? theme.error.opacity(0.85) : theme.muted)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-
-            if hasAnyWhen {
-                Button {
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        clearWhenAndTokens(parsedTokens: parsedTokens)
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("清除时间设置")
-            }
-        }
-    }
-
-    private var locationRow: some View {
-        HStack(spacing: GokeSpacing.md) {
-            Image(systemName: "mappin.and.ellipse")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(locationText.isEmpty ? theme.muted.opacity(0.75) : theme.accent)
-                .frame(width: 22)
-
-            TextField("添加地点", text: $locationText)
-                .font(GokeTypography.bodyMedium)
-                .foregroundStyle(theme.ink)
-                .focused($focusedField, equals: .location)
+    private var titleSection: some View {
+        Section {
+            TextField("标题", text: $title, axis: .vertical)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(isDone ? .secondary : .primary)
+                .strikethrough(isDone)
+                .lineLimit(1...5)
+                .focused($focusedField, equals: .title)
                 .submitLabel(.next)
                 .onSubmit { focusedField = .note }
-                .accessibilityLabel("地点")
+                .accessibilityLabel("标题")
 
-            if !locationText.isEmpty && focusedField == .location {
-                Button {
-                    locationText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("清除地点")
-            }
+            TextField("备注", text: $note, axis: .vertical)
+                .lineLimit(3...12)
+                .focused($focusedField, equals: .note)
+                .accessibilityLabel("备注")
         }
-        .frame(minHeight: 44)
     }
 
-    // MARK: - Zone 2: Integrated Inline-Add Subtasks Section
+    // MARK: - Section: date & time
 
     @ViewBuilder
-    private var inlineSubtasksSection: some View {
+    private func dateSection(_ ctx: EditContext) -> some View {
+        Section {
+            Toggle(isOn: dateToggleBinding(ctx)) {
+                Label("日期", systemImage: "calendar")
+            }
+
+            if let when = ctx.effectiveWhen {
+                DatePicker(
+                    "日期",
+                    selection: dateBinding(ctx, when),
+                    displayedComponents: .date
+                )
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+
+                Toggle(isOn: timeToggleBinding(ctx, when)) {
+                    Label("时间", systemImage: "clock")
+                }
+
+                if let start = when.start {
+                    DatePicker(
+                        "开始时间",
+                        selection: timeBinding(ctx, start),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    Picker(selection: durationBinding(ctx, when)) {
+                        ForEach(durationOptions(current: when.minutes ?? 0), id: \.self) { mins in
+                            Text(GokeWhenFormatter.formatShortDuration(mins)).tag(mins)
+                        }
+                    } label: {
+                        Label("时长", systemImage: "timer")
+                    }
+                }
+            } else if dueBeforeNextClass {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(dueBeforeClassText(ctx))
+                        if let occ = ctx.targetCourseOcc {
+                            Text(
+                                "周\(GokeWhenFormatter.weekdayChar(occ.date.dayOfWeek)) "
+                                    + "\(occ.date.month)月\(occ.date.day)日 \(TodoDateFormatter.hhmm(occ.start.time))"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "bell.badge")
+                }
+            } else if let start = preservedStartDate {
+                HStack {
+                    Label(
+                        start == ctx.today ? "计划今天" : "开始于 \(TodoDateFormatter.shortDate(start))",
+                        systemImage: "play.circle"
+                    )
+                    Spacer()
+                    Button("清除") {
+                        preservedStartDate = nil
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        } footer: {
+            if isOverdue(ctx) {
+                Text("已逾期")
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func isOverdue(_ ctx: EditContext) -> Bool {
+        guard !isDone else { return false }
+        if dueBeforeNextClass {
+            if let occ = ctx.targetCourseOcc {
+                return occ.start < ctx.nowMinute
+            }
+            return false
+        }
+        if let wp = ctx.effectiveWhen {
+            if wp.start != nil {
+                return wp.resolvedDue < ctx.nowMinute
+            }
+            return wp.date < ctx.today
+        }
+        return false
+    }
+
+    private func dueBeforeClassText(_ ctx: EditContext) -> String {
+        if let w = courseWeek {
+            return "第 \(w) 周课前截止"
+        }
+        return ctx.selectedCourse.map { "「\($0.name)」下节课前截止" } ?? "下节课前截止"
+    }
+
+    private func durationOptions(current: Int) -> [Int] {
+        var options = [0, 15, 30, 45, 60, 90, 120, 180, 240]
+        if !options.contains(current) {
+            options.append(current)
+            options.sort()
+        }
+        return options
+    }
+
+    private func dateToggleBinding(_ ctx: EditContext) -> Binding<Bool> {
+        Binding(
+            get: { ctx.effectiveWhen != nil },
+            set: { enabled in
+                withAnimation(GokeMotion.snappy(policy: performance)) {
+                    if enabled {
+                        updateWhen(ctx) { _ in }
+                    } else {
+                        clearWhenAndTokens(parsedTokens: ctx.tokens)
+                    }
+                }
+            }
+        )
+    }
+
+    private func dateBinding(_ ctx: EditContext, _ when: WhenPick) -> Binding<Date> {
+        Binding(
+            get: { when.date.atTime(LocalTime(hour: 12, minute: 0)).toDate() },
+            set: { next in
+                let picked = LocalDateTime.fromDate(next).date
+                updateWhen(ctx) { $0.date = picked }
+            }
+        )
+    }
+
+    private func timeToggleBinding(_ ctx: EditContext, _ when: WhenPick) -> Binding<Bool> {
+        Binding(
+            get: { when.start != nil },
+            set: { enabled in
+                withAnimation(GokeMotion.snappy(policy: performance)) {
+                    updateWhen(ctx) { pick in
+                        if enabled {
+                            let isToday = pick.date == ctx.today
+                            let hour = isToday ? min(ctx.nowMinute.time.hour + 1, 23) : 9
+                            pick = WhenPick(date: pick.date, start: LocalTime(hour: hour, minute: 0), minutes: nil)
+                        } else {
+                            pick = WhenPick(date: pick.date)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private func timeBinding(_ ctx: EditContext, _ start: LocalTime) -> Binding<Date> {
+        Binding(
+            get: { LocalDate.today().atTime(start).toDate() },
+            set: { next in
+                let t = LocalDateTime.fromDate(next).time
+                updateWhen(ctx) { pick in
+                    pick = WhenPick(
+                        date: pick.date,
+                        start: LocalTime(hour: t.hour, minute: t.minute),
+                        minutes: pick.minutes
+                    )
+                }
+            }
+        )
+    }
+
+    private func durationBinding(_ ctx: EditContext, _ when: WhenPick) -> Binding<Int> {
+        Binding(
+            get: { when.minutes ?? 0 },
+            set: { mins in
+                updateWhen(ctx) { $0.minutes = mins > 0 ? mins : nil }
+            }
+        )
+    }
+
+    /// Applies an explicit user edit to the date/time pick, stripping now-redundant DATE/TIME
+    /// tokens from the title so the smart-title parse stays in sync.
+    private func updateWhen(_ ctx: EditContext, _ mutate: (inout WhenPick) -> Void) {
+        var pick = ctx.effectiveWhen ?? WhenPick(date: ctx.today)
+        mutate(&pick)
+        dueBeforeNextClass = false
+        preservedStartDate = nil
+        whenPick = pick
+        stripTokens([.date, .time], from: ctx.tokens)
+    }
+
+    private func stripTokens(_ kinds: Set<QuickTokenKind>, from tokens: [QuickToken]) {
+        guard tokens.contains(where: { kinds.contains($0.kind) }) else { return }
+        let rewrite = QuickAddParser.rewriteQuickField(
+            current: title,
+            tokens: tokens,
+            kinds: kinds,
+            add: nil
+        )
+        if !rewrite.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = rewrite.text
+        }
+    }
+
+    // MARK: - Section: schedule conflicts
+
+    @ViewBuilder
+    private func conflictSection(_ ctx: EditContext) -> some View {
+        if !ctx.conflicts.isEmpty {
+            Section {
+                ForEach(ctx.conflicts.prefix(4)) { item in
+                    Button {
+                        handleConflictTap(date: item.date, live: ctx.live)
+                    } label: {
+                        Label {
+                            Text("\(TodoDateFormatter.shortDate(item.date)) \(item.timeRange) · \(item.title)")
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        } icon: {
+                            Image(systemName: item.isCourse ? "graduationcap.fill" : "clock.fill")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            } header: {
+                Text("时间冲突（\(ctx.conflicts.count) 处）")
+            }
+        }
+    }
+
+    // MARK: - Section: repeat & reminder
+
+    @ViewBuilder
+    private func repeatRemindSection(_ ctx: EditContext) -> some View {
+        let showRepeat = ctx.effectiveWhen != nil || repeatFreq != nil
+        let showRemind = ctx.effectiveWhen != nil || dueBeforeNextClass || !ctx.effectiveRemind.isEmpty
+        if showRepeat || showRemind {
+            Section {
+                if showRepeat {
+                    let choice = currentRepeatChoice(ctx)
+                    Picker(selection: repeatBinding(ctx)) {
+                        Text("不重复").tag(RepeatChoice.off)
+                        Text("每天").tag(RepeatChoice.daily)
+                        Text("工作日").tag(RepeatChoice.weekdays)
+                        Text("每周").tag(RepeatChoice.weekly)
+                        Text("每月").tag(RepeatChoice.monthly)
+                        Text("每年").tag(RepeatChoice.yearly)
+                        if choice == .custom {
+                            Text(customRepeatText(ctx)).tag(RepeatChoice.custom)
+                        }
+                    } label: {
+                        Label("重复", systemImage: "repeat")
+                    }
+                }
+
+                if showRemind {
+                    Picker(selection: remindBinding(ctx)) {
+                        ForEach(remindOptions(ctx), id: \.minutes) { option in
+                            Text(option.label).tag(option.minutes)
+                        }
+                    } label: {
+                        Label("提醒", systemImage: "bell")
+                    }
+
+                    if !ctx.effectiveRemind.isEmpty {
+                        Toggle(isOn: remindPersistentBinding(ctx)) {
+                            Label("持续提醒", systemImage: "bell.badge")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func repeatAnchor(_ ctx: EditContext) -> LocalDate {
+        ctx.effectiveWhen?.date ?? ctx.today
+    }
+
+    private func currentRepeatChoice(_ ctx: EditContext) -> RepeatChoice {
+        guard let freq = repeatFreq else { return .off }
+        let anchor = repeatAnchor(ctx)
+        guard repeatInterval == 1, repeatUntil == nil else { return .custom }
+        func isDefault(_ set: Set<Int>, _ value: Int) -> Bool {
+            set.isEmpty || set == [value]
+        }
+        switch freq {
+        case .DAILY:
+            return repeatByDays.isEmpty && repeatByMonths.isEmpty ? .daily : .custom
+        case .WEEKLY:
+            guard repeatByMonths.isEmpty else { return .custom }
+            if repeatByDays == [1, 2, 3, 4, 5] { return .weekdays }
+            return isDefault(repeatByDays, anchor.dayOfWeek) ? .weekly : .custom
+        case .MONTHLY:
+            guard repeatByMonths.isEmpty else { return .custom }
+            return isDefault(repeatByDays, anchor.day) ? .monthly : .custom
+        case .YEARLY:
+            return isDefault(repeatByMonths, anchor.month) && isDefault(repeatByDays, anchor.day) ? .yearly : .custom
+        }
+    }
+
+    private func customRepeatText(_ ctx: EditContext) -> String {
+        GokeWhenFormatter.formatRecurrence(
+            freq: repeatFreq,
+            interval: repeatInterval,
+            byDays: repeatByDays,
+            byMonths: repeatByMonths,
+            until: repeatUntil,
+            anchor: repeatAnchor(ctx),
+            semesterEnd: ctx.semesterEnd
+        )
+    }
+
+    private func repeatBinding(_ ctx: EditContext) -> Binding<RepeatChoice> {
+        Binding(
+            get: { currentRepeatChoice(ctx) },
+            set: { choice in
+                guard choice != .custom else { return }
+                let freq: Freq?
+                var days: Set<Int> = []
+                switch choice {
+                case .off, .custom: freq = nil
+                case .daily: freq = .DAILY
+                case .weekdays:
+                    freq = .WEEKLY
+                    days = [1, 2, 3, 4, 5]
+                case .weekly: freq = .WEEKLY
+                case .monthly: freq = .MONTHLY
+                case .yearly: freq = .YEARLY
+                }
+                repeatFreq = freq
+                repeatInterval = 1
+                repeatByDays = days
+                repeatByMonths = []
+                repeatUntil = nil
+            }
+        )
+    }
+
+    private struct RemindOption {
+        let minutes: Int
+        let label: String
+    }
+
+    /// `-1` = no reminder, `-2` = several reminders already configured (kept as-is).
+    private func remindOptions(_ ctx: EditContext) -> [RemindOption] {
+        let hasTime = ctx.effectiveWhen?.start != nil || dueBeforeNextClass
+        let presets: [Int] = hasTime
+            ? [0, 5, 10, 15, 30, 60, 1440]
+            : [0, 780, 1440, 2880, 4320, 10080]
+        var options = [RemindOption(minutes: -1, label: "无")]
+        let current = ctx.effectiveRemind
+        if current.count > 1 {
+            options.append(
+                RemindOption(
+                    minutes: -2,
+                    label: GokeWhenFormatter.formatRemindSummary(list: current, persistent: false, hasTime: hasTime)
+                )
+            )
+        }
+        var values = presets
+        if current.count == 1, !presets.contains(current[0]) {
+            values.append(current[0])
+            values.sort()
+        }
+        for mins in values {
+            options.append(
+                RemindOption(minutes: mins, label: GokeWhenFormatter.formatRemindOffset(mins, hasTime: hasTime))
+            )
+        }
+        return options
+    }
+
+    private func remindBinding(_ ctx: EditContext) -> Binding<Int> {
+        Binding(
+            get: {
+                switch ctx.effectiveRemind.count {
+                case 0: return -1
+                case 1: return ctx.effectiveRemind[0]
+                default: return -2
+                }
+            },
+            set: { value in
+                guard value != -2 else { return }
+                if value == -1 {
+                    remindMinutesList = []
+                    remindPersistent = false
+                } else {
+                    remindMinutesList = [value]
+                }
+                stripTokens([.remind], from: ctx.tokens)
+            }
+        )
+    }
+
+    private func remindPersistentBinding(_ ctx: EditContext) -> Binding<Bool> {
+        Binding(
+            get: { ctx.effectivePersistent },
+            set: { enabled in
+                if remindMinutesList.isEmpty {
+                    remindMinutesList = ctx.effectiveRemind
+                    stripTokens([.remind], from: ctx.tokens)
+                }
+                remindPersistent = enabled
+            }
+        )
+    }
+
+    // MARK: - Section: list, priority, course, location
+
+    private static let pendingListTag = "\u{0}pending"
+
+    @ViewBuilder
+    private func organizeSection(_ ctx: EditContext) -> some View {
+        Section {
+            Picker(selection: listBinding(ctx)) {
+                Text("收集箱").tag("")
+                if let pending = pendingListName, listId == nil {
+                    Text("#\(pending)（新建）").tag(Self.pendingListTag)
+                }
+                ForEach(ctx.lists) { list in
+                    Text(list.name).tag(list.id)
+                }
+            } label: {
+                Label("列表", systemImage: "list.bullet")
+            }
+
+            Picker(selection: $priority) {
+                Text("无").tag(0)
+                Text("低").tag(1)
+                Text("中").tag(2)
+                Text("高").tag(3)
+            } label: {
+                Label("优先级", systemImage: "flag")
+            }
+
+            Picker(selection: courseBinding(ctx)) {
+                Text("无").tag("")
+                if let id = courseId, ctx.selectedCourse == nil,
+                   let course = ctx.live.courses.first(where: { $0.id == id }) {
+                    Text(course.name).tag(id)
+                }
+                ForEach(ctx.courses) { course in
+                    Text(course.name).tag(course.id)
+                }
+            } label: {
+                Label("关联课程", systemImage: "graduationcap")
+            }
+
+            if courseId != nil {
+                Toggle(isOn: dueBeforeClassBinding) {
+                    Label("下节课前截止", systemImage: "bell.badge")
+                }
+
+                if dueBeforeNextClass, !cachedCourseSessions.isEmpty {
+                    Picker(selection: $courseWeek) {
+                        Text("自动下节课").tag(Int?.none)
+                        ForEach(cachedCourseSessions.prefix(24), id: \.id) { occ in
+                            Text("第\(occ.week)周 \(occ.date.month)/\(occ.date.day)")
+                                .tag(Int?.some(occ.originalWeek))
+                        }
+                    } label: {
+                        Label("课次", systemImage: "calendar.badge.clock")
+                    }
+                }
+            }
+
+            HStack {
+                Image(systemName: "mappin.and.ellipse")
+                    .foregroundStyle(.secondary)
+                TextField("位置", text: $locationText)
+                    .focused($focusedField, equals: .location)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .note }
+                    .accessibilityLabel("位置")
+            }
+        }
+    }
+
+    private func listBinding(_ ctx: EditContext) -> Binding<String> {
+        Binding(
+            get: {
+                if let id = listId, ctx.lists.contains(where: { $0.id == id }) { return id }
+                if listId == nil, pendingListName != nil { return Self.pendingListTag }
+                return ""
+            },
+            set: { value in
+                if value == Self.pendingListTag { return }
+                if value.isEmpty {
+                    listId = nil
+                    pendingListName = nil
+                } else {
+                    listId = value
+                    pendingListName = nil
+                }
+            }
+        )
+    }
+
+    private func courseBinding(_ ctx: EditContext) -> Binding<String> {
+        Binding(
+            get: { courseId ?? "" },
+            set: { value in
+                if value.isEmpty {
+                    courseId = nil
+                    courseWeek = nil
+                    dueBeforeNextClass = false
+                } else if value != courseId {
+                    courseId = value
+                    courseWeek = nil
+                    cachedCourseSessions = courseSessionOptions(courseId: value, live: container.liveSnapshot)
+                    // Android parity: auto-enable dueBeforeNextClass when no schedule set
+                    if ctx.effectiveWhen == nil && preservedStartDate == nil {
+                        dueBeforeNextClass = true
+                    }
+                }
+            }
+        )
+    }
+
+    private var dueBeforeClassBinding: Binding<Bool> {
+        Binding(
+            get: { dueBeforeNextClass },
+            set: { enabled in
+                dueBeforeNextClass = enabled
+                if enabled {
+                    // Android parity: enabling clears manual due/repeat
+                    whenPick = nil
+                    preservedStartDate = nil
+                    repeatFreq = nil
+                    repeatInterval = 1
+                    repeatUntil = nil
+                    repeatByDays = []
+                    repeatByMonths = []
+                }
+            }
+        )
+    }
+
+    // MARK: - Section: tags
+
+    @ViewBuilder
+    private func tagsSection(_ ctx: EditContext) -> some View {
+        let available = ctx.existingTagPool.filter { tag in
+            !tags.contains { $0.localizedCaseInsensitiveCompare(tag) == .orderedSame }
+        }
+        Section {
+            ForEach(tags, id: \.self) { tag in
+                Label("@\(tag)", systemImage: "tag")
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            withAnimation(GokeMotion.snappy(policy: performance)) {
+                                tags.removeAll { $0 == tag }
+                            }
+                        } label: {
+                            Label("移除标签", systemImage: "trash")
+                        }
+                    }
+            }
+
+            HStack {
+                Image(systemName: "plus.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                TextField("添加标签", text: $newTagText)
+                    .focused($focusedField, equals: .newTag)
+                    .submitLabel(.done)
+                    .onSubmit { addTag() }
+            }
+
+            if !available.isEmpty {
+                Menu {
+                    ForEach(available, id: \.self) { tag in
+                        Button("@\(tag)") {
+                            withAnimation(GokeMotion.snappy(policy: performance)) {
+                                tags.append(tag)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("选择已有标签", systemImage: "tag.circle")
+                }
+            }
+        } header: {
+            Text("标签")
+        }
+    }
+
+    // MARK: - Section: subtasks
+
+    @ViewBuilder
+    private var subtasksSection: some View {
         let doneCount = subtasks.filter(\.done).count
         let totalCount = subtasks.count
 
         Section {
             ForEach($subtasks) { $sub in
-                HStack(spacing: GokeSpacing.sm) {
-                    GokeCheckBox(
-                        isChecked: sub.done,
-                        priority: 0,
-                        boxSize: 19,
-                        accessibilityLabel: sub.done ? "标记子任务未完成" : "标记子任务已完成"
-                    ) {
+                HStack(spacing: 12) {
+                    Button {
                         withAnimation(GokeMotion.press(policy: performance)) {
                             sub.done.toggle()
                         }
+                    } label: {
+                        Image(systemName: sub.done ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(sub.done ? Color.accentColor : Color.secondary)
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(sub.done ? "标记子任务未完成" : "标记子任务已完成")
 
                     TextField("子任务", text: $sub.title)
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(sub.done ? theme.muted : theme.ink)
+                        .foregroundStyle(sub.done ? .secondary : .primary)
                         .strikethrough(sub.done)
-                        .animation(GokeMotion.press(policy: performance), value: sub.done)
                 }
-                .frame(minHeight: 44)
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
                         let id = sub.id
@@ -1335,40 +1447,21 @@ struct TodoEditView: View {
                         Label("删除子任务", systemImage: "trash")
                     }
                 }
-                .accessibilityAction(named: "删除子任务") {
-                    let id = sub.id
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        subtasks.removeAll { $0.id == id }
-                    }
-                }
             }
 
-            // In-place inline-add subtask row directly inside the checklist
-            HStack(spacing: GokeSpacing.sm) {
+            HStack(spacing: 12) {
                 Image(systemName: "plus.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 28)
+                    .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
-
                 TextField("添加子任务", text: $newSubtaskTitle)
-                    .font(GokeTypography.bodyLarge)
-                    .foregroundStyle(theme.ink)
                     .focused($focusedField, equals: .newSubtask)
-                    .submitLabel(.done)
-                    .onSubmit { appendSubtask() }
-
-                if !newSubtaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("添加") {
+                    .submitLabel(.next)
+                    .onSubmit {
                         appendSubtask()
+                        focusedField = .newSubtask
                     }
-                    .buttonStyle(.borderless)
-                    .fontWeight(.semibold)
-                    .frame(minHeight: 44)
-                }
             }
-            .frame(minHeight: 44)
-            .id("inline-subtasks-add-row")
         } header: {
             HStack {
                 Text("子任务")
@@ -1382,7 +1475,76 @@ struct TodoEditView: View {
         }
     }
 
-    // MARK: - Zone 3: Quiet Provenance Metadata Footer
+    // MARK: - Section: attachments
+
+    @ViewBuilder
+    private var attachmentsSection: some View {
+        let files = attachments.filter { !$0.isImage }
+        Section {
+            if attachments.contains(where: \.isImage) {
+                TodoAttachmentEditorView(
+                    attachments: $attachments,
+                    imageColumns: $imageCols,
+                    allowEditing: true,
+                    showPrimaryPickers: false,
+                    showFiles: false
+                )
+                .buttonStyle(.borderless)
+            }
+
+            ForEach(files, id: \.file) { file in
+                HStack {
+                    Label(file.name, systemImage: "doc")
+                        .lineLimit(1)
+                    Spacer()
+                    if TodoAttachmentStore.fileExists(for: file) {
+                        ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        withAnimation(GokeMotion.snappy(policy: performance)) {
+                            attachments.removeAll { $0.file == file.file }
+                        }
+                    } label: {
+                        Label("移除附件", systemImage: "trash")
+                    }
+                }
+            }
+
+            PhotosPicker(
+                selection: $photoPickerItems,
+                maxSelectionCount: 9,
+                matching: .images,
+                photoLibrary: .shared()
+            ) {
+                Label("添加图片", systemImage: "photo")
+            }
+            .disabled(isImportingAttachments)
+            .accessibilityLabel("添加图片附件")
+
+            Button {
+                showFileImporter = true
+            } label: {
+                Label("添加文件", systemImage: "doc.badge.plus")
+            }
+            .disabled(isImportingAttachments)
+            .accessibilityLabel("添加文件附件")
+        } header: {
+            HStack {
+                Text("附件")
+                if isImportingAttachments {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: - Quiet provenance footer
 
     private func quietMetadataFooter(task: GokeTask) -> some View {
         let updatedText = formatMetaTimestamp(task.updatedAt)
@@ -1390,7 +1552,7 @@ struct TodoEditView: View {
         let line = doneText.map { "更新于 \(updatedText) · 完成于 \($0)" } ?? "更新于 \(updatedText)"
 
         return Text(line)
-            .font(.caption2)
+            .font(.caption)
             .monospacedDigit()
             .foregroundStyle(.secondary)
     }
@@ -1403,462 +1565,6 @@ struct TodoEditView: View {
         let hour = comps.hour ?? 0
         let minute = comps.minute ?? 0
         return String(format: "%d月%d日 %02d:%02d", month, day, hour, minute)
-    }
-
-    // MARK: - Docked Bottom Panels (Directly Above Persistent Bottom Bar)
-
-    @ViewBuilder
-    private func dockedPanelContent(
-        panel: TodoEditorPanel,
-        lists: [TaskList],
-        courses: [Course],
-        existingTagPool: [String]
-    ) -> some View {
-        switch panel {
-        case .list:
-            GokeShrinkWrappingScrollView(maxHeight: 140) {
-                TodoFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    dockedChip("收集箱", isSelected: listId == nil && pendingListName == nil) {
-                        listId = nil
-                        pendingListName = nil
-                        closePanel()
-                    }
-                    if let pending = pendingListName, listId == nil {
-                        dockedChip("#\(pending)（新建）", isSelected: true) {
-                            closePanel()
-                        }
-                    }
-                    ForEach(lists) { list in
-                        dockedChip(
-                            list.name,
-                            dotColor: theme.courseColor(index: list.colorIndex).foreground,
-                            isSelected: listId == list.id
-                        ) {
-                            listId = list.id
-                            pendingListName = nil
-                            closePanel()
-                        }
-                    }
-                }
-            }
-
-        case .priority:
-            GokeSegmentedPill(
-                options: [
-                    .init(3, "高", activeTint: theme.priorityHigh),
-                    .init(2, "中", activeTint: theme.priorityMedium),
-                    .init(1, "低", activeTint: theme.priorityLow),
-                    .init(0, "无", activeTint: theme.ink),
-                ],
-                selection: Binding(
-                    get: { priority },
-                    set: { level in
-                        priority = level
-                        Task { @MainActor in
-                            closePanel()
-                        }
-                    }
-                ),
-                height: 44
-            )
-
-        case .tags:
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("@")
-                        .font(GokeTypography.titleMedium.weight(.semibold))
-                        .foregroundStyle(theme.secondary)
-                    TextField("新标签", text: $newTagText)
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.ink)
-                        .focused($focusedField, equals: .newTag)
-                        .submitLabel(.done)
-                        .onSubmit { addTag() }
-                    if !newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button {
-                            addTag()
-                        } label: {
-                            Text("添加")
-                                .font(GokeTypography.labelLarge.weight(.semibold))
-                                .foregroundStyle(theme.onAccent)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
-                                .background(Capsule().fill(theme.accent))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                        .fill(theme.surfaceHighest)
-                )
-
-                if !existingTagPool.isEmpty {
-                    GokeShrinkWrappingScrollView(maxHeight: 112) {
-                        TodoFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                            ForEach(existingTagPool, id: \.self) { tag in
-                                let selected = tags.contains { $0.localizedCaseInsensitiveCompare(tag) == .orderedSame }
-                                dockedChip("@\(tag)", isSelected: selected) {
-                                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                                        if selected {
-                                            tags.removeAll { $0.localizedCaseInsensitiveCompare(tag) == .orderedSame }
-                                        } else {
-                                            tags.append(tag)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-        case .course:
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text("关联课程")
-                        .font(GokeTypography.labelMedium.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                    Spacer()
-                    if courseId != nil {
-                        Button {
-                            courseId = nil
-                            courseWeek = nil
-                            dueBeforeNextClass = false
-                            closePanel()
-                        } label: {
-                            Text("取消关联")
-                                .font(GokeTypography.labelMedium.weight(.semibold))
-                                .foregroundStyle(theme.muted)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-
-                        Button {
-                            closePanel()
-                        } label: {
-                            Text("完成")
-                                .font(GokeTypography.labelMedium.weight(.semibold))
-                                .foregroundStyle(theme.accent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                    }
-                }
-
-                if courseId != nil {
-                    Toggle("下节课前截止", isOn: Binding(
-                        get: { dueBeforeNextClass },
-                        set: { enabled in
-                            dueBeforeNextClass = enabled
-                            if enabled {
-                                // Android parity: enabling clears manual due/repeat
-                                whenPick = nil
-                                preservedStartDate = nil
-                                repeatFreq = nil
-                                repeatInterval = 1
-                                repeatUntil = nil
-                                repeatByDays = []
-                                repeatByMonths = []
-                            }
-                        }
-                    ))
-                    .font(GokeTypography.bodyMedium)
-                    .foregroundStyle(theme.ink)
-                    .padding(.horizontal, 4)
-                }
-
-                if courses.isEmpty {
-                    Text("暂无课程")
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.muted)
-                } else {
-                    GokeShrinkWrappingScrollView(maxHeight: 156) {
-                        VStack(spacing: 2) {
-                            ForEach(courses) { course in
-                                let selected = courseId == course.id
-                                let color = theme.courseColor(index: course.colorIndex)
-                                Button {
-                                    if selected {
-                                        courseId = nil
-                                        courseWeek = nil
-                                        dueBeforeNextClass = false
-                                        closePanel()
-                                    } else {
-                                        courseId = course.id
-                                        courseWeek = nil
-                                        let sessions = courseSessionOptions(courseId: course.id, live: container.liveSnapshot)
-                                        cachedCourseSessions = sessions
-                                        // Android parity: auto-enable dueBeforeNextClass when no schedule set
-                                        if whenPick == nil && preservedStartDate == nil {
-                                            dueBeforeNextClass = true
-                                        }
-                                        if sessions.isEmpty {
-                                            closePanel()
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                            .fill(color.barColor)
-                                            .frame(width: 4, height: 20)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(course.name)
-                                                .font(GokeTypography.bodyMedium.weight(selected ? .semibold : .regular))
-                                                .foregroundStyle(selected ? theme.accent : theme.ink)
-                                                .lineLimit(1)
-                                            if !course.teacher.isEmpty {
-                                                Text(course.teacher)
-                                                    .font(GokeTypography.labelSmall)
-                                                    .foregroundStyle(theme.muted)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        Spacer(minLength: 4)
-                                        if selected {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(theme.accent)
-                                        }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .frame(minHeight: 42)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                                            .fill(selected ? theme.accentContainer.opacity(0.5) : Color.clear)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.mintRow)
-                            }
-                        }
-                    }
-                }
-
-                if courseId != nil, !cachedCourseSessions.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            dockedChip("自动下节课", isSelected: courseWeek == nil) {
-                                courseWeek = nil
-                                closePanel()
-                            }
-                            ForEach(cachedCourseSessions.prefix(12), id: \.id) { occ in
-                                let label = "第\(occ.week)周 \(occ.date.month)/\(occ.date.day)"
-                                dockedChip(label, isSelected: courseWeek == occ.originalWeek) {
-                                    courseWeek = occ.originalWeek
-                                    closePanel()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func dockedChip(
-        _ title: String,
-        dotColor: Color? = nil,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let dotColor {
-                    Circle()
-                        .fill(isSelected ? theme.onAccentContainer : dotColor)
-                        .frame(width: 7, height: 7)
-                }
-                Text(title)
-                    .font(GokeTypography.labelLarge.weight(isSelected ? .semibold : .regular))
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
-            .padding(.horizontal, 13)
-            .frame(minHeight: 38)
-            .background(Capsule().fill(isSelected ? theme.accentContainer : theme.surfaceHighest))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.mintCompact)
-    }
-
-    // MARK: - Persistent Bottom Action Toolbar (Balanced >=42pt Targets + 1-Tap Pickers)
-
-    private func bottomActionToolbar(
-        selectedList: TaskList?,
-        onTapSubtasks: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 0) {
-            // Left: List Pill (protected with layoutPriority so 375pt screens never crush it)
-            Button {
-                togglePanel(.list)
-            } label: {
-                HStack(spacing: 6) {
-                    if let selectedList {
-                        Circle()
-                            .fill(theme.courseColor(index: selectedList.colorIndex).foreground)
-                            .frame(width: 8, height: 8)
-                    } else {
-                        Image(systemName: "tray")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(activePanel == .list ? theme.accent : theme.muted)
-                    }
-                    Text(selectedList?.name ?? pendingListName ?? "收集箱")
-                        .font(GokeTypography.labelLarge.weight(selectedList != nil || pendingListName != nil ? .semibold : .medium))
-                        .foregroundStyle(activePanel == .list ? theme.accent : theme.ink)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.mintCompact)
-            .layoutPriority(1)
-
-            Spacer(minLength: 4)
-
-            // Right: Subtasks (inline scroll+focus) · Course · Priority · Tag · 1-Tap Photo · 1-Tap File
-            HStack(spacing: 0) {
-                bottomBarIcon(
-                    "checklist",
-                    semanticTint: !subtasks.isEmpty ? theme.accent : nil,
-                    active: showInlineSubtasks && focusedField == .newSubtask,
-                    accessibilityLabel: "添加子任务",
-                    action: onTapSubtasks
-                )
-
-                bottomBarIcon(
-                    "graduationcap",
-                    semanticTint: courseId != nil ? theme.accent : nil,
-                    active: activePanel == .course,
-                    showDotBadge: courseId != nil,
-                    accessibilityLabel: "关联课程"
-                ) {
-                    togglePanel(.course)
-                }
-
-                bottomBarIcon(
-                    priority > 0 ? "flag.fill" : "flag",
-                    semanticTint: theme.priorityColor(priority),
-                    active: activePanel == .priority,
-                    accessibilityLabel: "优先级"
-                ) {
-                    togglePanel(.priority)
-                }
-
-                bottomBarIcon(
-                    "tag",
-                    semanticTint: !tags.isEmpty ? theme.secondary : nil,
-                    active: activePanel == .tags,
-                    accessibilityLabel: "标签"
-                ) {
-                    togglePanel(.tags)
-                }
-
-                // 1-Tap Direct Image Picker (>=42x44pt target)
-                PhotosPicker(
-                    selection: $photoPickerItems,
-                    maxSelectionCount: 9,
-                    matching: .images,
-                    photoLibrary: .shared()
-                ) {
-                    Image(systemName: isImportingAttachments ? "hourglass" : "photo")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(attachments.contains(where: \.isImage) ? theme.accent : theme.muted)
-                        .frame(width: 42, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(isImportingAttachments)
-                .accessibilityLabel("添加图片附件")
-
-                // 1-Tap Direct File Picker (>=42x44pt target)
-                Button {
-                    closePanel()
-                    showFileImporter = true
-                } label: {
-                    Image(systemName: "doc")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(attachments.contains(where: { !$0.isImage }) ? theme.accent : theme.muted)
-                        .frame(width: 42, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-                .disabled(isImportingAttachments)
-                .accessibilityLabel("添加文件附件")
-            }
-        }
-        .padding(.horizontal, GokeSpacing.sm)
-        .padding(.vertical, 2)
-    }
-
-    private func bottomBarIcon(
-        _ systemName: String,
-        semanticTint: Color?,
-        active: Bool,
-        showDotBadge: Bool = false,
-        accessibilityLabel: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        let iconTint = semanticTint ?? (active ? theme.accent : theme.muted)
-        return Button(action: action) {
-            ZStack(alignment: .bottom) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: systemName)
-                        .font(.title3.weight((active || semanticTint != nil) ? .semibold : .medium))
-                        .foregroundStyle(iconTint)
-                        .frame(width: 42, height: 44)
-                    if showDotBadge && !active {
-                        Circle()
-                            .fill(theme.accent)
-                            .frame(width: 6, height: 6)
-                            .offset(x: -7, y: 9)
-                    }
-                }
-                if active {
-                    Capsule()
-                        .fill(iconTint)
-                        .frame(width: 14, height: 2.5)
-                        .padding(.bottom, 4)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.mintCompact)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private func togglePanel(_ panel: TodoEditorPanel) {
-        let isClosing = activePanel == panel
-        let anim = isClosing
-            ? GokeMotion.dismiss(policy: performance)
-            : GokeMotion.snappy(policy: performance)
-        if !isClosing && panel == .course {
-            // Tall course panel needs breathing room on compact screens
-            isTitleFocused = false
-            focusedField = nil
-        }
-        withAnimation(anim) {
-            activePanel = isClosing ? nil : panel
-        }
-        if activePanel == .tags {
-            focusedField = .newTag
-        }
-    }
-
-    private func closePanel() {
-        guard activePanel != nil else { return }
-        withAnimation(GokeMotion.dismiss(policy: performance)) {
-            activePanel = nil
-        }
     }
 
     // MARK: - Immediate Completion & Quick Menu Actions
@@ -1953,41 +1659,6 @@ struct TodoEditView: View {
 
     // MARK: - Lifecycle, When Sync & Persistence
 
-    private func applyWhenPanelResult(_ result: WhenPanelResult, parsedTokens: [QuickToken]) {
-        if result.whenPick == nil && result.remindMinutesList.isEmpty && result.freq == nil {
-            clearWhenAndTokens(parsedTokens: parsedTokens)
-            return
-        }
-        dueBeforeNextClass = false
-        preservedStartDate = nil
-        whenPick = result.whenPick
-        repeatFreq = result.freq
-        repeatInterval = result.interval
-        repeatUntil = result.until
-        repeatByDays = result.byDays
-        repeatByMonths = result.byMonths
-        remindMinutesList = result.remindMinutesList
-        remindPersistent = result.remindPersistent
-
-        // Strip conflicting DATE/TIME/REMIND tokens from title so SmartTitle stays cleanly in sync
-        var stripKinds: Set<QuickTokenKind> = [.date, .time]
-        if !result.remindMinutesList.isEmpty {
-            stripKinds.insert(.remind)
-        }
-        if parsedTokens.contains(where: { stripKinds.contains($0.kind) }) {
-            let rewrite = QuickAddParser.rewriteQuickField(
-                current: title,
-                tokens: parsedTokens,
-                kinds: stripKinds,
-                add: nil
-            )
-            if !rewrite.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                title = rewrite.text
-                titleCursorRequest = GokeCursorRequest(utf16Offset: rewrite.cursorUTF16)
-            }
-        }
-    }
-
     private func clearWhenAndTokens(parsedTokens: [QuickToken]) {
         dueBeforeNextClass = false
         whenPick = nil
@@ -1999,20 +1670,7 @@ struct TodoEditView: View {
         repeatByMonths = []
         remindMinutesList = []
         remindPersistent = false
-
-        let stripKinds: Set<QuickTokenKind> = [.date, .time, .remind]
-        if parsedTokens.contains(where: { stripKinds.contains($0.kind) }) {
-            let rewrite = QuickAddParser.rewriteQuickField(
-                current: title,
-                tokens: parsedTokens,
-                kinds: stripKinds,
-                add: nil
-            )
-            if !rewrite.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                title = rewrite.text
-                titleCursorRequest = GokeCursorRequest(utf16Offset: rewrite.cursorUTF16)
-            }
-        }
+        stripTokens([.date, .time, .remind], from: parsedTokens)
     }
 
     private func handleBackOrClose() {
