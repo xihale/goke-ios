@@ -456,6 +456,7 @@ struct TimetableView: View {
                                 selectedWeekOverride = week
                             }
                         }
+                        refreshShiftJobNameIfNeeded(semester: sem, fallbackTitle: "勤工俭学")
                     }
                     .gokeSheet(detents: Set([.medium, .large]))
                 }
@@ -1082,6 +1083,67 @@ struct TimetableView: View {
         }
         Task {
             await actions.commit(cs, toastMessage: "已导入 \(count) 次排班")
+        }
+    }
+
+    private func refreshShiftJobNameIfNeeded(semester: Semester, fallbackTitle: String) {
+        guard container.workStudyClient.isSupported else { return }
+        let cached = WorkStudyPreferencesCache.cachedJobName(defaults: container.appGroup.userDefaults)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cached.isEmpty else { return }
+        let user = (container.keychain.string(for: .jxfwAccount) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = container.keychain.string(for: .jxfwPassword) ?? ""
+        guard !user.isEmpty, !pass.isEmpty else { return }
+
+        let monthStr = YearMonth.current().description
+        let jobId = settingsStore.settings.workStudyJobId
+        Task {
+            do {
+                try await container.workStudyClient.login(username: user, password: pass)
+                let res = try await container.workStudyClient.fetchTimesheet(month: monthStr, jobApplicationId: jobId)
+                let resolved = res.jobName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !resolved.isEmpty else { return }
+                WorkStudyPreferencesCache.saveJobName(resolved, defaults: container.appGroup.userDefaults)
+                guard resolved != fallbackTitle else { return }
+                if let current = shiftPreview {
+                    let rebuilt = ShiftImportSheet.buildSession(
+                        schedule: current.schedule,
+                        fileName: current.fileName,
+                        courseTitle: resolved,
+                        person: current.selectedPerson,
+                        snapshot: container.liveSnapshot,
+                        semester: semester
+                    )
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        shiftPreview = rebuilt
+                    }
+                } else {
+                    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                    let toRename = container.liveSnapshot.live().courses.filter { c in
+                        c.semesterId == semester.id &&
+                            c.isShift &&
+                            (c.name == fallbackTitle || c.name == WorkStudyLogic.defaultCourseTitle)
+                    }
+                    if !toRename.isEmpty {
+                        let changes: [Change] = toRename.map { c in
+                            var updated = c
+                            updated.name = resolved
+                            updated.updatedAt = nowMs
+                            return .modify(before: .course(c), after: .course(updated))
+                        }
+                        let cs = ChangeSet(
+                            id: UUID().uuidString.lowercased(),
+                            description: resolved,
+                            source: .IMPORT,
+                            createdAt: nowMs,
+                            changes: changes
+                        )
+                        await actions.commit(cs, toastMessage: nil)
+                    }
+                }
+            } catch {
+                // Silent background refresh; fallback title remains usable.
+            }
         }
     }
 

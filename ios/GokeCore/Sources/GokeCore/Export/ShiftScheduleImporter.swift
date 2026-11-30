@@ -363,23 +363,15 @@ public enum ShiftScheduleImporter {
         return nil
     }
 
-    /// Resolves shift course title by priority: jobName > file stem > fallback ("勤工俭学").
+    /// Resolves shift course title by priority: jobName > fallback ("勤工俭学"). Never uses imported file name.
     public static func resolveShiftTitle(
         jobName: String,
-        fileName: String,
+        fileName: String = "",
         fallback: String = "勤工俭学"
     ) -> String {
+        _ = fileName
         let job = jobName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !job.isEmpty { return job }
-        let cleanPath = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lastSegment = cleanPath.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? cleanPath
-        let stem: String
-        if let dotIdx = lastSegment.lastIndex(of: ".") {
-            stem = String(lastSegment[..<dotIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-            stem = lastSegment.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if !stem.isEmpty { return stem }
         let fb = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
         return fb.isEmpty ? "勤工俭学" : fb
     }

@@ -83,7 +83,7 @@ struct WorkStudyAndShiftTests {
         #expect(ShiftScheduleImporter.matchPerson(people: people, remembered: "", shareDisplayName: "") == nil)
 
         #expect(ShiftScheduleImporter.resolveShiftTitle(jobName: "图书馆助理", fileName: "9月排班.xlsx") == "图书馆助理")
-        #expect(ShiftScheduleImporter.resolveShiftTitle(jobName: "", fileName: "/tmp/9月排班.xlsx") == "9月排班")
+        #expect(ShiftScheduleImporter.resolveShiftTitle(jobName: "", fileName: "/tmp/9月排班.xlsx") == "勤工俭学")
         #expect(ShiftScheduleImporter.resolveShiftTitle(jobName: "", fileName: "") == "勤工俭学")
     }
 
