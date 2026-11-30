@@ -350,6 +350,7 @@ struct TimetableView: View {
             }
         }
         .gokeRootScreen(background: .plain)
+        .navigationTitle(currentSemester != nil ? "第 \(selectedWeek) 周" : "课表")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { timetableToolbar }
         .sheet(item: $activeSheet, onDismiss: flushPendingSheetAction) { sheet in
@@ -1267,14 +1268,13 @@ private struct TimetableWeekPageView: View {
     }
 
     @ScaledMetric(relativeTo: .body) private var scaledBaseRow: CGFloat = 60
-    @GestureState private var isBoxSelectArmed: Bool = false
+    @State private var isBoxSelectArmed: Bool = false
     @GestureState private var isTaskDragArmed: Bool = false
     @GestureState private var activeTaskDrag: DraggingTaskBlockState? = nil
-    @GestureState private var activeBoxSelect: BoxSelectState? = nil
+    @State private var activeBoxSelect: BoxSelectState? = nil
     @State private var stackedClusterSlots: [TimetableSlotFrame]?
     @State private var pendingClusterAction: (() -> Void)?
     @State private var suppressNextTaskTapId: String?
-    @State private var suppressNextEmptyTap: Bool = false
 
     private var isBoxSelectSessionActive: Bool {
         isBoxSelectArmed || activeBoxSelect != nil
@@ -1616,15 +1616,16 @@ private struct TimetableWeekPageView: View {
     // MARK: - Empty Cell Tap & Long-Press Box-Select Overlay
 
     private func computeBoxSelect(
-        drag: DragGesture.Value,
+        startLocation: CGPoint,
+        location: CGPoint,
         columns: [TimetableColumn],
         colWidth: CGFloat
     ) -> BoxSelectState? {
         guard !columns.isEmpty, !layout.periods.isEmpty else { return nil }
-        let startCol = min(max(0, Int(drag.startLocation.x / max(1, colWidth))), columns.count - 1)
-        let currentCol = min(max(0, Int(drag.location.x / max(1, colWidth))), columns.count - 1)
-        let startP = periodIndex(atY: drag.startLocation.y)
-        let currentP = periodIndex(atY: drag.location.y)
+        let startCol = min(max(0, Int(startLocation.x / max(1, colWidth))), columns.count - 1)
+        let currentCol = min(max(0, Int(location.x / max(1, colWidth))), columns.count - 1)
+        let startP = periodIndex(atY: startLocation.y)
+        let currentP = periodIndex(atY: location.y)
         return BoxSelectState(
             startDayIndex: startCol,
             startPeriod: startP,
@@ -1657,47 +1658,12 @@ private struct TimetableWeekPageView: View {
         colWidth: CGFloat,
         dayAreaWidth: CGFloat
     ) -> some View {
-        // Long-press then drag in stationary `"timetableGrid"` coordinates with `@GestureState` cancellation safety.
-        // Never attach a bare `DragGesture` over the grid so vertical scrolling and horizontal week swiping stay native.
-        let boxSelectGesture = LongPressGesture(minimumDuration: 0.35, maximumDistance: 8)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("timetableGrid")))
-            .updating($isBoxSelectArmed) { value, state, _ in
-                if case .second(true, _) = value {
-                    state = true
-                }
-            }
-            .updating($activeBoxSelect) { value, state, _ in
-                guard case .second(true, let drag?) = value else { return }
-                state = computeBoxSelect(drag: drag, columns: columns, colWidth: colWidth)
-            }
-            .onChanged { value in
-                if case .second(true, _) = value {
-                    suppressNextEmptyTap = true
-                }
-            }
-            .onEnded { value in
-                guard case .second(true, let drag?) = value,
-                      let box = computeBoxSelect(drag: drag, columns: columns, colWidth: colWidth)
-                else {
-                    suppressNextEmptyTap = false
-                    return
-                }
-                suppressNextEmptyTap = true
-                commitBoxSelect(box, columns: columns)
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(250))
-                    suppressNextEmptyTap = false
-                }
-            }
-
-        Color.clear
-            .frame(width: dayAreaWidth, height: totalGridHeight)
-            .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { location in
-                if suppressNextEmptyTap {
-                    suppressNextEmptyTap = false
-                    return
-                }
+        // Pure UIKit UITapGestureRecognizer + UILongPressGestureRecognizer overlay with
+        // `cancelsTouchesInView = false` and `delaysTouchesBegan = false`.
+        // SwiftUI's `.onTapGesture(coordinateSpace:)` + `LongPressGesture.sequenced(before: DragGesture)`
+        // installs a `_UIHostingView` gesture recognizer that hijacks horizontal/vertical pans on iOS 17.
+        TimetableGridTouchOverlay(
+            onTap: { location in
                 guard !columns.isEmpty,
                       let periodIdx = periodIndexHit(atY: location.y)
                 else { return }
@@ -1713,8 +1679,43 @@ private struct TimetableWeekPageView: View {
                 } else {
                     onTapEmptySlot(col.dayOfWeek, periodIdx)
                 }
+            },
+            onBoxSelectBegan: { start in
+                isBoxSelectArmed = true
+                activeBoxSelect = computeBoxSelect(
+                    startLocation: start,
+                    location: start,
+                    columns: columns,
+                    colWidth: colWidth
+                )
+            },
+            onBoxSelectChanged: { start, current in
+                activeBoxSelect = computeBoxSelect(
+                    startLocation: start,
+                    location: current,
+                    columns: columns,
+                    colWidth: colWidth
+                )
+            },
+            onBoxSelectEnded: { start, end in
+                let finalBox = computeBoxSelect(
+                    startLocation: start,
+                    location: end,
+                    columns: columns,
+                    colWidth: colWidth
+                )
+                isBoxSelectArmed = false
+                activeBoxSelect = nil
+                if let finalBox {
+                    commitBoxSelect(finalBox, columns: columns)
+                }
+            },
+            onBoxSelectCancelled: {
+                isBoxSelectArmed = false
+                activeBoxSelect = nil
             }
-            .simultaneousGesture(boxSelectGesture)
+        )
+        .frame(width: dayAreaWidth, height: totalGridHeight)
     }
 
     private func boxSelectOverlay(box: BoxSelectState, columns: [TimetableColumn], colWidth: CGFloat) -> some View {
@@ -3948,5 +3949,112 @@ private struct TimetableStackedClusterSheet: View {
             }
         }
         .gokeSheet(detents: Set([.medium, .large]))
+    }
+}
+
+// MARK: - Scroll-Transparent Grid Touch Overlay
+
+/// Pure UIKit tap + long-press-drag overlay for empty timetable grid slots.
+///
+/// SwiftUI's `.onTapGesture(coordinateSpace:)` + `LongPressGesture().sequenced(before: DragGesture())`
+/// installs a `_UIHostingView` gesture recognizer (`cancelsTouchesInView = true`) that steals
+/// horizontal/vertical pans from enclosing scroll views and pagers on iOS 17.
+/// Native `UITapGestureRecognizer` and `UILongPressGestureRecognizer` with
+/// `cancelsTouchesInView = false` and `delaysTouchesBegan = false` fail silently on any pan,
+/// keeping grid scrolling and horizontal week swiping identical to the period rail.
+private struct TimetableGridTouchOverlay: UIViewRepresentable {
+    let onTap: (CGPoint) -> Void
+    let onBoxSelectBegan: (CGPoint) -> Void
+    let onBoxSelectChanged: (CGPoint, CGPoint) -> Void
+    let onBoxSelectEnded: (CGPoint, CGPoint) -> Void
+    let onBoxSelectCancelled: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = false
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = context.coordinator
+
+        let longPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.35
+        longPress.allowableMovement = 8
+        longPress.cancelsTouchesInView = false
+        longPress.delaysTouchesBegan = false
+        longPress.delaysTouchesEnded = false
+        longPress.delegate = context.coordinator
+
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(longPress)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: TimetableGridTouchOverlay
+        private var boxStartPoint: CGPoint?
+        private var didJustLongPress: Bool = false
+
+        init(parent: TimetableGridTouchOverlay) {
+            self.parent = parent
+        }
+
+        @objc func handleTap(_ gr: UITapGestureRecognizer) {
+            guard gr.state == .ended else { return }
+            if didJustLongPress {
+                didJustLongPress = false
+                return
+            }
+            parent.onTap(gr.location(in: gr.view))
+        }
+
+        @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+            let point = gr.location(in: gr.view)
+            switch gr.state {
+            case .began:
+                didJustLongPress = true
+                boxStartPoint = point
+                parent.onBoxSelectBegan(point)
+            case .changed:
+                let start = boxStartPoint ?? point
+                parent.onBoxSelectChanged(start, point)
+            case .ended:
+                let start = boxStartPoint ?? point
+                boxStartPoint = nil
+                parent.onBoxSelectEnded(start, point)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    self?.didJustLongPress = false
+                }
+            case .cancelled, .failed:
+                boxStartPoint = nil
+                didJustLongPress = false
+                parent.onBoxSelectCancelled()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
     }
 }
