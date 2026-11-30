@@ -2582,38 +2582,19 @@ private struct TimetableWeekPageView: View {
                         .multilineTextAlignment(.leading)
                         .layoutPriority(1)
 
-                    if !fittedRoom.text.isEmpty {
-                        Text(fittedRoom.text)
-                            .font(.system(size: fittedRoom.fontSize, weight: .medium))
-                            .tracking(0)
-                            .foregroundStyle(inkColor.opacity(0.85))
-                            .lineLimit(roomMaxLines)
-                            .minimumScaleFactor(0.78)
-                    }
-                    if !isWide, let examSeat, span >= 2 {
-                        Text(examSeat)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(inkColor.opacity(0.8))
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text(fittedTitle.text)
-                        .font(.system(size: fittedTitle.fontSize, weight: .bold))
+                if !fittedRoom.text.isEmpty {
+                    Text(fittedRoom.text)
+                        .font(.system(size: fittedRoom.fontSize, weight: examDisplay != nil ? .medium : .regular))
                         .tracking(0)
-                        .foregroundStyle(inkColor)
-                        .lineLimit(titleMaxLines)
-                        .minimumScaleFactor(0.84)
-                        .multilineTextAlignment(.leading)
-                        .layoutPriority(1)
-
-                    if !fittedRoom.text.isEmpty {
-                        Text(fittedRoom.text)
-                            .font(.system(size: fittedRoom.fontSize, weight: .regular))
-                            .tracking(0)
-                            .foregroundStyle(inkColor.opacity(0.85))
-                            .lineLimit(roomMaxLines)
-                            .minimumScaleFactor(0.78)
-                    }
+                        .foregroundStyle(inkColor.opacity(0.85))
+                        .lineLimit(roomMaxLines)
+                        .minimumScaleFactor(0.78)
+                }
+                if !isWide, let examSeat, span >= 2 {
+                    Text(examSeat)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(inkColor.opacity(0.8))
+                        .lineLimit(1)
                 }
 
                 if showTeacher && span >= 2 && !occ.course.teacher.isEmpty {
