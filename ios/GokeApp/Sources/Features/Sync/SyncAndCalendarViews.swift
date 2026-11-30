@@ -76,14 +76,14 @@ public struct CalendarSyncView: View {
         calendars.filter(\.allowsContentModifications)
     }
 
-    private var authBadge: (text: String, tone: GokeBadge.Tone) {
+    private var authBadge: (text: String, color: Color) {
         switch authState {
-        case .fullAccess: return ("完全访问", .success)
-        case .notDetermined: return ("未授权", .muted)
-        case .writeOnly: return ("仅写入", .secondary)
-        case .denied: return ("已拒绝", .error)
-        case .restricted: return ("受限", .error)
-        case .unavailable: return ("不可用", .muted)
+        case .fullAccess: return ("完全访问", theme.success)
+        case .notDetermined: return ("未授权", theme.muted)
+        case .writeOnly: return ("仅写入", theme.secondary)
+        case .denied: return ("已拒绝", theme.error)
+        case .restricted: return ("受限", theme.error)
+        case .unavailable: return ("不可用", theme.muted)
         }
     }
 
@@ -115,14 +115,12 @@ public struct CalendarSyncView: View {
                 }
             }
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .refreshable {
             await reloadEventKitState()
         }
-        .navigationTitle("系统日历同步")
-        #if os(iOS)
-        .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "系统日历同步")
         .alert("重置日历同步映射？", isPresented: $showResetLinksConfirm) {
             Button("取消", role: .cancel) {}
             Button("重置映射", role: .destructive) {
@@ -144,14 +142,29 @@ public struct CalendarSyncView: View {
     private var permissionSection: some View {
         Section {
             LabeledContent("日历权限") {
-                GokeBadge(authBadge.text, tone: authBadge.tone)
+                Text(authBadge.text)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(authBadge.color)
             }
 
-            if authState == .notDetermined || authState == .writeOnly {
+            if authState == .notDetermined {
                 Button {
                     Task { await requestAccess() }
                 } label: {
                     Label("授权访问", systemImage: "calendar.badge.checkmark")
+                        .foregroundStyle(theme.accent)
+                }
+            } else if authState == .writeOnly {
+                Button {
+                    Task { await requestAccess() }
+                } label: {
+                    Label("升级为完全访问", systemImage: "calendar.badge.checkmark")
+                        .foregroundStyle(theme.accent)
+                }
+                Button {
+                    SyncUIHelpers.openAppSettings()
+                } label: {
+                    Label("前往系统设置", systemImage: "gear")
                         .foregroundStyle(theme.accent)
                 }
             } else if authState == .denied {
@@ -171,12 +184,24 @@ public struct CalendarSyncView: View {
                         .foregroundStyle(theme.accent)
                 }
             }
+        } footer: {
+            switch authState {
+            case .writeOnly:
+                Text("当前仅为「仅写入」权限，双向同步需升级为「完全访问」。若弹窗未出现，请前往系统设置手动修改。")
+            case .denied:
+                Text("日历权限已被拒绝，请前往系统设置开启「完全访问」后返回。")
+            case .restricted:
+                Text("日历访问受系统「屏幕使用时间」或设备管理策略限制，无法修改授权。")
+            default:
+                EmptyView()
+            }
         }
         .listRowBackground(theme.surface)
     }
 
     private var syncPreferencesSection: some View {
-        Section {
+        let hasCurrentSemester = container.liveSnapshot.currentSemester != nil
+        return Section {
             Toggle(
                 "系统日历双向同步",
                 isOn: Binding(
@@ -187,7 +212,7 @@ public struct CalendarSyncView: View {
                         }
                         persistSelection()
                         if newValue {
-                            Task { await runBidirectionalSync() }
+                            actions.showToast(message: "请先确认写入日历（或创建专属 Goke 日历），再点击「立即同步」")
                         }
                     }
                 )
@@ -197,20 +222,29 @@ public struct CalendarSyncView: View {
                 Toggle(
                     "同步课程表到系统日历",
                     isOn: Binding(
-                        get: { exportCoursesEnabled },
+                        get: { hasCurrentSemester && exportCoursesEnabled },
                         set: { newValue in
+                            guard hasCurrentSemester else {
+                                actions.showToast(message: "请先在「课表与学期」创建学期后再同步课表")
+                                return
+                            }
                             exportCoursesEnabled = newValue
                             persistSelection()
-                            if newValue, container.liveSnapshot.currentSemester != nil {
+                            if newValue {
                                 Task { await runExportCourses() }
                             }
                         }
                     )
                 )
+                .disabled(!hasCurrentSemester)
             }
         } footer: {
             if syncEnabled {
-                Text("开启后系统日历与工课可能重复提醒，建议仅保留一侧")
+                if !hasCurrentSemester {
+                    Text("当前暂无学期，请先在「课表与学期」创建学期后再同步或导出课表。开启同步后系统日历与工课可能重复提醒，建议仅保留一侧。")
+                } else {
+                    Text("开启后系统日历与工课可能重复提醒，建议仅保留一侧")
+                }
             }
         }
         .listRowBackground(theme.surface)
@@ -227,10 +261,10 @@ public struct CalendarSyncView: View {
     private var targetCalendarSection: some View {
         Section {
             if writableCalendars.isEmpty {
-                GokeEmptyState(
+                ContentUnavailableView(
+                    "未找到可写入日历",
                     systemImage: "calendar.badge.exclamationmark",
-                    title: "未找到可写入日历",
-                    subtitle: "请先在系统日历中启用账户"
+                    description: Text("请先在系统日历中启用账户")
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -243,9 +277,9 @@ public struct CalendarSyncView: View {
                         persistSelection()
                     } label: {
                         HStack(spacing: GokeSpacing.md) {
-                            Circle()
-                                .fill(calendarDotColor(for: cal))
-                                .frame(width: 10, height: 10)
+                            Image(systemName: "circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(calendarDotColor(for: cal))
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(cal.title)
@@ -261,7 +295,9 @@ public struct CalendarSyncView: View {
                             Spacer()
 
                             if cal.isDefault {
-                                GokeBadge("默认", tone: .muted)
+                                Text("默认")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
                             }
 
                             if selected {
@@ -273,7 +309,6 @@ public struct CalendarSyncView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
                     .foregroundStyle(theme.ink)
                 }
             }
@@ -305,9 +340,9 @@ public struct CalendarSyncView: View {
                     }
                 )) {
                     HStack(spacing: GokeSpacing.sm) {
-                        Circle()
-                            .fill(calendarDotColor(for: cal))
-                            .frame(width: 10, height: 10)
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(calendarDotColor(for: cal))
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(cal.title)
@@ -320,7 +355,9 @@ public struct CalendarSyncView: View {
                             }
                         }
                         if !cal.allowsContentModifications {
-                            GokeBadge("只读", tone: .muted)
+                            Text("只读")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -384,6 +421,10 @@ public struct CalendarSyncView: View {
                 Button("重置同步映射", role: .destructive) {
                     showResetLinksConfirm = true
                 }
+            }
+        } footer: {
+            if container.liveSnapshot.currentSemester == nil {
+                Text("当前暂无学期，创建学期后即可将课表导出到系统日历。")
             }
         }
         .listRowBackground(theme.surface)

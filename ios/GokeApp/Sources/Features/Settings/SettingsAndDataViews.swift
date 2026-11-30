@@ -12,6 +12,9 @@ import UIKit
 #if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
 #endif
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 // MARK: - Shared native sub-screen primitives
 
@@ -76,188 +79,13 @@ internal struct GokeMintFlowLayout: Layout, Sendable {
     }
 }
 
-/// Native `Stepper` row (kept as a thin wrapper so existing call sites keep compiling).
-internal struct GokeMintStepper: View {
-    let title: String
-    let valueText: String?
-    @Binding var value: Int
-    let range: ClosedRange<Int>
-    let step: Int
-
-    init(
-        _ title: String,
-        valueText: String? = nil,
-        value: Binding<Int>,
-        in range: ClosedRange<Int>,
-        step: Int = 1
-    ) {
-        self.title = title
-        self.valueText = valueText
-        self._value = value
-        self.range = range
-        self.step = step
-    }
-
-    var body: some View {
-        Stepper(value: $value, in: range, step: step) {
-            if let valueText {
-                LabeledContent(title) {
-                    Text(valueText)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-            } else {
-                Text(title)
-            }
-        }
-    }
-}
-
-/// Leading SF Symbol for list rows (Dynamic-Type-scaled, monochrome).
-internal struct GokePaperIcon: View {
-    let systemImage: String
-    var color: Color? = nil
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.body)
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(color ?? Color.secondary)
-            .frame(minWidth: 24, alignment: .center)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Native capsule `Button` (bordered / prominent) used for inline row actions.
-internal struct GokeMintActionPill: View {
-    enum Style {
-        case prominent
-        case tonal
-        case surface
-        case destructive
-    }
-
-    let title: String
-    var systemImage: String? = nil
-    var style: Style = .tonal
-    var isLoading: Bool = false
-    var isDisabled: Bool = false
-    var role: ButtonRole? = nil
-    let action: () -> Void
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        style: Style = .tonal,
-        isLoading: Bool = false,
-        isDisabled: Bool = false,
-        role: ButtonRole? = nil,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.style = style
-        self.isLoading = isLoading
-        self.isDisabled = isDisabled
-        self.role = role
-        self.action = action
-    }
-
-    private var tint: Color {
-        switch style {
-        case .prominent, .tonal: theme.accent
-        case .surface: Color.secondary
-        case .destructive: Color.red
-        }
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        if isLoading {
-            ProgressView().controlSize(.small)
-        } else if let systemImage {
-            Label(title, systemImage: systemImage)
-        } else {
-            Text(title)
-        }
-    }
-
-    var body: some View {
-        let button = Button(role: role, action: action) {
-            label
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .tint(tint)
-        .disabled(isDisabled || isLoading)
-
-        if style == .prominent {
-            button.buttonStyle(.borderedProminent)
-        } else {
-            button.buttonStyle(.bordered)
-        }
-    }
-}
-
-/// Full-width native form submit `Button` (`.borderedProminent`, `.large`) for use inside a clear `Section` row.
-internal struct GokeFormSubmitButton: View {
-    let title: String
-    var systemImage: String? = nil
-    var isLoading: Bool = false
-    var isDisabled: Bool = false
-    var tint: Color? = nil
-    let action: () -> Void
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        isLoading: Bool = false,
-        isDisabled: Bool = false,
-        tint: Color? = nil,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.isLoading = isLoading
-        self.isDisabled = isDisabled
-        self.tint = tint
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if isLoading {
-                    ProgressView()
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                }
-                Text(title)
-            }
-            .font(.headline)
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(tint)
-        .disabled(isDisabled || isLoading)
-    }
-}
-
-internal extension View {
-    /// Native inset-grouped `List`/`Form` chrome: system grouped canvas, accent tint.
-    func gokePaperListStyle() -> some View {
-        scrollContentBackground(.hidden)
-            .gokeRootScreen(background: .grouped)
-    }
-}
-
 // MARK: - Shared Settings UI Helpers
+
+private enum NotificationPermissionState: Sendable, Equatable {
+    case notDetermined
+    case denied
+    case authorized
+}
 
 @MainActor
 private enum SettingsUIHelpers {
@@ -266,6 +94,24 @@ private enum SettingsUIHelpers {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
+        #endif
+    }
+
+    static func notificationPermissionState() async -> NotificationPermissionState {
+        #if canImport(UserNotifications)
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            return .notDetermined
+        case .denied:
+            return .denied
+        case .authorized, .provisional, .ephemeral:
+            return .authorized
+        @unknown default:
+            return .denied
+        }
+        #else
+        return .notDetermined
         #endif
     }
 
@@ -357,7 +203,8 @@ public struct AppearanceSettingsView: View {
         Form {
             darkModeSection
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeDetailScreen(title: "外观")
         .onChange(of: settingsStore.settings) { _, _ in
@@ -431,7 +278,8 @@ public struct PreferencesSettingsView: View {
             feedbackSection
             fluencySection
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeDetailScreen(title: "显示与交互")
         .onChange(of: settingsStore.settings) { _, _ in
@@ -520,7 +368,7 @@ public struct PreferencesSettingsView: View {
                     set: { val in
                         settingsStore.update { $0.hapticFeedback = val }
                         if val {
-                            GokeHaptics.swipeCommit()
+                            GokeFeedback.previewHaptic()
                         }
                     }
                 )
@@ -533,7 +381,7 @@ public struct PreferencesSettingsView: View {
                     set: { val in
                         settingsStore.update { $0.soundFeedback = val }
                         if val {
-                            ReminderChime.gentleChime.playPreview()
+                            GokeFeedback.previewSound()
                         }
                     }
                 )
@@ -581,6 +429,9 @@ public struct ReminderSettingsView: View {
     @AppStorage(ReminderChime.userDefaultsKey) private var selectedChimeRaw: String = ReminderChime.systemDefault.rawValue
 
     @State private var authSnapshot: ReminderAuthorizationSnapshot = .denied
+    @State private var notificationPermState: NotificationPermissionState = .notDetermined
+    @State private var showNotificationSettingsAlert: Bool = false
+    @State private var showAllPlannedReminders: Bool = false
     @State private var plannedReminders: [PlannedReminder] = []
     @State private var liveActivitiesEnabled: Bool = false
     @State private var activeLiveCourseId: String?
@@ -624,8 +475,19 @@ public struct ReminderSettingsView: View {
             liveActivitySection
             upcomingQueueSection
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
+        .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "提醒与通知")
+        .alert("通知权限已关闭", isPresented: $showNotificationSettingsAlert) {
+            Button("前往系统设置") {
+                SettingsUIHelpers.openAppSettings()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("系统通知权限已被拒绝，请前往系统设置开启通知后再接收提醒。")
+        }
         .task {
             await refreshStatusAndPlan()
         }
@@ -656,22 +518,28 @@ public struct ReminderSettingsView: View {
         Section {
             LabeledContent("通知权限") {
                 Label(
-                    authSnapshot.isAuthorized ? "已开启" : "未授权",
+                    authSnapshot.isAuthorized ? "已开启" : (notificationPermState == .denied ? "已拒绝" : "未授权"),
                     systemImage: authSnapshot.isAuthorized ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
                 )
                 .font(.subheadline)
                 .foregroundStyle(authSnapshot.isAuthorized ? theme.success : theme.error)
             }
+            .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+                dimensions[.leading]
+            }
 
             if !authSnapshot.isAuthorized {
-                Button("开启通知权限") {
-                    Task {
-                        _ = try? await container.reminderScheduler.requestAuthorization()
-                        await refreshStatusAndPlan()
+                if notificationPermState == .notDetermined {
+                    Button("开启通知权限") {
+                        Task {
+                            _ = try? await container.reminderScheduler.requestAuthorization()
+                            await refreshStatusAndPlan()
+                        }
                     }
-                }
-                Button("打开系统设置") {
-                    SettingsUIHelpers.openAppSettings()
+                } else {
+                    Button("前往系统设置开启通知") {
+                        SettingsUIHelpers.openAppSettings()
+                    }
                 }
             }
 
@@ -683,9 +551,16 @@ public struct ReminderSettingsView: View {
 
     private func ensureNotificationPermissionIfNeeded(enabled: Bool) {
         guard enabled, !authSnapshot.isAuthorized else { return }
+        if notificationPermState == .denied {
+            showNotificationSettingsAlert = true
+            return
+        }
         Task {
             _ = try? await container.reminderScheduler.requestAuthorization()
             await refreshStatusAndPlan()
+            if !authSnapshot.isAuthorized && notificationPermState == .denied {
+                showNotificationSettingsAlert = true
+            }
         }
     }
 
@@ -810,9 +685,7 @@ public struct ReminderSettingsView: View {
         let isModified = qCfg != .default
 
         return Section {
-            HStack {
-                Text("关键词")
-                Spacer()
+            LabeledContent("关键词") {
                 TextField(
                     QuickAddConfig.defaultRemindKeyword,
                     text: Binding(
@@ -1009,29 +882,62 @@ public struct ReminderSettingsView: View {
 
     private var liveActivitySection: some View {
         Section {
-            NavigationLink(value: GokeRoute.widgetsGallery) {
-                LabeledContent("实时活动与灵动岛") {
-                    Text(liveActivitiesEnabled ? (activeLiveCourseId != nil ? "运行中" : "已就绪") : "未开启")
-                        .font(.subheadline)
-                        .foregroundStyle(liveActivitiesEnabled ? theme.success : theme.muted)
+            LabeledContent("系统权限") {
+                Text(liveActivitiesEnabled ? "已开启" : "未开启")
+                    .foregroundStyle(liveActivitiesEnabled ? theme.success : theme.muted)
+            }
+
+            LabeledContent("当前状态") {
+                Text(liveActivitiesEnabled ? (activeLiveCourseId != nil ? "正在显示课程" : "待命中") : "未运行")
+                    .foregroundStyle(liveActivitiesEnabled && activeLiveCourseId != nil ? theme.accent : .secondary)
+            }
+
+            if liveActivitiesEnabled {
+                Button("立即检查并显示当前课程") {
+                    Task {
+                        liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
+                        activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+                        guard liveActivitiesEnabled else {
+                            actions.showToast(message: "请在系统设置中开启实时活动")
+                            return
+                        }
+                        await container.liveActivityManager.sync(snapshot: container.snapshot)
+                        activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+                        actions.showToast(
+                            message: activeLiveCourseId != nil ? "已启动或更新课堂实时活动" : "未来 45 分钟内暂无课程"
+                        )
+                    }
+                }
+
+                if activeLiveCourseId != nil {
+                    Button("结束当前实时活动", role: .destructive) {
+                        Task {
+                            await container.liveActivityManager.endAll()
+                            activeLiveCourseId = nil
+                            actions.showToast(message: "已结束当前实时活动")
+                        }
+                    }
+                }
+            } else {
+                Button("前往系统设置开启") {
+                    SettingsUIHelpers.openAppSettings()
                 }
             }
+        } header: {
+            Text("灵动岛与实时活动")
         } footer: {
-            Text("课前 45 分钟自动上岛")
+            Text("开启后，开课前 45 分钟会在锁屏与灵动岛自动显示下一节课的时间和教室。")
         }
     }
 
     private var upcomingQueueSection: some View {
-        Section("即将提醒（\(plannedReminders.count)）") {
+        let visiblePlanned = showAllPlannedReminders ? plannedReminders : Array(plannedReminders.prefix(6))
+        return Section {
             if plannedReminders.isEmpty {
-                GokeEmptyState(
-                    systemImage: "bell.slash",
-                    title: "未来 7 天暂无提醒",
-                    subtitle: nil
-                )
-                .listRowBackground(Color.clear)
+                ContentUnavailableView("未来 7 天暂无提醒", systemImage: "bell.slash")
+                    .listRowBackground(Color.clear)
             } else {
-                ForEach(Array(plannedReminders.prefix(6)), id: \.identifier) { item in
+                ForEach(visiblePlanned, id: \.identifier) { item in
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)
@@ -1051,13 +957,26 @@ public struct ReminderSettingsView: View {
                                 .foregroundStyle(theme.accent)
                             HStack(spacing: 4) {
                                 if item.category == .exam {
-                                    GokeBadge("考试", tone: .tertiary)
+                                    Text("考试")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.tertiary)
                                 }
                                 if item.timeSensitive {
-                                    GokeBadge("强提醒", tone: .secondary)
+                                    Text("强提醒")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.secondary)
                                 }
                             }
                         }
+                    }
+                }
+
+                if plannedReminders.count > 6 {
+                    Button {
+                        showAllPlannedReminders.toggle()
+                    } label: {
+                        Text(showAllPlannedReminders ? "收起列表" : "展开全部 \(plannedReminders.count) 条提醒")
+                            .foregroundStyle(theme.accent)
                     }
                 }
             }
@@ -1075,11 +994,18 @@ public struct ReminderSettingsView: View {
                 }
             }
             .disabled(isRescheduling)
+        } header: {
+            Text("即将提醒（\(plannedReminders.count)）")
+        } footer: {
+            if !showAllPlannedReminders && plannedReminders.count > 6 {
+                Text("仅显示最近 6 条，共 \(plannedReminders.count) 条未来 7 天提醒")
+            }
         }
     }
 
     private func refreshStatusAndPlan() async {
         authSnapshot = await container.reminderScheduler.authorizationStatus()
+        notificationPermState = await SettingsUIHelpers.notificationPermissionState()
         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
         plannedReminders = container.reminderScheduler.planReminders(
@@ -1123,7 +1049,9 @@ public struct DataManagementView: View {
     @State private var exportJSONURL: URL?
     @State private var exportICSURL: URL?
     @State private var exportXLSXURL: URL?
+    @State private var isPreparingExports: Bool = false
     @State private var showResetPrefsConfirm: Bool = false
+    @State private var pendingDeleteBackup: BackupFileItem?
 
     private let backupKeepPresets = [7, 14, 30]
 
@@ -1154,7 +1082,8 @@ public struct DataManagementView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "数据与备份")
         .confirmationDialog(
             "恢复默认偏好设置？",
@@ -1170,9 +1099,32 @@ public struct DataManagementView: View {
         } message: {
             Text("仅重置外观、提醒与显示偏好，不会删除课表、日程或待办数据。")
         }
+        .confirmationDialog(
+            "删除本地备份？",
+            isPresented: Binding(
+                get: { pendingDeleteBackup != nil },
+                set: { if !$0 { pendingDeleteBackup = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let file = pendingDeleteBackup {
+                Button("删除「\(file.name)」", role: .destructive) {
+                    GokeHaptics.destructiveConfirm()
+                    try? FileManager.default.removeItem(at: file.url)
+                    pendingDeleteBackup = nil
+                    reloadBackupFiles()
+                    actions.showToast(message: "已删除本地备份")
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingDeleteBackup = nil
+            }
+        } message: {
+            Text("删除后将无法通过该本地备份恢复数据。")
+        }
         .task(id: container.snapshotRevision) {
             reloadBackupFiles()
-            prepareExportFiles()
+            await prepareExportFiles()
         }
     }
 
@@ -1198,18 +1150,37 @@ public struct DataManagementView: View {
     }
 
     private var exportSection: some View {
-        Section("导出与分享") {
+        let hasCurrentSemester = live.currentSemester != nil
+        return Section {
             Button {
                 router.present(.timetableExport)
             } label: {
-                Label("课表快传", systemImage: "qrcode")
-                    .foregroundStyle(.primary)
+                LabeledContent {
+                    if !hasCurrentSemester {
+                        Text("需先创建学期")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } label: {
+                    Label("课表快传与导出图片", systemImage: "qrcode")
+                        .foregroundStyle(hasCurrentSemester ? .primary : .secondary)
+                }
             }
+            .disabled(!hasCurrentSemester)
 
             if let xlsxURL = exportXLSXURL {
                 ShareLink(item: xlsxURL) {
                     Label("导出 Excel (.xlsx)", systemImage: "tablecells")
                         .foregroundStyle(.primary)
+                }
+            } else {
+                LabeledContent {
+                    Text(hasCurrentSemester ? (isPreparingExports ? "准备中..." : "暂无课表数据") : "需先创建学期")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("导出 Excel (.xlsx)", systemImage: "tablecells")
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -1218,13 +1189,15 @@ public struct DataManagementView: View {
                     Label("导出日历 (.ics)", systemImage: "calendar.badge.plus")
                         .foregroundStyle(.primary)
                 }
-            }
-
-            Button {
-                router.present(.timetableExport)
-            } label: {
-                Label("导出课表图片", systemImage: "photo")
-                    .foregroundStyle(.primary)
+            } else {
+                LabeledContent {
+                    Text(isPreparingExports ? "准备中..." : "暂不可用")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("导出日历 (.ics)", systemImage: "calendar.badge.plus")
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if let jsonURL = exportJSONURL {
@@ -1232,6 +1205,21 @@ public struct DataManagementView: View {
                     Label("导出备份 (JSON)", systemImage: "doc.badge.arrow.up")
                         .foregroundStyle(.primary)
                 }
+            } else {
+                LabeledContent {
+                    Text(isPreparingExports ? "准备中..." : "暂不可用")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("导出备份 (JSON)", systemImage: "doc.badge.arrow.up")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("导出与分享")
+        } footer: {
+            if !hasCurrentSemester {
+                Text("当前尚未创建学期，请先在「课表与学期」创建学期后再导出课表图片、快传链接或 Excel 表格。")
             }
         }
     }
@@ -1269,30 +1257,32 @@ public struct DataManagementView: View {
                 )
             )
 
-            Picker(
-                "保留份数",
-                selection: Binding(
-                    get: { settingsStore.settings.backupKeep },
-                    set: { val in settingsStore.update { $0.backupKeep = val } }
-                )
-            ) {
-                ForEach(backupKeepOptions, id: \.self) { count in
-                    Text("\(count) 份").tag(count)
+            if settingsStore.settings.autoBackup {
+                Picker(
+                    "保留份数",
+                    selection: Binding(
+                        get: { settingsStore.settings.backupKeep },
+                        set: { val in settingsStore.update { $0.backupKeep = val } }
+                    )
+                ) {
+                    ForEach(backupKeepOptions, id: \.self) { count in
+                        Text("\(count) 份").tag(count)
+                    }
                 }
-            }
-            .pickerStyle(.menu)
+                .pickerStyle(.menu)
 
-            Stepper(
-                value: Binding(
-                    get: { settingsStore.settings.backupKeep },
-                    set: { val in settingsStore.update { $0.backupKeep = val } }
-                ),
-                in: 1...365
-            ) {
-                LabeledContent("微调份数") {
-                    Text("\(settingsStore.settings.backupKeep) 份")
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
+                Stepper(
+                    value: Binding(
+                        get: { settingsStore.settings.backupKeep },
+                        set: { val in settingsStore.update { $0.backupKeep = val } }
+                    ),
+                    in: 1...365
+                ) {
+                    LabeledContent("微调份数") {
+                        Text("\(settingsStore.settings.backupKeep) 份")
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
                 }
             }
 
@@ -1308,12 +1298,8 @@ public struct DataManagementView: View {
     private var localBackupsListSection: some View {
         Section {
             if backupFiles.isEmpty {
-                GokeEmptyState(
-                    systemImage: "externaldrive",
-                    title: "暂无本地备份",
-                    subtitle: nil
-                )
-                .listRowBackground(Color.clear)
+                ContentUnavailableView("暂无本地备份", systemImage: "externaldrive")
+                    .listRowBackground(Color.clear)
             } else {
                 ForEach(backupFiles) { file in
                     NavigationLink(value: GokeRoute.importFile(url: file.url)) {
@@ -1331,9 +1317,7 @@ public struct DataManagementView: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
-                            GokeHaptics.destructiveConfirm()
-                            try? FileManager.default.removeItem(at: file.url)
-                            reloadBackupFiles()
+                            pendingDeleteBackup = file
                         } label: {
                             Label("删除", systemImage: "trash")
                         }
@@ -1357,36 +1341,57 @@ public struct DataManagementView: View {
         }
     }
 
-    private func prepareExportFiles() {
+    private func prepareExportFiles() async {
+        isPreparingExports = true
+        defer { isPreparingExports = false }
+
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let today = LocalDate.today().description
-        let tempDir = FileManager.default.temporaryDirectory
+        let fullSnapshot = container.snapshot
+        let liveSnapshot = container.liveSnapshot
+        let includeTeacher = settingsStore.settings.showTeacher
 
-        let bundle = ExportBundle(exportedAt: nowMillis, snapshot: container.snapshot)
-        if let encoded = try? BackupCodec.encode(bundle, pretty: true),
-           let data = encoded.data(using: .utf8) {
-            let url = tempDir.appendingPathComponent("goke-backup-\(today).json")
-            try? data.write(to: url, options: .atomic)
-            exportJSONURL = url
-        }
+        let result: (json: URL?, ics: URL?, xlsx: URL?) = await Task.detached(priority: .userInitiated) {
+            let tempDir = FileManager.default.temporaryDirectory
+            var jsonURL: URL?
+            var icsURL: URL?
+            var xlsxURL: URL?
 
-        let icsText = ICSCodec.write(snapshot: container.snapshot, nowMillis: nowMillis)
-        if let data = icsText.data(using: .utf8) {
-            let url = tempDir.appendingPathComponent("goke-calendar-\(today).ics")
-            try? data.write(to: url, options: .atomic)
-            exportICSURL = url
-        }
+            let bundle = ExportBundle(exportedAt: nowMillis, snapshot: fullSnapshot)
+            if let encoded = try? BackupCodec.encode(bundle, pretty: true),
+               let data = encoded.data(using: .utf8) {
+                let url = tempDir.appendingPathComponent("goke-backup-\(today).json")
+                if (try? data.write(to: url, options: .atomic)) != nil {
+                    jsonURL = url
+                }
+            }
 
-        if let xlsxData = try? TimetableXlsxExporter.write(
-            snapshot: container.snapshot,
-            includeTeacher: settingsStore.settings.showTeacher
-        ) {
-            let url = tempDir.appendingPathComponent("goke-timetable-\(today).xlsx")
-            try? xlsxData.write(to: url, options: .atomic)
-            exportXLSXURL = url
-        } else {
-            exportXLSXURL = nil
-        }
+            let icsText = ICSCodec.write(snapshot: liveSnapshot, nowMillis: nowMillis)
+            if let data = icsText.data(using: .utf8) {
+                let url = tempDir.appendingPathComponent("goke-calendar-\(today).ics")
+                if (try? data.write(to: url, options: .atomic)) != nil {
+                    icsURL = url
+                }
+            }
+
+            if liveSnapshot.currentSemester != nil,
+               let xlsxData = try? TimetableXlsxExporter.write(
+                   snapshot: liveSnapshot,
+                   includeTeacher: includeTeacher
+               ) {
+                let url = tempDir.appendingPathComponent("goke-timetable-\(today).xlsx")
+                if (try? xlsxData.write(to: url, options: .atomic)) != nil {
+                    xlsxURL = url
+                }
+            }
+
+            return (jsonURL, icsURL, xlsxURL)
+        }.value
+
+        guard !Task.isCancelled else { return }
+        exportJSONURL = result.json
+        exportICSURL = result.ics
+        exportXLSXURL = result.xlsx
     }
 
     private func createLocalBackupNow() {
@@ -1434,6 +1439,7 @@ private struct ReminderLeadMultiPickerView: View {
     let title: String
     let options: [Int]
     @Binding var selected: [Int]
+    @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
 
     var body: some View {
@@ -1463,14 +1469,18 @@ private struct ReminderLeadMultiPickerView: View {
                 Text("可多选，至少保留 1 项")
             }
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: title)
     }
 
     private func toggle(_ minutes: Int) {
         var set = Set(selected)
         if set.contains(minutes) {
-            guard set.count > 1 else { return }
+            guard set.count > 1 else {
+                actions.showToast(message: "至少保留 1 项提前时间")
+                return
+            }
             set.remove(minutes)
         } else {
             set.insert(minutes)
@@ -1528,7 +1538,7 @@ public struct ImportFileView: View {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(theme.error)
                         if parsedPayload == nil {
-                            Button("重新选取文件") {
+                            Button("重新选择文件") {
                                 showFileImporter = true
                             }
                         }
@@ -1547,25 +1557,29 @@ public struct ImportFileView: View {
                 }
             }
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .overlay {
             if parsedPayload == nil && errorMessage == nil {
-                GokeEmptyState(
-                    systemImage: "square.and.arrow.down",
-                    title: "导入文件",
-                    subtitle: "支持 JSON 备份、ICS 日历与 Excel 课表",
-                    primaryActionTitle: "选择文件",
-                    onPrimaryAction: {
+                ContentUnavailableView {
+                    Label("导入文件", systemImage: "square.and.arrow.down")
+                } description: {
+                    Text("支持 JSON 备份、ICS 日历与 Excel 课表")
+                } actions: {
+                    Button("选择文件") {
                         showFileImporter = true
                     }
-                )
+                    .buttonStyle(.borderedProminent)
+                }
             }
         }
         .gokeDetailScreen(title: "导入文件")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("选取文件") {
-                    showFileImporter = true
+            if parsedPayload != nil || errorMessage != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("选择文件") {
+                        showFileImporter = true
+                    }
                 }
             }
         }
@@ -1991,6 +2005,7 @@ public struct TrashView: View {
     @State private var selectedFilter: EntityType? = nil
     @State private var searchText: String = ""
     @State private var showEmptyConfirm: Bool = false
+    @State private var pendingPurgeRecord: Record?
 
     public init() {}
 
@@ -2023,7 +2038,9 @@ public struct TrashView: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
-                                    GokeBadge(SettingsUIHelpers.entityTypeLabel(record.entityType), tone: .muted)
+                                    Text(SettingsUIHelpers.entityTypeLabel(record.entityType))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
                                     Text(record.displayTitle.isEmpty ? "(无标题)" : record.displayTitle)
                                         .font(.body)
                                         .foregroundStyle(.primary)
@@ -2037,9 +2054,12 @@ public struct TrashView: View {
                                 }
                             }
                             Spacer(minLength: 8)
-                            GokeMintActionPill("恢复", style: .tonal) {
+                            Button("恢复") {
                                 Task { await restore(record) }
                             }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                         }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             Button {
@@ -2052,8 +2072,7 @@ public struct TrashView: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
-                                GokeHaptics.destructiveConfirm()
-                                Task { await purge([record]) }
+                                pendingPurgeRecord = record
                             } label: {
                                 Label("彻底删除", systemImage: "trash.slash")
                             }
@@ -2065,28 +2084,33 @@ public struct TrashView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .searchable(text: $searchText, prompt: "搜索已删除项目")
         .overlay {
             if deletedRecords.isEmpty {
-                GokeEmptyState(
+                ContentUnavailableView(
+                    "回收站是空的",
                     systemImage: "trash",
-                    title: "回收站是空的",
-                    subtitle: "已删除内容保留 30 天"
+                    description: Text("已删除内容保留 30 天")
                 )
             } else if visibleRecords.isEmpty {
                 if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    GokeEmptyState(
-                        systemImage: "magnifyingglass",
-                        title: "未找到「\(searchText)」",
-                        subtitle: nil
+                    ContentUnavailableView(
+                        "未找到「\(searchText)」",
+                        systemImage: "magnifyingglass"
                     )
                 } else {
-                    GokeEmptyState(
-                        systemImage: "line.3.horizontal.decrease.circle",
-                        title: "当前分类暂无项目",
-                        subtitle: nil
-                    )
+                    ContentUnavailableView {
+                        Label("当前分类暂无项目", systemImage: "line.3.horizontal.decrease.circle")
+                    } actions: {
+                        if selectedFilter != nil {
+                            Button("查看全部") {
+                                selectedFilter = nil
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
                 }
             }
         }
@@ -2147,6 +2171,30 @@ public struct TrashView: View {
         } message: {
             Text("将永久删除 \(deletedRecords.count) 条已删除记录且无法恢复。")
         }
+        .confirmationDialog(
+            "彻底删除此项目？",
+            isPresented: Binding(
+                get: { pendingPurgeRecord != nil },
+                set: { if !$0 { pendingPurgeRecord = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let record = pendingPurgeRecord {
+                Button("彻底删除", role: .destructive) {
+                    GokeHaptics.destructiveConfirm()
+                    pendingPurgeRecord = nil
+                    Task { await purge([record]) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingPurgeRecord = nil
+            }
+        } message: {
+            if let record = pendingPurgeRecord {
+                let title = record.displayTitle.isEmpty ? "(无标题)" : record.displayTitle
+                Text("将永久删除「\(title)」且无法恢复。")
+            }
+        }
     }
 
     private func restore(_ record: Record) async {
@@ -2182,6 +2230,7 @@ public struct ChangeHistoryView: View {
     @State private var ops: [OpRow] = []
     @State private var expandedOpIds: Set<String> = []
     @State private var isLoading: Bool = false
+    @State private var busyOpId: String?
 
     public init() {}
 
@@ -2206,48 +2255,90 @@ public struct ChangeHistoryView: View {
                                         expandedOpIds.insert(op.id)
                                     }
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 6) {
-                                            GokeBadge(SettingsUIHelpers.sourceLabel(op.source), tone: .muted)
-                                            if op.undoneAt != nil {
-                                                GokeBadge("已撤销", tone: .secondary)
+                                    HStack(alignment: .center, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 6) {
+                                                Text(SettingsUIHelpers.sourceLabel(op.source))
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                if op.undoneAt != nil {
+                                                    Text("已撤销")
+                                                        .font(.caption2.weight(.semibold))
+                                                        .foregroundStyle(theme.secondary)
+                                                }
+                                                Text(SettingsUIHelpers.formatDateTime(millis: op.createdAt))
+                                                    .font(.caption)
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(.secondary)
                                             }
-                                            Text(SettingsUIHelpers.formatDateTime(millis: op.createdAt))
-                                                .font(.caption)
-                                                .monospacedDigit()
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Text(op.description.isEmpty ? "数据变更" : op.description)
-                                            .font(.body)
-                                            .foregroundStyle(.primary)
-                                            .multilineTextAlignment(.leading)
+                                            Text(op.description.isEmpty ? "数据变更" : op.description)
+                                                .font(.body)
+                                                .foregroundStyle(.primary)
+                                                .multilineTextAlignment(.leading)
 
-                                        if let cs {
-                                            Text("+\(cs.addCount) 新增 · ~\(cs.modifyCount) 修改 · -\(cs.removeCount) 删除")
-                                                .font(.caption)
-                                                .monospacedDigit()
+                                            if let cs {
+                                                Text("+\(cs.addCount) 新增 · ~\(cs.modifyCount) 修改 · -\(cs.removeCount) 删除")
+                                                    .font(.caption)
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        if cs != nil {
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.semibold))
                                                 .foregroundStyle(.secondary)
+                                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                                .accessibilityHidden(true)
                                         }
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
 
                                 if canUndo {
-                                    GokeMintActionPill("撤销", style: .tonal) {
+                                    Button {
+                                        guard busyOpId == nil else { return }
+                                        busyOpId = op.id
                                         Task {
+                                            defer { busyOpId = nil }
                                             _ = await actions.undo(opId: op.id)
                                             await reloadHistory()
                                         }
+                                    } label: {
+                                        if busyOpId == op.id {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                        } else {
+                                            Text("撤销")
+                                        }
                                     }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .disabled(busyOpId != nil)
                                 } else if canRedo {
-                                    GokeMintActionPill("重做", style: .tonal) {
+                                    Button {
+                                        guard busyOpId == nil else { return }
+                                        busyOpId = op.id
                                         Task {
+                                            defer { busyOpId = nil }
                                             _ = await actions.redo(opId: op.id)
                                             await reloadHistory()
                                         }
+                                    } label: {
+                                        if busyOpId == op.id {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                        } else {
+                                            Text("重做")
+                                        }
                                     }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .disabled(busyOpId != nil)
                                 }
                             }
 
@@ -2283,16 +2374,13 @@ public struct ChangeHistoryView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .overlay {
             if isLoading && ops.isEmpty {
                 ProgressView()
             } else if ops.isEmpty {
-                GokeEmptyState(
-                    systemImage: "clock.arrow.circlepath",
-                    title: "还没有操作记录",
-                    subtitle: nil
-                )
+                ContentUnavailableView("还没有操作记录", systemImage: "clock.arrow.circlepath")
             }
         }
         .gokeDetailScreen(title: "操作历史")
@@ -2365,6 +2453,7 @@ public struct ReliabilityView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var reminderAuth: ReminderAuthorizationSnapshot = .denied
+    @State private var notificationPermState: NotificationPermissionState = .notDetermined
     @State private var eventKitAuth: EventKitAuthorizationState = .notDetermined
     @State private var liveActivitiesEnabled: Bool = false
     @State private var activeLiveCourseId: String?
@@ -2375,6 +2464,7 @@ public struct ReliabilityView: View {
     @State private var showClearErrorsConfirm: Bool = false
     @State private var showSheetClearErrorsConfirm: Bool = false
     @State private var showAdvancedDiagnostics: Bool = false
+    @State private var copiedDiagnosticReport: Bool = false
 
     public init() {}
 
@@ -2388,7 +2478,8 @@ public struct ReliabilityView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "权限与自检")
         .refreshable {
             await runDiagnostics()
@@ -2441,16 +2532,43 @@ public struct ReliabilityView: View {
     }
 
     private var permissionsSection: some View {
-        Section("系统权限") {
+        let notifActionTitle: String = if reminderAuth.isAuthorized {
+            "校准"
+        } else if notificationPermState == .notDetermined {
+            "开启"
+        } else {
+            "去设置"
+        }
+
+        let calendarDetail: String = switch eventKitAuth {
+        case .fullAccess: "已开启完全访问"
+        case .writeOnly: "仅写入，需升级为完全访问"
+        case .denied: "已拒绝，需在系统设置开启"
+        case .restricted: "受系统策略限制，无法修改"
+        case .notDetermined: "未开启"
+        case .unavailable: "当前设备不可用"
+        }
+
+        let calendarActionTitle: String? = switch eventKitAuth {
+        case .fullAccess, .restricted, .unavailable: nil
+        case .notDetermined: "授权"
+        case .denied, .writeOnly: "去设置"
+        }
+
+        return Section("系统权限") {
             diagnosticRow(
                 title: "本地通知",
                 detail: reminderAuth.isAuthorized
                     ? "已授权 · \(plannedReminderCount) 条待触发"
-                    : "未授权，提醒无法送达",
-                statusText: reminderAuth.isAuthorized ? "正常" : "待开启",
+                    : (notificationPermState == .denied ? "权限已拒绝，请前往系统设置开启" : "未授权，提醒无法送达"),
+                statusText: reminderAuth.isAuthorized ? "正常" : (notificationPermState == .denied ? "已拒绝" : "待开启"),
                 status: reminderAuth.isAuthorized ? .ok : .error,
-                actionTitle: reminderAuth.isAuthorized ? "校准" : "开启"
+                actionTitle: notifActionTitle
             ) {
+                if !reminderAuth.isAuthorized && notificationPermState != .notDetermined {
+                    SettingsUIHelpers.openAppSettings()
+                    return
+                }
                 Task {
                     if !reminderAuth.isAuthorized {
                         _ = try? await container.reminderScheduler.requestAuthorization()
@@ -2467,11 +2585,15 @@ public struct ReliabilityView: View {
 
             diagnosticRow(
                 title: "系统日历",
-                detail: eventKitAuth == .fullAccess ? "已开启" : "未开启",
-                statusText: eventKitAuth == .fullAccess ? "正常" : "可选",
-                status: eventKitAuth == .fullAccess ? .ok : .neutral,
-                actionTitle: eventKitAuth == .fullAccess ? nil : "授权"
+                detail: calendarDetail,
+                statusText: eventKitAuth == .fullAccess ? "正常" : (eventKitAuth == .denied ? "已拒绝" : "可选"),
+                status: eventKitAuth == .fullAccess ? .ok : (eventKitAuth == .denied ? .warning : .neutral),
+                actionTitle: calendarActionTitle
             ) {
+                if eventKitAuth == .denied || eventKitAuth == .writeOnly {
+                    SettingsUIHelpers.openAppSettings()
+                    return
+                }
                 Task {
                     _ = try? await container.eventKitBridge.requestFullAccess()
                     await runDiagnostics()
@@ -2575,12 +2697,13 @@ public struct ReliabilityView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                GokeBadge(
-                                    entry.source,
-                                    tone: entry.isFatal ? .error : .muted
-                                )
+                                Text(entry.source)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(entry.isFatal ? theme.error : .secondary)
                                 if entry.isFatal {
-                                    GokeBadge("严重", tone: .error)
+                                    Text("严重")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.error)
                                 }
                                 Spacer(minLength: 4)
                                 Text(entry.formattedDateTime)
@@ -2630,11 +2753,18 @@ public struct ReliabilityView: View {
                 Group {
                     Section("报告操作") {
                         HStack {
-                            GokeCopyButton(
-                                text: diagnosticReportText,
-                                title: "复制诊断报告",
-                                copiedTitle: "已复制"
-                            )
+                            Button {
+                                copyDiagnosticReport()
+                            } label: {
+                                Label(
+                                    copiedDiagnosticReport ? "已复制" : "复制诊断报告",
+                                    systemImage: copiedDiagnosticReport ? "checkmark" : "doc.on.doc"
+                                )
+                                .contentTransition(.symbolEffect(.replace))
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                             Spacer()
                             Text("\(container.recentErrors.count) 条记录")
                                 .font(.caption)
@@ -2659,7 +2789,8 @@ public struct ReliabilityView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("诊断报告")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -2669,11 +2800,15 @@ public struct ReliabilityView: View {
                     Button("关闭") { showDiagnosticSheet = false }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    GokeCopyButton(
-                        text: diagnosticReportText,
-                        title: "复制",
-                        copiedTitle: "已复制"
-                    )
+                    Button {
+                        copyDiagnosticReport()
+                    } label: {
+                        Label(
+                            copiedDiagnosticReport ? "已复制" : "复制",
+                            systemImage: copiedDiagnosticReport ? "checkmark" : "doc.on.doc"
+                        )
+                        .contentTransition(.symbolEffect(.replace))
+                    }
                 }
             }
             .confirmationDialog("清空异常日志", isPresented: $showSheetClearErrorsConfirm, titleVisibility: .visible) {
@@ -2690,6 +2825,17 @@ public struct ReliabilityView: View {
             }
         }
         .tint(theme.accent)
+    }
+
+    private func copyDiagnosticReport() {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = diagnosticReportText
+        #endif
+        copiedDiagnosticReport = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            copiedDiagnosticReport = false
+        }
     }
 
     private func diagnosticRow(
@@ -2723,7 +2869,10 @@ public struct ReliabilityView: View {
             Spacer(minLength: 8)
 
             if let actionTitle {
-                GokeMintActionPill(actionTitle, style: .tonal, action: action)
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
             }
         }
         .padding(.vertical, 2)
@@ -2731,6 +2880,7 @@ public struct ReliabilityView: View {
 
     private func runDiagnostics() async {
         reminderAuth = await container.reminderScheduler.authorizationStatus()
+        notificationPermState = await SettingsUIHelpers.notificationPermissionState()
         eventKitAuth = await container.eventKitBridge.authorizationStatus()
         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
@@ -2747,279 +2897,6 @@ public struct ReliabilityView: View {
         await container.refreshErrorLog()
         diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
         showDiagnosticSheet = true
-    }
-}
-
-// MARK: - 8. WidgetsGalleryView
-
-public struct WidgetsGalleryView: View {
-    @Environment(AppContainer.self) private var container
-    @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(ActionDispatcher.self) private var actions
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.scenePhase) private var scenePhase
-
-    @State private var liveActivitiesEnabled: Bool = false
-    @State private var activeCourseId: String?
-
-    public init() {}
-
-    private var nextUp: NextUp? {
-        NextUps.find(snapshot: container.liveSnapshot, now: .now(), horizonDays: 7)
-    }
-
-    private var todayAgenda: [AgendaItem] {
-        AgendaEngine.forDay(
-            snapshot: container.liveSnapshot,
-            date: .today(),
-            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            includeDoneTasks: false
-        )
-    }
-
-    public var body: some View {
-        List {
-            Group {
-                nextClassWidgetSection
-                todayAgendaWidgetSection
-                moreWidgetsSection
-                liveActivitySection
-                setupGuideSection
-            }
-        }
-        .listStyle(.insetGrouped)
-        .gokePaperListStyle()
-        .gokeDetailScreen(title: "桌面小组件")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("刷新小组件") {
-                    do {
-                        try container.appGroup.writeWidgetSnapshot(
-                            container.snapshot,
-                            settings: settingsStore.settings,
-                            reloadTimelines: true
-                        )
-                        actions.showToast(message: "已请求刷新全部桌面小组件")
-                    } catch {
-                        actions.showToast(message: "刷新小组件失败：\(error.localizedDescription)")
-                    }
-                }
-            }
-        }
-        .task {
-            await refreshLiveActivityStatus()
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                Task { await refreshLiveActivityStatus() }
-            }
-        }
-    }
-
-    private func refreshLiveActivityStatus() async {
-        liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
-        activeCourseId = await container.liveActivityManager.activeCourseId()
-    }
-
-    private var nextClassWidgetSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    GokeBadge("下节课程", systemImage: "graduationcap", tone: .accent)
-                    Spacer()
-                    if let next = nextUp {
-                        Text("\(next.occurrence.start.time.description)–\(next.occurrence.end.time.description)")
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(theme.accent)
-                    }
-                }
-
-                if let next = nextUp {
-                    Text(next.occurrence.course.name)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    if !next.occurrence.room.isEmpty {
-                        Text(next.occurrence.room)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text("暂无课程")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                }
-            }
-            .padding(.vertical, 4)
-
-            LabeledContent("支持尺寸", value: "小号 · 中号 · 大号 · 锁屏矩形 · 锁屏圆形 · 锁屏顶栏")
-        } header: {
-            Text("下节课程")
-        }
-    }
-
-    private var todayAgendaWidgetSection: some View {
-        Section {
-            LabeledContent("今日工课 · \(LocalDate.today().description)") {
-                Text("\(todayAgenda.count) 项")
-                    .monospacedDigit()
-                    .foregroundStyle(theme.accent)
-            }
-
-            if todayAgenda.isEmpty {
-                Text("今天没有安排")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(Array(todayAgenda.prefix(3).enumerated()), id: \.offset) { _, item in
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(theme.accent)
-                            .frame(width: 7, height: 7)
-                        Text(agendaItemTitle(item))
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(agendaItemTime(item))
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            LabeledContent("支持尺寸", value: "小号 · 中号 · 大号")
-        } header: {
-            Text("今日概览")
-        }
-    }
-
-    private var moreWidgetsSection: some View {
-        Section("更多小组件") {
-            widgetCatalogRow(
-                title: "周课表",
-                systemImage: "calendar.day.timeline.left",
-                subtitle: "素纸色块迷你周课表，一眼掌握全周课程分布",
-                families: "小号 · 中号 · 大号"
-            )
-            widgetCatalogRow(
-                title: "待办清单",
-                systemImage: "checklist",
-                subtitle: "在桌面直接勾选完成待办，或轻点进入详情",
-                families: "中号 · 大号"
-            )
-            widgetCatalogRow(
-                title: "智慧热水",
-                systemImage: "drop",
-                subtitle: "查看宿舍热水余额与阀门状态，独立按钮一键控阀",
-                families: "小号 · 中号 · 锁屏圆形 · 锁屏矩形"
-            )
-            widgetCatalogRow(
-                title: "快速记录",
-                systemImage: "plus.circle",
-                subtitle: "控制中心一键打开工课速记面板，快速添加待办或日程",
-                families: "iOS 18+ 控制中心"
-            )
-        }
-    }
-
-    private func widgetCatalogRow(
-        title: String,
-        systemImage: String,
-        subtitle: String,
-        families: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 20)
-                Text(title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-            }
-            Text(subtitle)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Text(families)
-                .font(.caption)
-                .foregroundStyle(theme.accent)
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var liveActivitySection: some View {
-        Section {
-            LabeledContent("课堂实时活动") {
-                Text(liveActivitiesEnabled ? (activeCourseId != nil ? "运行中" : "已就绪") : "未开启")
-                    .font(.subheadline)
-                    .foregroundStyle(liveActivitiesEnabled ? theme.success : theme.muted)
-            }
-
-            if !liveActivitiesEnabled {
-                Button("打开系统设置") {
-                    SettingsUIHelpers.openAppSettings()
-                }
-            }
-
-            Button("同步实时活动") {
-                Task {
-                    await refreshLiveActivityStatus()
-                    guard liveActivitiesEnabled else {
-                        actions.showToast(message: "请在系统设置中开启实时活动")
-                        return
-                    }
-                    await container.liveActivityManager.sync(snapshot: container.snapshot)
-                    activeCourseId = await container.liveActivityManager.activeCourseId()
-                    actions.showToast(
-                        message: activeCourseId != nil ? "已启动/更新课堂实时活动" : "未来 45 分钟内暂无课程"
-                    )
-                }
-            }
-
-            if activeCourseId != nil {
-                Button("结束当前实时活动", role: .destructive) {
-                    Task {
-                        await container.liveActivityManager.endAll()
-                        activeCourseId = nil
-                        actions.showToast(message: "已结束当前实时活动")
-                    }
-                }
-            }
-        } header: {
-            Text("实时活动与灵动岛")
-        } footer: {
-            Text("课前 45 分钟自动显示")
-        }
-    }
-
-    private var setupGuideSection: some View {
-        Section {
-        } footer: {
-            Text("主屏或锁屏长按空白处，添加「工课」小组件。")
-        }
-    }
-
-    private func agendaItemTitle(_ item: AgendaItem) -> String {
-        switch item {
-        case .course(let occ): occ.course.name
-        case .event(let ev, _, _, _): ev.title
-        case .task(let task, _, _): task.title
-        case .block(let task, _, _): task.title
-        }
-    }
-
-    private func agendaItemTime(_ item: AgendaItem) -> String {
-        switch item {
-        case .course(let occ): occ.start.time.description
-        case .event(_, let start, _, let allDay): allDay ? "全天" : start.time.description
-        case .task(_, let due, let hasTime): hasTime ? due.time.description : "今日"
-        case .block(_, let start, _): start.time.description
-        }
     }
 }
 
@@ -3069,7 +2946,9 @@ public struct AboutView: View {
 
     @State private var activeSheet: AboutActiveSheet?
     @State private var errorLogs: [GokeErrorEntry] = []
+    @State private var showClearErrorLogsConfirm: Bool = false
     @State private var updateManager = AppUpdateManager.shared
+    @State private var copiedLicenseText: Bool = false
 
     public init() {}
 
@@ -3083,7 +2962,8 @@ public struct AboutView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "关于")
         .task {
             errorLogs = await container.errorLog.entries()
@@ -3108,39 +2988,67 @@ public struct AboutView: View {
 
     private var brandHeaderSection: some View {
         Section {
-            HStack(spacing: 14) {
-                GokeBrandMark(size: 56)
+            VStack(spacing: 8) {
+                GokeBrandMark(size: 72)
+                    .padding(.bottom, 4)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("工课 · Goke")
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
-                        GokeBadge(GokeAppVersion.shortLabel, tone: .accent)
-                    }
-                    Text("广工课表与日程")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
+                Text("工课 · Goke")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.primary)
+
+                Text("广工课表与日程")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Text(GokeAppVersion.fullLabel)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityElement(children: .combine)
         }
     }
 
     private var updateCheckerSection: some View {
         Section {
+            LabeledContent("当前版本") {
+                Text(GokeAppVersion.shortLabel)
+                    .monospacedDigit()
+            }
+            .contextMenu {
+                Button {
+                    #if canImport(UIKit)
+                    UIPasteboard.general.string = GokeAppVersion.fullLabel
+                    #endif
+                    actions.showToast(message: "已复制版本号")
+                } label: {
+                    Label("复制版本号", systemImage: "doc.on.doc")
+                }
+            }
+
+            LabeledContent("构建号") {
+                Text(GokeAppVersion.buildNumber)
+                    .monospacedDigit()
+            }
+
             Button {
-                Task {
-                    let result = await updateManager.checkManually()
-                    switch result {
-                    case .upToDate:
-                        actions.showToast(message: "当前已是最新版本")
-                    case .failed(let message):
-                        actions.showToast(message: message)
-                    case .idle, .checking, .available:
-                        break
+                if updateManager.availableUpdate != nil {
+                    updateManager.presentUpdateSheet()
+                } else {
+                    Task {
+                        let result = await updateManager.checkManually()
+                        switch result {
+                        case .upToDate:
+                            actions.showToast(message: "当前已是最新版本")
+                        case .failed(let message):
+                            actions.showToast(message: message)
+                        case .idle, .checking, .available:
+                            break
+                        }
                     }
                 }
             } label: {
@@ -3149,29 +3057,23 @@ public struct AboutView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else if let update = updateManager.availableUpdate {
-                        GokeBadge("有新版本 v\(update.version)", tone: .accent)
+                        HStack(spacing: 6) {
+                            Text("有新版本 v\(update.version)")
+                                .monospacedDigit()
+                                .foregroundStyle(theme.accent)
+                            disclosureChevron
+                        }
                     } else if updateManager.status == .upToDate {
                         Text("已是最新")
-                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text(GokeAppVersion.shortLabel)
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                        disclosureChevron
                     }
                 } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(
-                            systemImage: "arrow.down.circle",
-                            color: updateManager.hasUnreadUpdate ? theme.accent : theme.muted
-                        )
-                        Text("检查更新")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                    }
+                    aboutRowLabel("检查更新", systemImage: "arrow.down.circle")
                 }
             }
+            .tint(.primary)
             .disabled(updateManager.isChecking)
 
             Button {
@@ -3183,23 +3085,18 @@ public struct AboutView: View {
                 }
             } label: {
                 LabeledContent {
-                    Text(updateManager.isSideStoreInstalled ? "一键添加" : "复制地址")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.accent)
-                } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(systemImage: "plus.app", color: theme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("SideStore 软件源")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text(updateManager.isSideStoreInstalled ? "一键订阅，后续自动检测更新" : "点击复制源地址，在 SideStore 中添加")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 6) {
+                        Text(updateManager.isSideStoreInstalled ? "一键添加" : "复制地址")
+                            .foregroundStyle(.secondary)
+                        Image(systemName: updateManager.isSideStoreInstalled ? "arrow.up.right" : "doc.on.doc")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
+                } label: {
+                    aboutRowLabel("SideStore 软件源", systemImage: "plus.app")
                 }
             }
+            .tint(.primary)
             .contextMenu {
                 if let sourceURL = updateManager.sideStoreAddSourceURL {
                     Button {
@@ -3215,54 +3112,45 @@ public struct AboutView: View {
                     Label("复制源地址", systemImage: "doc.on.doc")
                 }
             }
-
-            if let projectURL = URL(string: Self.projectURLString) {
-                Link(destination: projectURL) {
-                    LabeledContent {
-                        Text("GitHub")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } label: {
-                        HStack(spacing: 14) {
-                            GokePaperIcon(systemImage: "chevron.left.forwardslash.chevron.right", color: theme.muted)
-                            Text("项目主页")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                }
-            }
         } header: {
-            Text("版本更新")
+            Text("版本与更新")
         } footer: {
-            Text("通过 GitHub Releases 检查 iOS 新版本，支持订阅 SideStore 软件源自动更新，或直接安装 / 下载 IPA。")
+            Text("通过 GitHub Releases 检查 iOS 新版本，支持订阅 SideStore 软件源自动更新。")
         }
     }
 
     private var communityAndDiagnosticsSection: some View {
-        Section("交流与诊断") {
+        Section("链接与反馈") {
+            if let projectURL = URL(string: Self.projectURLString) {
+                Link(destination: projectURL) {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            Text("GitHub")
+                                .foregroundStyle(.secondary)
+                            externalLinkIndicator
+                        }
+                    } label: {
+                        aboutRowLabel("项目主页", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+                .tint(.primary)
+            }
+
             Button {
                 activeSheet = .qqGroup
             } label: {
                 LabeledContent {
-                    Text(Self.qqGroupNumber)
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(systemImage: "person.2", color: theme.muted)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Goke 会员制餐厅")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text("QQ 交流群")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 6) {
+                        Text(Self.qqGroupNumber)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        disclosureChevron
                     }
+                } label: {
+                    aboutRowLabel("QQ 交流群", systemImage: "person.2")
                 }
             }
+            .tint(.primary)
 
             Button {
                 Task {
@@ -3271,63 +3159,85 @@ public struct AboutView: View {
                 }
             } label: {
                 LabeledContent {
-                    Text(errorLogs.isEmpty ? "无异常" : "\(errorLogs.count) 条")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(errorLogs.isEmpty ? theme.muted : theme.error)
-                } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(systemImage: "doc.text.magnifyingglass", color: theme.muted)
-                        Text("异常日志")
-                            .font(.body)
-                            .foregroundStyle(.primary)
+                    HStack(spacing: 6) {
+                        Text(errorLogs.isEmpty ? "无异常" : "\(errorLogs.count) 条")
+                            .monospacedDigit()
+                            .foregroundStyle(errorLogs.isEmpty ? Color.secondary : Color.red)
+                        disclosureChevron
                     }
+                } label: {
+                    aboutRowLabel("异常日志", systemImage: "doc.text.magnifyingglass")
                 }
             }
+            .tint(.primary)
         }
     }
 
     private var licenseAndAckSection: some View {
-        Section("开源与致谢") {
+        Section("开源与协议") {
             Button {
                 activeSheet = .license
             } label: {
                 LabeledContent {
-                    Text("Goke-NC-SA-2.0")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(systemImage: "doc.text", color: theme.muted)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("开源协议")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text("非商业开源")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 6) {
+                        Text("Goke-NC-SA-2.0")
+                            .foregroundStyle(.secondary)
+                        disclosureChevron
                     }
+                } label: {
+                    aboutRowLabel("开源协议", systemImage: "doc.text")
                 }
             }
+            .tint(.primary)
 
             Button {
                 activeSheet = .oss
             } label: {
                 LabeledContent {
-                    Text("\(Self.ossLibraries.count) 项")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                } label: {
-                    HStack(spacing: 14) {
-                        GokePaperIcon(systemImage: "heart.text.square", color: theme.muted)
-                        Text("开源致谢")
-                            .font(.body)
-                            .foregroundStyle(.primary)
+                    HStack(spacing: 6) {
+                        Text("\(Self.ossLibraries.count) 项")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        disclosureChevron
                     }
+                } label: {
+                    aboutRowLabel("开源致谢", systemImage: "heart.text.square")
                 }
             }
+            .tint(.primary)
+        }
+    }
+
+    private func aboutRowLabel(_ title: String, systemImage: String, tint: Color? = nil) -> some View {
+        Label {
+            Text(title)
+                .foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(tint ?? theme.accent)
+        }
+    }
+
+    private var disclosureChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private var externalLinkIndicator: some View {
+        Image(systemName: "arrow.up.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var sheetCloseButton: some View {
+        if #available(iOS 26, *) {
+            Button(role: .close) { activeSheet = nil }
+        } else {
+            Button("关闭") { activeSheet = nil }
         }
     }
 
@@ -3335,19 +3245,16 @@ public struct AboutView: View {
         NavigationStack {
             List {
                 if errorLogs.isEmpty {
-                    GokeEmptyState(
-                        systemImage: "checkmark.seal",
-                        title: "暂无异常记录",
-                        subtitle: nil
-                    )
-                    .listRowBackground(Color.clear)
+                    ContentUnavailableView("暂无异常记录", systemImage: "checkmark.seal")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 } else {
                     ForEach(errorLogs) { entry in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(entry.source)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(entry.isFatal ? theme.error : theme.accent)
+                                    .foregroundStyle(entry.isFatal ? Color.red : Color.secondary)
                                 Spacer()
                                 Text(entry.formattedDateTime)
                                     .font(.caption2)
@@ -3369,14 +3276,15 @@ public struct AboutView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
             .navigationTitle("异常日志（\(errorLogs.count)）")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { activeSheet = nil }
+                    sheetCloseButton
                 }
                 if !errorLogs.isEmpty {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -3390,13 +3298,22 @@ public struct AboutView: View {
                             }
                         }
                         Button("清空", role: .destructive) {
-                            Task {
-                                await container.errorLog.clear()
-                                errorLogs = []
-                            }
+                            showClearErrorLogsConfirm = true
                         }
                     }
                 }
+            }
+            .confirmationDialog("清空异常日志", isPresented: $showClearErrorLogsConfirm, titleVisibility: .visible) {
+                Button("清空全部日志", role: .destructive) {
+                    Task {
+                        await container.clearErrorLog()
+                        errorLogs = []
+                        actions.showToast(message: "已清空异常日志")
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除本地保留的所有运行时错误记录，此操作不可撤销。")
             }
         }
         .tint(theme.accent)
@@ -3410,9 +3327,12 @@ public struct AboutView: View {
                         if let url = URL(string: item.url) {
                             Link(destination: url) {
                                 LabeledContent {
-                                    Text(item.license)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    HStack(spacing: 6) {
+                                        Text(item.license)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        externalLinkIndicator
+                                    }
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(item.name)
@@ -3425,6 +3345,7 @@ public struct AboutView: View {
                                     }
                                 }
                             }
+                            .tint(.primary)
                         }
                     }
                 }
@@ -3436,14 +3357,15 @@ public struct AboutView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
             .navigationTitle("开源致谢")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { activeSheet = nil }
+                    sheetCloseButton
                 }
             }
         }
@@ -3454,11 +3376,11 @@ public struct AboutView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(spacing: GokeSpacing.md) {
+                    VStack(spacing: 12) {
                         qrCodeView(payload: Self.qqGroupURLString)
                             .frame(width: 200, height: 200)
                             .padding(10)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .accessibilityLabel("Goke 会员制餐厅二维码，QQ \(Self.qqGroupNumber)")
 
                         VStack(spacing: 4) {
@@ -3470,45 +3392,50 @@ public struct AboutView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
-
-                        HStack(spacing: GokeSpacing.md) {
-                            GokeCopyButton(
-                                text: Self.qqGroupNumber,
-                                title: "复制群号",
-                                copiedTitle: "已复制"
-                            )
-                            .padding(.horizontal, GokeSpacing.md)
-                            .padding(.vertical, GokeSpacing.sm)
-                            .background(theme.accentContainer, in: Capsule())
-
-                            if let joinURL = URL(string: Self.qqGroupURLString) {
-                                Link(destination: joinURL) {
-                                    Label("打开 QQ", systemImage: "arrow.up.right.square")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(theme.onAccent)
-                                        .padding(.horizontal, GokeSpacing.lg)
-                                        .padding(.vertical, GokeSpacing.sm)
-                                        .background(theme.accent, in: Capsule())
-                                        .frame(minHeight: 44)
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, GokeSpacing.md)
+                    .padding(.vertical, 12)
+                }
+
+                Section {
+                    Button {
+                        #if canImport(UIKit)
+                        UIPasteboard.general.string = Self.qqGroupNumber
+                        #endif
+                        actions.showToast(message: "已复制 QQ 群号")
+                    } label: {
+                        LabeledContent {
+                            Text(Self.qqGroupNumber)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            aboutRowLabel("复制群号", systemImage: "doc.on.doc")
+                        }
+                    }
+                    .tint(.primary)
+
+                    if let joinURL = URL(string: Self.qqGroupURLString) {
+                        Link(destination: joinURL) {
+                            LabeledContent {
+                                externalLinkIndicator
+                            } label: {
+                                aboutRowLabel("打开 QQ", systemImage: "arrow.up.right.square")
+                            }
+                        }
+                        .tint(.primary)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
-            .navigationTitle("交流群二维码")
+            .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+            .navigationTitle("QQ 交流群")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { activeSheet = nil }
+                    sheetCloseButton
                 }
             }
         }
@@ -3574,14 +3501,25 @@ public struct AboutView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { activeSheet = nil }
+                    sheetCloseButton
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    GokeCopyButton(
-                        text: Self.gokeLicenseText,
-                        title: "复制全文",
-                        copiedTitle: "已复制"
-                    )
+                    Button {
+                        #if canImport(UIKit)
+                        UIPasteboard.general.string = Self.gokeLicenseText
+                        #endif
+                        copiedLicenseText = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(2))
+                            copiedLicenseText = false
+                        }
+                    } label: {
+                        Label(
+                            copiedLicenseText ? "已复制" : "复制全文",
+                            systemImage: copiedLicenseText ? "checkmark" : "doc.on.doc"
+                        )
+                        .contentTransition(.symbolEffect(.replace))
+                    }
                 }
             }
         }

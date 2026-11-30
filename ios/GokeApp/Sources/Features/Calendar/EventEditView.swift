@@ -39,6 +39,7 @@ public struct EventEditView: View {
     @State private var repeatCount: Int = 10
 
     @State private var showDeleteConfirm: Bool = false
+    @State private var showDiscardConfirm: Bool = false
     @State private var baseline: String?
     @FocusState private var isTitleFocused: Bool
 
@@ -101,12 +102,26 @@ public struct EventEditView: View {
         } else {
             editorForm
                 .gokeDetailScreen(title: navTitle)
+                .navigationBarBackButtonHidden(isDirty)
                 .toolbar {
+                    if isDirty {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("取消") {
+                                showDiscardConfirm = true
+                            }
+                        }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { saveEvent() }
                             .fontWeight(.semibold)
                             .disabled(!canSave)
                     }
+                }
+                .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                    Button("放弃更改", role: .destructive) {
+                        dismiss()
+                    }
+                    Button("继续编辑", role: .cancel) {}
                 }
         }
     }
@@ -129,7 +144,9 @@ public struct EventEditView: View {
                     Text("倒数日").tag(EventKind.COUNTDOWN)
                 }
                 .pickerStyle(.segmented)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowInsets(.init())
+                .listRowSeparator(.hidden)
                 .onChange(of: kind) { _, newKind in
                     if newKind == .COUNTDOWN {
                         allDay = true
@@ -207,7 +224,7 @@ public struct EventEditView: View {
                     }
                 }
 
-                GokeMultiReminderPicker("提醒", selection: $remindMinutesList)
+                reminderPickerLink
             }
 
             Section {
@@ -289,7 +306,11 @@ public struct EventEditView: View {
             set: { choice in
                 switch choice {
                 case 1: repeatFreq = .DAILY
-                case 2: repeatFreq = .WEEKLY
+                case 2:
+                    repeatFreq = .WEEKLY
+                    if repeatWeekdays.isEmpty {
+                        repeatWeekdays = [LocalDateTime.fromDate(startDate).dayOfWeek]
+                    }
                 case 3: repeatFreq = .MONTHLY
                 case 4: repeatFreq = .YEARLY
                 default: break
@@ -326,67 +347,171 @@ public struct EventEditView: View {
         return m == 0 ? "\(h) 小时" : "\(h) 小时 \(m) 分钟"
     }
 
-    private var weekdayPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(1...7, id: \.self) { dow in
-                let active = repeatWeekdays.contains(dow)
-                Button {
-                    if active {
-                        repeatWeekdays.remove(dow)
-                    } else {
-                        repeatWeekdays.insert(dow)
+    private static let reminderPresets: [Int] = [0, 5, 10, 15, 30, 60, 1440]
+
+    private var normalizedReminders: [Int] {
+        Array(Set(remindMinutesList.filter { $0 >= 0 })).sorted()
+    }
+
+    private var allReminderOptions: [Int] {
+        Array(Set(Self.reminderPresets + normalizedReminders)).sorted()
+    }
+
+    private var reminderSummary: String {
+        let active = normalizedReminders
+        guard !active.isEmpty else { return "不提醒" }
+        return active.map(Self.formatReminderOffset).joined(separator: "、")
+    }
+
+    private static func formatReminderOffset(_ minutes: Int) -> String {
+        if minutes <= 0 { return "准时" }
+        if minutes < 60 { return "提前 \(minutes) 分钟" }
+        if minutes % 1440 == 0 { return "提前 \(minutes / 1440) 天" }
+        if minutes % 60 == 0 { return "提前 \(minutes / 60) 小时" }
+        return "提前 \(minutes / 60) 小时 \(minutes % 60) 分钟"
+    }
+
+    private func toggleReminder(_ offset: Int) {
+        var next = Set(remindMinutesList.filter { $0 >= 0 })
+        if next.contains(offset) {
+            next.remove(offset)
+        } else {
+            next.insert(offset)
+        }
+        remindMinutesList = next.sorted()
+    }
+
+    private var reminderPickerLink: some View {
+        NavigationLink {
+            List {
+                Section {
+                    ForEach(allReminderOptions, id: \.self) { offset in
+                        let isSelected = normalizedReminders.contains(offset)
+                        Button {
+                            toggleReminder(offset)
+                        } label: {
+                            HStack {
+                                Text(Self.formatReminderOffset(offset))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                        .fontWeight(.semibold)
+                                }
+                            }
+                        }
                     }
-                } label: {
-                    Text(Self.weekdayLabels[dow - 1])
-                        .font(.subheadline.weight(active ? .semibold : .regular))
-                        .foregroundStyle(active ? Color.white : Color.primary)
-                        .frame(width: 32, height: 32)
-                        .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Circle())
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                if !normalizedReminders.isEmpty {
+                    Section {
+                        Button("不提醒", role: .destructive) {
+                            remindMinutesList = []
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("提醒")
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            LabeledContent("提醒", value: reminderSummary)
+        }
+    }
+
+    private var weekdayPicker: some View {
+        HStack(spacing: 4) {
+            ForEach(1...7, id: \.self) { dow in
+                Toggle(
+                    Self.weekdayLabels[dow - 1],
+                    isOn: Binding(
+                        get: { repeatWeekdays.contains(dow) },
+                        set: { isOn in
+                            if isOn {
+                                repeatWeekdays.insert(dow)
+                            } else if repeatWeekdays.count > 1 {
+                                repeatWeekdays.remove(dow)
+                            }
+                        }
+                    )
+                )
+                .toggleStyle(.button)
+                .buttonBorderShape(.circle)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
         }
         .accessibilityLabel("星期")
     }
 
+    private var selectedColorPair: CourseColorPair {
+        theme.courseColors.first(where: { $0.index == colorIndex })
+            ?? theme.courseColors.first
+            ?? CourseColorPair.botanical[0]
+    }
+
+    private static func localizedColorName(for pair: CourseColorPair) -> String {
+        switch pair.name {
+        case "Sky": "天蓝"
+        case "Mint": "薄荷"
+        case "Iris": "鸢尾"
+        case "Wheat": "麦穗"
+        case "Peach": "蜜桃"
+        case "Sage": "鼠尾草"
+        case "Rose": "玫瑰"
+        case "Mist": "雾蓝"
+        default: pair.name
+        }
+    }
+
     private var colorPicker: some View {
-        HStack(spacing: 0) {
-            ForEach(theme.courseColors, id: \.index) { pair in
-                let isSelected = colorIndex == pair.index
-                Button {
-                    colorIndex = pair.index
-                } label: {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("配色")
+                Spacer()
+                HStack(spacing: 6) {
                     Circle()
-                        .fill(pair.foreground)
-                        .frame(width: 28, height: 28)
-                        .overlay {
-                            if isSelected {
+                        .fill(selectedColorPair.foreground)
+                        .frame(width: 10, height: 10)
+                    Text(Self.localizedColorName(for: selectedColorPair))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 6) {
+                ForEach(theme.courseColors, id: \.index) { pair in
+                    let selected = colorIndex == pair.index
+                    Button {
+                        colorIndex = pair.index
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(pair.background)
+                                .frame(width: 30, height: 30)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            selected ? pair.foreground : pair.foreground.opacity(0.35),
+                                            lineWidth: selected ? 2.5 : 1
+                                        )
+                                )
+                            if selected {
                                 Image(systemName: "checkmark")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(pair.foreground)
                             }
                         }
-                        .overlay {
-                            Circle()
-                                .strokeBorder(Color(.secondarySystemGroupedBackground), lineWidth: 2)
-                                .padding(-3)
-                                .overlay {
-                                    if isSelected {
-                                        Circle().strokeBorder(pair.foreground, lineWidth: 2).padding(-5)
-                                    }
-                                }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("配色 \(Self.localizedColorName(for: pair))")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("配色 \(pair.name)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .padding(.vertical, 2)
     }
 
     // MARK: - Persistence

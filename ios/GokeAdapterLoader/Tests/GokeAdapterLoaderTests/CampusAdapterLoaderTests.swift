@@ -22,10 +22,6 @@ struct CampusAdapterLoaderTests {
         #expect(hotWater.isSupported == CampusAdapterLoader.hasPrivateAdapters)
 
         if !CampusAdapterLoader.hasPrivateAdapters {
-            let defaults = factory.dropRelayDefaults()
-            #expect(defaults.shareUrl.isEmpty)
-            #expect(defaults.dropUrl.isEmpty)
-
             do {
                 try await jxfw.login(username: "u", password: "p")
                 Issue.record("Expected JxfwError.unsupported")

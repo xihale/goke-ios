@@ -125,7 +125,8 @@ struct MeView: View {
         if state.isArrearage {
             return ("欠费 ¥\(String(format: "%.2f", state.balanceYuan))", theme.error)
         }
-        return ("¥\(String(format: "%.2f", state.balanceYuan))", state.balanceYuan <= 3.0 ? theme.error : nil)
+        let threshold = Double(state.config.arrearsThresholdYuan)
+        return ("¥\(String(format: "%.2f", state.balanceYuan))", state.balanceYuan <= threshold ? theme.error : nil)
     }
 
     private var trimmedSearchQuery: String {
@@ -166,6 +167,7 @@ struct MeView: View {
             }
         }
         .gokeRootScreen(background: .grouped)
+        .navigationTitle("我的")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -217,7 +219,8 @@ struct MeView: View {
                                     .lineLimit(1)
                             }
                         } icon: {
-                            MeIconBadge(systemImage: item.systemImage, tint: Self.badgeTint(forSection: item.section))
+                            Image(systemName: item.systemImage)
+                                .foregroundStyle(Self.badgeTint(forSection: item.section))
                         }
                     }
                 }
@@ -227,11 +230,14 @@ struct MeView: View {
         }
     }
 
-    private static func badgeTint(forSection section: String) -> MeIconBadge.Tint {
+    private static func badgeTint(forSection section: String) -> Color {
         switch section {
-        case "校园服务": .blue
-        case "偏好设置": .indigo
-        case "同步与数据": .green
+        case "校园服务": GokeTheme.native.accent
+        case "偏好设置", "显示与交互": .indigo
+        case "课表与学期": .orange
+        case "提醒与通知": .red
+        case "同步与数据", "数据与备份": .green
+        case "关于", "更多": GokeTheme.native.accent
         default: .gray
         }
     }
@@ -297,7 +303,7 @@ struct MeView: View {
             navRow(
                 "成绩与绩点",
                 systemImage: "chart.bar.doc.horizontal",
-                tint: .blue,
+                tint: theme.accent,
                 detail: cachedWeightedGpa.map { String(format: "均绩 %.2f", $0) },
                 route: .grades
             )
@@ -329,17 +335,11 @@ struct MeView: View {
                 detailColor: unreadNotices > 0 ? theme.accent : nil,
                 route: .jxfwNotices
             )
-            navRow(
-                "校园资料与快传",
-                systemImage: "folder",
-                tint: .cyan,
-                route: .campusResources()
-            )
             let hw = hotWaterStatusInfo
             navRow(
                 "智慧热水",
                 systemImage: "drop",
-                tint: .blue,
+                tint: .teal,
                 detail: hw.text,
                 detailColor: hw.tint,
                 route: .hotWater()
@@ -355,12 +355,6 @@ struct MeView: View {
                 tint: .purple,
                 detail: appearanceName,
                 route: .appearance
-            )
-            navRow(
-                "桌面小组件",
-                systemImage: "square.grid.2x2",
-                tint: .indigo,
-                route: .widgetsGallery
             )
             navRow(
                 "显示与交互",
@@ -439,10 +433,12 @@ struct MeView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else if let update = updateManager.availableUpdate {
-                        GokeBadge("v\(update.version)", tone: .accent)
-                    } else {
-                        Text(GokeAppVersion.shortLabel)
+                        Text("有新版本 v\(update.version)")
                             .monospacedDigit()
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(1)
+                    } else if updateManager.status == .upToDate {
+                        Text("已是最新")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -450,15 +446,15 @@ struct MeView: View {
                     Label {
                         Text("检查更新")
                             .foregroundStyle(.primary)
+                            .lineLimit(1)
                     } icon: {
-                        MeIconBadge(
-                            systemImage: "arrow.down.circle",
-                            tint: updateManager.hasUnreadUpdate ? .blue : .gray
-                        )
+                        Image(systemName: "arrow.down.circle")
+                            .foregroundStyle(updateManager.hasUnreadUpdate ? theme.accent : Color.secondary)
                     }
                 }
                 .font(GokeTypography.body)
             }
+            .tint(.primary)
             .disabled(updateManager.isChecking)
 
             navRow(
@@ -474,7 +470,7 @@ struct MeView: View {
     private func navRow(
         _ title: String,
         systemImage: String,
-        tint: MeIconBadge.Tint,
+        tint: Color,
         detail: String? = nil,
         detailColor: Color? = nil,
         route: GokeRoute
@@ -492,7 +488,8 @@ struct MeView: View {
                     Text(title)
                         .lineLimit(1)
                 } icon: {
-                    MeIconBadge(systemImage: systemImage, tint: tint)
+                    Image(systemName: systemImage)
+                        .foregroundStyle(tint)
                 }
             }
             .font(GokeTypography.body)
@@ -684,16 +681,6 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
-            id: "campusResources",
-            title: "校园资料与快传",
-            section: "校园服务",
-            subtitle: "DropRelay 资料库与文件快传",
-            keywords: ["资料", "资料库", "快传", "取件码", "文件", "droprelay", "share", "drop"],
-            systemImage: "folder",
-            route: .campusResources(),
-            isTopLevel: true
-        ),
-        MeSettingsSearchItem(
             id: "grades",
             title: "成绩与绩点",
             section: "校园服务",
@@ -744,16 +731,6 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
-            id: "widgets",
-            title: "桌面小组件",
-            section: "偏好设置",
-            subtitle: "小组件与灵动岛",
-            keywords: ["小组件", "widget", "桌面", "锁屏", "灵动岛"],
-            systemImage: "square.grid.2x2",
-            route: .widgetsGallery,
-            isTopLevel: true
-        ),
-        MeSettingsSearchItem(
             id: "preferences",
             title: "显示与交互",
             section: "偏好设置",
@@ -767,8 +744,8 @@ private enum MeSettingsSearchCatalog {
             id: "reminders",
             title: "提醒与通知",
             section: "偏好设置",
-            subtitle: "课前、考试与摘要",
-            keywords: ["提醒", "通知", "铃声", "提示音", "延后", "snooze", "简报", "摘要", "chime", "notification"],
+            subtitle: "课前、考试、摘要与灵动岛",
+            keywords: ["提醒", "通知", "铃声", "提示音", "延后", "snooze", "简报", "摘要", "chime", "notification", "灵动岛", "实时活动"],
             systemImage: "bell",
             route: .reminders,
             isTopLevel: true
@@ -1020,56 +997,20 @@ private enum MeSettingsSearchCatalog {
 
 // MARK: - Native Row Components
 
-/// iOS Settings-style leading icon: white SF Symbol on a tinted continuous rounded rect.
-private struct MeIconBadge: View {
-    enum Tint {
-        case blue, indigo, purple, red, orange, green, teal, cyan, gray
-
-        var color: Color {
-            switch self {
-            case .blue: .blue
-            case .indigo: .indigo
-            case .purple: .purple
-            case .red: .red
-            case .orange: .orange
-            case .green: .green
-            case .teal: .teal
-            case .cyan: .cyan
-            case .gray: .gray
-            }
-        }
-    }
-
-    let systemImage: String
-    let tint: Tint
-
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 29
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(GokeTypography.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .frame(width: side, height: side)
-            .background(tint.color.gradient, in: RoundedRectangle(cornerRadius: side * 0.225, style: .continuous))
-            .accessibilityHidden(true)
-    }
-}
-
 /// Apple-ID-style profile row for the campus hub.
 private struct MeProfileRow: View {
     let title: String
     let subtitle: String?
 
     @Environment(\.gokeTheme) private var theme
-    @ScaledMetric(relativeTo: .title) private var avatar: CGFloat = 56
+    @ScaledMetric(relativeTo: .title) private var avatar: CGFloat = 48
 
     var body: some View {
         HStack(spacing: GokeSpacing.md) {
-            Image(systemName: "graduationcap.fill")
-                .font(GokeTypography.title)
-                .foregroundStyle(theme.onAccentContainer)
-                .frame(width: avatar, height: avatar)
-                .background(theme.accentContainer, in: Circle())
+            Image(systemName: "graduationcap.circle.fill")
+                .font(.system(size: avatar))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.accent)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {

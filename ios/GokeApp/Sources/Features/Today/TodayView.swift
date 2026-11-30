@@ -87,38 +87,20 @@ enum GokeTaskToggle {
     }
 }
 
-// MARK: - Native Inset-Grouped Chrome (Apple Reminders / Calendar)
+// MARK: - Native List Helpers & Shared Controls
 
-/// Row highlight identical to a native table cell: system fill flash on press, no scale, no border.
-struct GokeCellPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? Color(.systemFill) : Color.clear)
-    }
-}
-
-/// Inset-grouped container: rows on `secondarySystemGroupedBackground`, 10pt continuous corners,
-/// hairline `Divider`s inset by `dividerInset`. Used instead of per-row bordered cards.
-struct GokeInsetGroup<Item: Identifiable, Row: View>: View {
-    let items: [Item]
-    var dividerInset: CGFloat = 16
-    @ViewBuilder let row: (Item) -> Row
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                row(item)
-                if index < items.count - 1 {
-                    Divider().padding(.leading, dividerInset)
-                }
+extension View {
+    @ViewBuilder
+    func gokeNavigationSubtitle(_ subtitle: String) -> some View {
+        if !subtitle.isEmpty {
+            if #available(iOS 26.0, *) {
+                self.navigationSubtitle(subtitle)
+            } else {
+                self
             }
+        } else {
+            self
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous))
     }
 }
 
@@ -160,6 +142,7 @@ struct GokeAgendaRow: View {
     let listColors: [String: Int]
     let onOpenCourse: (String) -> Void
     let onOpenEvent: (String) -> Void
+    var onEditEvent: ((String) -> Void)? = nil
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
 
@@ -234,7 +217,7 @@ struct GokeAgendaRow: View {
             )
             .gokeZoomSource(id: "event-\(event.id)")
             .contextMenu {
-                Button { onOpenEvent(event.id) } label: { Label("编辑", systemImage: "pencil") }
+                Button { (onEditEvent ?? onOpenEvent)(event.id) } label: { Label("编辑", systemImage: "pencil") }
             }
 
         case .task(let task, let due, let hasTime):
@@ -319,7 +302,7 @@ struct GokeAgendaRowShell: View {
                     Text(time)
                         .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(ongoing ? Color.accentColor : Color.primary)
+                        .foregroundStyle(ongoing ? Color.accentColor : (finished ? Color.secondary : Color.primary))
                         .lineLimit(1)
                     if let endTime {
                         Text(endTime)
@@ -332,13 +315,13 @@ struct GokeAgendaRowShell: View {
                 .frame(width: timeColumnWidth, alignment: .leading)
 
                 Capsule()
-                    .fill(barColor)
+                    .fill(finished ? barColor.opacity(0.45) : barColor)
                     .frame(width: 3)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(finished ? Color.secondary : Color.primary)
                         .lineLimit(2)
                         .truncationMode(.tail)
                     if !subtitle.isEmpty {
@@ -360,13 +343,10 @@ struct GokeAgendaRowShell: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .opacity(finished ? 0.45 : 1)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(GokeCellPressStyle())
+        .foregroundStyle(.primary)
     }
 }
 
@@ -389,7 +369,7 @@ struct GokeTaskRow: View {
             ? (listColor ?? Color.accentColor)
             : (theme.priorityColor(task.priority) ?? listColor ?? Color.secondary)
 
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             GokeReminderCheck(
                 isDone: task.done,
                 tint: tint,
@@ -397,6 +377,7 @@ struct GokeTaskRow: View {
                 simplifyMotion: simplify,
                 onToggle: onToggle
             )
+            .padding(.leading, -10)
 
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -427,14 +408,11 @@ struct GokeTaskRow: View {
                             .truncationMode(.tail)
                     }
                 }
-                .padding(.vertical, 6)
-                .padding(.trailing, 16)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(GokeCellPressStyle())
+            .buttonStyle(.plain)
         }
-        .padding(.leading, 6)
         .animation(GokeMotion.press(reduceMotion: simplify), value: task.done)
     }
 }
@@ -444,11 +422,14 @@ struct GokeEventDetailSheet: View {
     let event: Event
     let snapshot: AppSnapshot
     let onDismiss: () -> Void
+    var onEdit: (() -> Void)? = nil
     let onOpenConvertedTask: (String) -> Void
 
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @State private var isWorking: Bool = false
+    @State private var showConvertConfirm: Bool = false
+    @State private var showDeleteConfirm: Bool = false
 
     private var timeText: String {
         let startDay = event.start.date
@@ -490,68 +471,116 @@ struct GokeEventDetailSheet: View {
 
     var body: some View {
         let pair = theme.courseColor(index: event.colorIndex)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                Capsule()
-                    .fill(pair.foreground)
-                    .frame(width: 3, height: 24)
-                Text(event.title)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let kindLabel {
-                    Text(kindLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        let trimmedLocation = event.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNote = event.note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        NavigationStack {
+            List {
+                Section {
+                    HStack(alignment: .center, spacing: 10) {
+                        Capsule()
+                            .fill(pair.foreground)
+                            .frame(width: 3, height: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(event.title)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text(timeText)
+                                .font(.subheadline)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let kindLabel {
+                        LabeledContent("类型", value: kindLabel)
+                    }
+                    if !trimmedLocation.isEmpty {
+                        LabeledContent("地点", value: trimmedLocation)
+                    }
+                    if let recurrenceLabel {
+                        LabeledContent("重复", value: recurrenceLabel)
+                    }
                 }
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3.weight(.medium))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+
+                if !trimmedNote.isEmpty {
+                    Section("备注") {
+                        Text(trimmedNote)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, -10)
-                .padding(.vertical, -8)
-                .accessibilityLabel("关闭")
+
+                Section {
+                    Button {
+                        showConvertConfirm = true
+                    } label: {
+                        Label("转为待办", systemImage: "checklist")
+                    }
+                    .disabled(isWorking)
+
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("删除日程", systemImage: "trash")
+                    }
+                    .disabled(isWorking)
+                }
             }
-
-            Text(timeText)
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .padding(.leading, 15)
-
-            if !event.location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                infoRow(label: "地点", value: event.location.trimmingCharacters(in: .whitespacesAndNewlines))
+            .listStyle(.insetGrouped)
+            .navigationTitle("日程详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close, action: onDismiss)
+                    } else {
+                        Button("关闭", action: onDismiss)
+                    }
+                }
+                if let onEdit {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("编辑") {
+                            onEdit()
+                            onDismiss()
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
             }
-
-            if let recurrenceLabel {
-                infoRow(label: "重复", value: recurrenceLabel)
+            .confirmationDialog("将此日程转为待办？", isPresented: $showConvertConfirm, titleVisibility: .visible) {
+                Button("转为待办") {
+                    guard !isWorking else { return }
+                    isWorking = true
+                    Task {
+                        let newId = UUID().uuidString.lowercased()
+                        let nextOrder = (snapshot.tasks.map(\.sortOrder).max() ?? 0) + 1
+                        let converted = Self.convertEventToTask(event, id: newId, sortOrder: nextOrder)
+                        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+                        let cs = ChangeSet(
+                            description: "转为待办",
+                            source: .MANUAL,
+                            createdAt: nowMillis,
+                            changes: [
+                                .add(after: .task(converted)),
+                                .remove(before: .event(event))
+                            ]
+                        )
+                        let ok = await actions.commit(cs, label: "已转为待办", undoable: true)
+                        if ok {
+                            onOpenConvertedTask(newId)
+                            onDismiss()
+                        } else {
+                            isWorking = false
+                        }
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("原日程将移入回收站并创建一条待办，可通过撤销恢复。")
             }
-
-            let trimmedNote = event.note.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedNote.isEmpty {
-                Text(trimmedNote)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(
-                        Color(.secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-                    )
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: GokeSpacing.sm) {
-                Button {
+            .confirmationDialog("删除此日程？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("移入回收站", role: .destructive) {
                     guard !isWorking else { return }
                     isWorking = true
                     Task {
@@ -570,72 +599,12 @@ struct GokeEventDetailSheet: View {
                             isWorking = false
                         }
                     }
-                } label: {
-                    Text("删除")
-                        .frame(minHeight: 28)
-                        .padding(.horizontal, 6)
                 }
-                .disabled(isWorking)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(.red)
-
-                Button {
-                    guard !isWorking else { return }
-                    isWorking = true
-                    Task {
-                        let newId = UUID().uuidString.lowercased()
-                        let nextOrder = (snapshot.tasks.map(\.sortOrder).max() ?? 0) + 1
-                        let converted = Self.convertEventToTask(event, id: newId, sortOrder: nextOrder)
-                        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-                        let cs = ChangeSet(
-                            description: "转为待办",
-                            source: .MANUAL,
-                            createdAt: nowMillis,
-                            changes: [
-                                .add(after: .task(converted)),
-                                .remove(before: .event(event))
-                            ]
-                        )
-                        let ok = await actions.commit(cs, label: "已转为待办", undoable: false)
-                        if ok {
-                            onOpenConvertedTask(newId)
-                            onDismiss()
-                        } else {
-                            isWorking = false
-                        }
-                    }
-                } label: {
-                    Text("转为待办")
-                        .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                }
-                .disabled(isWorking)
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("可在回收站恢复")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 20)
-        .padding(.bottom, 24)
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
-    }
-
-    private func infoRow(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .leading)
-            Text(value)
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.leading, 15)
     }
 
     /// Mirrors Android `Unify.eventToTask(e, id, sortOrder)`.
@@ -1153,6 +1122,8 @@ struct TodayView: View {
         .gokeRootScreen()
         .navigationTitle(data.headerTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .gokeNavigationSubtitle(data.headerSubtitle)
+        .toolbarTitleMenu { todayTitleMenu(data: data) }
         .toolbar { todayToolbar(data: data) }
         .task(id: recomputeKey) {
             recomputeDisplayWindow()
@@ -1181,8 +1152,11 @@ struct TodayView: View {
         ) { event in
             GokeEventDetailSheet(
                 event: event,
-                snapshot: container.snapshot,
+                snapshot: container.liveSnapshot,
                 onDismiss: { selectedEvent = nil },
+                onEdit: {
+                    pendingSheetAfterEventDismiss = .eventEdit(eventId: event.id)
+                },
                 onOpenConvertedTask: { taskId in
                     pendingSheetAfterEventDismiss = .todoEdit(taskId: taskId)
                 }
@@ -1193,21 +1167,29 @@ struct TodayView: View {
 
     @ViewBuilder
     private func todayPageView(offset: Int, data: TodayDisplaySnapshot) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Color.clear
-                        .frame(height: 0)
-                        .id("today-top")
-
+        if data.dayEmpty {
+            emptyDayView(data: data)
+        } else {
+            ScrollViewReader { proxy in
+                List {
                     if !data.dayQuiet {
-                        summaryCard(data: data)
+                        Section {
+                            summaryRow(data: data)
+                                .id("today-top")
+                        } footer: {
+                            if #unavailable(iOS 26.0), !data.headerSubtitle.isEmpty {
+                                Text(data.headerSubtitle)
+                                    .monospacedDigit()
+                            }
+                        }
                     }
 
                     if data.overdue.count == 1, let single = data.overdue.first {
                         singleOverdueSection(task: single, data: data)
+                            .id(data.dayQuiet ? "today-top" : "today-overdue")
                     } else if data.overdue.count >= 2 {
-                        overdueTidyBanner(count: data.overdue.count)
+                        overdueTidySection(count: data.overdue.count)
+                            .id(data.dayQuiet ? "today-top" : "today-overdue")
                     }
 
                     if !data.pendingItems.isEmpty {
@@ -1217,70 +1199,77 @@ struct TodayView: View {
                     if !data.doneItems.isEmpty {
                         doneSection(data: data)
                     }
-
-                    if data.dayEmpty {
-                        emptyDayView(data: data)
-                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
-            }
-            .onChange(of: scrollToTopToken) { _, _ in
-                guard offset == scrollToTopTargetOffset else { return }
-                withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
-                    proxy.scrollTo("today-top", anchor: .top)
+                .listStyle(.insetGrouped)
+                .contentMargins(.top, 8, for: .scrollContent)
+                .onChange(of: scrollToTopToken) { _, _ in
+                    guard offset == scrollToTopTargetOffset else { return }
+                    withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                        proxy.scrollTo("today-top", anchor: .top)
+                    }
                 }
             }
         }
     }
 
-    // MARK: - Native Toolbar
+    // MARK: - Native Toolbar & Title Menu
+
+    @ViewBuilder
+    private func todayTitleMenu(data: TodayDisplaySnapshot) -> some View {
+        if !data.headerSubtitle.isEmpty {
+            Text(data.headerSubtitle)
+        }
+        if !data.isToday {
+            Button {
+                jumpToToday()
+            } label: {
+                Label("回到今天", systemImage: "calendar.circle")
+            }
+        }
+        Button {
+            stepDay(by: -1)
+        } label: {
+            Label("前一天", systemImage: "chevron.left")
+        }
+        Button {
+            stepDay(by: 1)
+        } label: {
+            Label("后一天", systemImage: "chevron.right")
+        }
+    }
 
     @ToolbarContentBuilder
     private func todayToolbar(data: TodayDisplaySnapshot) -> some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 0) {
-                Text(data.headerTitle)
-                    .font(.headline)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .contentTransition(simplifyMotion ? .identity : .numericText())
-                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: data.headerTitle)
-                if !data.headerSubtitle.isEmpty {
-                    Text(data.headerSubtitle)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .contentTransition(simplifyMotion ? .identity : .numericText())
-                        .animation(GokeMotion.crossfade(reduceMotion: simplifyMotion), value: data.headerSubtitle)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        }
         if !data.isToday {
             ToolbarItem(placement: .topBarLeading) {
                 Button("回今天") { jumpToToday() }
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                router.presentQuickAdd(
-                    anchorDate: data.date,
-                    defaultStartDate: data.date,
-                    defaultBucket: data.isToday ? .TODAY : nil
-                )
+            Menu {
+                Button {
+                    router.presentQuickAdd(
+                        anchorDate: data.date,
+                        defaultStartDate: data.date,
+                        defaultBucket: data.isToday ? .TODAY : nil
+                    )
+                } label: {
+                    Label("快速添加待办", systemImage: "checkmark.circle")
+                }
+                Button {
+                    router.present(.eventEdit(initialDate: data.date))
+                } label: {
+                    Label("新建日程", systemImage: "calendar.badge.plus")
+                }
             } label: {
-                Label("快速添加", systemImage: "plus")
+                Label("添加", systemImage: "plus")
             }
         }
     }
 
     // MARK: - Summary (inset-grouped)
 
-    private func summaryCard(data: TodayDisplaySnapshot) -> some View {
+    private func summaryRow(data: TodayDisplaySnapshot) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(data.summaryText)
@@ -1311,108 +1300,128 @@ struct TodayView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if data.taskTotal > 0 {
-                TodayProgressRing(
-                    progress: data.taskProgress,
+                TodayProgressGauge(
                     done: data.taskDone,
-                    total: data.taskTotal
+                    total: data.taskTotal,
+                    progress: data.taskProgress,
+                    simplifyMotion: simplifyMotion
                 )
-                .frame(width: 44, height: 44)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(
-            Color(.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-        )
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
+    }
+
+    private struct TodayProgressGauge: View {
+        let done: Int
+        let total: Int
+        let progress: Double
+        let simplifyMotion: Bool
+
+        @State private var isPulsing: Bool = false
+
+        private var clamped: Double { min(max(progress, 0.0), 1.0) }
+        private var complete: Bool { clamped >= 1.0 }
+
+        var body: some View {
+            Gauge(value: clamped) {
+                EmptyView()
+            } currentValueLabel: {
+                Text("\(done)/\(total)")
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(complete ? Color.green : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .contentTransition(simplifyMotion ? .identity : .numericText())
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .tint(complete ? Color.green : Color.accentColor)
+            .scaleEffect(isPulsing ? 0.86 : 0.76)
+            .animation(
+                simplifyMotion ? nil : .spring(response: 0.32, dampingFraction: 0.52),
+                value: isPulsing
+            )
+            .animation(
+                simplifyMotion ? nil : GokeMotion.standard(reduceMotion: false),
+                value: clamped
+            )
+            .frame(width: 44, height: 44)
+            .accessibilityLabel("今日待办进度 \(done) / \(total)")
+            .onChange(of: complete) { oldComplete, newComplete in
+                guard !oldComplete && newComplete && !simplifyMotion else { return }
+                isPulsing = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(260))
+                    isPulsing = false
+                }
+            }
+        }
     }
 
     // MARK: - Sections
 
-    private func sectionHeader(
-        _ title: String,
-        count: Int? = nil,
-        color: Color = .secondary
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(color)
-            Spacer(minLength: 8)
-            if let count {
-                Text("\(count)")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(color)
-            }
-        }
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-
     private func singleOverdueSection(task: GokeTask, data: TodayDisplaySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("已逾期", count: 1, color: .red)
-
-            let resolvedDue = data.overdueEffectiveDues[task.id] ?? task.due
-            let overdueSub: String? = resolvedDue.map {
-                "\(String(format: "%02d-%02d", $0.date.month, $0.date.day)) 起逾期"
+        let resolvedDue = data.overdueEffectiveDues[task.id] ?? task.due
+        let overdueSub: String? = resolvedDue.map {
+            "\(String(format: "%02d-%02d", $0.date.month, $0.date.day)) 起逾期"
+        }
+        return Section {
+            GokeTaskRow(
+                task: task,
+                subtitle: overdueSub,
+                subtitleColor: .red,
+                listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
+                onToggle: { toggleTask(task, done: !task.done, now: data.now) },
+                onOpen: { router.present(.todoEdit(taskId: task.id)) }
+            )
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                taskCompleteSwipeButton(task, now: data.now)
             }
-            GokeInsetGroup(items: [task], dividerInset: 50) { task in
-                GokeTaskRow(
-                    task: task,
-                    subtitle: overdueSub,
-                    subtitleColor: .red,
-                    listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
-                    onToggle: { toggleTask(task, done: !task.done, now: data.now) },
-                    onOpen: { router.present(.todoEdit(taskId: task.id)) }
-                )
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                taskDeleteSwipeButton(task)
+                taskRescheduleSwipeButton(task)
             }
+        } header: {
+            HStack {
+                Text("已逾期")
+                Spacer()
+                Text("1").monospacedDigit()
+            }
+            .foregroundStyle(.red)
         }
     }
 
-    private func overdueTidyBanner(count: Int) -> some View {
-        Button {
-            router.present(.morningTidy)
-        } label: {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.red)
-                Text("已逾期 · \(count)")
-                    .font(.body)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("去整理")
-                    .font(.body)
-                    .foregroundStyle(Color.accentColor)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+    private func overdueTidySection(count: Int) -> some View {
+        Section {
+            Button {
+                router.present(.morningTidy)
+            } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.red)
+                    Text("已逾期 · \(count)")
+                        .font(.body)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("去整理")
+                        .font(.body)
+                        .foregroundStyle(Color.accentColor)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            .accessibilityLabel("已逾期 \(count) 项")
+            .accessibilityHint("去整理")
         }
-        .buttonStyle(GokeCellPressStyle())
-        .background(
-            Color(.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous))
-        .accessibilityLabel("已逾期 \(count) 项")
-        .accessibilityHint("去整理")
     }
 
     private func timelineSection(data: TodayDisplaySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader(data.isToday ? "今日安排" : "当日安排", count: data.pendingItems.count)
-            GokeInsetGroup(items: data.pendingItems) { item in
+        Section {
+            ForEach(data.pendingItems) { item in
                 GokeAgendaRow(
                     item: item,
                     now: data.now,
@@ -1422,7 +1431,10 @@ struct TodayView: View {
                         router.pushCourseDetail(id: courseId)
                     },
                     onOpenEvent: { eventId in
-                        selectedEvent = container.snapshot.events.first { $0.id == eventId && $0.deletedAt == nil }
+                        selectedEvent = container.liveSnapshot.events.first { $0.id == eventId }
+                    },
+                    onEditEvent: { eventId in
+                        router.present(.eventEdit(eventId: eventId))
                     },
                     onOpenTask: { taskId in
                         router.present(.todoEdit(taskId: taskId))
@@ -1431,46 +1443,46 @@ struct TodayView: View {
                         toggleTask(task, done: done, now: data.now)
                     }
                 )
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    if let task = extractTask(from: item) {
+                        taskCompleteSwipeButton(task, now: data.now)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if let task = extractTask(from: item) {
+                        taskDeleteSwipeButton(task)
+                        taskRescheduleSwipeButton(task)
+                    } else if case .event(let event, _, _, _) = item {
+                        eventDeleteSwipeButton(event)
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text(data.isToday ? "今日安排" : "当日安排")
+                Spacer()
+                Text("\(data.pendingItems.count)").monospacedDigit()
             }
         }
     }
 
     private func doneSection(data: TodayDisplaySnapshot) -> some View {
-        let isExpanded = expandedDoneDates.contains(data.date)
         let doneTasks = data.doneItems.compactMap { extractTask(from: $0) }
-        return VStack(alignment: .leading, spacing: 6) {
-            Button {
+        let isExpandedBinding = Binding<Bool>(
+            get: { expandedDoneDates.contains(data.date) },
+            set: { expanded in
                 withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    if isExpanded {
-                        expandedDoneDates.remove(data.date)
-                    } else {
+                    if expanded {
                         expandedDoneDates.insert(data.date)
+                    } else {
+                        expandedDoneDates.remove(data.date)
                     }
                 }
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
-                    Text("已完成")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text("\(data.doneItems.count)")
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(isExpanded ? "已展开" : "已折叠")
-
-            if isExpanded {
-                GokeInsetGroup(items: doneTasks, dividerInset: 50) { task in
+        )
+        return Section {
+            DisclosureGroup(isExpanded: isExpandedBinding) {
+                ForEach(doneTasks) { task in
                     GokeTaskRow(
                         task: task,
                         subtitle: nil,
@@ -1478,28 +1490,89 @@ struct TodayView: View {
                         onToggle: { toggleTask(task, done: !task.done, now: data.now) },
                         onOpen: { router.present(.todoEdit(taskId: task.id)) }
                     )
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        taskCompleteSwipeButton(task, now: data.now)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        taskDeleteSwipeButton(task)
+                        taskRescheduleSwipeButton(task)
+                    }
                 }
-                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            } label: {
+                HStack {
+                    Text("已完成")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(data.doneItems.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
         }
-        .clipped()
     }
 
     private func emptyDayView(data: TodayDisplaySnapshot) -> some View {
-        GokeEmptyState(
-            systemImage: "sun.max.fill",
-            title: data.isToday ? "今天没有安排" : "这一天没有安排",
-            primaryActionTitle: "添加待办",
-            onPrimaryAction: {
+        ContentUnavailableView {
+            Label(data.isToday ? "今天没有安排" : "这一天没有安排", systemImage: "sun.max.fill")
+        } description: {
+            if #unavailable(iOS 26.0), !data.headerSubtitle.isEmpty {
+                Text(data.headerSubtitle)
+                    .monospacedDigit()
+            }
+        } actions: {
+            Button("添加待办") {
                 router.presentQuickAdd(
                     anchorDate: data.date,
                     defaultStartDate: data.date,
                     defaultBucket: data.isToday ? .TODAY : nil
                 )
             }
-        )
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 88)
+            .buttonStyle(.borderedProminent)
+            Button("新建日程") {
+                router.present(.eventEdit(initialDate: data.date))
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Swipe Action Builders
+
+    private func taskCompleteSwipeButton(_ task: GokeTask, now: LocalDateTime) -> some View {
+        Button {
+            toggleTask(task, done: !task.done, now: now)
+        } label: {
+            Label(
+                task.done ? "未完成" : "完成",
+                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
+            )
+        }
+        .tint(task.done ? Color.gray : Color.green)
+    }
+
+    private func taskRescheduleSwipeButton(_ task: GokeTask) -> some View {
+        Button {
+            router.present(.rescheduleTask(taskId: task.id))
+        } label: {
+            Label("改期", systemImage: "calendar.badge.clock")
+        }
+        .tint(.orange)
+    }
+
+    private func taskDeleteSwipeButton(_ task: GokeTask) -> some View {
+        Button(role: .destructive) {
+            deleteTask(task)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+
+    private func eventDeleteSwipeButton(_ event: Event) -> some View {
+        Button(role: .destructive) {
+            deleteEvent(event)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
     }
 
     // MARK: - Lifecycle Helpers
@@ -1513,7 +1586,7 @@ struct TodayView: View {
     }
 
     private func toggleTask(_ task: GokeTask, done: Bool, now: LocalDateTime) {
-        let snap = container.snapshot
+        let snap = container.liveSnapshot
         let blockMins = settingsStore.settings.defaultBlockMinutes
         Task {
             await GokeTaskToggle.toggle(
@@ -1524,6 +1597,44 @@ struct TodayView: View {
                 defaultBlockMinutes: blockMins,
                 actions: actions
             )
+        }
+    }
+
+    private func deleteTask(_ task: GokeTask) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let subtasks = TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: task.id)
+        var changes: [Change] = [.remove(before: .task(task))]
+        for sub in subtasks {
+            changes.append(.remove(before: .task(sub)))
+        }
+        let cs = ChangeSet(
+            description: "删除「\(task.title)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            await actions.commit(cs, label: "已移入回收站")
+        }
+    }
+
+    private func deleteEvent(_ event: Event) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let desc = "删除「\(event.title)」"
+        let cs = ChangeSet(
+            description: desc,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.remove(before: .event(event))]
+        )
+        Task {
+            await actions.commit(cs, label: desc)
+        }
+    }
+
+    private func stepDay(by delta: Int) {
+        withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+            pageOffset += delta
         }
     }
 
@@ -1573,73 +1684,6 @@ struct TodayView: View {
             guard !Task.isCancelled else { break }
             minuteBucket = Int64(Date().timeIntervalSince1970 / 60)
         }
-    }
-}
-
-// MARK: - Progress Ring (Android TodayScreen.kt:ProgressRing Parity)
-
-private struct TodayProgressRing: View, Equatable {
-    let progress: Double
-    let done: Int
-    let total: Int
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.gokePerformance) private var performance
-    @State private var pulseScale: CGFloat = 1.0
-    @State private var wasComplete: Bool = false
-    @State private var pulseTask: Task<Void, Never>?
-
-    nonisolated static func == (lhs: TodayProgressRing, rhs: TodayProgressRing) -> Bool {
-        lhs.done == rhs.done && lhs.total == rhs.total && abs(lhs.progress - rhs.progress) < 0.001
-    }
-
-    var body: some View {
-        let clamped = min(max(progress, 0.0), 1.0)
-        let complete = clamped >= 1.0 && total > 0
-        let simplify = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-        let barColor: Color = complete ? .green : .accentColor
-
-        ZStack {
-            Circle()
-                .stroke(Color(.systemFill), lineWidth: 4)
-            Circle()
-                .trim(from: 0, to: clamped)
-                .stroke(barColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(GokeMotion.standard(reduceMotion: simplify), value: clamped)
-            Text("\(done)/\(total)")
-                .font(.caption2.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(complete ? Color.green : Color.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .contentTransition(simplify ? .identity : .numericText())
-        }
-        .scaleEffect(pulseScale)
-        .onAppear {
-            wasComplete = complete
-        }
-        .onDisappear {
-            pulseTask?.cancel()
-            pulseTask = nil
-        }
-        .onChange(of: complete) { _, isNowComplete in
-            if isNowComplete && !wasComplete && !simplify {
-                pulseTask?.cancel()
-                withAnimation(GokeMotion.pressSpring) {
-                    pulseScale = 1.10
-                }
-                pulseTask = Task {
-                    try? await Task.sleep(for: .milliseconds(110))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(GokeMotion.snappySpring) {
-                        pulseScale = 1.0
-                    }
-                }
-            }
-            wasComplete = isNowComplete
-        }
-        .accessibilityLabel("今日待办进度 \(done) / \(total)")
     }
 }
 

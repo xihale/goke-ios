@@ -20,6 +20,9 @@ struct RootTabView: View {
     /// the active tab (`.timetable` by default) instead of constructing all 5 root tabs upfront.
     @State private var visitedTabs: Set<GokeTab> = [.timetable]
     @State private var updateManager = AppUpdateManager.shared
+    @State private var quickAddDetent: PresentationDetent = .height(210)
+    @State private var quickAddHandoffDraft: TodoEditDraft?
+    @State private var pendingQuickAddHandoffDraft: TodoEditDraft?
 
     init(screens: GokeRootScreensWiring = GokeRootScreensWiring()) {
         self.screens = screens
@@ -29,12 +32,27 @@ struct RootTabView: View {
         visitedTabs.contains(tab) || router.selectedTab == tab || !router.path(for: tab).isEmpty
     }
 
-    /// Tabs are covered by a full modal sheet that hosts its own toast. QuickAdd is a compact,
-    /// intrinsically sized sheet, so the root toast stays active behind/above it.
+    /// Tabs are covered whenever a modal sheet (including QuickAdd, its full-editor handoff,
+    /// or the app update prompt) is presented and hosts its own toast.
     private var tabsCoveredBySheet: Bool {
-        guard let sheet = router.activeSheet else { return false }
-        if case .quickAdd = sheet { return false }
-        return true
+        router.activeSheet != nil || quickAddHandoffDraft != nil || updateManager.isSheetPresented
+    }
+
+    /// Defers `AppUpdateSheet` while another root sheet is active so SwiftUI never collides two sheets.
+    private var updateSheetBinding: Binding<Bool> {
+        Binding(
+            get: {
+                updateManager.isSheetPresented
+                    && updateManager.availableUpdate != nil
+                    && router.activeSheet == nil
+                    && quickAddHandoffDraft == nil
+            },
+            set: { isPresented in
+                if !isPresented {
+                    updateManager.dismissSheet()
+                }
+            }
+        )
     }
 
     private var tabSelectionBinding: Binding<GokeTab> {
@@ -68,12 +86,23 @@ struct RootTabView: View {
         .tag(tab)
     }
 
-    /// `.quickAdd` is presented bare (it owns its detents, background interaction, and dismiss guard);
-    /// every other sheet gets the toast host.
+    /// Every modal sheet gets the toast host. `.quickAdd` uses the compact keyboard-docked
+    /// detent with `.gokeSheet` chrome and hands off drafts directly to `TodoEditView`.
     @ViewBuilder
     private func sheetContent(for sheet: GokeSheet) -> some View {
-        if case .quickAdd = sheet {
-            screens.makeSheetContent(for: sheet)
+        if case .quickAdd(let initialText, let initialDate) = sheet {
+            QuickAddSheet(
+                initialText: initialText,
+                initialDate: initialDate,
+                selectedDetent: $quickAddDetent,
+                onOpenDetail: { draft in
+                    pendingQuickAddHandoffDraft = draft
+                    router.activeSheet = nil
+                }
+            )
+            .gokeSheet(detents: [])
+            .presentationDetents([.height(210), .medium, .large], selection: $quickAddDetent)
+            .gokeToastHost()
         } else {
             screens.makeSheetContent(for: sheet)
                 .gokeToastHost()
@@ -92,8 +121,18 @@ struct RootTabView: View {
                 tabHost(.me) { screens.makeMeView() }
             }
             .gokeAdaptiveTabBarMinimize()
-            .sheet(item: router.sheetBinding) { sheet in
+            .sheet(item: router.sheetBinding, onDismiss: {
+                if let draft = pendingQuickAddHandoffDraft {
+                    pendingQuickAddHandoffDraft = nil
+                    quickAddHandoffDraft = draft
+                }
+            }) { sheet in
                 sheetContent(for: sheet)
+            }
+            .sheet(item: $quickAddHandoffDraft) { draft in
+                TodoEditView(draft: draft, isSheet: true)
+                    .gokeSheet(detents: [.large])
+                    .gokeToastHost()
             }
         }
         .onAppear {
@@ -103,7 +142,7 @@ struct RootTabView: View {
         .task {
             await updateManager.checkOnLaunchIfNeeded()
         }
-        .sheet(isPresented: $updateManager.isSheetPresented) {
+        .sheet(isPresented: updateSheetBinding) {
             if let update = updateManager.availableUpdate {
                 AppUpdateSheet(
                     update: update,
@@ -117,6 +156,7 @@ struct RootTabView: View {
                     }
                 )
                 .gokeSheet(detents: [.medium, .large])
+                .gokeToastHost()
             }
         }
         .onChange(of: router.selectedTab) { _, newTab in
@@ -125,11 +165,8 @@ struct RootTabView: View {
         .onChange(of: settingsStore.settings.hapticFeedback) { _, _ in
             wireFeedbackPreferences()
         }
-        .onChange(of: settingsStore.settings.soundFeedback) { oldValue, newValue in
+        .onChange(of: settingsStore.settings.soundFeedback) { _, _ in
             wireFeedbackPreferences()
-            if !oldValue && newValue {
-                GokeFeedback.previewSound()
-            }
         }
     }
 
@@ -179,13 +216,15 @@ private struct GokeTabNavigationHost<Root: View>: View {
         }
         .toolbar(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
         #if canImport(UIKit)
-        .background(
-            GokeTabBarVisibilityBridge(
-                isActiveTab: isSelectedTab,
-                isTabBarHidden: shouldHideTabBar
-            )
-            .allowsHitTesting(false)
-        )
+        .background {
+            if #unavailable(iOS 18.0) {
+                GokeTabBarVisibilityBridge(
+                    isActiveTab: isSelectedTab,
+                    isTabBarHidden: shouldHideTabBar
+                )
+                .allowsHitTesting(false)
+            }
+        }
         #endif
         .gokeToastHost(isActive: isToastActive)
         .environment(\.gokeZoomNamespace, zoomNamespace)

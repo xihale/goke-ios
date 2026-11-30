@@ -102,11 +102,6 @@ extension View {
         }
     }
 
-    /// Grouped card surface (`secondarySystemGroupedBackground`, `GokeRadius.card`).
-    func gokeGroupedCard(padding: CGFloat = GokeSpacing.lg) -> some View {
-        modifier(GokeGroupedCardModifier(padding: padding))
-    }
-
     /// Dynamic-Type-safe minimum tap target (grows, never clips).
     func gokeMinTapTarget(_ size: CGFloat = 44) -> some View {
         frame(minWidth: size, minHeight: size)
@@ -144,22 +139,6 @@ private struct GokeRootScreenModifier: ViewModifier {
         case .grouped: theme.groupedBackground
         case .plain: theme.systemBackground
         }
-    }
-}
-
-private struct GokeGroupedCardModifier: ViewModifier {
-    let padding: CGFloat
-
-    @Environment(\.gokeTheme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                theme.groupedSurface,
-                in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
-            )
     }
 }
 

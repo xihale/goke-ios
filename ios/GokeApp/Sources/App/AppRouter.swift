@@ -53,7 +53,6 @@ enum GokeRoute: Hashable, Sendable {
     case grades
     case physicalTest
     case classrooms
-    case campusResources(initialTab: Int = 0, initialQuery: String = "", initialCode: String = "")
     case hotWater(autoToggle: Bool = false)
     case hotWaterBills
     case calendarSync
@@ -65,7 +64,6 @@ enum GokeRoute: Hashable, Sendable {
     case appearance
     case preferences
     case reminders
-    case widgetsGallery
     case about
 }
 
@@ -235,6 +233,19 @@ public final class AppRouter {
         var current = path(for: targetTab)
         current.append(route)
         setPath(current, for: targetTab)
+    }
+
+    /// Atomically replaces the navigation stack for `tab` with `routes` in a single `NavigationPath`
+    /// update, avoiding SwiftUI/UIKit pop-then-push transition races during deep-link routing.
+    func setRoutes(_ routes: [GokeRoute], in tab: GokeTab) {
+        if selectedTab != tab {
+            selectedTab = tab
+        }
+        var next = NavigationPath()
+        for route in routes {
+            next.append(route)
+        }
+        setPath(next, for: tab)
     }
 
     /// Pushes `CourseDetailView` onto `tab` (or `selectedTab`) with an optional disambiguated
@@ -434,79 +445,45 @@ public final class AppRouter {
             return true
 
         case "jxfw":
-            selectTab(.me, popToRoot: true)
-            push(.jxfw, in: .me)
+            setRoutes([.jxfw], in: .me)
             return true
 
         case "notices", "jxfwnotices":
-            selectTab(.me, popToRoot: true)
-            push(.jxfwNotices, in: .me)
-            return true
-
-        case "droprelay", "resources", "campusresources":
-            selectTab(.me, popToRoot: true)
-            let code = queryValue("code") ?? ""
-            let query = queryValue("q") ?? queryValue("query") ?? ""
-            let tab = Int(queryValue("tab") ?? "") ?? (code.isEmpty ? 0 : 1)
-            push(.campusResources(initialTab: tab, initialQuery: query, initialCode: code), in: .me)
+            setRoutes([.jxfwNotices], in: .me)
             return true
 
         case "xsxk", "courseselection":
-            selectTab(.me, popToRoot: true)
-            push(.courseSelection, in: .me)
+            setRoutes([.courseSelection], in: .me)
             return true
 
         case "grades":
-            selectTab(.me, popToRoot: true)
-            push(.grades, in: .me)
+            setRoutes([.grades], in: .me)
             return true
 
         case "tzcs", "physicaltest":
-            selectTab(.me, popToRoot: true)
-            push(.physicalTest, in: .me)
+            setRoutes([.physicalTest], in: .me)
             return true
 
         case "classrooms", "jwcwx":
-            selectTab(.me, popToRoot: true)
-            push(.classrooms, in: .me)
+            setRoutes([.classrooms], in: .me)
             return true
 
         case "hotwater":
-            let wasOnMeWithStack = selectedTab == .me && !mePath.isEmpty
-            selectTab(.me, popToRoot: true)
             let isBills = pathSegments.first?.lowercased() == "bills"
             let shouldToggle = queryValue("action")?.lowercased() == "toggle"
-            let applyRoutes = { @MainActor [weak self] in
-                guard let self else { return }
-                if isBills {
-                    self.push(.hotWater(autoToggle: false), in: .me)
-                    self.push(.hotWaterBills, in: .me)
-                } else {
-                    self.push(.hotWater(autoToggle: shouldToggle), in: .me)
-                }
-            }
-            if wasOnMeWithStack {
-                Task { @MainActor in
-                    applyRoutes()
-                }
+            if isBills {
+                setRoutes([.hotWater(autoToggle: false), .hotWaterBills], in: .me)
             } else {
-                applyRoutes()
+                setRoutes([.hotWater(autoToggle: shouldToggle)], in: .me)
             }
-            return true
-
-        case "widgets":
-            selectTab(.me, popToRoot: true)
-            push(.widgetsGallery, in: .me)
             return true
 
         case "appearance":
-            selectTab(.me, popToRoot: true)
-            push(.appearance, in: .me)
+            setRoutes([.appearance], in: .me)
             return true
 
         case "preferences", "prefs":
-            selectTab(.me, popToRoot: true)
-            push(.preferences, in: .me)
+            setRoutes([.preferences], in: .me)
             return true
 
         case "me", "settings":

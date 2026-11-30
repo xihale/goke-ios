@@ -182,7 +182,8 @@ private struct TodayOverviewWidgetView: View {
 
     private var mediumLayout: some View {
         let maxRows = 3
-        let scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxRows))
+        let maxScheduleRows = entry.todayTasks.isEmpty ? maxRows : max(1, maxRows - 1)
+        let scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxScheduleRows))
         let taskAllowance = max(0, maxRows - scheduleSlice.count)
         let taskSlice = Array(entry.todayTasks.prefix(taskAllowance))
         let isEmpty = scheduleSlice.isEmpty && taskSlice.isEmpty
@@ -341,6 +342,25 @@ private struct TodayOverviewWidgetView: View {
                 }
             }
             Spacer(minLength: 0)
+            if !entry.todayTasks.isEmpty {
+                let overdueCount = entry.todayTasks.filter { entry.isOverdue($0) }.count
+                Text(overdueCount > 0 ? "\(overdueCount) 逾期" : "\(entry.todayTasks.count) 待办")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        isAccented
+                            ? Color.primary
+                            : (overdueCount > 0 ? theme.error : theme.accent)
+                    )
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        (isAccented
+                            ? Color.primary.opacity(0.14)
+                            : (overdueCount > 0 ? theme.error.opacity(0.14) : theme.accentContainer)),
+                        in: Capsule()
+                    )
+            }
             WidgetQuickAddButton(theme: theme, isAccented: isAccented)
         }
     }

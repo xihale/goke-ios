@@ -230,6 +230,9 @@ public struct JxfwNoticesView: View {
     @State private var store = JxfwNoticesStore.shared
     @State private var filter: NoticeFilter = .all
     @State private var showSourcesSheet: Bool = false
+    @State private var hasSavedCredentials: Bool = false
+    @State private var selectedNotice: JxfwNotice?
+    @State private var didEnableSourceInSheet: Bool = false
 
     public init() {}
 
@@ -256,9 +259,13 @@ public struct JxfwNoticesView: View {
     public var body: some View {
         VStack(spacing: 0) {
             if !store.isSupported {
-                CampusUnsupportedBanner(
-                    message: "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
+                Label(
+                    "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
+                    systemImage: "exclamationmark.triangle.fill"
                 )
+                .font(.footnote)
+                .foregroundStyle(theme.error)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, GokeSpacing.lg)
                 .padding(.top, GokeSpacing.sm)
             }
@@ -306,7 +313,8 @@ public struct JxfwNoticesView: View {
                     .listRowBackground(theme.surface)
                 }
                 .listStyle(.insetGrouped)
-                .gokePaperListStyle()
+                .scrollContentBackground(.hidden)
+                .gokeRootScreen(background: .grouped)
                 .refreshable {
                     await store.refresh(force: true)
                 }
@@ -347,12 +355,25 @@ public struct JxfwNoticesView: View {
                 .accessibilityLabel("刷新教务通知")
             }
         }
-        .sheet(isPresented: $showSourcesSheet) {
+        .sheet(isPresented: $showSourcesSheet, onDismiss: {
+            if didEnableSourceInSheet {
+                didEnableSourceInSheet = false
+                Task { await store.refresh(force: true) }
+            }
+        }) {
             sourcesConfigSheet
                 .gokeSheet(detents: [.medium])
         }
+        .sheet(item: $selectedNotice) { notice in
+            noticeDetailSheet(notice)
+                .gokeSheet(detents: [.medium, .large])
+        }
+        .onAppear {
+            Task { await refreshCredentialState() }
+        }
         .task {
             store.hydrate()
+            await refreshCredentialState()
             if !store.publicEnabled && store.internalEnabled {
                 filter = .internal
             } else if store.publicEnabled && !store.internalEnabled {
@@ -364,10 +385,25 @@ public struct JxfwNoticesView: View {
         }
     }
 
+    private func refreshCredentialState() async {
+        let account = (try? await KeychainStore.shared.get(.jxfwAccount)) ?? nil
+        let password = (try? await KeychainStore.shared.get(.jxfwPassword)) ?? nil
+        let bound = !(account ?? "").isEmpty && !(password ?? "").isEmpty
+        let wasBound = hasSavedCredentials
+        hasSavedCredentials = bound
+        if bound && !wasBound && store.internalEnabled && !store.notices.contains(where: { $0.source == .internal }) {
+            await store.refresh(force: false)
+        }
+    }
+
+    private var needsJxfwBindingForInternal: Bool {
+        filter == .internal && !selectedSourceDisabled && !hasSavedCredentials
+    }
+
     @ViewBuilder
     private var emptyContent: some View {
         ScrollView {
-            VStack(spacing: GokeSpacing.lg) {
+            VStack(spacing: 0) {
                 if let err = store.lastError {
                     Label {
                         Text(err)
@@ -377,27 +413,39 @@ public struct JxfwNoticesView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(theme.error)
                     }
-                    .padding(GokeSpacing.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.errorContainer, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
                     .padding(.horizontal, GokeSpacing.lg)
+                    .padding(.vertical, GokeSpacing.sm)
                 }
 
-                GokeEmptyState(
-                    systemImage: "bell",
-                    title: emptyTitle,
-                    subtitle: emptyHint,
-                    primaryActionTitle: selectedSourceDisabled ? "开启通知来源" : "立即刷新",
-                    onPrimaryAction: {
-                        if selectedSourceDisabled {
+                ContentUnavailableView {
+                    Label(emptyTitle, systemImage: needsJxfwBindingForInternal ? "person.crop.circle.badge.exclamationmark" : "bell")
+                } description: {
+                    Text(emptyHint)
+                } actions: {
+                    if selectedSourceDisabled {
+                        Button("开启通知来源") {
                             showSourcesSheet = true
-                        } else {
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else if needsJxfwBindingForInternal {
+                        NavigationLink(value: GokeRoute.jxfw) {
+                            Text("绑定教务账号")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("立即刷新") {
                             Task { await store.refresh(force: true) }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
-                )
-                .padding(.top, 36)
+                }
+                .padding(.top, GokeSpacing.xl)
             }
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            await store.refresh(force: true)
         }
     }
 
@@ -433,13 +481,15 @@ public struct JxfwNoticesView: View {
             store.markRead(notice.id)
             if !notice.url.isEmpty, let url = URL(string: notice.url) {
                 openURL(url)
+            } else {
+                selectedNotice = notice
             }
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 if unread {
-                    Circle()
-                        .fill(theme.accent)
-                        .frame(width: 7, height: 7)
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 7))
+                        .foregroundStyle(theme.accent)
                         .padding(.top, 7)
                 }
 
@@ -451,10 +501,9 @@ public struct JxfwNoticesView: View {
                         .lineLimit(2)
 
                     HStack(spacing: 8) {
-                        GokeBadge(
-                            isInternal ? "站内" : "公告",
-                            tone: isInternal ? .secondary : .muted
-                        )
+                        Text(isInternal ? "站内" : "公告")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(isInternal ? theme.secondary : theme.muted)
 
                         if !notice.date.isEmpty {
                             Text(notice.date)
@@ -469,6 +518,10 @@ public struct JxfwNoticesView: View {
                             Image(systemName: "arrow.up.right.square")
                                 .font(.caption)
                                 .foregroundStyle(theme.muted.opacity(0.75))
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(theme.muted.opacity(0.75))
                         }
                     }
                 }
@@ -476,7 +529,53 @@ public struct JxfwNoticesView: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.mintRow)
+    }
+
+    private func noticeDetailSheet(_ notice: JxfwNotice) -> some View {
+        let isInternal = notice.source == .internal
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: GokeSpacing.md) {
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text(isInternal ? "站内消息" : "公开公告")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isInternal ? theme.secondary : theme.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                (isInternal ? theme.secondary : theme.accent).opacity(0.12),
+                                in: Capsule()
+                            )
+
+                        if !notice.date.isEmpty {
+                            Text(notice.date)
+                                .font(GokeTypography.labelMedium)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.muted)
+                        }
+                    }
+
+                    Text(notice.title)
+                        .font(.body)
+                        .foregroundStyle(theme.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(GokeSpacing.lg)
+            }
+            .gokeRootScreen(background: .grouped)
+            .navigationTitle("通知详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        selectedNotice = nil
+                    }
+                }
+            }
+        }
     }
 
     private var sourcesConfigSheet: some View {
@@ -485,11 +584,21 @@ public struct JxfwNoticesView: View {
                 Section {
                     Toggle("教务处公开公告", isOn: Binding(
                         get: { store.publicEnabled },
-                        set: { store.setPublicEnabled($0) }
+                        set: { newValue in
+                            if !store.publicEnabled && newValue {
+                                didEnableSourceInSheet = true
+                            }
+                            store.setPublicEnabled(newValue)
+                        }
                     ))
                     Toggle("教务系统站内消息", isOn: Binding(
                         get: { store.internalEnabled },
-                        set: { store.setInternalEnabled($0) }
+                        set: { newValue in
+                            if !store.internalEnabled && newValue {
+                                didEnableSourceInSheet = true
+                            }
+                            store.setInternalEnabled(newValue)
+                        }
                     ))
                 } header: {
                     Text("通知来源")
@@ -498,7 +607,8 @@ public struct JxfwNoticesView: View {
                 }
                 .listRowBackground(theme.surface)
             }
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("通知来源")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

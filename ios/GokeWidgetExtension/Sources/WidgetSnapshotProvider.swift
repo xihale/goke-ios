@@ -835,11 +835,12 @@ struct WidgetQuickAddButton: View {
                 )
                 .widgetAccentable()
         }
+        .accessibilityLabel("快速添加待办")
     }
 }
 
-/// Shared 24×24pt interactive rounded-square `MintCheck` checkbox (16×16 visual box) for Todo & Today widgets.
-/// Pair with `.padding(.leading, WidgetMetrics.checkOpticalLeading)` (`-4pt`) so the visual box left edge
+/// Shared 24×24pt interactive circular `MintCheck` checkbox (16×16 visual circle) for Todo & Today widgets.
+/// Pair with `.padding(.leading, WidgetMetrics.checkOpticalLeading)` (`-4pt`) so the visual circle left edge
 /// aligns flush at `x = 0pt` with the widget header.
 struct WidgetMintCheckButton: View {
     let task: GokeTask
@@ -857,14 +858,14 @@ struct WidgetMintCheckButton: View {
         Button(intent: ToggleWidgetTaskIntent(taskId: task.id)) {
             ZStack {
                 if task.done {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    Circle()
                         .fill(isAccented ? Color.primary : theme.accent)
                         .frame(width: WidgetMetrics.checkBoxSize, height: WidgetMetrics.checkBoxSize)
                     Image(systemName: "checkmark")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(isAccented ? Color.black : theme.onAccent)
                 } else {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    Circle()
                         .strokeBorder(strokeColor, lineWidth: 1.5)
                         .frame(width: WidgetMetrics.checkBoxSize, height: WidgetMetrics.checkBoxSize)
                 }
@@ -874,6 +875,7 @@ struct WidgetMintCheckButton: View {
         }
         .buttonStyle(.plain)
         .widgetAccentable(task.done || overdue)
+        .accessibilityLabel(task.done ? "标记「\(task.title)」为未完成" : "完成「\(task.title)」")
     }
 }
 

@@ -16,6 +16,8 @@ struct GokeClassLiveActivity: Widget {
                 state: context.state
             )
             .widgetURL(WidgetDeepLink.course(context.attributes.courseId))
+            .activityBackgroundTint(Color(.systemBackground).opacity(0.85))
+            .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
             let pair = Self.coursePair(for: context.attributes.colorIndex)
             let state = context.state
@@ -43,7 +45,7 @@ struct GokeClassLiveActivity: Widget {
 
                 DynamicIslandExpandedRegion(.trailing) {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Self.countdownText(state: state, phase: phase)
+                        Self.countdownText(state: state, phase: phase, isExam: isExam)
                             .font(.system(size: 15, weight: .bold, design: .monospaced))
                             .foregroundStyle(brightText)
                             .monospacedDigit()
@@ -103,18 +105,21 @@ struct GokeClassLiveActivity: Widget {
                     .environment(\.colorScheme, .dark)
                 }
             } compactLeading: {
+                let compactName = isExam
+                    ? WidgetFormat.splitExamDisplay(attributes.courseName).title
+                    : attributes.courseName
                 HStack(spacing: 5) {
                     Circle()
                         .fill(brightTint)
                         .frame(width: 6, height: 6)
-                    Text(String(attributes.courseName.prefix(4)))
+                    Text(String(compactName.prefix(4)))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
                 .environment(\.colorScheme, .dark)
             } compactTrailing: {
-                Self.countdownText(state: state, phase: phase)
+                Self.countdownText(state: state, phase: phase, isExam: isExam)
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(brightText)
                     .monospacedDigit()
@@ -192,7 +197,7 @@ struct GokeClassLiveActivity: Widget {
     }
 
     @ViewBuilder
-    static func countdownText(state: GokeClassActivityState, phase: ClassActivityPhase) -> some View {
+    static func countdownText(state: GokeClassActivityState, phase: ClassActivityPhase, isExam: Bool = false) -> some View {
         switch phase {
         case .upcoming:
             if state.startDate > Date.now {
@@ -209,7 +214,7 @@ struct GokeClassLiveActivity: Widget {
                 Text("进行中")
             }
         case .ended:
-            Text("已下课")
+            Text(isExam ? "已结束" : "已下课")
         }
     }
 }
@@ -221,10 +226,8 @@ private struct ClassLiveActivityLockScreenView: View {
     let attributes: GokeClassActivityAttributes
     let state: GokeClassActivityState
 
-    private var theme: GokeTheme {
-        let settings = AppGroupContainer.shared.readWidgetSnapshot()?.settings ?? .default
-        return GokeTheme.resolve(settings: settings)
-    }
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.colorScheme) private var colorScheme
 
     private var pair: CourseColorPair {
         GokeClassLiveActivity.coursePair(for: attributes.colorIndex)
@@ -234,26 +237,29 @@ private struct ClassLiveActivityLockScreenView: View {
         let phase = GokeClassLiveActivity.effectivePhase(state: state)
         let isExam = GokeClassLiveActivity.isExam(attributes)
         let venueText = GokeClassLiveActivity.formattedRoom(state.room, isExam: isExam)
+        let accentColor: Color = isExam
+            ? (colorScheme == .dark ? Color(red: 0.80, green: 0.62, blue: 1.0) : .purple)
+            : (colorScheme == .dark ? pair.darkBarColor : pair.barColor)
 
         VStack(alignment: .leading, spacing: 8) {
             // Row 1: quiet botanical dot + status/period + right-aligned bold countdown
             HStack(alignment: .center, spacing: 6) {
                 Circle()
-                    .fill(isExam ? theme.tertiary : pair.barColor)
+                    .fill(isLuminanceReduced ? Color.secondary : accentColor)
                     .frame(width: 7, height: 7)
 
                 Text("\(GokeClassLiveActivity.phaseLabel(phase, isExam: isExam)) · \(attributes.periodRangeText)")
                     .font(.system(size: 11.5, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .layoutPriority(1)
 
                 Spacer(minLength: 6)
 
-                GokeClassLiveActivity.countdownText(state: state, phase: phase)
+                GokeClassLiveActivity.countdownText(state: state, phase: phase, isExam: isExam)
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isExam ? theme.tertiary : pair.foreground)
+                    .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
@@ -264,7 +270,7 @@ private struct ClassLiveActivityLockScreenView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(attributes.courseName)
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(theme.ink)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .layoutPriority(1)
 
@@ -274,12 +280,12 @@ private struct ClassLiveActivityLockScreenView: View {
                     Text(venueText)
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
 
-            // Row 3: thin progress bar only while ongoing
+            // Row 3: native live progress bar while ongoing
             if phase == .inProgress, state.endDate > state.startDate {
                 ProgressView(
                     timerInterval: state.startDate...state.endDate,
@@ -289,7 +295,7 @@ private struct ClassLiveActivityLockScreenView: View {
                 } currentValueLabel: {
                     EmptyView()
                 }
-                .tint(isExam ? theme.tertiary : pair.barColor)
+                .tint(isLuminanceReduced ? Color.secondary : accentColor)
             }
 
             // Optional quiet footer for next class only
@@ -297,13 +303,11 @@ private struct ClassLiveActivityLockScreenView: View {
                 let nextRoom = state.nextCourseRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 Text("下节：\(nextName)\(nextRoom.isEmpty ? "" : " · \(nextRoom)")")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .activityBackgroundTint(theme.paper)
-        .activitySystemActionForegroundColor(theme.accent)
     }
 }

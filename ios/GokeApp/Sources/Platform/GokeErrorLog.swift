@@ -176,8 +176,8 @@ public actor GokeErrorLog {
     /// Builds a copy-ready multi-entry diagnostic report string.
     public func formattedDiagnosticReport(limit: Int = 10) -> String {
         let items = Array(entries().prefix(max(1, limit)))
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        let version = GokeAppVersion.displayVersion
+        let build = GokeAppVersion.buildNumber
         let header = [
             "=== Goke iOS Diagnostic Report ===",
             "Version: v\(version) (\(build))",
@@ -259,8 +259,8 @@ public actor GokeErrorLog {
         timestampMillis: Int64
     ) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(timestampMillis) / 1000.0)
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        let version = GokeAppVersion.displayVersion
+        let build = GokeAppVersion.buildNumber
 
         var lines: [String] = [
             "=== Goke Error Entry ===",

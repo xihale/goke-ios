@@ -65,10 +65,10 @@ public struct CourseSelectionView: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
-    @Namespace private var xkNamespace
-
     @State private var username: String = ""
     @State private var password: String = ""
+    @State private var loginUsername: String = ""
+    @State private var loginPassword: String = ""
     @State private var hasCredentials: Bool = false
 
     @State private var window: XkWindowStatus?
@@ -106,31 +106,55 @@ public struct CourseSelectionView: View {
         }
     }
 
+    private var visibleEnrolled: [XkCourseItem] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, (window?.isOpen != true || activeTab == .enrolled) else {
+            return enrolled
+        }
+        return enrolled.filter { item in
+            item.displayName.localizedCaseInsensitiveContains(query)
+                || item.name.localizedCaseInsensitiveContains(query)
+                || item.teacher.localizedCaseInsensitiveContains(query)
+                || item.category.localizedCaseInsensitiveContains(query)
+                || item.classGroup.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var searchPromptText: String {
+        if window?.isOpen == true && activeTab == .available {
+            return "按\(searchKey.title)搜索可选课程"
+        }
+        return "搜索已选课程（课程名/教师）"
+    }
+
     private var hasMore: Bool {
         !reachedEnd && available.count < availableTotal
+    }
+
+    private var hasActiveFilters: Bool {
+        onlyHasSeats || onlyNoConflict || searchKey != .courseName
     }
 
     public var body: some View {
         Group {
             if !container.jxfwClient.isSupported && window == nil && !isLoading {
-                GokeEmptyState(
+                ContentUnavailableView(
+                    "开源构建未包含教务适配器",
                     systemImage: "graduationcap",
-                    title: "开源构建未包含教务适配器",
-                    subtitle: "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
-                    primaryActionTitle: nil,
-                    onPrimaryAction: nil
+                    description: Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !hasCredentials && window == nil && !isLoading {
-                GokeEmptyState(
-                    systemImage: "graduationcap",
-                    title: "尚未登录教务",
-                    subtitle: "请先绑定广工教务账号",
-                    primaryActionTitle: "登录教务",
-                    onPrimaryAction: {
-                        activeSheet = .login
+                ContentUnavailableView {
+                    Label("尚未登录教务", systemImage: "graduationcap")
+                } description: {
+                    Text("请先绑定广工教务账号")
+                } actions: {
+                    Button("登录教务") {
+                        openLoginSheet()
                     }
-                )
+                    .buttonStyle(.borderedProminent)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if window == nil && isLoading && errorMessage == nil {
                 VStack(spacing: GokeSpacing.md) {
@@ -155,21 +179,30 @@ public struct CourseSelectionView: View {
                                 }
 
                                 HStack(spacing: GokeSpacing.md) {
-                                    GokeMintActionPill("重试", style: .surface) {
+                                    Button("重试") {
                                         Task { await loadCourseSelection(page: 1) }
                                     }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
 
-                                    GokeMintActionPill("重新登录", style: .surface) {
-                                        activeSheet = .login
+                                    Button("重新登录") {
+                                        openLoginSheet()
                                     }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
 
                                     if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                                        GokeMintActionPill("复制报错信息", style: .surface) {
+                                        Button("复制报错信息") {
                                             #if canImport(UIKit)
                                             UIPasteboard.general.string = errorMessage
                                             #endif
                                             actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                         }
+                                        .buttonStyle(.bordered)
+                                        .buttonBorderShape(.capsule)
+                                        .controlSize(.small)
                                     }
                                 }
                             }
@@ -191,7 +224,6 @@ public struct CourseSelectionView: View {
                             openSummarySection(window)
                             tabSwitcherSection
                             if activeTab == .available {
-                                searchAndFilterSection
                                 availableCoursesSection(canDrop: window.canDrop)
                             } else {
                                 enrolledCoursesSection(canDrop: window.canDrop, showHeader: false)
@@ -200,10 +232,26 @@ public struct CourseSelectionView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
-                .gokePaperListStyle()
-                .searchable(text: $searchQuery, prompt: "按\(searchKey.title)搜索可选课程")
+                .scrollContentBackground(.hidden)
+                .gokeRootScreen(background: .grouped)
+                .searchable(text: $searchQuery, prompt: searchPromptText)
                 .onSubmit(of: .search) {
+                    guard window?.isOpen == true && activeTab == .available else { return }
                     Task { await loadCourseSelection(page: 1) }
+                }
+                .onChange(of: searchQuery) { oldValue, newValue in
+                    guard window?.isOpen == true && activeTab == .available else { return }
+                    let wasNonEmpty = !oldValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    let isNowEmpty = newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if wasNonEmpty && isNowEmpty {
+                        Task { await loadCourseSelection(page: 1) }
+                    }
+                }
+                .onChange(of: searchKey) { _, _ in
+                    guard window?.isOpen == true && activeTab == .available else { return }
+                    if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Task { await loadCourseSelection(page: 1) }
+                    }
                 }
                 .refreshable {
                     await loadCourseSelection(page: 1)
@@ -218,8 +266,38 @@ public struct CourseSelectionView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if window?.isOpen == true && activeTab == .available {
+                    Menu {
+                        Picker("搜索范围", selection: $searchKey) {
+                            ForEach(XkSearchKey.allCases) { key in
+                                Text(key.title).tag(key)
+                            }
+                        }
+
+                        Divider()
+
+                        Toggle("仅看有余量", isOn: $onlyHasSeats)
+                        Toggle("仅看无冲突", isOn: $onlyNoConflict)
+
+                        if onlyHasSeats || onlyNoConflict {
+                            Divider()
+                            Button("重置筛选", role: .destructive) {
+                                onlyHasSeats = false
+                                onlyNoConflict = false
+                            }
+                        }
+                    } label: {
+                        Image(
+                            systemName: hasActiveFilters
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                    }
+                    .accessibilityLabel("筛选与搜索范围")
+                }
+
                 Button {
-                    activeSheet = .login
+                    openLoginSheet()
                 } label: {
                     Image(systemName: "person.crop.circle")
                 }
@@ -307,7 +385,8 @@ public struct CourseSelectionView: View {
     // MARK: - Sections
 
     private func closedWindowSection(_ window: XkWindowStatus) -> some View {
-        Section {
+        let cleanedNotice = Self.sanitizedHeaderNotice(window.headerNotice, window: window)
+        return Section {
             VStack(alignment: .leading, spacing: GokeSpacing.sm) {
                 HStack(spacing: GokeSpacing.sm) {
                     Image(systemName: "clock.badge.exclamationmark")
@@ -318,8 +397,8 @@ public struct CourseSelectionView: View {
                         .foregroundStyle(theme.ink)
                 }
 
-                if !window.headerNotice.isEmpty {
-                    Text(window.headerNotice)
+                if !cleanedNotice.isEmpty {
+                    Text(cleanedNotice)
                         .font(.subheadline)
                         .foregroundStyle(theme.muted)
                 }
@@ -332,8 +411,8 @@ public struct CourseSelectionView: View {
                 creditWalletRow(wallet)
             }
         } header: {
-            if !window.xnxqdm.isEmpty {
-                Text(JxfwParse.termLabel(window.xnxqdm))
+            if let termHeader = Self.sanitizedTermHeader(window.xnxqdm) {
+                Text(termHeader)
             }
         }
         .listRowBackground(theme.surface)
@@ -349,7 +428,9 @@ public struct CourseSelectionView: View {
                             .foregroundStyle(theme.ink)
                         Spacer(minLength: GokeSpacing.xs)
                         if !plan.planType.isEmpty {
-                            GokeBadge(plan.planType, tone: .accent)
+                            Text(plan.planType)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.accent)
                         }
                     }
 
@@ -367,21 +448,24 @@ public struct CourseSelectionView: View {
     }
 
     private func openSummarySection(_ window: XkWindowStatus) -> some View {
-        Section {
+        let cleanedNotice = Self.sanitizedHeaderNotice(window.headerNotice, window: window)
+        return Section {
             HStack(spacing: GokeSpacing.sm) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(window.xnxqdm.isEmpty ? "选课开放中" : JxfwParse.termLabel(window.xnxqdm))
+                    Text(Self.sanitizedTermHeader(window.xnxqdm) ?? "选课开放中")
                         .font(.headline)
                         .foregroundStyle(theme.ink)
-                    if !window.headerNotice.isEmpty {
-                        Text(window.headerNotice)
+                    if !cleanedNotice.isEmpty {
+                        Text(cleanedNotice)
                             .font(.caption)
                             .foregroundStyle(theme.muted)
                             .lineLimit(3)
                     }
                 }
                 Spacer(minLength: GokeSpacing.xs)
-                GokeBadge("开放选课", tone: .success)
+                Text("开放选课")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.success)
             }
             .padding(.vertical, 2)
 
@@ -396,12 +480,14 @@ public struct CourseSelectionView: View {
 
     private func windowStatusPills(_ window: XkWindowStatus) -> some View {
         HStack(spacing: GokeSpacing.sm) {
-            GokeBadge(
-                window.canDrop ? "允许退选" : "禁止退选",
-                tone: window.canDrop ? .secondary : .muted
-            )
+            Text(window.canDrop ? "允许退选" : "禁止退选")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(window.canDrop ? theme.secondary : theme.muted)
             if let maxCourses = window.maxCourses {
-                GokeBadge("限选 \(maxCourses) 门", tone: .muted)
+                Text("限选 \(maxCourses) 门")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.muted)
             }
             Spacer(minLength: 0)
         }
@@ -432,135 +518,27 @@ public struct CourseSelectionView: View {
 
     private var tabSwitcherSection: some View {
         Section {
-            HStack(spacing: GokeSpacing.xs) {
-                tabButton(
-                    tab: .available,
-                    title: availableTotal > 0 ? "可选课程 (\(availableTotal))" : "可选课程"
-                )
-                tabButton(
-                    tab: .enrolled,
-                    title: "已选课程 (\(enrolled.count))"
-                )
+            Picker("选课视图", selection: $activeTab) {
+                Text(availableTotal > 0 ? "可选课程 (\(availableTotal))" : "可选课程")
+                    .tag(XkTab.available)
+                Text("已选课程 (\(enrolled.count))")
+                    .tag(XkTab.enrolled)
             }
-            .padding(3)
-            .background(theme.surfaceHighest, in: Capsule())
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .listRowInsets(.init())
             .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
-    }
-
-    private func tabButton(tab: XkTab, title: String) -> some View {
-        let selected = activeTab == tab
-        return Button {
-            guard activeTab != tab else { return }
-            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                activeTab = tab
-            }
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(selected ? theme.onAccent : theme.ink)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .frame(minHeight: 36)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(GokePressStyle(scale: selected ? 1.0 : 0.96))
-        .background {
-            if selected {
-                Capsule()
-                    .fill(theme.accent)
-                    .matchedGeometryEffect(id: "xkActiveTab", in: xkNamespace)
-            }
-        }
-    }
-
-    private var searchAndFilterSection: some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: GokeSpacing.sm) {
-                    ForEach(XkSearchKey.allCases) { key in
-                        let selected = searchKey == key
-                        Button {
-                            guard searchKey != key else { return }
-                            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                searchKey = key
-                            }
-                        } label: {
-                            Text(key.title)
-                                .font(.caption.weight(selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? theme.onAccent : theme.ink)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background {
-                                    if selected {
-                                        Capsule()
-                                            .fill(theme.accent)
-                                            .matchedGeometryEffect(id: "xkSearchKey", in: xkNamespace)
-                                    } else {
-                                        Capsule()
-                                            .fill(theme.surfaceHighest)
-                                    }
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(GokePressStyle(scale: selected ? 1.0 : 0.96))
-                    }
-
-                    Divider()
-                        .frame(height: 18)
-
-                    filterToggleChip(title: "仅看有余量", active: onlyHasSeats) {
-                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                            onlyHasSeats.toggle()
-                        }
-                    }
-
-                    filterToggleChip(title: "仅看无冲突", active: onlyNoConflict) {
-                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                            onlyNoConflict.toggle()
-                        }
-                    }
-                }
-            }
-            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-        }
-        .listRowBackground(theme.surface)
-    }
-
-    private func filterToggleChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if active {
-                    Image(systemName: "checkmark")
-                        .font(.caption2.weight(.bold))
-                }
-                Text(title)
-                    .font(.caption.weight(active ? .semibold : .medium))
-            }
-            .foregroundStyle(active ? theme.onAccent : theme.ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(active ? theme.accent : theme.surfaceHighest)
-            )
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.mintCompact)
     }
 
     private func availableCoursesSection(canDrop: Bool) -> some View {
         Section {
             if visibleAvailable.isEmpty && !isLoading {
-                GokeEmptyState(
+                ContentUnavailableView(
+                    "暂无匹配课程",
                     systemImage: "books.vertical",
-                    title: "暂无匹配课程",
-                    subtitle: "调整搜索或筛选试试"
+                    description: Text("调整搜索或筛选试试")
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -595,19 +573,23 @@ public struct CourseSelectionView: View {
     private func enrolledCoursesSection(canDrop: Bool, showHeader: Bool) -> some View {
         Section {
             if enrolled.isEmpty && !isLoading {
-                GokeEmptyState(
-                    systemImage: "tray",
-                    title: "暂无已选课程"
+                ContentUnavailableView("暂无已选课程", systemImage: "tray")
+                    .listRowBackground(Color.clear)
+            } else if visibleEnrolled.isEmpty && !isLoading {
+                ContentUnavailableView(
+                    "暂无匹配的已选课程",
+                    systemImage: "magnifyingglass",
+                    description: Text("换个关键词试试")
                 )
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(enrolled) { item in
+                ForEach(visibleEnrolled) { item in
                     courseRow(item, canDrop: canDrop)
                 }
             }
         } header: {
             if showHeader {
-                Text("已选课程（\(enrolled.count)）")
+                Text("已选课程（\(visibleEnrolled.count)）")
                     .monospacedDigit()
                     .contentTransition(.numericText())
             }
@@ -646,19 +628,29 @@ public struct CourseSelectionView: View {
                         Spacer(minLength: GokeSpacing.xs)
 
                         if let credit = item.credit {
-                            GokeBadge("\(Self.formatCompactNumber(credit)) 学分", tone: .accent)
+                            Text("\(Self.formatCompactNumber(credit)) 学分")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.accent)
                         }
                     }
 
                     HStack(spacing: GokeSpacing.xs) {
                         if !item.category.isEmpty {
-                            GokeBadge(item.category, tone: .muted)
+                            Text(item.category)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.muted)
                         }
                         if !item.campusHint.isEmpty {
-                            GokeBadge(item.campusHint, tone: .secondary)
+                            Text(item.campusHint)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.secondary)
                         }
                         if item.hasConflict && !item.enrolled {
-                            GokeBadge("时间冲突 \(item.conflicts.count)", tone: .error)
+                            Text("时间冲突 \(item.conflicts.count)")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.error)
                         }
                     }
 
@@ -678,7 +670,7 @@ public struct CourseSelectionView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
+            .buttonStyle(.plain)
 
             HStack(alignment: .center, spacing: GokeSpacing.sm) {
                 if let cap = item.capacity, let count = item.enrolledCount {
@@ -694,73 +686,100 @@ public struct CourseSelectionView: View {
                 Spacer(minLength: GokeSpacing.xs)
 
                 if item.enrolled {
-                    GokeBadge("已选", tone: .accent)
-                    GokeMintActionPill(
-                        canDrop ? "退选" : "不可退选",
-                        style: .destructive,
-                        isLoading: isBusy,
-                        isDisabled: !canDrop || anyBusy,
-                        role: .destructive
-                    ) {
+                    Text("已选")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                    Button(role: .destructive) {
                         confirmRequest = ConfirmRequest(item: item, mode: .drop)
+                    } label: {
+                        if isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(canDrop ? "退选" : "不可退选")
+                        }
                     }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(!canDrop || anyBusy)
                 } else {
-                    GokeMintActionPill(
-                        "选课",
-                        style: .prominent,
-                        isLoading: isBusy,
-                        isDisabled: item.isFull || anyBusy
-                    ) {
+                    Button {
                         confirmRequest = ConfirmRequest(item: item, mode: .enroll)
+                    } label: {
+                        if isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("选课")
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(item.isFull || anyBusy)
                 }
             }
         }
         .padding(.vertical, 3)
     }
 
+    private func openLoginSheet() {
+        loginUsername = username
+        loginPassword = ""
+        activeSheet = .login
+    }
+
     private var casLoginSheet: some View {
-        NavigationStack {
+        let effectivePassword = loginPassword.isEmpty && hasCredentials && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username ? password : loginPassword
+        return NavigationStack {
             Form {
                 Section("教务账号") {
-                    TextField("学号", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .textContentType(.username)
-                        .foregroundStyle(theme.ink)
+                    LabeledContent("学号") {
+                        TextField("请输入学号", text: $loginUsername)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .textContentType(.username)
+                            .foregroundStyle(theme.ink)
+                    }
 
-                    SecureField("密码", text: $password)
+                    LabeledContent("密码") {
+                        SecureField(
+                            hasCredentials && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username
+                                ? "已保存，留空则沿用"
+                                : "请输入密码",
+                            text: $loginPassword
+                        )
+                        .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)
                         .foregroundStyle(theme.ink)
+                    }
                 }
                 .listRowBackground(theme.surface)
 
                 Section {
                     Button {
+                        let trimmedUser = loginUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let pwd = effectivePassword
                         activeSheet = nil
                         Task {
-                            let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !trimmedUser.isEmpty && !password.isEmpty {
-                                try? await container.keychain.set(trimmedUser, for: .jxfwAccount)
-                                try? await container.keychain.set(password, for: .jxfwPassword)
-                                hasCredentials = true
-                            }
-                            await container.jxfwClient.resetSession()
-                            await loadCourseSelection(page: 1)
+                            await loginAndLoad(username: trimmedUser, password: pwd)
                         }
                     } label: {
                         Text("登录")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                    .disabled(loginUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || effectivePassword.isEmpty)
                 }
                 .listRowBackground(theme.surface)
             }
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("登录教务")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -775,6 +794,34 @@ public struct CourseSelectionView: View {
     }
 
     // MARK: - Networking & Data
+
+    private func loginAndLoad(username candidateUser: String, password candidatePwd: String) async {
+        guard !candidateUser.isEmpty, !candidatePwd.isEmpty else { return }
+        loadGeneration += 1
+        let gen = loadGeneration
+        isLoading = true
+        isLoadingMore = false
+        errorMessage = nil
+
+        await container.jxfwClient.resetSession()
+        do {
+            try await container.jxfwClient.login(username: candidateUser, password: candidatePwd)
+            guard gen == loadGeneration else { return }
+            // Only persist to Keychain AFTER login succeeds so a typo never poisons auto-login.
+            try? await container.keychain.set(candidateUser, for: .jxfwAccount)
+            try? await container.keychain.set(candidatePwd, for: .jxfwPassword)
+            self.username = candidateUser
+            self.password = candidatePwd
+            self.hasCredentials = true
+        } catch {
+            guard gen == loadGeneration else { return }
+            isLoading = false
+            errorMessage = Self.friendlyErrorMessage(error)
+            return
+        }
+
+        await loadCourseSelection(page: 1)
+    }
 
     private func bootstrap() async {
         if let acc = (try? await container.keychain.get(.jxfwAccount)) ?? nil, !acc.isEmpty {
@@ -841,7 +888,7 @@ public struct CourseSelectionView: View {
             guard gen == loadGeneration else { return }
 
             if !baseWindow.isOpen {
-                let term = baseWindow.xnxqdm.isEmpty ? JxfwParse.currentTerm(today: .today()) : baseWindow.xnxqdm
+                let term = Self.sanitizedTermCode(baseWindow.xnxqdm) ?? JxfwParse.currentTerm(today: .today())
                 async let plansTask = try? client.fetchXkOpenPlans(term: term)
                 async let walletTask: XkCreditWallet? = baseWindow.isCreditWallet ? (try? client.fetchXkCreditWallet()) : nil
                 async let enrolledTask = try? client.fetchXkEnrolledCourses(page: 1, rows: 100)
@@ -969,7 +1016,7 @@ public struct CourseSelectionView: View {
             return cached
         }
         let client = container.jxfwClient
-        let term = (window?.xnxqdm.isEmpty == false ? window?.xnxqdm : nil) ?? JxfwParse.currentTerm(today: .today())
+        let term = Self.sanitizedTermCode(window?.xnxqdm ?? "") ?? JxfwParse.currentTerm(today: .today())
         let kcptdm = item.kcptdm.trimmingCharacters(in: .whitespacesAndNewlines)
         let cachedSyllabus = kcptdm.isEmpty ? nil : syllabusCache[kcptdm]
 
@@ -1080,6 +1127,44 @@ public struct CourseSelectionView: View {
     }
 
     // MARK: - Formatting
+
+    private static func sanitizedTermCode(_ xnxqdm: String) -> String? {
+        let trimmed = xnxqdm.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "-1", !trimmed.hasPrefix("-") else { return nil }
+        return trimmed
+    }
+
+    private static func sanitizedTermHeader(_ xnxqdm: String) -> String? {
+        guard let code = sanitizedTermCode(xnxqdm) else { return nil }
+        let label = JxfwParse.termLabel(code).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label != "-1" else { return nil }
+        return label
+    }
+
+    private static func sanitizedHeaderNotice(_ notice: String, window: XkWindowStatus) -> String {
+        var text = notice.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        // Strip scraped web button labels ("刷新") and duplicate status clauses already shown in windowStatusPills.
+        let patterns: [String] = [
+            #"(?:^|\s)刷新(?:\s|$)"#,
+            #"限选\s*\d+\s*[（(]?\s*门\s*[）)]?"#,
+            #"不可退选|禁止退选|允许退选|可退选"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
+            }
+        }
+        let collapsed = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !window.isOpen && collapsed == "当前未在选课时间窗" {
+            return ""
+        }
+        return collapsed
+    }
 
     fileprivate static func formatCompactNumber(_ value: Double) -> String {
         if value.rounded() == value {
@@ -1206,14 +1291,23 @@ private struct XkCourseDetailSheet: View {
 
                         HStack(spacing: GokeSpacing.xs) {
                             if let credit = item.credit {
-                                GokeBadge("\(CourseSelectionView.formatCompactNumber(credit)) 学分", tone: .accent)
+                                Text("\(CourseSelectionView.formatCompactNumber(credit)) 学分")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.accent)
                             }
                             let code = (detail?.extra?.courseCode.isEmpty == false ? detail?.extra?.courseCode : nil) ?? item.kcdm
                             if !code.isEmpty {
-                                GokeBadge(code, tone: .muted)
+                                Text(code)
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.muted)
                             }
                             if let hours = detail?.extra?.plannedHours, !hours.isEmpty {
-                                GokeBadge("\(hours) 学时", tone: .muted)
+                                Text("\(hours) 学时")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.muted)
                             }
                         }
                         .padding(.top, 2)
@@ -1338,7 +1432,8 @@ private struct XkCourseDetailSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+                .gokeRootScreen(background: .grouped)
             .navigationTitle("课程详情")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

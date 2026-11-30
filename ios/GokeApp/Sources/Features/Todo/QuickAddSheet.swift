@@ -164,19 +164,19 @@ private final class QuickAddDerivedCacheBox {
     }
 }
 
-// MARK: - QuickAddSheet (native Reminders-style Form)
+// MARK: - QuickAddSheet (Compact Keyboard-Docked Capture)
 
-/// Pure native "新建待办" sheet: `NavigationStack` + insetGrouped `Form`, mirroring Apple Reminders.
-/// - Title/notes fields on top; natural-language tokens (`明天 15:00`, `!高`, `#清单`, `/课程`, `@标签`)
-///   are still parsed by `QuickAddParser` and surfaced as a subtle "识别到" suggestion row
-///   (apply with one tap, or auto-applied on submit).
-/// - Date / time are native `Toggle` + inline `DatePicker`; repeat, reminder, list, priority and linked
-///   course are native `Picker`s. No custom measured heights, borders, shadows or tinted washes.
+/// Compact keyboard-docked quick-add sheet (~210pt, zero scroll in default state).
+/// - Auto-focused Title + subtle Notes + conditional NLP/batch banner.
+/// - Single compact horizontal trigger strip (Date `Menu` with presets + custom calendar expand,
+///   Course/List `Menu`, Priority `Menu`, `"详细"` handoff passing `TodoEditDraft`) + mint circular Submit button.
 struct QuickAddSheet: View {
     let initialText: String?
     let initialDate: LocalDate?
     let defaultBucket: TaskBucket?
     let defaultListId: String?
+    let selectedDetent: Binding<PresentationDetent>?
+    let onOpenDetail: ((TodoEditDraft) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
@@ -189,8 +189,10 @@ struct QuickAddSheet: View {
     @State private var note: String = ""
     @State private var hasDate: Bool = false
     @State private var hasTime: Bool = false
+    @State private var clearedDefaultDate: Bool = false
     @State private var dueDate: Date = Date()
     @State private var dueTime: Date = QuickAddSheet.defaultTime()
+    @State private var showCustomDatePicker: Bool = false
     @State private var repeatFreq: Freq?
     @State private var remindList: [Int] = []
     @State private var remindPersistent: Bool = false
@@ -201,7 +203,10 @@ struct QuickAddSheet: View {
     @State private var courseWeek: Int?
     @State private var tags: [String] = []
     @State private var batchLines: [String] = []
-    @State private var showDiscardConfirm: Bool = false
+    @State private var ignoreParsed: Bool = false
+    @State private var manualPriorityOverride: Bool = false
+    @State private var manualListOverride: Bool = false
+    @State private var manualCourseOverride: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var didInit: Bool = false
     @FocusState private var titleFocused: Bool
@@ -210,12 +215,16 @@ struct QuickAddSheet: View {
         initialText: String? = nil,
         initialDate: LocalDate? = nil,
         defaultBucket: TaskBucket? = nil,
-        defaultListId: String? = nil
+        defaultListId: String? = nil,
+        selectedDetent: Binding<PresentationDetent>? = nil,
+        onOpenDetail: ((TodoEditDraft) -> Void)? = nil
     ) {
         self.initialText = initialText
         self.initialDate = initialDate
         self.defaultBucket = defaultBucket
         self.defaultListId = defaultListId
+        self.selectedDetent = selectedDetent
+        self.onOpenDetail = onOpenDetail
     }
 
     // MARK: Resolved model
@@ -244,14 +253,8 @@ struct QuickAddSheet: View {
 
     // MARK: Derived state
 
-    private static let remindPresets: [Int] = [0, 5, 15, 30, 60, 1440]
-
     private var trimmedTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var hasDraft: Bool {
-        !trimmedTitle.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var nowMinute: LocalDateTime {
@@ -287,13 +290,13 @@ struct QuickAddSheet: View {
         live: AppSnapshot,
         defaults: ContextDefaults
     ) -> Resolved {
-        let useParsed = parsed.hasBodyText(in: title)
+        let useParsed = !ignoreParsed && parsed.hasBodyText(in: title)
         let resolvedTitle = useParsed ? parsed.title.trimmingCharacters(in: .whitespacesAndNewlines) : trimmedTitle
 
-        // List: typed `#name` wins, otherwise the picker value.
+        // List: typed `#name` wins unless user explicitly chose a list/inbox via menu.
         var resolvedListId = listId
         var resolvedPending = pendingListName
-        if useParsed, let name = parsed.listName {
+        if useParsed, !manualListOverride, let name = parsed.listName {
             if let match = sortedLists.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
                 resolvedListId = match.id
                 resolvedPending = nil
@@ -303,9 +306,9 @@ struct QuickAddSheet: View {
             }
         }
 
-        // Course: picker value, otherwise typed `/name`.
+        // Course: picker value (including explicit "无") wins, otherwise typed `/name`.
         var resolvedCourseId = courseId
-        if resolvedCourseId == nil, useParsed, let name = parsed.courseName {
+        if resolvedCourseId == nil, !manualCourseOverride, useParsed, let name = parsed.courseName {
             resolvedCourseId = TodoQuickHelpers.matchCourse(
                 name: name,
                 courses: live.courses,
@@ -329,7 +332,7 @@ struct QuickAddSheet: View {
             due = parsed.dueHasTime ? pd : pd.date.atTime(.endOfDay)
             dueHasTime = parsed.dueHasTime
         } else if resolvedCourseId == nil {
-            start = defaults.startDate
+            start = clearedDefaultDate ? nil : defaults.startDate
         }
 
         let reminders = !remindList.isEmpty
@@ -351,7 +354,7 @@ struct QuickAddSheet: View {
             due: due,
             dueHasTime: dueHasTime,
             startDate: start,
-            priority: priority != 0 ? priority : (useParsed ? parsed.priority : 0),
+            priority: manualPriorityOverride ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0)),
             listId: resolvedListId,
             pendingListName: resolvedPending,
             courseId: resolvedCourseId,
@@ -380,146 +383,40 @@ struct QuickAddSheet: View {
         let suggestion = suggestionSummary(parsed: parsed, resolved: resolved, live: live, today: today)
         let canSubmit = !resolved.title.isEmpty && !isSubmitting
 
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("标题", text: $title)
-                        .focused($titleFocused)
-                        .submitLabel(.done)
-                        .onSubmit {
-                            if canSubmit { submit(resolved, today: today) }
-                        }
-                    TextField("备注", text: $note, axis: .vertical)
-                        .lineLimit(2...5)
-                    if let suggestion {
-                        HStack(spacing: 8) {
-                            Label("识别到：\(suggestion)", systemImage: "sparkles")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.muted)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                            Button("应用") {
-                                withAnimation(.snappy) { apply(resolved) }
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(theme.onAccentContainer)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(theme.accentContainer))
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                if batchLines.count > 1 {
-                    Section {
-                        Button {
-                            handOffToBatch()
-                        } label: {
-                            Label {
-                                Text("转为批量添加（\(batchLines.count) 条）")
-                                    .foregroundStyle(theme.ink)
-                            } icon: {
-                                Image(systemName: "text.badge.plus")
-                                    .foregroundStyle(theme.accent)
-                            }
-                        }
-                        .foregroundStyle(theme.ink)
-                    }
-                }
-
-                Section {
-                    dateRows(defaults: defaults, hasCourse: resolved.courseId != nil)
-                } footer: {
-                    if !hasDate, resolved.due == nil, resolved.startDate != nil {
-                        Text("未设置日期的待办会出现在「今天」。")
-                    }
-                }
-
-                Section {
-                    Picker("列表", selection: Binding<String?>(
-                        get: { resolved.pendingListName == nil ? resolved.listId : nil },
-                        set: { listId = $0; pendingListName = nil }
-                    )) {
-                        Text("收集箱").tag(String?.none)
-                        ForEach(sortedLists) { list in
-                            Text(list.name).tag(String?.some(list.id))
-                        }
-                    }
-                    if let pending = resolved.pendingListName {
-                        LabeledContent("新建列表", value: pending)
-                    }
-
-                    Picker("优先级", selection: $priority) {
-                        Text("无").tag(0)
-                        Text("低").tag(1)
-                        Text("中").tag(2)
-                        Text("高").tag(3)
-                    }
-
-                    if !courses.isEmpty {
-                        Picker("关联课程", selection: Binding<String?>(
-                            get: { resolved.courseId },
-                            set: { courseId = $0 }
-                        )) {
-                            Text("无").tag(String?.none)
-                            ForEach(courses) { course in
-                                Text(course.name).tag(String?.some(course.id))
-                            }
-                        }
-                        if let cid = resolved.courseId {
-                            let sessions = courseSessionOptions(courseId: cid, live: live)
-                            if !sessions.isEmpty {
-                                Picker("课次", selection: $courseWeek) {
-                                    Text("下一节课").tag(Int?.none)
-                                    ForEach(sessions) { occ in
-                                        Text("第\(occ.originalWeek)周 · \(TodoDateFormatter.shortDate(occ.date))")
-                                            .tag(Int?.some(occ.originalWeek))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if !resolved.tags.isEmpty {
-                        LabeledContent("标签", value: resolved.tags.map { "@\($0)" }.joined(separator: " "))
-                    }
-                } footer: {
-                    if resolved.dueBeforeNextClass {
-                        Text("未设置日期时，将在下节课前到期。")
-                    }
-                }
-            }
-            .tint(theme.accent)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("新建待办")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        if hasDraft { showDiscardConfirm = true } else { dismiss() }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") { submit(resolved, today: today) }
-                        .fontWeight(.semibold)
-                        .disabled(!canSubmit)
-                }
-            }
-            .confirmationDialog("放弃这条未保存的待办？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
-                Button("放弃", role: .destructive) { dismiss() }
-                Button("继续编辑", role: .cancel) {}
+        ScrollView {
+            compactContent(
+                parsed: parsed,
+                resolved: resolved,
+                suggestion: suggestion,
+                sortedLists: sortedLists,
+                courses: courses,
+                defaults: defaults,
+                today: today,
+                canSubmit: canSubmit
+            )
+            if showCustomDatePicker {
+                customDatePickerSection
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(hasDraft)
-        .onAppear { seedIfNeeded(defaults: defaults) }
-        .task {
-            try? await Task.sleep(for: .milliseconds(300))
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .tint(theme.accent)
+        .gokeKeyboardDoneToolbar()
+        .onAppear {
+            selectedDetent?.wrappedValue = .height(210)
+            seedIfNeeded(defaults: defaults)
             titleFocused = true
         }
+        .task {
+            try? await Task.sleep(for: .milliseconds(120))
+            if !showCustomDatePicker {
+                titleFocused = true
+            }
+        }
         .onChange(of: title) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ignoreParsed = false
+            }
             splitPastedLines(newValue)
         }
         .onChange(of: courseId) { _, _ in courseWeek = nil }
@@ -533,90 +430,459 @@ struct QuickAddSheet: View {
         }
     }
 
-    // MARK: Date rows
+    // MARK: Compact capture layout
 
     @ViewBuilder
-    private func dateRows(defaults: ContextDefaults, hasCourse: Bool) -> some View {
-        Toggle(isOn: Binding(
-            get: { hasDate },
-            set: { on in
-                withAnimation(.snappy) {
-                    if on { ensureDateSeed(defaults: defaults) }
-                    hasDate = on
+    private func compactContent(
+        parsed: QuickAddResult,
+        resolved: Resolved,
+        suggestion: String?,
+        sortedLists: [TaskList],
+        courses: [Course],
+        defaults: ContextDefaults,
+        today: LocalDate,
+        canSubmit: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+            TextField("新待办", text: $title)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(theme.ink)
+                .focused($titleFocused)
+                .submitLabel(.done)
+                .onSubmit {
+                    if canSubmit { submit(resolved, today: today) }
+                }
+                .accessibilityLabel("待办标题")
+
+            TextField("备注（可选）", text: $note, axis: .vertical)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1...3)
+                .accessibilityLabel("备注")
+
+            if batchLines.count > 1 {
+                Button {
+                    handOffToBatch()
+                } label: {
+                    Label("转为批量添加（\(batchLines.count) 条）", systemImage: "text.badge.plus")
+                        .font(.footnote.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .tint(theme.accent)
+            } else if let suggestion {
+                HStack(spacing: GokeSpacing.xs) {
+                    Label("识别到：\(suggestion)", systemImage: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("忽略") {
+                        withAnimation(.snappy) { ignoreParsed = true }
+                    }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(.secondary)
+                    Button("应用") {
+                        withAnimation(.snappy) { apply(resolved) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(theme.accent)
                 }
             }
-        )) {
-            Label("日期", systemImage: "calendar")
-        }
-        if hasDate {
-            DatePicker("日期", selection: $dueDate, displayedComponents: .date)
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-        }
 
-        Toggle(isOn: Binding(
-            get: { hasTime },
-            set: { on in
+            HStack(spacing: GokeSpacing.sm) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GokeSpacing.xs) {
+                        dateMenu(parsed: parsed, resolved: resolved, defaults: defaults, today: today)
+                        contextMenu(resolved: resolved, sortedLists: sortedLists, courses: courses)
+                        priorityMenu(resolved: resolved)
+                        Button {
+                            openDetail(resolved: resolved)
+                        } label: {
+                            Label("详细", systemImage: "slider.horizontal.3")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .accessibilityLabel("打开详细编辑器")
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Button {
+                    submit(resolved, today: today)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(canSubmit ? theme.accent : theme.muted.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit)
+                .accessibilityLabel("添加待办")
+            }
+        }
+        .padding(.horizontal, GokeSpacing.lg)
+        .padding(.top, GokeSpacing.lg)
+        .padding(.bottom, GokeSpacing.md)
+    }
+
+    @ViewBuilder
+    private func dateMenu(
+        parsed: QuickAddResult,
+        resolved: Resolved,
+        defaults: ContextDefaults,
+        today: LocalDate
+    ) -> some View {
+        let tomorrow = today.addingDays(1)
+        let weekend = TodoQuickHelpers.nextOrSameSaturday(from: today)
+        let nextMonday = GokeWhenFormatter.nextMonday(after: today)
+        let isDateSet = hasDate || resolved.due != nil || resolved.startDate != nil
+
+        Menu {
+            Button {
+                selectPresetDate(today)
+            } label: {
+                Label("今天", systemImage: "sun.max")
+            }
+            Button {
+                selectPresetDate(tomorrow)
+            } label: {
+                Label("明天", systemImage: "sunrise")
+            }
+            if weekend != today && weekend != tomorrow {
+                Button {
+                    selectPresetDate(weekend)
+                } label: {
+                    Label("本周末", systemImage: "calendar")
+                }
+            }
+            Button {
+                selectPresetDate(nextMonday)
+            } label: {
+                Label("下周一", systemImage: "calendar.badge.clock")
+            }
+
+            Divider()
+
+            Button {
                 withAnimation(.snappy) {
-                    hasTime = on
-                    if on {
-                        if !hasDate { ensureDateSeed(defaults: defaults) }
-                        hasDate = true
+                    ensureDateSeed(defaults: defaults)
+                    clearedDefaultDate = false
+                    hasDate = true
+                    showCustomDatePicker = true
+                    titleFocused = false
+                    selectedDetent?.wrappedValue = .large
+                }
+            } label: {
+                Label("自定义日期…", systemImage: "calendar.badge.plus")
+            }
+
+            if isDateSet {
+                Divider()
+                Button(role: .destructive) {
+                    withAnimation(.snappy) {
+                        let hadParsedDate = !hasDate && parsed.due != nil
+                        hasDate = false
+                        hasTime = false
+                        clearedDefaultDate = true
+                        showCustomDatePicker = false
+                        selectedDetent?.wrappedValue = .height(210)
+                        if hadParsedDate {
+                            let rewritten = QuickAddParser.rewriteQuickField(
+                                current: title,
+                                tokens: parsed.tokens,
+                                kinds: [.date, .time],
+                                add: nil
+                            ).text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !rewritten.isEmpty {
+                                title = rewritten
+                            }
+                        }
+                    }
+                } label: {
+                    Label("清除日期", systemImage: "xmark.circle")
+                }
+            }
+        } label: {
+            Label(dateChipTitle(resolved: resolved, today: today), systemImage: "calendar")
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint((isDateSet || resolved.dueBeforeNextClass) ? theme.accent : .secondary)
+        .accessibilityLabel("选择日期")
+    }
+
+    private func dateChipTitle(resolved: Resolved, today: LocalDate) -> String {
+        if let due = resolved.due {
+            let pick = WhenPick(date: due.date, start: resolved.dueHasTime ? due.time : nil)
+            return GokeWhenFormatter.formatWhenPick(pick, today: today)
+        }
+        if let start = resolved.startDate {
+            return start == today ? "今天" : TodoDateFormatter.shortDate(start)
+        }
+        if resolved.dueBeforeNextClass {
+            return "下节课前"
+        }
+        return "日期"
+    }
+
+    private func selectPresetDate(_ date: LocalDate) {
+        withAnimation(.snappy) {
+            dueDate = Self.date(from: date)
+            clearedDefaultDate = false
+            hasDate = true
+            showCustomDatePicker = false
+            selectedDetent?.wrappedValue = .height(210)
+        }
+    }
+
+    @ViewBuilder
+    private func contextMenu(
+        resolved: Resolved,
+        sortedLists: [TaskList],
+        courses: [Course]
+    ) -> some View {
+        let selectedListName: String? = {
+            if let pending = resolved.pendingListName { return "#\(pending)" }
+            if let lid = resolved.listId {
+                return sortedLists.first(where: { $0.id == lid })?.name
+            }
+            return nil
+        }()
+        let selectedCourseName: String? = resolved.courseId.flatMap { cid in
+            courses.first(where: { $0.id == cid })?.name
+        }
+        let chipTitle: String = {
+            if let list = selectedListName, let course = selectedCourseName {
+                return "\(list) · \(course)"
+            }
+            return selectedCourseName ?? selectedListName ?? "收集箱"
+        }()
+        let chipIcon = selectedCourseName != nil ? "graduationcap" : "tray"
+        let isActive = selectedCourseName != nil || selectedListName != nil
+
+        Menu {
+            Section("清单") {
+                Button {
+                    listId = nil
+                    pendingListName = nil
+                    manualListOverride = true
+                } label: {
+                    if resolved.listId == nil && resolved.pendingListName == nil {
+                        Label("收集箱", systemImage: "checkmark")
+                    } else {
+                        Text("收集箱")
+                    }
+                }
+                ForEach(sortedLists) { list in
+                    Button {
+                        listId = list.id
+                        pendingListName = nil
+                        manualListOverride = true
+                    } label: {
+                        if resolved.listId == list.id {
+                            Label(list.name, systemImage: "checkmark")
+                        } else {
+                            Text(list.name)
+                        }
                     }
                 }
             }
-        )) {
-            Label("时间", systemImage: "clock")
-        }
-        if hasTime {
-            DatePicker("时间", selection: $dueTime, displayedComponents: .hourAndMinute)
-        }
 
-        if hasDate {
-            Picker(selection: $repeatFreq) {
-                Text("永不").tag(Freq?.none)
-                Text("每天").tag(Freq?.some(.DAILY))
-                Text("每周").tag(Freq?.some(.WEEKLY))
-                Text("每月").tag(Freq?.some(.MONTHLY))
-                Text("每年").tag(Freq?.some(.YEARLY))
-            } label: {
-                Label("重复", systemImage: "repeat")
-            }
-        }
-
-        if hasDate || !remindList.isEmpty || hasCourse {
-            Picker(selection: Binding<Int?>(
-                get: { remindList.first },
-                set: { remindList = $0.map { [$0] } ?? [] }
-            )) {
-                Text("无").tag(Int?.none)
-                ForEach(remindOptions, id: \.self) { minutes in
-                    Text(Self.remindLabel(minutes)).tag(Int?.some(minutes))
-                }
-            } label: {
-                Label("提醒", systemImage: "bell")
-            }
-            if !remindList.isEmpty {
-                Toggle(isOn: $remindPersistent) {
-                    Label("持续提醒", systemImage: "bell.badge")
+            if !courses.isEmpty {
+                Section("关联课程") {
+                    Button {
+                        courseId = nil
+                        manualCourseOverride = true
+                    } label: {
+                        if resolved.courseId == nil {
+                            Label("无", systemImage: "checkmark")
+                        } else {
+                            Text("无")
+                        }
+                    }
+                    ForEach(courses) { course in
+                        Button {
+                            courseId = course.id
+                            manualCourseOverride = true
+                        } label: {
+                            if resolved.courseId == course.id {
+                                Label(course.name, systemImage: "checkmark")
+                            } else {
+                                Text(course.name)
+                            }
+                        }
+                    }
                 }
             }
+        } label: {
+            Label(chipTitle, systemImage: chipIcon)
+                .lineLimit(1)
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(isActive ? theme.accent : .secondary)
+        .accessibilityLabel("选择清单或关联课程")
     }
 
-    private var remindOptions: [Int] {
-        var all = Self.remindPresets
-        for m in remindList where !all.contains(m) { all.append(m) }
-        return all.sorted()
+    @ViewBuilder
+    private func priorityMenu(resolved: Resolved) -> some View {
+        let p = resolved.priority
+        let activeTint = theme.priorityColor(p) ?? theme.accent
+        let shortLabel: String? = {
+            switch p {
+            case 1: return "低"
+            case 2: return "中"
+            case 3...: return "高"
+            default: return nil
+            }
+        }()
+
+        Menu {
+            ForEach([(0, "无"), (1, "低"), (2, "中"), (3, "高")], id: \.0) { level, label in
+                Button {
+                    priority = level
+                    manualPriorityOverride = true
+                } label: {
+                    if p == level {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+            }
+        } label: {
+            if let shortLabel {
+                Label(shortLabel, systemImage: "flag.fill")
+                    .lineLimit(1)
+            } else {
+                Image(systemName: "flag")
+            }
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(p > 0 ? activeTint : .secondary)
+        .accessibilityLabel("选择优先级")
     }
 
-    private static func remindLabel(_ minutes: Int) -> String {
-        switch minutes {
-        case 0: return "准时"
-        case 1440: return "1 天前"
-        case 60: return "1 小时前"
-        case let m where m > 60 && m % 60 == 0: return "\(m / 60) 小时前"
-        default: return "\(minutes) 分钟前"
+    @ViewBuilder
+    private var customDatePickerSection: some View {
+        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+            Divider()
+            DatePicker("日期", selection: $dueDate, displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+                .tint(theme.accent)
+
+            if hasTime {
+                HStack(spacing: GokeSpacing.sm) {
+                    DatePicker(selection: $dueTime, displayedComponents: .hourAndMinute) {
+                        Label {
+                            Text("时间")
+                                .foregroundStyle(theme.ink)
+                        } icon: {
+                            Image(systemName: "clock")
+                                .foregroundStyle(theme.accent)
+                        }
+                    }
+                    .tint(theme.accent)
+
+                    Button {
+                        withAnimation(.snappy) {
+                            hasTime = false
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除时间")
+                }
+            } else {
+                Button {
+                    withAnimation(.snappy) {
+                        dueTime = Self.defaultTime()
+                        hasTime = true
+                    }
+                } label: {
+                    HStack {
+                        Label {
+                            Text("时间")
+                                .foregroundStyle(theme.ink)
+                        } icon: {
+                            Image(systemName: "clock")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("全天")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack {
+                Spacer()
+                Button("收起日历") {
+                    withAnimation(.snappy) {
+                        showCustomDatePicker = false
+                        selectedDetent?.wrappedValue = .height(210)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .tint(theme.accent)
+            }
+        }
+        .padding(.horizontal, GokeSpacing.lg)
+        .padding(.bottom, GokeSpacing.lg)
+    }
+
+    private func openDetail(resolved: Resolved) {
+        let draft = TodoEditDraft(
+            title: resolved.title.isEmpty ? trimmedTitle : resolved.title,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            due: resolved.due,
+            dueHasTime: resolved.dueHasTime,
+            startDate: resolved.startDate,
+            priority: resolved.priority,
+            listId: resolved.listId,
+            pendingListName: resolved.pendingListName,
+            courseId: resolved.courseId,
+            courseWeek: courseWeek,
+            dueBeforeNextClass: resolved.dueBeforeNextClass,
+            tags: resolved.tags,
+            remindMinutesList: resolved.remindList,
+            remindPersistent: resolved.persistent,
+            repeatRule: resolved.repeatRule
+        )
+        titleFocused = false
+        if let onOpenDetail {
+            onOpenDetail(draft)
+        } else {
+            dismiss()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                router.present(
+                    .todoEdit(
+                        initialTitle: draft.title.isEmpty ? nil : draft.title,
+                        initialDate: draft.due?.date,
+                        courseId: draft.courseId
+                    )
+                )
+            }
         }
     }
 
@@ -628,7 +894,7 @@ struct QuickAddSheet: View {
         live: AppSnapshot,
         today: LocalDate
     ) -> String? {
-        guard parsed.hasBodyText(in: title), !parsed.tokens.isEmpty else { return nil }
+        guard !ignoreParsed, parsed.hasBodyText(in: title), !parsed.tokens.isEmpty else { return nil }
         var parts: [String] = []
         if let due = parsed.due {
             let pick = WhenPick(date: due.date, start: parsed.dueHasTime ? due.time : nil)
@@ -798,21 +1064,6 @@ struct QuickAddSheet: View {
         }
     }
 
-    private func courseSessionOptions(courseId: String, live: AppSnapshot) -> [CourseOccurrence] {
-        guard let semester = live.currentSemester,
-              let course = live.courses.first(where: { $0.id == courseId && $0.deletedAt == nil })
-        else { return [] }
-        return course.weeks.sorted().compactMap { w in
-            CourseExpander.occurrence(
-                semester: semester,
-                courses: live.courses,
-                exceptions: live.exceptions,
-                courseId: course.id,
-                originalWeek: w
-            )
-        }.sorted { $0.start < $1.start }
-    }
-
     // MARK: Date conversion
 
     private static func defaultTime() -> Date {
@@ -863,10 +1114,17 @@ struct BatchAddSheet: View {
     @State private var selectedListId: String?
     @State private var useSharedDueDate: Bool = false
     @State private var sharedDueDateValue: Date = Date()
+    @State private var isSubmitting: Bool = false
+    @State private var showDiscardConfirm: Bool = false
     @State private var didInit: Bool = false
+    @FocusState private var editorFocused: Bool
 
     init(lines: [String] = []) {
         self.initialLines = lines
+    }
+
+    private var isDirty: Bool {
+        !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -880,16 +1138,27 @@ struct BatchAddSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $rawText)
-                        .frame(minHeight: 110)
+                    ZStack(alignment: .topLeading) {
+                        if rawText.isEmpty {
+                            Text("每行输入一条待办，例如：\n明天 18:00 交作业 /高数 !高")
+                                .font(.body)
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 8)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $rawText)
+                            .focused($editorFocused)
+                            .frame(minHeight: 110)
+                    }
                 } header: {
-                    Text("待办列表")
+                    Text("待办内容")
                 } footer: {
-                    Text("每行一条，缩进为子任务。支持日期、!高、#列表、@标签。")
+                    Text("每行一条，缩进为子任务。支持日期、!高、#清单、@标签、/课程。")
                 }
 
                 Section("默认设置") {
-                    Picker("列表", selection: $selectedListId) {
+                    Picker("清单", selection: $selectedListId) {
                         Text("收集箱").tag(String?.none)
                         ForEach(sortedLists) { list in
                             Text(list.name).tag(String?.some(list.id))
@@ -924,11 +1193,19 @@ struct BatchAddSheet: View {
             }
             .tint(theme.accent)
             .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("批量添加")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(isDirty)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        if isDirty {
+                            showDiscardConfirm = true
+                        } else {
+                            dismiss()
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加 \(parsedItems.count) 条") {
@@ -936,8 +1213,12 @@ struct BatchAddSheet: View {
                     }
                     .fontWeight(.semibold)
                     .monospacedDigit()
-                    .disabled(parsedItems.isEmpty)
+                    .disabled(parsedItems.isEmpty || isSubmitting)
                 }
+            }
+            .confirmationDialog("放弃未添加的内容？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                Button("放弃", role: .destructive) { dismiss() }
+                Button("继续编辑", role: .cancel) {}
             }
             .onAppear {
                 if !didInit {
@@ -945,6 +1226,7 @@ struct BatchAddSheet: View {
                     if !initialLines.isEmpty {
                         rawText = initialLines.joined(separator: "\n")
                     }
+                    editorFocused = true
                 }
             }
         }
@@ -971,7 +1253,7 @@ struct BatchAddSheet: View {
         if let course = matchedCourse {
             caption.append("/\(course.name)")
         } else if let cname = item.courseName {
-            caption.append("/\(cname)")
+            caption.append("/\(cname)（未匹配）")
         }
         if let listName = item.listName { caption.append("#\(listName)") }
         for tag in item.tags.prefix(2) { caption.append("@\(tag)") }
@@ -1000,7 +1282,8 @@ struct BatchAddSheet: View {
     }
 
     private func commitBatch(_ items: [QuickBatchItem], sharedDueDate: LocalDate?) {
-        guard !items.isEmpty else { return }
+        guard !isSubmitting, !items.isEmpty else { return }
+        isSubmitting = true
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let live = container.liveSnapshot
         let existingLists = live.lists
@@ -1096,7 +1379,11 @@ struct BatchAddSheet: View {
         )
         Task {
             let ok = await actions.commit(cs, label: "已导入 \(items.count) 条待办")
-            if ok { dismiss() }
+            if ok {
+                dismiss()
+            } else {
+                isSubmitting = false
+            }
         }
     }
 }

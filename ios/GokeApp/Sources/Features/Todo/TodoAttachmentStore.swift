@@ -224,22 +224,22 @@ enum TodoAttachmentStore {
     }
 
     /// Safely saves an attachment image into the user's Photos library via `PHPhotoLibrary`.
-    static func saveToPhotoLibrary(_ attachment: Attachment) async -> String {
+    static func saveToPhotoLibrary(_ attachment: Attachment) async -> (ok: Bool, message: String) {
         let url = fileURL(for: attachment)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            return "图片文件不存在"
+            return (false, "图片文件不存在")
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            return "请在系统设置中允许写入相册"
+            return (false, "请在系统设置中允许写入相册")
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
             }
-            return "已保存到相册"
+            return (true, "已保存到相册")
         } catch {
-            return "保存失败，请重试"
+            return (false, "保存失败，请重试")
         }
     }
 
@@ -505,22 +505,35 @@ struct TodoAttachmentEditorView: View {
             allowedContentTypes: [.item],
             allowsMultipleSelection: true
         ) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            isImporting = true
-            Task {
-                var imported: [Attachment] = []
-                for url in urls {
-                    if let att = TodoAttachmentStore.importFileURL(url) {
-                        imported.append(att)
-                    }
-                }
-                await MainActor.run {
-                    if !imported.isEmpty {
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
+            switch result {
+            case .failure:
+                pasteFeedback = "无法打开所选文件，请检查权限"
+            case .success(let urls):
+                guard !urls.isEmpty else { return }
+                isImporting = true
+                Task {
+                    var imported: [Attachment] = []
+                    var failedCount = 0
+                    for url in urls {
+                        if let att = TodoAttachmentStore.importFileURL(url) {
+                            imported.append(att)
+                        } else {
+                            failedCount += 1
                         }
                     }
-                    isImporting = false
+                    await MainActor.run {
+                        if !imported.isEmpty {
+                            withAnimation(GokeMotion.snappy(policy: performance)) {
+                                attachments.append(contentsOf: imported)
+                            }
+                        }
+                        if failedCount > 0 {
+                            pasteFeedback = imported.isEmpty
+                                ? "附件导入失败，请检查文件权限或格式"
+                                : "已导入 \(imported.count) 个，\(failedCount) 个失败"
+                        }
+                        isImporting = false
+                    }
                 }
             }
         }
@@ -531,12 +544,17 @@ struct TodoAttachmentEditorView: View {
             isImporting = true
             Task {
                 var imported: [Attachment] = []
+                var failedCount = 0
                 for item in itemsToLoad {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
                         if let attachment = TodoAttachmentStore.importImageData(data, contentType: contentType) {
                             imported.append(attachment)
+                        } else {
+                            failedCount += 1
                         }
+                    } else {
+                        failedCount += 1
                     }
                 }
                 await MainActor.run {
@@ -544,6 +562,11 @@ struct TodoAttachmentEditorView: View {
                         withAnimation(GokeMotion.snappy(policy: performance)) {
                             attachments.append(contentsOf: imported)
                         }
+                    }
+                    if failedCount > 0 {
+                        pasteFeedback = imported.isEmpty
+                            ? "图片导入失败，请重试"
+                            : "已导入 \(imported.count) 张，\(failedCount) 张失败"
                     }
                     isImporting = false
                 }
@@ -675,11 +698,10 @@ private struct AttachmentThumbnailTile: View {
                         .font(.title3)
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, Color.black.opacity(0.55))
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(2)
                 .accessibilityLabel("移除图片附件")
             }
         }
@@ -718,6 +740,7 @@ struct TodoImageViewerSheet: View {
     @State private var dismissDragY: CGFloat = 0
     @State private var saveToastText: String?
     @State private var saveCount: Int = 0
+    @State private var saveErrorCount: Int = 0
 
     init(
         images: [Attachment],
@@ -759,6 +782,7 @@ struct TodoImageViewerSheet: View {
         }
         .preferredColorScheme(.dark)
         .sensoryFeedback(.success, trigger: saveCount)
+        .sensoryFeedback(.error, trigger: saveErrorCount)
         .alert(
             saveToastText ?? "",
             isPresented: Binding(
@@ -797,9 +821,13 @@ struct TodoImageViewerSheet: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 Button {
                     Task {
-                        let msg = await TodoAttachmentStore.saveToPhotoLibrary(current)
-                        saveCount &+= 1
-                        saveToastText = msg
+                        let result = await TodoAttachmentStore.saveToPhotoLibrary(current)
+                        if result.ok {
+                            saveCount &+= 1
+                        } else {
+                            saveErrorCount &+= 1
+                        }
+                        saveToastText = result.message
                     }
                 } label: {
                     Label("保存到相册", systemImage: "square.and.arrow.down")
@@ -832,7 +860,7 @@ struct TodoImageViewerSheet: View {
                 .ignoresSafeArea()
 
             if images.isEmpty {
-                GokeEmptyState(systemImage: "photo", title: "暂无图片")
+                ContentUnavailableView("暂无图片", systemImage: "photo")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.paper.ignoresSafeArea())
             } else {
@@ -907,6 +935,7 @@ private struct ZoomableAttachmentPage: View {
 
     @Environment(\.gokePerformance) private var performance
     @State private var image: UIImage?
+    @State private var loadFailed: Bool = false
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
@@ -989,7 +1018,7 @@ private struct ZoomableAttachmentPage: View {
                                     }
                                 }
                         )
-                        .simultaneousGesture(
+                        .gesture(
                             SpatialTapGesture(count: 2)
                                 .onEnded { event in
                                     withAnimation(GokeMotion.snappy(policy: performance)) {
@@ -1013,10 +1042,25 @@ private struct ZoomableAttachmentPage: View {
                                         }
                                     }
                                 }
+                                .exclusively(
+                                    before: TapGesture(count: 1)
+                                        .onEnded {
+                                            onSingleTap()
+                                        }
+                                )
                         )
-                        .onTapGesture(count: 1) {
-                            onSingleTap()
-                        }
+                } else if loadFailed {
+                    ContentUnavailableView(
+                        "图片无法加载",
+                        systemImage: "photo.badge.exclamationmark",
+                        description: Text("本地图片文件可能已被移除")
+                    )
+                    .foregroundStyle(.white)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onSingleTap()
+                    }
                 } else {
                     ProgressView()
                         .tint(.white)
@@ -1032,6 +1076,7 @@ private struct ZoomableAttachmentPage: View {
         .task(id: "\(attachment.file)@\(Int(maxPixelSize))") {
             let fileAttachment = attachment
             let limit = maxPixelSize
+            loadFailed = false
             if let cached = TodoAttachmentStore.cachedImage(for: fileAttachment, maxPixelSize: limit) {
                 image = cached
                 return
@@ -1041,6 +1086,7 @@ private struct ZoomableAttachmentPage: View {
             }.value
             guard !Task.isCancelled else { return }
             image = loaded
+            loadFailed = (loaded == nil)
         }
     }
 

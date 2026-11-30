@@ -21,7 +21,7 @@ private enum TodoSortMode: String, Hashable, Sendable, CaseIterable {
         switch self {
         case .standard: "按截止时间"
         case .priority: "按优先级"
-        case .createdAt: "按创建时间"
+        case .createdAt: "按最近更新"
         }
     }
 }
@@ -356,16 +356,24 @@ struct TodoView: View {
     @State private var showNewListAlert: Bool = false
     @State private var newListName: String = ""
     @State private var newListColorIndex: Int = 1
+    @State private var renamingList: TaskList?
+    @State private var renameListName: String = ""
+    @State private var deletingList: TaskList?
     @State private var activeSheet: TodoViewSheet?
 
     @State private var swipeCommitTrigger: Int = 0
 
     init() {}
 
+    private var supportsShowCompletedToggle: Bool {
+        if case .smart = selectedFilter { return false }
+        return true
+    }
+
     private var hasActiveFilter: Bool {
         selectedFilter != .timeline
             || selectedPriority != nil
-            || !showCompleted
+            || (supportsShowCompletedToggle && !showCompleted)
             || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -405,8 +413,6 @@ struct TodoView: View {
         let hasSelection = !visibleSelectedTasks.isEmpty
         let navTitle: String = if isSelecting {
             "已选 \(visibleSelectedTasks.count) 项"
-        } else if selectedFilter == .timeline {
-            ""
         } else {
             activeFilterTitle(listsById: listsById, coursesById: coursesById)
         }
@@ -422,7 +428,7 @@ struct TodoView: View {
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if visibleTopTasks.isEmpty {
-                emptyStateView
+                emptyStateView(focus: focus)
             }
         }
         .animation(simplifyMotion ? nil : GokeMotion.snappy, value: container.snapshotRevision)
@@ -440,7 +446,8 @@ struct TodoView: View {
         .toolbar {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
-                    let selectableIds = Set(visibleTopTasks.filter { !$0.done }.map(\.id))
+                    let undoneIds = Set(visibleTopTasks.filter { !$0.done }.map(\.id))
+                    let selectableIds = undoneIds.isEmpty ? Set(visibleTopTasks.map(\.id)) : undoneIds
                     let allSelected = !selectableIds.isEmpty && selectableIds.isSubset(of: selectedIds)
                     Button(allSelected ? "取消全选" : "全选") {
                         if allSelected {
@@ -486,10 +493,7 @@ struct TodoView: View {
                     .accessibilityLabel("快速添加待办")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    filterMenu()
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    moreMenu(listCount: live.lists.count)
+                    moreMenu(listCount: live.lists.count, listsById: listsById)
                 }
             }
         }
@@ -498,6 +502,42 @@ struct TodoView: View {
             TextField("清单名称", text: $newListName)
             Button("取消", role: .cancel) {}
             Button("创建") { createTaskList() }
+                .disabled(newListName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert(
+            "重命名清单",
+            isPresented: Binding(
+                get: { renamingList != nil },
+                set: { if !$0 { renamingList = nil } }
+            )
+        ) {
+            TextField("清单名称", text: $renameListName)
+            Button("取消", role: .cancel) { renamingList = nil }
+            Button("保存") {
+                if let list = renamingList {
+                    renameTaskList(list, newName: renameListName)
+                }
+                renamingList = nil
+            }
+            .disabled(renameListName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .confirmationDialog(
+            "删除清单「\(deletingList?.name ?? "")」？",
+            isPresented: Binding(
+                get: { deletingList != nil },
+                set: { if !$0 { deletingList = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除清单", role: .destructive) {
+                if let list = deletingList {
+                    deleteTaskList(list)
+                }
+                deletingList = nil
+            }
+            Button("取消", role: .cancel) { deletingList = nil }
+        } message: {
+            Text("该清单中的待办将移回收集箱，不会丢失。")
         }
         .confirmationDialog(
             "删除 \(visibleSelectedTasks.count) 项待办？",
@@ -534,113 +574,118 @@ struct TodoView: View {
     // MARK: - Toolbar
 
     private var filterIsActive: Bool {
-        selectedPriority != nil || sortMode != .standard || !showCompleted
+        selectedPriority != nil || sortMode != .standard || (supportsShowCompletedToggle && !showCompleted)
     }
 
-    private func filterMenu() -> some View {
+    private func moreMenu(listCount: Int, listsById: [String: TaskList]) -> some View {
         Menu {
-            Picker(selection: Binding(
-                get: { sortMode },
-                set: { next in
-                    withAnimation(GokeMotion.snappy(policy: performance)) { sortMode = next }
-                }
-            )) {
-                ForEach(TodoSortMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            } label: {
-                Label("排序", systemImage: "arrow.up.arrow.down")
-            }
-            .pickerStyle(.menu)
-
-            Picker(selection: Binding(
-                get: { selectedPriority },
-                set: { next in
-                    withAnimation(GokeMotion.snappy(policy: performance)) { selectedPriority = next }
-                }
-            )) {
-                Text("全部优先级").tag(Int?.none)
-                Text("高").tag(Int?.some(3))
-                Text("中").tag(Int?.some(2))
-                Text("低").tag(Int?.some(1))
-            } label: {
-                Label("优先级", systemImage: "flag")
-            }
-            .pickerStyle(.menu)
-
-            Toggle(isOn: Binding(
-                get: { showCompleted },
-                set: { next in
-                    withAnimation(GokeMotion.snappy(policy: performance)) { showCompleted = next }
-                }
-            )) {
-                Label("显示已完成", systemImage: "checkmark.circle")
-            }
-
-            if filterIsActive {
-                Divider()
-                Button(role: .destructive) {
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        selectedPriority = nil
-                        sortMode = .standard
-                        showCompleted = true
+            Section("筛选与排序") {
+                Picker(selection: Binding(
+                    get: { sortMode },
+                    set: { next in
+                        withAnimation(GokeMotion.snappy(policy: performance)) { sortMode = next }
+                    }
+                )) {
+                    ForEach(TodoSortMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
                     }
                 } label: {
-                    Label("清除筛选", systemImage: "xmark.circle")
+                    Label("排序", systemImage: "arrow.up.arrow.down")
+                }
+                .pickerStyle(.menu)
+
+                Picker(selection: Binding(
+                    get: { selectedPriority },
+                    set: { next in
+                        withAnimation(GokeMotion.snappy(policy: performance)) { selectedPriority = next }
+                    }
+                )) {
+                    Text("全部优先级").tag(Int?.none)
+                    Text("高").tag(Int?.some(3))
+                    Text("中").tag(Int?.some(2))
+                    Text("低").tag(Int?.some(1))
+                } label: {
+                    Label("优先级", systemImage: "flag")
+                }
+                .pickerStyle(.menu)
+
+                if supportsShowCompletedToggle {
+                    Toggle(isOn: Binding(
+                        get: { showCompleted },
+                        set: { next in
+                            withAnimation(GokeMotion.snappy(policy: performance)) { showCompleted = next }
+                        }
+                    )) {
+                        Label("显示已完成", systemImage: "checkmark.circle")
+                    }
+                }
+
+                if filterIsActive {
+                    Button(role: .destructive) {
+                        withAnimation(GokeMotion.snappy(policy: performance)) {
+                            selectedPriority = nil
+                            sortMode = .standard
+                            showCompleted = true
+                        }
+                    } label: {
+                        Label("清除筛选", systemImage: "xmark.circle")
+                    }
+                }
+            }
+
+            if case .list(let lid) = selectedFilter, let activeList = listsById[lid] {
+                Section("当前清单") {
+                    Button {
+                        renameListName = activeList.name
+                        renamingList = activeList
+                    } label: {
+                        Label("重命名清单", systemImage: "pencil")
+                    }
+
+                    Button(role: .destructive) {
+                        deletingList = activeList
+                    } label: {
+                        Label("删除清单", systemImage: "trash")
+                    }
+                }
+            }
+
+            Section("管理") {
+                Button {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        isSelecting = true
+                        selectedIds = []
+                    }
+                } label: {
+                    Label("批量管理", systemImage: "checklist")
+                }
+
+                Button {
+                    router.present(.morningTidy)
+                } label: {
+                    Label("整理逾期", systemImage: "sunrise")
+                }
+
+                Button {
+                    router.present(.batchAdd(lines: []))
+                } label: {
+                    Label("批量添加", systemImage: "text.badge.plus")
+                }
+
+                Button {
+                    promptNewList(listCount: listCount)
+                } label: {
+                    Label("新建清单…", systemImage: "folder.badge.plus")
                 }
             }
         } label: {
             Label(
-                "筛选与排序",
-                systemImage: filterIsActive
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle"
+                "更多",
+                systemImage: filterIsActive ? "ellipsis.circle.fill" : "ellipsis.circle"
             )
         }
-        .accessibilityLabel("筛选与排序")
-        .accessibilityValue(filterIsActive ? "已启用" : "")
-    }
-
-    private func moreMenu(listCount: Int) -> some View {
-        Menu {
-            Button {
-                withAnimation(GokeMotion.snappy(policy: performance)) {
-                    isSelecting = true
-                    selectedIds = []
-                }
-            } label: {
-                Label("批量管理", systemImage: "checklist")
-            }
-
-            Button {
-                router.present(.morningTidy)
-            } label: {
-                Label("整理逾期", systemImage: "sunrise")
-            }
-
-            Button {
-                router.present(.batchAdd(lines: []))
-            } label: {
-                Label("批量添加", systemImage: "text.badge.plus")
-            }
-
-            Button {
-                router.present(.todoEdit())
-            } label: {
-                Label("详细新建", systemImage: "plus.square")
-            }
-
-            Divider()
-
-            Button {
-                promptNewList(listCount: listCount)
-            } label: {
-                Label("新建清单…", systemImage: "folder.badge.plus")
-            }
-        } label: {
-            Label("更多", systemImage: "ellipsis.circle")
-        }
         .accessibilityLabel("更多待办操作")
+        .accessibilityValue(filterIsActive ? "已启用筛选" : "")
     }
 
     @ViewBuilder
@@ -688,12 +733,23 @@ struct TodoView: View {
 
         Spacer()
 
-        Button {
-            bulkComplete(selectedTasks, allVisible: allVisibleTasks, now: now)
-        } label: {
-            Label("完成", systemImage: "checkmark.circle")
+        let hasUndoneSelected = selectedTasks.contains(where: { !$0.done })
+        let hasDoneSelected = selectedTasks.contains(where: { $0.done })
+        if !hasUndoneSelected && hasDoneSelected {
+            Button {
+                bulkReopen(selectedTasks)
+            } label: {
+                Label("重新打开", systemImage: "arrow.uturn.backward.circle")
+            }
+            .disabled(!hasSelection)
+        } else {
+            Button {
+                bulkComplete(selectedTasks, allVisible: allVisibleTasks, now: now)
+            } label: {
+                Label("完成", systemImage: "checkmark.circle")
+            }
+            .disabled(!hasUndoneSelected)
         }
-        .disabled(!hasSelection)
 
         Spacer()
 
@@ -724,6 +780,30 @@ struct TodoView: View {
 
             switch selectedFilter {
             case .timeline:
+                if !derived.timelineSections.isEmpty && derived.timelineSections.allSatisfy({ $0.bucket == .DONE }) {
+                    Section {
+                        VStack(spacing: 10) {
+                            Image(systemName: "checkmark.seal")
+                                .font(.title2)
+                                .foregroundStyle(theme.accent)
+                            Text("暂无未完成待办")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("已完成项已折叠在下方，随时可新建待办")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("快速添加") {
+                                router.presentQuickAdd(defaultListId: activeListIdForQuickAdd)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .padding(.top, 2)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, GokeSpacing.md)
+                    }
+                }
                 ForEach(derived.timelineSections) { section in
                     timelineSection(section, derived: derived, now: now)
                 }
@@ -776,10 +856,7 @@ struct TodoView: View {
                 title: bucketTitle(section.bucket),
                 count: orderedTasks.count,
                 isCollapsed: isCollapsed,
-                showTidyAction: section.bucket == .OVERDUE && orderedTasks.count >= 2,
-                showQuickAdd: isDroppableBucket(section.bucket) && !isSelecting,
-                onToggleCollapse: { toggleBucket(section.bucket) },
-                onQuickAdd: { quickAdd(in: section.bucket, today: now.date) }
+                onToggleCollapse: { toggleBucket(section.bucket) }
             )
         } footer: {
             if !isCollapsed && section.bucket == .DONE && orderedTasks.count > Self.maxDoneVisible {
@@ -792,22 +869,6 @@ struct TodoView: View {
         Text("仅显示最近 \(Self.maxDoneVisible) 项，共 \(total) 项")
             .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private func quickAdd(in bucket: TaskBucket, today: LocalDate) {
-        let listId = activeListIdForQuickAdd
-        switch bucket {
-        case .TODAY:
-            router.presentQuickAdd(defaultStartDate: today, defaultBucket: .TODAY, defaultListId: listId)
-        case .TOMORROW:
-            router.presentQuickAdd(defaultDueDate: today.addingDays(1), defaultBucket: .TOMORROW, defaultListId: listId)
-        case .THIS_WEEK:
-            router.presentQuickAdd(defaultDueDate: today.addingDays(2), defaultBucket: .THIS_WEEK, defaultListId: listId)
-        case .LATER:
-            router.presentQuickAdd(defaultDueDate: today.addingDays(7), defaultBucket: .LATER, defaultListId: listId)
-        default:
-            router.presentQuickAdd(defaultBucket: bucket, defaultListId: listId)
-        }
     }
 
     @ViewBuilder
@@ -836,29 +897,24 @@ struct TodoView: View {
         title: String,
         count: Int,
         isCollapsed: Bool,
-        showTidyAction: Bool,
-        showQuickAdd: Bool,
-        onToggleCollapse: @escaping () -> Void,
-        onQuickAdd: @escaping () -> Void
+        onToggleCollapse: @escaping () -> Void
     ) -> some View {
-        let titleStyle: Color = bucket == .OVERDUE ? .red : (bucket == .DONE ? .secondary : .primary)
+        let titleStyle: Color = bucket == .OVERDUE ? .red : .secondary
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Button(action: onToggleCollapse) {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isCollapsed ? -90 : 0))
                     Text(title)
-                        .font(.headline)
                         .foregroundStyle(titleStyle)
                     Text("\(count)")
-                        .font(.subheadline)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
-                .frame(minHeight: 44)
+                .font(.subheadline.weight(.semibold))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -866,24 +922,16 @@ struct TodoView: View {
             .accessibilityValue(isCollapsed ? "已折叠" : "已展开")
             .accessibilityHint("双击切换折叠")
 
-            Spacer(minLength: 0)
-
-            if showTidyAction {
-                Button("整理") { router.present(.morningTidy) }
-                    .font(.subheadline)
-                    .buttonStyle(.borderless)
-                    .tint(.red)
-            }
-
-            if showQuickAdd {
-                Button(action: onQuickAdd) {
-                    Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+            if bucket == .OVERDUE && !isSelecting {
+                Button("整理") {
+                    router.present(.morningTidy)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("添加到\(title)")
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.mini)
+                .tint(.red)
+                .accessibilityLabel("整理逾期待办")
             }
         }
         .textCase(nil)
@@ -1093,6 +1141,7 @@ struct TodoView: View {
 
     private func deleteSwipeButton(_ task: GokeTask) -> some View {
         Button(role: .destructive) {
+            swipeCommitTrigger &+= 1
             deleteTask(task)
         } label: {
             Label("删除", systemImage: "trash")
@@ -1112,22 +1161,33 @@ struct TodoView: View {
     }
 
     @ViewBuilder
-    private var emptyStateView: some View {
+    private func emptyStateView(focus: GokeFocusFilterConfiguration) -> some View {
+        let hasFocusFilter = focus.hideNonAcademicTasks
+            || (focus.focusTag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ContentUnavailableView.search(text: searchText)
+        } else if hasFocusFilter {
+            ContentUnavailableView {
+                Label("专注模式已隐藏部分待办", systemImage: "moon.stars")
+            } description: {
+                Text(focus.hideNonAcademicTasks ? "当前专注模式仅显示课程关联待办" : "当前专注模式仅显示 #\(focus.focusTag ?? "") 标签待办")
+            } actions: {
+                Button("新建") { router.presentQuickAdd(defaultListId: activeListIdForQuickAdd) }
+                    .buttonStyle(.borderedProminent)
+            }
         } else if hasActiveFilter {
             ContentUnavailableView {
                 Label("无匹配待办", systemImage: "line.3.horizontal.decrease.circle")
             } actions: {
                 Button("清除筛选") { clearAllFilters() }
                     .buttonStyle(.borderedProminent)
-                Button("新建") { router.present(.quickAdd()) }
+                Button("新建") { router.presentQuickAdd(defaultListId: activeListIdForQuickAdd) }
             }
         } else {
             ContentUnavailableView {
                 Label("暂无待办", systemImage: "checklist")
             } actions: {
-                Button("快速添加") { router.present(.quickAdd()) }
+                Button("快速添加") { router.presentQuickAdd(defaultListId: activeListIdForQuickAdd) }
                     .buttonStyle(.borderedProminent)
                 Button("批量添加") { router.present(.batchAdd(lines: [])) }
             }
@@ -1155,11 +1215,11 @@ struct TodoView: View {
     ) -> some View {
         Section("智能清单") {
             filterMenuButton("时间轴", systemImage: "calendar.day.timeline.leading", filter: .timeline)
-            filterMenuButton("今日", systemImage: "sun.max", filter: .smart(.TODAY))
-            filterMenuButton("计划", systemImage: "calendar", filter: .smart(.PLANNED))
-            filterMenuButton("全部", systemImage: "tray.full", filter: .smart(.ALL))
+            filterMenuButton("今日待办", systemImage: "sun.max", filter: .smart(.TODAY))
+            filterMenuButton("未来 7 天", systemImage: "calendar", filter: .smart(.PLANNED))
+            filterMenuButton("全部未完成", systemImage: "tray.full", filter: .smart(.ALL))
             filterMenuButton(
-                overdueCount > 0 ? "逾期 (\(overdueCount))" : "逾期",
+                overdueCount > 0 ? "已逾期 (\(overdueCount))" : "已逾期",
                 systemImage: "exclamationmark.circle",
                 filter: .smart(.OVERDUE)
             )
@@ -1210,13 +1270,6 @@ struct TodoView: View {
             } else {
                 collapsedBuckets.insert(bucket)
             }
-        }
-    }
-
-    private func isDroppableBucket(_ bucket: TaskBucket) -> Bool {
-        switch bucket {
-        case .TODAY, .TOMORROW, .THIS_WEEK, .LATER, .INBOX: true
-        case .OVERDUE, .DONE: false
         }
     }
 
@@ -1381,6 +1434,31 @@ struct TodoView: View {
         )
         Task {
             let ok = await actions.commit(cs, label: label)
+            if ok {
+                if undone.count >= 2 && !clearedToday {
+                    GokeFeedback.play(.celebrate)
+                }
+                exitSelectionMode()
+            }
+        }
+    }
+
+    private func bulkReopen(_ tasks: [GokeTask]) {
+        let doneTasks = tasks.filter(\.done)
+        guard !doneTasks.isEmpty else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let changes: [Change] = doneTasks.map { t in
+            let reopened = TaskLogic.reopen(t, nowMillis: nowMillis)
+            return .modify(before: .task(t), after: .task(reopened))
+        }
+        let cs = ChangeSet(
+            description: "批量重新打开 \(doneTasks.count) 项待办",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            let ok = await actions.commit(cs, label: "已重新打开 \(doneTasks.count) 项待办")
             if ok { exitSelectionMode() }
         }
     }
@@ -1443,6 +1521,48 @@ struct TodoView: View {
         )
         Task {
             await actions.commit(cs, label: "已创建清单「\(trimmed)」")
+        }
+    }
+
+    private func renameTaskList(_ list: TaskList, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != list.name else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = list
+        updated.name = trimmed
+        updated.updatedAt = nowMillis
+        let cs = ChangeSet(
+            description: "重命名清单为「\(trimmed)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .taskList(list), after: .taskList(updated))]
+        )
+        Task {
+            await actions.commit(cs, label: "已重命名为「\(trimmed)」")
+        }
+    }
+
+    private func deleteTaskList(_ list: TaskList) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var changes: [Change] = []
+        for task in container.liveSnapshot.tasks where task.deletedAt == nil && task.listId == list.id {
+            var moved = task
+            moved.listId = nil
+            moved.updatedAt = nowMillis
+            changes.append(.modify(before: .task(task), after: .task(moved)))
+        }
+        changes.append(.remove(before: .taskList(list)))
+        let cs = ChangeSet(
+            description: "删除清单「\(list.name)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            let ok = await actions.commit(cs, label: "已删除清单「\(list.name)」")
+            if ok && selectedFilter == .list(list.id) {
+                selectedFilter = .timeline
+            }
         }
     }
 
@@ -1550,7 +1670,7 @@ private struct TodoTaskRow: View {
             .font(.title2)
             .imageScale(.large)
             .buttonStyle(.borderless)
-            .frame(minWidth: 28, minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
             .accessibilityLabel(checkAccessibilityLabel)
             .accessibilityValue(isSelecting ? (isSelected ? "已选中" : "未选中") : (task.done ? "已完成" : "未完成"))
@@ -1582,7 +1702,7 @@ private struct TodoTaskRow: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isSubtasksExpanded ? 180 : 0))
-                        .frame(minWidth: 28, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)

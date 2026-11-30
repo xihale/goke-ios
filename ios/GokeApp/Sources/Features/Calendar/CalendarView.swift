@@ -324,26 +324,29 @@ struct CalendarView: View {
         )
         let listColors = Dictionary(uniqueKeysWithValues: live.lists.map { ($0.id, $0.colorIndex) })
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                calendarGridCard(activeGrid: grid)
+        VStack(spacing: 0) {
+            calendarGridCard(activeGrid: grid)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+
+            List {
                 dayAgendaSection(
                     date: selectedDate,
                     items: dayItems,
                     now: now,
                     listColors: listColors
                 )
-                .contentShape(Rectangle())
-                .simultaneousGesture(horizontalPageSwipeGesture)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+            .listStyle(.insetGrouped)
+            .contentMargins(.top, 6, for: .scrollContent)
         }
         .gokeRootScreen()
         .navigationTitle(grid.headerTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { calendarToolbar(title: grid.headerTitle) }
+        .gokeNavigationSubtitle(mode == .month ? "月视图" : "周视图")
+        .toolbarTitleMenu { calendarTitleMenu() }
+        .toolbar { calendarToolbar() }
         .task(id: gridWindowKey) {
             recomputeGridWindow()
         }
@@ -431,6 +434,10 @@ struct CalendarView: View {
                         }
                         activeSheet = nil
                     },
+                    onEditEvent: { eventId in
+                        pendingDismissAction = .presentSheet(.eventEdit(eventId: eventId))
+                        activeSheet = nil
+                    },
                     onOpenTask: { taskId in
                         pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
                         activeSheet = nil
@@ -441,6 +448,11 @@ struct CalendarView: View {
                     onCreateNew: {
                         let target = wrapper.date
                         pendingDismissAction = .presentSheet(.todoEdit(initialDate: target))
+                        activeSheet = nil
+                    },
+                    onCreateEvent: {
+                        let target = wrapper.date
+                        pendingDismissAction = .presentSheet(.eventEdit(initialDate: target))
                         activeSheet = nil
                     },
                     onViewDay: {
@@ -454,8 +466,11 @@ struct CalendarView: View {
             case .eventDetail(let event):
                 GokeEventDetailSheet(
                     event: event,
-                    snapshot: container.snapshot,
+                    snapshot: container.liveSnapshot,
                     onDismiss: { activeSheet = nil },
+                    onEdit: {
+                        pendingDismissAction = .presentSheet(.eventEdit(eventId: event.id))
+                    },
                     onOpenConvertedTask: { taskId in
                         pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
                     }
@@ -465,52 +480,75 @@ struct CalendarView: View {
         }
     }
 
-    // MARK: - Native Toolbar
+    // MARK: - Native Toolbar & Title Menu
+
+    @ViewBuilder
+    private func calendarTitleMenu() -> some View {
+        Button {
+            activeSheet = .datePicker
+        } label: {
+            Label("跳转日期…", systemImage: "calendar.badge.clock")
+        }
+        if selectedDate != today {
+            Button {
+                goto(today)
+            } label: {
+                Label("回到今天", systemImage: "calendar.circle")
+            }
+        }
+        Button {
+            stepPage(by: -1)
+        } label: {
+            Label(mode == .month ? "上个月" : "上一周", systemImage: "chevron.left")
+        }
+        Button {
+            stepPage(by: 1)
+        } label: {
+            Label(mode == .month ? "下个月" : "下一周", systemImage: "chevron.right")
+        }
+        Divider()
+        Picker("视图", selection: $mode) {
+            Label("月视图", systemImage: "calendar").tag(CalendarDisplayMode.month)
+            Label("周视图", systemImage: "calendar.day.timeline.left").tag(CalendarDisplayMode.week)
+        }
+    }
 
     @ToolbarContentBuilder
-    private func calendarToolbar(title: String) -> some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Button {
-                activeSheet = .datePicker
-            } label: {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .contentTransition(simplifyMotion ? .identity : .numericText())
-                        .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: title)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityHint("选择日期")
-        }
+    private func calendarToolbar() -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Menu {
-                Picker("视图", selection: $mode) {
-                    Text("月").tag(CalendarDisplayMode.month)
-                    Text("周").tag(CalendarDisplayMode.week)
-                }
+            Button {
+                mode = (mode == .month) ? .week : .month
             } label: {
-                Label(mode == .month ? "月" : "周", systemImage: "calendar")
+                Label(
+                    mode == .month ? "周" : "月",
+                    systemImage: mode == .month ? "calendar.day.timeline.left" : "calendar"
+                )
             }
+            .accessibilityLabel(mode == .month ? "切换到周视图" : "切换到月视图")
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                router.presentQuickAdd(anchorDate: selectedDate)
+            Menu {
+                Button {
+                    router.presentQuickAdd(anchorDate: selectedDate)
+                } label: {
+                    Label("快速添加待办", systemImage: "checkmark.circle")
+                }
+                Button {
+                    router.present(.eventEdit(initialDate: selectedDate))
+                } label: {
+                    Label("新建日程", systemImage: "calendar.badge.plus")
+                }
             } label: {
-                Label("快速添加", systemImage: "plus")
+                Label("添加", systemImage: "plus")
             }
         }
     }
 
     // MARK: - Inset-Grouped Calendar Grid
 
+    /// Pinned above `List(.insetGrouped)` so `GokeHorizontalPager` (`TabView(.page)`) never
+    /// nests inside a `UICollectionViewListCell` and never conflicts with `List` vertical scroll
+    /// or row `.swipeActions`.
     private func calendarGridCard(activeGrid: CalendarGridData) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
         let gridHeight = CGFloat(activeGrid.rowCount) * 48 + CGFloat(max(0, activeGrid.rowCount - 1)) * 2
@@ -557,6 +595,7 @@ struct CalendarView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .id(mode)
             .frame(height: gridHeight)
             .clipped()
             .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: gridHeight)
@@ -572,6 +611,7 @@ struct CalendarView: View {
 
     // MARK: - Unified Selected-Day Agenda Section
 
+    @ViewBuilder
     private func dayAgendaSection(
         date: LocalDate,
         items: [AgendaItem],
@@ -580,12 +620,71 @@ struct CalendarView: View {
     ) -> some View {
         let counts = Self.dayCounts(from: items)
         let titleText = "\(date.month)月\(date.day)日 \(TodayFormatters.weekdayLabel(date.dayOfWeek))"
-        var detailParts: [String] = []
-        if counts.scheduled > 0 { detailParts.append("\(counts.scheduled) 项日程") }
-        if counts.pending > 0 { detailParts.append("\(counts.pending) 项待办") }
-        if counts.done > 0 { detailParts.append("\(counts.done) 项已完成") }
+        let detailParts: [String] = {
+            var parts: [String] = []
+            if counts.scheduled > 0 { parts.append("\(counts.scheduled) 项日程") }
+            if counts.pending > 0 { parts.append("\(counts.pending) 项待办") }
+            if counts.done > 0 { parts.append("\(counts.done) 项已完成") }
+            return parts
+        }()
 
-        return VStack(alignment: .leading, spacing: 8) {
+        Section {
+            if items.isEmpty {
+                ContentUnavailableView {
+                    Label("这一天没有安排", systemImage: "tray")
+                } actions: {
+                    Button("添加待办") {
+                        router.presentQuickAdd(anchorDate: date)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("新建日程") {
+                        router.present(.eventEdit(initialDate: date))
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(items) { item in
+                    GokeAgendaRow(
+                        item: item,
+                        now: now,
+                        showTeacher: settingsStore.settings.showTeacher,
+                        listColors: listColors,
+                        onOpenCourse: { courseId in
+                            router.pushCourseDetail(id: courseId)
+                        },
+                        onOpenEvent: { eventId in
+                            if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
+                                activeSheet = .eventDetail(event)
+                            }
+                        },
+                        onEditEvent: { eventId in
+                            router.present(.eventEdit(eventId: eventId))
+                        },
+                        onOpenTask: { taskId in
+                            router.present(.todoEdit(taskId: taskId))
+                        },
+                        onToggleTask: { task, done in
+                            toggleTask(task, done: done, now: now)
+                        }
+                    )
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        if let task = extractTask(from: item) {
+                            taskCompleteSwipeButton(task, now: now)
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if let task = extractTask(from: item) {
+                            taskDeleteSwipeButton(task)
+                            taskRescheduleSwipeButton(task)
+                        } else if case .event(let event, _, _, _) = item {
+                            eventDeleteSwipeButton(event)
+                        }
+                    }
+                }
+            }
+        } header: {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(titleText)
@@ -603,50 +702,94 @@ struct CalendarView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                ZStack {
-                    if date != today {
-                        GokeReturnPill("回今天") {
-                            goto(today)
-                        }
-                        .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                if date != today {
+                    Button("回今天") {
+                        goto(today)
                     }
+                    .font(.subheadline.weight(.medium))
                 }
-                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: date == today)
             }
-            .padding(.horizontal, 16)
+            .textCase(nil)
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isHeader)
+        }
+    }
 
-            if items.isEmpty {
-                GokeEmptyState(
-                    systemImage: "tray",
-                    title: "这一天没有安排"
-                )
-                .frame(maxWidth: .infinity)
-            } else {
-                GokeInsetGroup(items: items) { item in
-                    GokeAgendaRow(
-                        item: item,
-                        now: now,
-                        showTeacher: settingsStore.settings.showTeacher,
-                        listColors: listColors,
-                        onOpenCourse: { courseId in
-                            router.pushCourseDetail(id: courseId)
-                        },
-                        onOpenEvent: { eventId in
-                            if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
-                                activeSheet = .eventDetail(event)
-                            }
-                        },
-                        onOpenTask: { taskId in
-                            router.present(.todoEdit(taskId: taskId))
-                        },
-                        onToggleTask: { task, done in
-                            toggleTask(task, done: done, now: now)
-                        }
-                    )
-                }
-            }
+    // MARK: - Swipe Action Builders
+
+    private func taskCompleteSwipeButton(_ task: GokeTask, now: LocalDateTime) -> some View {
+        Button {
+            toggleTask(task, done: !task.done, now: now)
+        } label: {
+            Label(
+                task.done ? "未完成" : "完成",
+                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
+            )
+        }
+        .tint(task.done ? Color.gray : Color.green)
+    }
+
+    private func taskRescheduleSwipeButton(_ task: GokeTask) -> some View {
+        Button {
+            router.present(.rescheduleTask(taskId: task.id))
+        } label: {
+            Label("改期", systemImage: "calendar.badge.clock")
+        }
+        .tint(.orange)
+    }
+
+    private func taskDeleteSwipeButton(_ task: GokeTask) -> some View {
+        Button(role: .destructive) {
+            deleteTask(task)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+
+    private func eventDeleteSwipeButton(_ event: Event) -> some View {
+        Button(role: .destructive) {
+            deleteEvent(event)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+
+    private func extractTask(from item: AgendaItem) -> GokeTask? {
+        switch item {
+        case .task(let t, _, _): return t
+        case .block(let t, _, _): return t
+        default: return nil
+        }
+    }
+
+    private func deleteTask(_ task: GokeTask) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let subtasks = TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: task.id)
+        var changes: [Change] = [.remove(before: .task(task))]
+        for sub in subtasks {
+            changes.append(.remove(before: .task(sub)))
+        }
+        let cs = ChangeSet(
+            description: "删除「\(task.title)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            await actions.commit(cs, label: "已移入回收站")
+        }
+    }
+
+    private func deleteEvent(_ event: Event) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let desc = "删除「\(event.title)」"
+        let cs = ChangeSet(
+            description: desc,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.remove(before: .event(event))]
+        )
+        Task {
+            await actions.commit(cs, label: desc)
         }
     }
 
@@ -722,7 +865,7 @@ struct CalendarView: View {
     }
 
     private func toggleTask(_ task: GokeTask, done: Bool, now: LocalDateTime) {
-        let snap = container.snapshot
+        let snap = container.liveSnapshot
         let blockMins = settingsStore.settings.defaultBlockMinutes
         Task {
             await GokeTaskToggle.toggle(
@@ -796,7 +939,6 @@ private struct CalendarDayCellView: View, Equatable {
             if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
             return .primary
         }()
-        let markAlpha: Double = cell.isCurrentMonth ? 1.0 : 0.45
 
         Button {
             if didTriggerLongPress {
@@ -822,13 +964,32 @@ private struct CalendarDayCellView: View, Equatable {
                 .frame(width: 32, height: 32)
                 .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: isSelected)
 
-                if hasMarks {
-                    CalendarThreeShapeIndicators(
-                        marks: cell.marks,
-                        scheduleColor: Color.secondary.opacity(markAlpha),
-                        pendingColor: Color.secondary.opacity(markAlpha),
-                        doneColor: Color(.tertiaryLabel).opacity(markAlpha)
-                    )
+                if hasMarks && cell.isCurrentMonth {
+                    // 0 = course (muted), 1 = event (orange), 2 = pending task (accent), 3 = done task (tertiary)
+                    let shapes: [Int] = {
+                        var list: [Int] = []
+                        if cell.marks.events > 0 { list.append(1) }
+                        if cell.marks.tasks > 0 && list.count < 3 { list.append(2) }
+                        if cell.marks.courses > 0 && list.count < 3 { list.append(0) }
+                        if list.isEmpty && cell.marks.doneTasks > 0 { list.append(3) }
+                        return list
+                    }()
+                    HStack(spacing: 3) {
+                        ForEach(Array(shapes.enumerated()), id: \.offset) { _, kind in
+                            Image(systemName: kind == 2 ? "circle" : "circle.fill")
+                                .font(.system(size: kind == 2 ? 5.5 : 4.5, weight: .semibold))
+                                .foregroundStyle(
+                                    {
+                                        switch kind {
+                                        case 1: return Color.orange
+                                        case 2: return Color.accentColor
+                                        case 3: return Color(.tertiaryLabel)
+                                        default: return Color.secondary.opacity(0.65)
+                                        }
+                                    }()
+                                )
+                        }
+                    }
                     .frame(width: 36, height: 9)
                 } else {
                     Color.clear.frame(width: 36, height: 9)
@@ -850,79 +1011,6 @@ private struct CalendarDayCellView: View, Equatable {
         .accessibilityLabel("\(cell.date.month)月\(cell.date.day)日")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "预览当日日程", onLongPress)
-    }
-}
-
-/// 3-shape Canvas indicators matching Android `CalendarScreen.kt:CalendarIndicators`:
-/// 1. `scheduled > 0`: 1 filled dot (`r = 2pt`)
-/// 2. `tasks > 0`: up to `3 - count` hollow rings (`r = 2.6pt`, `1pt` stroke)
-/// 3. `doneTasks > 0`: up to `3 - count` filled dots (`r = 2pt`)
-private struct CalendarThreeShapeIndicators: View {
-    let marks: DayMarks
-    let scheduleColor: Color
-    let pendingColor: Color
-    let doneColor: Color
-
-    private var indicators: [Int] {
-        var list: [Int] = []
-        if marks.scheduled > 0 {
-            list.append(0)
-        }
-        let pendingSlots = min(marks.tasks, 3 - list.count)
-        if pendingSlots > 0 {
-            for _ in 0..<pendingSlots { list.append(1) }
-        }
-        let doneSlots = min(marks.doneTasks, 3 - list.count)
-        if doneSlots > 0 {
-            for _ in 0..<doneSlots { list.append(2) }
-        }
-        return list
-    }
-
-    var body: some View {
-        let shapes = indicators
-        Canvas { context, size in
-            guard !shapes.isEmpty else { return }
-            let ringR: CGFloat = 2.5
-            let dotR: CGFloat = 2.0
-            let gap: CGFloat = 3.0
-
-            var total: CGFloat = 0
-            for k in shapes {
-                total += (k == 1 ? ringR * 2 : dotR * 2)
-            }
-            total += gap * CGFloat(shapes.count - 1)
-
-            var x = (size.width - total) / 2.0
-            let midY = size.height / 2.0
-
-            for k in shapes {
-                switch k {
-                case 0:
-                    let rect = CGRect(x: x, y: midY - dotR, width: dotR * 2, height: dotR * 2)
-                    context.fill(
-                        Path(ellipseIn: rect),
-                        with: .color(scheduleColor)
-                    )
-                    x += dotR * 2 + gap
-                case 1:
-                    let rect = CGRect(x: x, y: midY - ringR, width: ringR * 2, height: ringR * 2)
-                    context.stroke(
-                        Path(ellipseIn: rect),
-                        with: .color(pendingColor),
-                        lineWidth: 1.0
-                    )
-                    x += ringR * 2 + gap
-                default:
-                    let rect = CGRect(x: x, y: midY - dotR, width: dotR * 2, height: dotR * 2)
-                    context.fill(
-                        Path(ellipseIn: rect),
-                        with: .color(doneColor)
-                    )
-                    x += dotR * 2 + gap
-                }
-            }
-        }
     }
 }
 
@@ -953,24 +1041,18 @@ private struct CalendarDatePickerSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                DatePicker(
-                    "选择日期",
-                    selection: $pickedDate,
-                    displayedComponents: [.date]
-                )
-                .datePickerStyle(.graphical)
-                .padding(8)
-                .background(
-                    Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-                )
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
+            List {
+                Section {
+                    DatePicker(
+                        "选择日期",
+                        selection: $pickedDate,
+                        displayedComponents: [.date]
+                    )
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .listStyle(.insetGrouped)
             .navigationTitle("跳转日期")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1004,15 +1086,18 @@ private struct CalendarDayPreviewSheet: View {
     let listColors: [String: Int]
     let onOpenCourse: (String) -> Void
     let onOpenEvent: (String) -> Void
+    let onEditEvent: (String) -> Void
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
     let onCreateNew: () -> Void
+    let onCreateEvent: () -> Void
     let onViewDay: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let counts = CalendarView.dayCounts(from: entries)
+        let titleText = "\(date.month)月\(date.day)日 \(TodayFormatters.weekdayLabel(date.dayOfWeek))"
         let detailText: String? = {
             var parts: [String] = []
             if counts.scheduled > 0 { parts.append("\(counts.scheduled) 项日程") }
@@ -1020,84 +1105,85 @@ private struct CalendarDayPreviewSheet: View {
             if counts.done > 0 { parts.append("\(counts.done) 项已完成") }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }()
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("\(date.month)月\(date.day)日 \(TodayFormatters.weekdayLabel(date.dayOfWeek))")
-                    .font(.title3.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, -10)
-                .padding(.vertical, -8)
-                .accessibilityLabel("关闭")
-            }
-            .padding(.bottom, detailText == nil ? 12 : 0)
-
-            if let detailText {
-                Text(detailText)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-            }
-
-            if entries.isEmpty {
-                GokeEmptyState(
-                    systemImage: "tray",
-                    title: "这一天没有安排"
-                )
-                .frame(maxWidth: .infinity)
-                .frame(maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    GokeInsetGroup(items: entries) { entry in
-                        GokeAgendaRow(
-                            item: entry,
-                            now: now,
-                            showTeacher: showTeacher,
-                            listColors: listColors,
-                            onOpenCourse: onOpenCourse,
-                            onOpenEvent: onOpenEvent,
-                            onOpenTask: onOpenTask,
-                            onToggleTask: onToggleTask
-                        )
+        NavigationStack {
+            Group {
+                if entries.isEmpty {
+                    ContentUnavailableView("这一天没有安排", systemImage: "tray")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        Section {
+                            ForEach(entries) { entry in
+                                GokeAgendaRow(
+                                    item: entry,
+                                    now: now,
+                                    showTeacher: showTeacher,
+                                    listColors: listColors,
+                                    onOpenCourse: onOpenCourse,
+                                    onOpenEvent: onOpenEvent,
+                                    onEditEvent: onEditEvent,
+                                    onOpenTask: onOpenTask,
+                                    onToggleTask: onToggleTask
+                                )
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                    if let task = extractTask(from: entry) {
+                                        Button {
+                                            onToggleTask(task, !task.done)
+                                        } label: {
+                                            Label(
+                                                task.done ? "未完成" : "完成",
+                                                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
+                                            )
+                                        }
+                                        .tint(task.done ? Color.gray : Color.green)
+                                    }
+                                }
+                            }
+                        } header: {
+                            if #unavailable(iOS 26.0), let detailText {
+                                Text(detailText)
+                                    .monospacedDigit()
+                                    .textCase(nil)
+                            }
+                        }
                     }
-                    .padding(.bottom, 8)
+                    .listStyle(.insetGrouped)
                 }
             }
-
-            Divider()
-
-            HStack {
-                Button("新建", action: onCreateNew)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .frame(minHeight: 44)
-
-                Spacer()
-
-                Button("查看当天", action: onViewDay)
-                    .font(.body.weight(.semibold))
-                    .frame(minHeight: 44)
+            .navigationTitle(titleText)
+            .navigationBarTitleDisplayMode(.inline)
+            .gokeNavigationSubtitle(detailText ?? "")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close) { dismiss() }
+                    } else {
+                        Button("关闭") { dismiss() }
+                    }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Menu("新建") {
+                        Button(action: onCreateNew) {
+                            Label("新建待办", systemImage: "checkmark.circle")
+                        }
+                        Button(action: onCreateEvent) {
+                            Label("新建日程", systemImage: "calendar.badge.plus")
+                        }
+                    }
+                    Spacer()
+                    Button("查看当天", action: onViewDay)
+                        .fontWeight(.semibold)
+                }
             }
-            .padding(.top, 4)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+    }
+
+    private func extractTask(from item: AgendaItem) -> GokeTask? {
+        switch item {
+        case .task(let t, _, _): return t
+        case .block(let t, _, _): return t
+        default: return nil
+        }
     }
 }

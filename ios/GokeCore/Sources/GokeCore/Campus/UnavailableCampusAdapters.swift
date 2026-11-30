@@ -28,10 +28,6 @@ public struct UnavailableCampusAdapterFactory: CampusAdapterFactory, Sendable {
     public func makeHotWaterBackend() -> any HotWaterAdapterBackend {
         UnavailableHotWaterAdapterBackend()
     }
-
-    public func dropRelayDefaults() -> CampusDropRelayDefaults {
-        CampusDropRelayDefaults()
-    }
 }
 
 public struct UnavailableJxfwAdapterClient: JxfwAdapterClient, Sendable {

@@ -293,11 +293,4 @@ public protocol CampusAdapterFactory: Sendable {
     func makeJwcwxClient() -> any JwcwxAdapterClient
     func makeTzcsClient() -> any TzcsAdapterClient
     func makeHotWaterBackend() -> any HotWaterAdapterBackend
-    func dropRelayDefaults() -> CampusDropRelayDefaults
-}
-
-public extension CampusAdapterFactory {
-    func dropRelayDefaults() -> CampusDropRelayDefaults {
-        CampusDropRelayDefaults()
-    }
 }

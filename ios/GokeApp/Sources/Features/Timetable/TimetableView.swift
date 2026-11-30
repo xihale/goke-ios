@@ -66,6 +66,7 @@ private struct EmptySlotDraft: Identifiable, Hashable {
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
     case export
+    case createSemester
     case previewCourse(CourseOccurrence)
     case emptySlot(EmptySlotDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
@@ -75,6 +76,7 @@ private enum TimetableActiveSheet: Identifiable {
         switch self {
         case .weekPicker: "weekPicker"
         case .export: "export"
+        case .createSemester: "createSemester"
         case .previewCourse(let occ): "preview:\(occ.id)"
         case .emptySlot(let draft): "empty:\(draft.id)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
@@ -301,6 +303,25 @@ struct TimetableView: View {
         return "\(s.month)/\(s.day)–\(e.month)/\(e.day)"
     }
 
+    private var semesterBoundaryStatusText: String? {
+        guard let sem = currentSemester else { return nil }
+        if actualCurrentWeek < 1 {
+            let daysUntilStart = max(1, today.daysUntil(sem.week1Monday))
+            return "未开学 · 距第 1 周还有 \(daysUntilStart) 天"
+        } else if actualCurrentWeek > totalWeeks {
+            return "已结课"
+        }
+        return nil
+    }
+
+    private var navigationSubtitleText: String {
+        guard currentSemester != nil else { return "" }
+        if let boundary = semesterBoundaryStatusText {
+            return "\(selectedWeekDateRangeText) · \(boundary)"
+        }
+        return selectedWeekDateRangeText
+    }
+
     private var cacheBaseKey: TimetableCacheBaseKey {
         TimetableCacheBaseKey(
             timetableRevision: container.timetableRevision,
@@ -352,6 +373,49 @@ struct TimetableView: View {
         .gokeRootScreen(background: .plain)
         .navigationTitle(currentSemester != nil ? "第 \(selectedWeek) 周" : "课表")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(TimetableNavigationSubtitleModifier(subtitle: navigationSubtitleText))
+        .toolbarTitleMenu {
+            if currentSemester != nil {
+                if !selectedWeekDateRangeText.isEmpty {
+                    Section(selectedWeekDateRangeText) {
+                        Button(action: openWeekPicker) {
+                            Label("选择周次…", systemImage: "calendar")
+                        }
+                    }
+                } else {
+                    Button(action: openWeekPicker) {
+                        Label("选择周次…", systemImage: "calendar")
+                    }
+                }
+                if showsReturnToCurrentWeek {
+                    Button {
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            selectedWeekOverride = actualCurrentWeek
+                        }
+                    } label: {
+                        Label("回到本周（第 \(actualCurrentWeek) 周）", systemImage: "arrow.uturn.backward")
+                    }
+                }
+                if selectedWeek > 1 {
+                    Button {
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            selectedWeekOverride = selectedWeek - 1
+                        }
+                    } label: {
+                        Label("上一周（第 \(selectedWeek - 1) 周）", systemImage: "chevron.left")
+                    }
+                }
+                if selectedWeek < totalWeeks {
+                    Button {
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            selectedWeekOverride = selectedWeek + 1
+                        }
+                    } label: {
+                        Label("下一周（第 \(selectedWeek + 1) 周）", systemImage: "chevron.right")
+                    }
+                }
+            }
+        }
         .toolbar { timetableToolbar }
         .sheet(item: $activeSheet, onDismiss: flushPendingSheetAction) { sheet in
             switch sheet {
@@ -368,6 +432,10 @@ struct TimetableView: View {
             case .export:
                 TimetableExportSheet(initialWeek: selectedWeek)
                     .gokeSheet(detents: Set([.large]))
+
+            case .createSemester:
+                SemesterFormSheet(semester: nil)
+                    .gokeSheet(detents: Set([.medium, .large]))
 
             case .previewCourse(let occ):
                 CourseQuickPreviewSheet(
@@ -509,39 +577,6 @@ struct TimetableView: View {
 
     @ToolbarContentBuilder
     private var timetableToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            if currentSemester != nil {
-                Button(action: openWeekPicker) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 4) {
-                            Text("第 \(selectedWeek) 周")
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        if !selectedWeekDateRangeText.isEmpty {
-                            Text(selectedWeekDateRangeText)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-                    .lineLimit(1)
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedWeek)
-                .accessibilityLabel("选择周次，当前第 \(selectedWeek) 周 \(selectedWeekDateRangeText)")
-            } else {
-                Text("课表").font(.headline)
-            }
-        }
         if showsReturnToCurrentWeek {
             ToolbarItem(placement: .topBarLeading) {
                 Button("回本周") {
@@ -565,6 +600,9 @@ struct TimetableView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if currentSemester != nil {
+                        Toggle(isOn: $showWeekend) {
+                            Label("显示周末", systemImage: "calendar")
+                        }
                         Button {
                             activeSheet = .export
                         } label: {
@@ -610,6 +648,38 @@ struct TimetableView: View {
         let currentToday = today
 
         return VStack(spacing: 0) {
+            if let boundary = semesterBoundaryStatusText {
+                HStack(spacing: 6) {
+                    Image(systemName: actualCurrentWeek < 1 ? "clock" : "checkmark.circle")
+                        .font(.caption.weight(.semibold))
+                    Text(boundary)
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                    if #unavailable(iOS 26.0), !selectedWeekDateRangeText.isEmpty {
+                        Text("· \(selectedWeekDateRangeText)")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(theme.accent)
+                .padding(.horizontal, GokeSpacing.md)
+                .padding(.vertical, 6)
+                .background(theme.accentContainer.opacity(0.45))
+            } else if #unavailable(iOS 26.0), !selectedWeekDateRangeText.isEmpty {
+                HStack {
+                    Text(selectedWeekDateRangeText)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, GokeSpacing.md)
+                .padding(.vertical, 4)
+                .background(theme.paper)
+            }
+
             if let picking = reschedulePickingCourse {
                 reschedulePickingBanner(course: picking)
                     .padding(.horizontal, GokeSpacing.md)
@@ -789,7 +859,7 @@ struct TimetableView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.plain)
                 .accessibilityLabel("收起空课表提示")
             }
 
@@ -798,34 +868,24 @@ struct TimetableView: View {
                     router.push(.jxfw)
                 } label: {
                     Label("登录教务", systemImage: "arrow.down.doc")
-                        .font(GokeTypography.labelMedium.weight(.semibold))
-                        .foregroundStyle(theme.onAccent)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 34)
-                        .background(theme.accent, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
 
                 Button {
                     router.push(.importFile())
                 } label: {
                     Label("导入文件", systemImage: "doc.badge.plus")
-                        .font(GokeTypography.labelMedium.weight(.semibold))
-                        .foregroundStyle(theme.onAccentContainer)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 34)
-                        .background(theme.accentContainer, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
         .background(
             RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
                 .fill(theme.surface)
@@ -847,21 +907,14 @@ struct TimetableView: View {
 
             Spacer(minLength: GokeSpacing.xs)
 
-            Button {
+            Button("取消") {
                 withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
                     reschedulePickingCourse = nil
                 }
-            } label: {
-                Text("取消")
-                    .font(GokeTypography.labelMedium.weight(.semibold))
-                    .foregroundStyle(theme.onAccentContainer)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 32)
-                    .background(theme.accentContainer, in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.mintCompact)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
         }
         .padding(.horizontal, GokeSpacing.md)
         .padding(.vertical, GokeSpacing.xs)
@@ -871,10 +924,14 @@ struct TimetableView: View {
     private var emptySemesterView: some View {
         ContentUnavailableView {
             Label("还没有课表", systemImage: "calendar.day.timeline.left")
+        } description: {
+            Text("可登录教务导入、手动新建学期，或从本地文件导入课表")
         } actions: {
             Button("登录教务") { router.push(.jxfw) }
                 .buttonStyle(.borderedProminent)
-            Button("新建学期") { router.push(.editTimetable) }
+            Button("新建学期") { activeSheet = .createSemester }
+                .buttonStyle(.bordered)
+            Button("导入文件") { router.push(.importFile()) }
                 .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1474,7 +1531,7 @@ private struct TimetableWeekPageView: View {
                     }
                 }
                 .frame(height: totalGridHeight)
-                .padding(.bottom, 168)
+                .padding(.bottom, 32)
             }
             .scrollDisabled(isAnyGridDragActive)
             .background { theme.paper }
@@ -1577,12 +1634,12 @@ private struct TimetableWeekPageView: View {
                         .foregroundStyle(theme.ink)
                         .monospacedDigit()
                     Text(period.start.description)
-                        .font(.system(size: 9, weight: .regular))
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(theme.muted)
                         .monospacedDigit()
                     Text(period.end.description)
-                        .font(.system(size: 9, weight: .regular))
-                        .foregroundStyle(theme.muted.opacity(0.75))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(theme.muted.opacity(0.85))
                         .monospacedDigit()
                 }
                 .padding(.top, 5)
@@ -2176,7 +2233,7 @@ private struct TimetableWeekPageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if task.isExam {
                     Text("考")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(inkColor)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 0.5)
@@ -2192,8 +2249,8 @@ private struct TimetableWeekPageView: View {
 
                 if minutes >= 75, !task.note.isEmpty {
                     Text(task.note)
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundStyle(inkColor.opacity(0.82))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(inkColor.opacity(0.85))
                         .lineLimit(1)
                 }
 
@@ -2204,7 +2261,7 @@ private struct TimetableWeekPageView: View {
                         ? "\(displayStart.time.description)–\(displayEnd.time.description)"
                         : displayStart.time.description
                 )
-                .font(.system(size: 9, weight: isDragging ? .semibold : .medium))
+                .font(.system(size: 10, weight: isDragging ? .semibold : .medium))
                 .foregroundStyle(inkColor.opacity(isDragging ? 1.0 : 0.78))
                 .monospacedDigit()
                 .lineLimit(1)
@@ -2334,7 +2391,7 @@ private struct TimetableWeekPageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let examDisplay {
                     Text(isWide ? examDisplay.badgeFull : examDisplay.badgeShort)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(inkColor)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
@@ -2361,8 +2418,8 @@ private struct TimetableWeekPageView: View {
                     }
                     if !isWide, let examSeat, span >= 2 {
                         Text(examSeat)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(inkColor.opacity(0.75))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(inkColor.opacity(0.8))
                             .lineLimit(1)
                     }
                 } else {
@@ -2387,14 +2444,14 @@ private struct TimetableWeekPageView: View {
 
                 if showTeacher && span >= 2 && !occ.course.teacher.isEmpty {
                     Text(occ.course.teacher)
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundStyle(inkColor.opacity(0.75))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(inkColor.opacity(0.8))
                         .lineLimit(1)
                 }
 
                 if occ.rescheduled {
                     Text("调课")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(inkColor)
                         .lineLimit(1)
                 }
@@ -2706,6 +2763,18 @@ private enum TimetableTextFitter {
 
 // MARK: - Course Quick-Preview Sheet (Android CourseSheet 1:1 Parity)
 
+private struct TimetableNavigationSubtitleModifier: ViewModifier {
+    let subtitle: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *), !subtitle.isEmpty {
+            content.navigationSubtitle(subtitle)
+        } else {
+            content
+        }
+    }
+}
+
 private struct CourseQuickPreviewSheet: View {
     let occurrence: CourseOccurrence
     let semester: Semester?
@@ -2727,10 +2796,10 @@ private struct CourseQuickPreviewSheet: View {
     }
 
     @State private var isBindingTodos: Bool = false
-    @State private var showTodosExpanded: Bool = true
     @State private var bindSearchText: String = ""
     @State private var showQuickAddTodo: Bool = false
     @State private var copiedNoteToast: Bool = false
+    @State private var showCancelWeekConfirm: Bool = false
 
     private var live: AppSnapshot { container.liveSnapshot }
 
@@ -2788,16 +2857,17 @@ private struct CourseQuickPreviewSheet: View {
     }
 
     var body: some View {
-        Group {
-            if isBindingTodos {
-                bindingTodosView
-                    .transition(.opacity)
-            } else {
-                previewContentView
-                    .transition(.opacity)
+        NavigationStack {
+            Group {
+                if isBindingTodos {
+                    bindingTodosView
+                        .transition(.opacity)
+                } else {
+                    previewContentView
+                        .transition(.opacity)
+                }
             }
         }
-        .background { theme.paper.ignoresSafeArea() }
         .sheet(isPresented: $showQuickAddTodo) {
             TodoEditView(
                 taskId: nil,
@@ -2807,6 +2877,19 @@ private struct CourseQuickPreviewSheet: View {
                 courseWeek: occurrence.originalWeek,
                 isSheet: true
             )
+        }
+    }
+
+    @ViewBuilder
+    private var previewCloseButton: some View {
+        if #available(iOS 26, *) {
+            Button(role: .close) {
+                dismiss()
+            }
+        } else {
+            Button("关闭") {
+                dismiss()
+            }
         }
     }
 
@@ -2826,48 +2909,31 @@ private struct CourseQuickPreviewSheet: View {
         }()
         let weeksSummary = WeekSets.format(currentCourse.weeks)
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Header: 4pt x 22pt botanical foreground accent bar + title + exam badge + occurrence time (zero navbar bloat)
+        return List {
+            // Section 1: Borderless Apple Calendar-style event header
+            Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .center, spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(pair.foreground)
-                            .frame(width: 4, height: 22)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(pair.foreground)
+                            .baselineOffset(2)
 
                         if let examDisplay {
                             Text(examDisplay.badgeFull)
-                                .font(.caption2.weight(.bold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(pair.foreground)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(pair.background, in: Capsule())
                         }
 
                         Text(examDisplay?.title ?? currentCourse.name)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(theme.muted.opacity(0.85))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.mintCompact)
-                        .padding(.trailing, -10)
-                        .padding(.vertical, -8)
-                        .accessibilityLabel("关闭")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Text("第 \(occurrence.week) 周 · \(timeSummary)")
                         .font(.subheadline)
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
 
                     if occurrence.rescheduled {
@@ -2880,330 +2946,260 @@ private struct CourseQuickPreviewSheet: View {
                             .monospacedDigit()
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                .listRowSeparator(.hidden)
+            }
 
-                // Tappable Attributes Card -> jumps to CourseEditView
-                if !occurrence.room.isEmpty || !currentCourse.teacher.isEmpty || !weeksSummary.isEmpty {
-                    Button {
-                        onEditCourse(currentCourse.id)
-                    } label: {
-                        VStack(spacing: 10) {
-                            if !occurrence.room.isEmpty {
-                                attributeRow(icon: "mappin.and.ellipse", label: "教室", value: occurrence.room)
-                            }
-                            if !currentCourse.teacher.isEmpty {
-                                attributeRow(icon: "person", label: "教师", value: currentCourse.teacher)
-                            }
-                            if !weeksSummary.isEmpty {
-                                attributeRow(icon: "calendar", label: "周次", value: "第 \(weeksSummary) 周")
-                            }
+            // Section 2: Course metadata (native LabeledContent rows)
+            if !occurrence.room.isEmpty || !currentCourse.teacher.isEmpty || !weeksSummary.isEmpty {
+                Section {
+                    if !occurrence.room.isEmpty {
+                        LabeledContent {
+                            Text(occurrence.room)
+                                .foregroundStyle(.primary)
+                        } label: {
+                            Label("教室", systemImage: "mappin.and.ellipse")
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                                .fill(theme.surface)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
                     }
-                    .buttonStyle(.mintRow)
-                }
-
-                // Occurrence-Scoped Course Todos Section
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 4) {
-                        Text("本节待办")
-                            .font(GokeTypography.bodyMedium.weight(.semibold))
-                            .foregroundStyle(theme.ink)
-
-                        if !occurrenceTodos.isEmpty {
-                            Text("\(occurrenceTodos.count)")
-                                .font(GokeTypography.labelSmall.weight(.bold))
+                    if !currentCourse.teacher.isEmpty {
+                        LabeledContent {
+                            Text(currentCourse.teacher)
+                                .foregroundStyle(.primary)
+                        } label: {
+                            Label("教师", systemImage: "person")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if !weeksSummary.isEmpty {
+                        LabeledContent {
+                            Text("第 \(weeksSummary) 周")
                                 .monospacedDigit()
-                                .foregroundStyle(theme.stickyFg)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(theme.stickyBg, in: Capsule())
-                        }
-
-                        Spacer(minLength: 4)
-
-                        if !occurrenceTodos.isEmpty {
-                            Button {
-                                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                    showTodosExpanded.toggle()
-                                }
-                            } label: {
-                                Image(systemName: showTodosExpanded ? "eye.slash" : "eye")
-                                    .font(.subheadline)
-                                    .foregroundStyle(theme.muted)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                            .accessibilityLabel(showTodosExpanded ? "折叠待办" : "展开待办")
-                        }
-
-                        Button {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                isBindingTodos = true
-                            }
+                                .foregroundStyle(.primary)
                         } label: {
-                            Label("关联", systemImage: "link")
-                                .font(GokeTypography.labelMedium.weight(.semibold))
-                                .foregroundStyle(theme.onAccentContainer)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 30)
-                                .background(theme.accentContainer, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                            Label("周次", systemImage: "calendar")
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.mintCompact)
-
-                        Button {
-                            showQuickAddTodo = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(theme.onAccent)
-                                .frame(width: 28, height: 28)
-                                .background(theme.accent, in: Circle())
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintCompact)
-                        .accessibilityLabel("为本节课新建待办")
-                    }
-
-                    if occurrenceTodos.isEmpty {
-                        Text("还没有待办")
-                            .font(.caption)
-                            .foregroundStyle(theme.muted)
-                            .padding(.bottom, 4)
-                    } else if showTodosExpanded {
-                        VStack(spacing: 8) {
-                            ForEach(occurrenceTodos) { task in
-                                HStack(spacing: 10) {
-                                    GokeCheckBox(isChecked: task.done, priority: task.priority) {
-                                        Task { _ = await actions.completeTask(id: task.id) }
-                                    }
-                                    Button {
-                                        onOpenTask(task.id)
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(task.title)
-                                                .font(GokeTypography.bodyMedium.weight(.medium))
-                                                .foregroundStyle(theme.ink)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                            if task.dueBeforeNextClass {
-                                                Text("下节课前截止")
-                                                    .font(GokeTypography.labelSmall)
-                                                    .foregroundStyle(theme.accent)
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.mintRow)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                        .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                        .fill(theme.surface)
-                )
-
-                // Occurrence-Scoped Course Notes
-                if !parsedNotes.focusedNotes.isEmpty {
-                    let noteText = parsedNotes.focusedNotes.joined(separator: "\n")
-                    Button {
-                        #if canImport(UIKit)
-                        UIPasteboard.general.string = noteText
-                        #endif
-                        copiedNoteToast = true
-                        actions.showToast(message: "已复制课程备注")
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Label("备注", systemImage: "note.text")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Text(copiedNoteToast ? "已复制" : "复制")
-                                    .font(.caption2)
-                                    .foregroundStyle(theme.accent)
-                            }
-                            Text(noteText)
-                                .font(.footnote)
-                                .foregroundStyle(theme.ink)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                                .fill(theme.surface)
-                        )
-                    }
-                    .buttonStyle(.mintRow)
-                }
-
-                // One-Tap Action Row matching Android hierarchy: 编辑 prominent, 调课 tonal accent, 本周停课 quiet neutral tonal
-                VStack(spacing: 10) {
-                    HStack(spacing: 10) {
-                        actionPill(title: "编辑", icon: "pencil", tint: theme.onAccent, bg: theme.accent) {
-                            onEditCourse(currentCourse.id)
-                        }
-                        actionPill(title: "调课", icon: "arrow.left.arrow.right", tint: theme.onAccentContainer, bg: theme.accentContainer) {
-                            onStartReschedule(occurrence)
-                        }
-                        actionPill(title: "本周停课", icon: "calendar.badge.minus", tint: theme.muted, bg: theme.surfaceHigh) {
-                            onCancelWeek(occurrence)
-                        }
-                    }
-
-                    if occurrence.rescheduled {
-                        Button {
-                            onRestoreOriginal(occurrence)
-                        } label: {
-                            Label("恢复第 \(occurrence.originalWeek) 周原安排", systemImage: "arrow.uturn.backward")
-                                .font(GokeTypography.bodyMedium.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(theme.onAccentContainer)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(
-                                    RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                                        .fill(theme.accentContainer)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                        }
-                        .buttonStyle(.mintCompact)
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 22)
-            .padding(.bottom, 24)
+
+            // Section 3: Linked todos + native inline actions
+            Section(occurrenceTodos.isEmpty ? "本节待办" : "本节待办（\(occurrenceTodos.count)）") {
+                ForEach(occurrenceTodos) { task in
+                    HStack(spacing: 10) {
+                        GokeReminderCheck(
+                            isDone: task.done,
+                            tint: theme.accent,
+                            label: task.title,
+                            simplifyMotion: simplifyMotion
+                        ) {
+                            Task { _ = await actions.completeTask(id: task.id) }
+                        }
+                        Button {
+                            onOpenTask(task.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.title)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                if task.dueBeforeNextClass {
+                                    Text("下节课前截止")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.accent)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Button {
+                    showQuickAddTodo = true
+                } label: {
+                    Label("新建待办", systemImage: "plus")
+                }
+                .tint(theme.accent)
+
+                Button {
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        isBindingTodos = true
+                    }
+                } label: {
+                    Label("关联已有待办", systemImage: "link")
+                }
+                .tint(theme.accent)
+            }
+
+            // Section 4: Course note (native Section header, no fake inner header)
+            if !parsedNotes.focusedNotes.isEmpty {
+                let noteText = parsedNotes.focusedNotes.joined(separator: "\n")
+                Section {
+                    Text(noteText)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                        .contextMenu {
+                            Button {
+                                copyCourseNote(noteText)
+                            } label: {
+                                Label("复制备注", systemImage: "doc.on.doc")
+                            }
+                        }
+                } header: {
+                    HStack {
+                        Text("备注")
+                        Spacer()
+                        Button {
+                            copyCourseNote(noteText)
+                        } label: {
+                            Text(copiedNoteToast ? "已复制" : "复制")
+                                .font(.footnote)
+                                .textCase(nil)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.accent)
+                    }
+                }
+            }
+
+            // Section 5: Native full-width schedule action rows
+            Section {
+                Button {
+                    onStartReschedule(occurrence)
+                } label: {
+                    Label("调课", systemImage: "arrow.left.arrow.right")
+                }
+                .tint(theme.accent)
+
+                if occurrence.rescheduled {
+                    Button {
+                        onRestoreOriginal(occurrence)
+                    } label: {
+                        Label("恢复第 \(occurrence.originalWeek) 周原安排", systemImage: "arrow.uturn.backward")
+                            .monospacedDigit()
+                    }
+                    .tint(theme.accent)
+                }
+
+                Button(role: .destructive) {
+                    showCancelWeekConfirm = true
+                } label: {
+                    Label("本周停课", systemImage: "calendar.badge.minus")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(currentCourse.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "确认第 \(occurrence.originalWeek) 周停课？",
+            isPresented: $showCancelWeekConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("停课", role: .destructive) {
+                onCancelWeek(occurrence)
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("可在课程详情中随时恢复。")
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                previewCloseButton
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("编辑") {
+                    onEditCourse(currentCourse.id)
+                }
+                .fontWeight(.semibold)
+            }
         }
     }
 
+    private func copyCourseNote(_ noteText: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = noteText
+        #endif
+        copiedNoteToast = true
+        actions.showToast(message: "已复制课程备注")
+    }
+
     private var bindingTodosView: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
+        Group {
+            if bindableTasks.isEmpty {
+                if bindSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("暂无可关联待办", systemImage: "checklist")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView.search(text: bindSearchText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                List {
+                    ForEach(bindableTasks) { task in
+                        let bound = isBoundToThisOccurrence(task)
+                        let otherCourseHint: String? = {
+                            guard let cid = task.courseId, !bound else { return nil }
+                            let cname = courseNamesById[cid] ?? "其他课程"
+                            if let cw = task.courseWeek {
+                                return "已关联：\(cname) 第\(cw)周"
+                            }
+                            return "已关联：\(cname)"
+                        }()
+
+                        Button {
+                            toggleBind(task: task, bind: !bound)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: bound ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(bound ? theme.accent : .secondary)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(task.title)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    if let otherCourseHint {
+                                        Text(otherCourseHint)
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .tint(.primary)
+                    }
+                }
+                .listStyle(.insetGrouped)
+            }
+        }
+        .searchable(text: $bindSearchText, prompt: "搜索待办标题…")
+        .navigationTitle("关联已有待办")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("返回") {
                     withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
                         isBindingTodos = false
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.subheadline.weight(.semibold))
-                        Text("返回")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(theme.accent)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
-
-                Spacer()
-
-                Text("关联已有待办")
-                    .font(GokeTypography.titleMedium)
-                    .foregroundStyle(theme.ink)
-
-                Spacer()
-
-                Button {
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成") {
                     dismiss()
-                } label: {
-                    Text("完成")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 6)
-
-            if TaskLogic.topLevel(live.tasks).filter({ !$0.done && $0.source != .PARCEL }).count > 5 {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(theme.muted)
-                    TextField("搜索待办标题…", text: $bindSearchText)
-                        .textFieldStyle(.plain)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-            }
-
-            if bindableTasks.isEmpty {
-                GokeEmptyState(
-                    systemImage: "checklist",
-                    title: "暂无可关联待办",
-                    subtitle: nil
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(bindableTasks) { task in
-                            let bound = isBoundToThisOccurrence(task)
-                            let otherCourseHint: String? = {
-                                guard let cid = task.courseId, !bound else { return nil }
-                                let cname = courseNamesById[cid] ?? "其他课程"
-                                if let cw = task.courseWeek {
-                                    return "已关联：\(cname) 第\(cw)周"
-                                }
-                                return "已关联：\(cname)"
-                            }()
-
-                            HStack(spacing: 12) {
-                                GokeCheckBox(isChecked: bound, priority: task.priority) {
-                                    toggleBind(task: task, bind: !bound)
-                                }
-                                Button {
-                                    toggleBind(task: task, bind: !bound)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(task.title)
-                                            .font(GokeTypography.bodyLarge)
-                                            .foregroundStyle(theme.ink)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                        if let otherCourseHint {
-                                            Text(otherCourseHint)
-                                                .font(.caption)
-                                                .monospacedDigit()
-                                                .foregroundStyle(theme.muted)
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.mintRow)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
+                .fontWeight(.semibold)
             }
         }
     }
@@ -3235,46 +3231,6 @@ private struct CourseQuickPreviewSheet: View {
             _ = await actions.commit(cs, label: bind ? "已关联到本节课" : "已取消关联")
         }
     }
-
-    private func attributeRow(icon: String, label: String, value: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.subheadline)
-                .foregroundStyle(theme.muted)
-                .frame(width: 20)
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(theme.muted)
-            Spacer()
-            Text(value)
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(theme.ink)
-                .multilineTextAlignment(.trailing)
-        }
-    }
-
-    private func actionPill(
-        title: String,
-        icon: String,
-        tint: Color,
-        bg: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                Text(title)
-                    .font(GokeTypography.labelMedium.weight(.semibold))
-            }
-            .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(bg, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-        }
-        .buttonStyle(.mintCompact)
-    }
 }
 
 // MARK: - Box-Select Timed Task Creator Sheet
@@ -3301,70 +3257,31 @@ private struct BoxSelectTimedTaskSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: GokeSpacing.md) {
-                    VStack(spacing: GokeSpacing.sm) {
-                        TextField("待办标题", text: $title)
-                            .font(GokeTypography.bodyLarge)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+            Form {
+                Section {
+                    TextField("待办标题", text: $title)
+                    TextField("备注 / 地点（可选）", text: $note)
+                }
 
-                        TextField("备注 / 地点（可选）", text: $note)
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                    }
-                    .padding(GokeSpacing.md)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                        Text("时间")
-                            .font(GokeTypography.labelLarge)
-                            .foregroundStyle(theme.muted)
-                            .padding(.horizontal, 4)
-
-                        VStack(spacing: 12) {
-                            HStack {
-                                Text("日期")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                if draft.dates.count == 1, let d = draft.dates.first {
-                                    Text("\(d.month)月\(d.day)日 \(TodayFormatters.weekdayLabel(d.dayOfWeek))")
-                                        .font(GokeTypography.bodyMedium.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(theme.ink)
-                                } else if let first = draft.dates.first, let last = draft.dates.last {
-                                    Text("\(first.month)/\(first.day)–\(last.month)/\(last.day)（共 \(draft.dates.count) 天）")
-                                        .font(GokeTypography.bodyMedium.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(theme.ink)
-                                }
-                            }
-
-                            HStack {
-                                Text("时间")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Text("\(draft.startTime.description)–\(displayEndTime.description)（\(durationMinutes) 分钟）")
-                                    .font(GokeTypography.bodyMedium.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.ink)
-                            }
+                Section("时间") {
+                    LabeledContent("日期") {
+                        if draft.dates.count == 1, let d = draft.dates.first {
+                            Text("\(d.month)月\(d.day)日 \(TodayFormatters.weekdayLabel(d.dayOfWeek))")
+                                .monospacedDigit()
+                        } else if let first = draft.dates.first, let last = draft.dates.last {
+                            Text("\(first.month)/\(first.day)–\(last.month)/\(last.day)（共 \(draft.dates.count) 天）")
+                                .monospacedDigit()
                         }
-                        .padding(GokeSpacing.md)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
+                    }
+
+                    LabeledContent("时间") {
+                        Text("\(draft.startTime.description)–\(displayEndTime.description)（\(durationMinutes) 分钟）")
+                            .monospacedDigit()
                     }
                 }
-                .padding(GokeSpacing.lg)
             }
-            .background { theme.paper.ignoresSafeArea() }
             .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("新建待办")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3457,50 +3374,12 @@ private struct TimetableWeekPickerSheet: View {
 
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(1...max(1, totalWeeks), id: \.self) { week in
-                            let isSelected = week == selectedWeek
-                            let isCurrent = week == currentWeek
-                            let isEmpty = !nonEmptyWeeks.isEmpty && !nonEmptyWeeks.contains(week)
-                            let dimAlpha: Double = (isEmpty && !isSelected && !isCurrent) ? 0.56 : 1.0
-
-                            Button {
-                                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                    selectedWeek = week
-                                }
-                                dismiss()
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Text("\(week)")
-                                        .font(GokeTypography.titleMedium.weight(isSelected || isCurrent ? .semibold : .medium))
-                                        .monospacedDigit()
-                                    Text(isCurrent ? "本周" : weekStartLabel(week))
-                                        .font(GokeTypography.labelSmall.weight(isCurrent ? .semibold : .regular))
-                                        .monospacedDigit()
-                                }
-                                .foregroundStyle(
-                                    isSelected
-                                        ? theme.onAccent
-                                        : (isCurrent ? theme.onAccentContainer : theme.ink)
-                                )
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 54)
-                                .background(
-                                    RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                                        .fill(
-                                            isSelected
-                                                ? theme.accent
-                                                : (isCurrent ? theme.accentContainer : theme.surface)
-                                        )
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                                .opacity(dimAlpha)
-                            }
-                            .buttonStyle(.mintCompact)
+                            weekTileButton(week: week)
                         }
                     }
                 }
                 .padding(GokeSpacing.lg)
             }
-            .background { theme.paper.ignoresSafeArea() }
             .navigationTitle("切换周次")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3521,9 +3400,54 @@ private struct TimetableWeekPickerSheet: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func weekTileButton(week: Int) -> some View {
+        let isSelected = week == selectedWeek
+        let isCurrent = week == currentWeek
+        let isEmpty = !nonEmptyWeeks.isEmpty && !nonEmptyWeeks.contains(week)
+        let dimAlpha: Double = (isEmpty && !isSelected && !isCurrent) ? 0.56 : 1.0
+
+        let label = VStack(spacing: 3) {
+            Text("\(week)")
+                .font(.headline.weight(isSelected || isCurrent ? .semibold : .medium))
+                .monospacedDigit()
+            Text(isCurrent ? "本周" : weekStartLabel(week))
+                .font(.caption2.weight(isCurrent ? .semibold : .regular))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+
+        if isSelected {
+            Button {
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    selectedWeek = week
+                }
+                dismiss()
+            } label: {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(theme.accent)
+            .opacity(dimAlpha)
+        } else {
+            Button {
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    selectedWeek = week
+                }
+                dismiss()
+            } label: {
+                label
+            }
+            .buttonStyle(.bordered)
+            .tint(isCurrent ? theme.accent : .primary)
+            .opacity(dimAlpha)
+        }
+    }
 }
 
-// MARK: - Cross-Week Reschedule Confirmation Sheet (with GokeConflictCard + Re-Pick + Restore)
+// MARK: - Cross-Week Reschedule Confirmation Sheet (with Conflict Section + Re-Pick + Restore)
 
 private struct ReschedulePickConfirmSheet: View {
     let draft: ReschedulePickDraft
@@ -3585,9 +3509,8 @@ private struct ReschedulePickConfirmSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Clickable target summary card -> re-pick on grid
+            List {
+                Section {
                     Button(action: onPickOnGrid) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -3606,7 +3529,7 @@ private struct ReschedulePickConfirmSheet: View {
                                 : "第\(draft.targetStartPeriod)–\(draft.targetEndPeriod)节"
                             Text(targetClockText.isEmpty ? spanText : "\(spanText) · \(targetClockText)")
                                 .font(.subheadline)
-                                .foregroundStyle(theme.ink)
+                                .foregroundStyle(.primary)
                                 .monospacedDigit()
 
                             if !sameSlotAsOriginal {
@@ -3615,81 +3538,60 @@ private struct ReschedulePickConfirmSheet: View {
                                     : "第\(draft.course.startPeriod)–\(draft.course.endPeriod)节"
                                 Text("原安排：第 \(sourceWeek) 周 \(TodayFormatters.weekdayLabel(draft.course.dayOfWeek)) \(origSpan)")
                                     .font(.caption)
-                                    .foregroundStyle(theme.muted)
+                                    .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
+                        .padding(.vertical, 2)
                     }
-                    .buttonStyle(.mintRow)
+                    .tint(.primary)
+                }
 
-                    // Source week picker & room field
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("原周次")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Picker("原周次", selection: $sourceWeek) {
-                                ForEach(selectableSourceWeeks, id: \.self) { w in
-                                    Text("第 \(w) 周").tag(w)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(theme.accent)
-                        }
-                        .frame(minHeight: 36)
-
-                        Rectangle()
-                            .fill(theme.outlineVariant.opacity(0.45))
-                            .frame(height: 0.5)
-
-                        HStack {
-                            Text("教室")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            TextField("留空沿用原教室", text: $newRoom)
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.ink)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        .frame(minHeight: 36)
-                    }
-                    .padding(14)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-
-                    // Live Clash Detection Card (Wave 1 GokeConflictCard)
-                    if !clashes.isEmpty {
-                        GokeConflictCard(title: "与已有课程时间冲突") {
-                            ForEach(clashes.prefix(4)) { other in
-                                let otherSpan = other.startPeriod == other.endPeriod
-                                    ? "第\(other.startPeriod)节"
-                                    : "第\(other.startPeriod)–\(other.endPeriod)节"
-                                Text("\(other.course.name)（\(otherSpan)）")
-                                    .font(.subheadline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.ink)
-                            }
+                Section {
+                    Picker("原周次", selection: $sourceWeek) {
+                        ForEach(selectableSourceWeeks, id: \.self) { w in
+                            Text("第 \(w) 周").tag(w)
                         }
                     }
 
+                    LabeledContent("教室") {
+                        TextField("留空沿用原教室", text: $newRoom)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+
+                if !clashes.isEmpty {
+                    Section {
+                        ForEach(clashes.prefix(4)) { other in
+                            let otherSpan = other.startPeriod == other.endPeriod
+                                ? "第\(other.startPeriod)节"
+                                : "第\(other.startPeriod)–\(other.endPeriod)节"
+                            Text("\(other.course.name)（\(otherSpan)）")
+                                .font(.subheadline)
+                                .monospacedDigit()
+                        }
+                    } header: {
+                        Label("与已有课程时间冲突", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .textCase(nil)
+                    }
+                }
+
+                Section {
                     Button {
                         commitReschedule()
                     } label: {
                         Text(sameSlotAsOriginal ? "恢复原安排" : "确认调课")
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(theme.onAccent)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(theme.accent, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
-                .padding(20)
             }
-            .background { theme.paper.ignoresSafeArea() }
+            .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("调课 · \(draft.course.name)")
             .navigationBarTitleDisplayMode(.inline)
@@ -3828,118 +3730,88 @@ private struct TimetableStackedClusterSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(sortedSlots) { slot in
-                        switch slot.kind {
-                        case .course(let occ):
-                            let pair = theme.courseColor(index: occ.course.colorIndex)
-                            let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
-                            let kindLabel = occ.course.isExam ? "考试" : "课程"
-                            Button {
-                                onSelectCourse(occ)
-                            } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(pair.foreground)
-                                        .frame(width: 4, height: 32)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            if let examDisplay {
-                                                Text(examDisplay.badgeShort)
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(pair.foreground)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(pair.background, in: Capsule())
-                                            }
-                                            Text(examDisplay?.title ?? occ.course.name)
-                                                .font(GokeTypography.bodyLarge.weight(.semibold))
-                                                .foregroundStyle(theme.ink)
+            List {
+                ForEach(sortedSlots) { slot in
+                    switch slot.kind {
+                    case .course(let occ):
+                        let pair = theme.courseColor(index: occ.course.colorIndex)
+                        let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
+                        let kindLabel = occ.course.isExam ? "考试" : "课程"
+                        Button {
+                            onSelectCourse(occ)
+                        } label: {
+                            HStack(spacing: GokeSpacing.sm) {
+                                Image(systemName: "circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(pair.foreground)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        if let examDisplay {
+                                            Text(examDisplay.badgeShort)
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(pair.foreground)
                                         }
-                                        Text("\(occ.start.time.description)–\(occ.end.time.description) · \(kindLabel)\(occ.room.isEmpty ? "" : " · \(occ.room)")")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.muted)
-                                            .monospacedDigit()
+                                        Text(examDisplay?.title ?? occ.course.name)
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(.primary)
                                     }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
+                                    Text("\(occ.start.time.description)–\(occ.end.time.description) · \(kindLabel)\(occ.room.isEmpty ? "" : " · \(occ.room)")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
                             }
-                            .buttonStyle(.mintRow)
-
-                        case .event(let ev):
-                            let pair = theme.courseColor(index: ev.event.colorIndex)
-                            Button {
-                                onSelectEvent(ev.event.id)
-                            } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(pair.foreground)
-                                        .frame(width: 4, height: 32)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(ev.event.title)
-                                            .font(GokeTypography.bodyLarge.weight(.semibold))
-                                            .foregroundStyle(theme.ink)
-                                        Text("\(ev.start.time.description)–\(ev.end.time.description) · 日程\(ev.event.location.isEmpty ? "" : " · \(ev.event.location)")")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.muted)
-                                            .monospacedDigit()
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                            }
-                            .buttonStyle(.mintRow)
-
-                        case .taskBlock(let task, let start, let end):
-                            let pair = theme.courseColor(index: slot.listColorIndex ?? 1)
-                            Button {
-                                onSelectTask(task.id)
-                            } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(pair.foreground)
-                                        .frame(width: 4, height: 32)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(task.title)
-                                            .font(GokeTypography.bodyLarge.weight(.semibold))
-                                            .foregroundStyle(theme.ink)
-                                            .strikethrough(task.done)
-                                        Text("\(start.time.description)–\(end.time.description) · 待办")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.muted)
-                                            .monospacedDigit()
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-                            }
-                            .buttonStyle(.mintRow)
                         }
+                        .tint(.primary)
+
+                    case .event(let ev):
+                        let pair = theme.courseColor(index: ev.event.colorIndex)
+                        Button {
+                            onSelectEvent(ev.event.id)
+                        } label: {
+                            HStack(spacing: GokeSpacing.sm) {
+                                Image(systemName: "circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(pair.foreground)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ev.event.title)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("\(ev.start.time.description)–\(ev.end.time.description) · 日程\(ev.event.location.isEmpty ? "" : " · \(ev.event.location)")")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        .tint(.primary)
+
+                    case .taskBlock(let task, let start, let end):
+                        let pair = theme.courseColor(index: slot.listColorIndex ?? 1)
+                        Button {
+                            onSelectTask(task.id)
+                        } label: {
+                            HStack(spacing: GokeSpacing.sm) {
+                                Image(systemName: "circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(pair.foreground)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(task.title)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .strikethrough(task.done)
+                                    Text("\(start.time.description)–\(end.time.description) · 待办")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        .tint(.primary)
                     }
                 }
-                .padding(GokeSpacing.lg)
             }
-            .background { theme.paper.ignoresSafeArea() }
+            .listStyle(.insetGrouped)
             .navigationTitle("同时段安排（\(slots.count) 项）")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

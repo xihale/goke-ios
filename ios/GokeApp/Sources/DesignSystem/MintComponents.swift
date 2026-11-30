@@ -420,88 +420,6 @@ extension View {
     }
 }
 
-// MARK: - GokePaperCard
-
-/// Single-layer grouped card (`GokeRadius.card` continuous corners, zero shadow) on the system
-/// `secondarySystemGroupedBackground` surface. Prefer `gokeGroupedCard()` in new code.
-struct GokePaperCard<Content: View>: View {
-    private let padding: CGFloat
-    private let cornerRadius: CGFloat
-    private let content: Content
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        padding: CGFloat = GokeSpacing.lg,
-        cornerRadius: CGFloat = GokeRadius.card,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.padding = padding
-        self.cornerRadius = cornerRadius
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(theme.groupedSurface)
-            }
-    }
-}
-
-// MARK: - GokeSectionHeader
-
-/// Section label in the iOS grouped-header idiom: `.footnote` semibold secondary title + trailing count.
-struct GokeSectionHeader<Trailing: View>: View {
-    private let title: String
-    private let count: Int?
-    private let trailing: Trailing
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        _ title: String,
-        count: Int? = nil,
-        @ViewBuilder trailing: () -> Trailing
-    ) {
-        self.title = title
-        self.count = count
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: GokeSpacing.sm)
-
-            if let count {
-                Text("\(count)")
-                    .font(.footnote.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-
-            trailing
-        }
-        .padding(.vertical, GokeSpacing.xs)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
-extension GokeSectionHeader where Trailing == EmptyView {
-    init(_ title: String, count: Int? = nil) {
-        self.init(title, count: count) {
-            EmptyView()
-        }
-    }
-}
-
 // MARK: - UndoToastBanner
 
 /// Compact system-style capsule banner for non-intrusive feedback and single-tap undo.
@@ -678,452 +596,6 @@ struct UndoToastBanner: View {
     }
 }
 
-// MARK: - GokeEmptyState
-
-/// Empty / no-results state backed by the system `ContentUnavailableView`
-/// (symbol + title + optional description + up to 2 actions).
-struct GokeEmptyState: View {
-    private let systemImage: String
-    private let title: String
-    private let subtitle: String?
-    private let primaryActionTitle: String?
-    private let onPrimaryAction: (() -> Void)?
-    private let secondaryActionTitle: String?
-    private let onSecondaryAction: (() -> Void)?
-
-    init(
-        systemImage: String,
-        title: String,
-        subtitle: String? = nil,
-        primaryActionTitle: String? = nil,
-        onPrimaryAction: (() -> Void)? = nil,
-        secondaryActionTitle: String? = nil,
-        onSecondaryAction: (() -> Void)? = nil
-    ) {
-        self.systemImage = systemImage
-        self.title = title
-        self.subtitle = subtitle
-        self.primaryActionTitle = primaryActionTitle
-        self.onPrimaryAction = onPrimaryAction
-        self.secondaryActionTitle = secondaryActionTitle
-        self.onSecondaryAction = onSecondaryAction
-    }
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: systemImage)
-        } description: {
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-            }
-        } actions: {
-            if let primaryActionTitle, let onPrimaryAction {
-                Button(primaryActionTitle, action: onPrimaryAction)
-                    .buttonStyle(.borderedProminent)
-            }
-            if let secondaryActionTitle, let onSecondaryAction {
-                Button(secondaryActionTitle, action: onSecondaryAction)
-                    .buttonStyle(.borderless)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - GokeBadge
-
-/// Dynamic Type full-pill semantic tag/badge.
-struct GokeBadge: View {
-    enum Tone: Sendable, Equatable {
-        case accent
-        case secondary
-        case tertiary
-        case muted
-        case error
-        case success
-        case course(Int)
-        case custom(background: Color, foreground: Color)
-    }
-
-    private let text: String
-    private let systemImage: String?
-    private let tone: Tone
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        _ text: String,
-        systemImage: String? = nil,
-        tone: Tone = .accent
-    ) {
-        self.text = text
-        self.systemImage = systemImage
-        self.tone = tone
-    }
-
-    var body: some View {
-        let colors = resolvedColors
-        HStack(spacing: GokeSpacing.xs) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.caption2.weight(.semibold))
-            }
-            Text(text)
-                .font(.caption2.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .foregroundStyle(colors.foreground)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2.5)
-        .background {
-            Capsule().fill(colors.background)
-        }
-    }
-
-    private var resolvedColors: (background: Color, foreground: Color) {
-        switch tone {
-        case .accent:
-            return (theme.accentContainer, theme.onAccentContainer)
-        case .secondary:
-            return (theme.secondaryContainer, theme.onSecondaryContainer)
-        case .tertiary:
-            return (theme.tertiaryContainer, theme.onTertiaryContainer)
-        case .muted:
-            return (theme.surfaceHigh, theme.muted)
-        case .error:
-            return (theme.errorContainer, theme.onErrorContainer)
-        case .success:
-            return (theme.success.opacity(0.16), theme.success)
-        case .course(let index):
-            let pair = theme.courseColor(index: index)
-            return (pair.background, pair.foreground)
-        case .custom(let background, let foreground):
-            return (background, foreground)
-        }
-    }
-}
-
-// MARK: - Completion & Checkbox Helpers
-
-/// Native-feeling completion control: SF Symbol `circle` ⇄ `checkmark.circle.fill` with a symbol
-/// replace transition inside a >=44pt hit target. Priority is encoded redundantly by color *and*
-/// symbol weight (differentiate-without-color). Zero tap haptics (policy); Reduce Motion safe.
-struct GokeCheckBox: View {
-    private let isChecked: Bool
-    private let priority: Int
-    private let listColor: Color?
-    private let boxSize: CGFloat
-    private let accessibilityLabel: String
-    private let onToggle: () -> Void
-
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.gokePerformance) private var performance
-
-    @ScaledMetric(relativeTo: .body) private var scaledUnit: CGFloat = 1
-
-    init(
-        isChecked: Bool,
-        priority: Int = 0,
-        listColor: Color? = nil,
-        boxSize: CGFloat = 22,
-        accessibilityLabel: String = "切换完成状态",
-        onToggle: @escaping () -> Void
-    ) {
-        self.isChecked = isChecked
-        self.priority = priority
-        self.listColor = listColor
-        self.boxSize = boxSize
-        self.accessibilityLabel = accessibilityLabel
-        self.onToggle = onToggle
-    }
-
-    private var uncheckedWeight: Font.Weight {
-        switch priority {
-        case 3...: return .heavy
-        case 2: return .bold
-        case 1: return .medium
-        default: return .regular
-        }
-    }
-
-    var body: some View {
-        let ringColor = theme.priorityColor(priority) ?? listColor ?? Color.secondary
-        let simplifyMotion = reduceMotion || performance.shouldSimplifyMotion
-        Button(action: onToggle) {
-            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: (boxSize + 4) * min(scaledUnit, 1.6), weight: isChecked ? .regular : uncheckedWeight))
-                .foregroundStyle(isChecked ? Color.secondary : ringColor)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: simplifyMotion ? false : isChecked)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.mintCompact)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(isChecked ? "已完成" : "未完成")
-        .accessibilityAddTraits(isChecked ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-// MARK: - GokeCopyButton
-
-/// Reusable copy-to-clipboard button with a 1.4s `doc.on.doc` -> `checkmark` symbol morph.
-///
-/// **Design Rule**: Zero tap haptics. Respects `accessibilityReduceMotion` and `GokePerformancePolicy`.
-struct GokeCopyButton: View {
-    private let textToCopy: String
-    private let title: String?
-    private let copiedTitle: String?
-    private let accessibilityLabel: String
-    private let onCopied: (() -> Void)?
-
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.gokePerformance) private var performance
-
-    @State private var isCopied: Bool = false
-    @State private var resetTask: Task<Void, Never>?
-
-    init(
-        text: String,
-        title: String? = nil,
-        copiedTitle: String? = "已复制",
-        accessibilityLabel: String = "复制",
-        onCopied: (() -> Void)? = nil
-    ) {
-        self.textToCopy = text
-        self.title = title
-        self.copiedTitle = copiedTitle
-        self.accessibilityLabel = accessibilityLabel
-        self.onCopied = onCopied
-    }
-
-    private var simplifyMotion: Bool {
-        reduceMotion || performance.shouldSimplifyMotion
-    }
-
-    var body: some View {
-        Button(action: performCopy) {
-            HStack(spacing: GokeSpacing.xs) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .font(.subheadline.weight(.medium))
-                    .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
-
-                if let title {
-                    Text(isCopied ? (copiedTitle ?? title) : title)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(isCopied ? theme.success : theme.accent)
-            .frame(minWidth: title == nil ? 44 : nil, minHeight: 44)
-            .contentShape(Rectangle())
-            .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: isCopied)
-        }
-        .buttonStyle(.mintCompact)
-        .accessibilityLabel(isCopied ? (copiedTitle ?? "已复制") : accessibilityLabel)
-        .onDisappear {
-            resetTask?.cancel()
-            resetTask = nil
-        }
-    }
-
-    private func performCopy() {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = textToCopy
-        #endif
-        onCopied?()
-
-        resetTask?.cancel()
-        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-            isCopied = true
-        }
-        resetTask = Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            guard !Task.isCancelled else { return }
-            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                isCopied = false
-            }
-        }
-    }
-}
-
-// MARK: - GokeMultiReminderPicker
-
-/// Reusable multi-offset reminder selector supporting `[Int]` minute offsets.
-///
-/// Designed for native iOS `.insetGrouped` forms (`CourseEditView`, `EventEditView`,
-/// `TodoEditView`, `QuickAddSheet`) with calm removable chips and a native toggle `Menu`.
-/// Zero tap haptics; respects `accessibilityReduceMotion`.
-struct GokeMultiReminderPicker: View {
-    /// Standard presets for events and tasks (in minutes before start).
-    static let defaultPresets: [Int] = [0, 5, 10, 15, 30, 60, 1440]
-    /// Presets tailored for timetable courses (in minutes before class).
-    static let coursePresets: [Int] = [5, 10, 15, 30, 60]
-
-    private let title: String
-    private let emptyLabel: String
-    private let prefix: String
-    private let presets: [Int]
-    @Binding private var selection: [Int]
-
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.gokePerformance) private var performance
-
-    private var simplifyMotion: Bool {
-        reduceMotion || performance.shouldSimplifyMotion
-    }
-
-    init(
-        _ title: String = "提醒",
-        selection: Binding<[Int]>,
-        presets: [Int] = GokeMultiReminderPicker.defaultPresets,
-        emptyLabel: String = "不提醒",
-        prefix: String = "提前"
-    ) {
-        self.title = title
-        self._selection = selection
-        self.presets = presets
-        self.emptyLabel = emptyLabel
-        self.prefix = prefix
-    }
-
-    /// Formats a single minute offset (e.g. `0` -> `"准时"`, `15` -> `"提前 15 分钟"`, `1440` -> `"提前 1 天"`).
-    static func formatOffset(_ minutes: Int, prefix: String = "提前") -> String {
-        if minutes <= 0 {
-            return "准时"
-        }
-        if minutes < 60 {
-            return "\(prefix) \(minutes) 分钟"
-        }
-        if minutes % 1440 == 0 {
-            return "\(prefix) \(minutes / 1440) 天"
-        }
-        if minutes % 60 == 0 {
-            return "\(prefix) \(minutes / 60) 小时"
-        }
-        let hours = minutes / 60
-        let mins = minutes % 60
-        return "\(prefix) \(hours) 小时 \(mins) 分钟"
-    }
-
-    /// Formats a normalized list of minute offsets into a concise human-readable summary.
-    static func formatSummary(
-        _ offsets: [Int],
-        emptyLabel: String = "不提醒",
-        prefix: String = "提前"
-    ) -> String {
-        let normalized = Array(Set(offsets.filter { $0 >= 0 })).sorted()
-        guard !normalized.isEmpty else { return emptyLabel }
-        return normalized.map { formatOffset($0, prefix: prefix) }.joined(separator: "、")
-    }
-
-    private var normalizedSelection: [Int] {
-        Array(Set(selection.filter { $0 >= 0 })).sorted()
-    }
-
-    private var allMenuOptions: [Int] {
-        Array(Set(presets + normalizedSelection)).sorted()
-    }
-
-    var body: some View {
-        let active = normalizedSelection
-        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            HStack(spacing: GokeSpacing.sm) {
-                Text(title)
-                    .foregroundStyle(theme.ink)
-
-                Spacer(minLength: GokeSpacing.sm)
-
-                Menu {
-                    ForEach(allMenuOptions, id: \.self) { offset in
-                        let isSelected = active.contains(offset)
-                        Button {
-                            toggle(offset)
-                        } label: {
-                            if isSelected {
-                                Label(Self.formatOffset(offset, prefix: prefix), systemImage: "checkmark")
-                            } else {
-                                Text(Self.formatOffset(offset, prefix: prefix))
-                            }
-                        }
-                    }
-
-                    if !active.isEmpty {
-                        Divider()
-                        Button(role: .destructive) {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                selection = []
-                            }
-                        } label: {
-                            Label("清除全部", systemImage: "xmark.circle")
-                        }
-                    }
-                } label: {
-                    HStack(spacing: GokeSpacing.xs) {
-                        Text(active.isEmpty ? emptyLabel : "已选 \(active.count) 项")
-                            .font(.subheadline)
-                            .foregroundStyle(active.isEmpty ? theme.muted : theme.accent)
-                            .monospacedDigit()
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(theme.muted)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.mintCompact)
-            }
-
-            if !active.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GokeSpacing.xs) {
-                        ForEach(active, id: \.self) { offset in
-                            Button {
-                                toggle(offset)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(Self.formatOffset(offset, prefix: prefix))
-                                        .font(.caption.weight(.medium))
-                                        .monospacedDigit()
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .opacity(0.75)
-                                }
-                                .foregroundStyle(theme.onAccentContainer)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(theme.accentContainer, in: Capsule())
-                                .frame(minHeight: 36)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.mintCompact)
-                            .accessibilityLabel("移除\(Self.formatOffset(offset, prefix: prefix))提醒")
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
-    private func toggle(_ offset: Int) {
-        var next = Set(selection.filter { $0 >= 0 })
-        if next.contains(offset) {
-            next.remove(offset)
-        } else {
-            next.insert(offset)
-        }
-        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-            selection = next.sorted()
-        }
-    }
-}
-
 extension View {
     /// Applies Goke's "Gray-Out & Strikethrough Completion Rule" (`0.45` opacity when done).
     func gokeCompletedOpacity(_ isCompleted: Bool) -> some View {
@@ -1133,8 +605,12 @@ extension View {
 
 // MARK: - Brand Mark, Version & Settings Icon Badge
 
-/// Crisp vector reproduction of Goke's dual-slash brand mark (`server/internal/server/web/app/icon.svg`).
+/// Displays the app's real bundled `AppIcon` clipped to Apple's continuous squircle,
+/// falling back to a clean native SF Symbol tile if the bundle icon cannot be loaded.
 struct GokeBrandMark: View {
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
     private let size: CGFloat
 
     init(size: CGFloat = 64) {
@@ -1142,66 +618,79 @@ struct GokeBrandMark: View {
     }
 
     var body: some View {
-        let cornerRadius = size * (112.0 / 512.0)
-        ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0x317D71), Color(hex: 0x1E554D)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+        let cornerRadius = size * 0.2237
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-            GokeBrandLeftBlade()
-                .fill(Color(hex: 0xF2F7F5))
-
-            GokeBrandRightBlade()
-                .fill(Color(hex: 0x8AE0CB))
+        Group {
+            #if canImport(UIKit)
+            if let icon = Self.bundledAppIcon {
+                Image(uiImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            } else {
+                fallbackSymbol(cornerRadius: cornerRadius)
+            }
+            #else
+            fallbackSymbol(cornerRadius: cornerRadius)
+            #endif
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-}
-
-private struct GokeBrandLeftBlade: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 512.0
-        let ox = rect.minX + (rect.width - 512.0 * s) * 0.5
-        let oy = rect.minY + (rect.height - 512.0 * s) * 0.5
-        let p: (CGFloat, CGFloat) -> CGPoint = { x, y in
-            CGPoint(x: ox + x * s, y: oy + y * s)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                lineWidth: 0.75
+            )
         }
-
-        var path = Path()
-        path.move(to: p(130, 260))
-        path.addArc(tangent1End: p(130, 130), tangent2End: p(281.17, 130), radius: 54 * s)
-        path.addArc(tangent1End: p(281.17, 130), tangent2End: p(199.29, 382), radius: 16 * s)
-        path.addArc(tangent1End: p(199.29, 382), tangent2End: p(130, 382), radius: 16 * s)
-        path.addArc(tangent1End: p(130, 382), tangent2End: p(130, 260), radius: 31.18 * s)
-        path.closeSubpath()
-        return path
+        .accessibilityHidden(true)
     }
-}
 
-private struct GokeBrandRightBlade: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 512.0
-        let ox = rect.minX + (rect.width - 512.0 * s) * 0.5
-        let oy = rect.minY + (rect.height - 512.0 * s) * 0.5
-        let p: (CGFloat, CGFloat) -> CGPoint = { x, y in
-            CGPoint(x: ox + x * s, y: oy + y * s)
+    private func fallbackSymbol(cornerRadius: CGFloat) -> some View {
+        let symbolColor: Color = colorScheme == .dark ? Color(hex: 0x0B2420) : .white
+        return Image(systemName: "calendar")
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(symbolColor)
+            .frame(width: size, height: size)
+            .background(
+                theme.accent,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+    }
+
+    #if canImport(UIKit)
+    private static let bundledAppIcon: UIImage? = {
+        let info = Bundle.main.infoDictionary
+        if let icons = info?["CFBundleIcons"] as? [String: Any],
+           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any]
+        {
+            if let files = primary["CFBundleIconFiles"] as? [String] {
+                for name in files.reversed() {
+                    if let image = UIImage(named: name) {
+                        return image
+                    }
+                }
+            }
+            if let iconName = primary["CFBundleIconName"] as? String,
+               let image = UIImage(named: iconName)
+            {
+                return image
+            }
         }
-
-        var path = Path()
-        path.move(to: p(382, 256))
-        path.addArc(tangent1End: p(382, 382), tangent2End: p(230.83, 382), radius: 54 * s)
-        path.addArc(tangent1End: p(230.83, 382), tangent2End: p(312.71, 130), radius: 16 * s)
-        path.addArc(tangent1End: p(312.71, 130), tangent2End: p(382, 130), radius: 16 * s)
-        path.addArc(tangent1End: p(382, 130), tangent2End: p(382, 256), radius: 31.18 * s)
-        path.closeSubpath()
-        return path
-    }
+        if let iconFile = info?["CFBundleIconFile"] as? String,
+           let image = UIImage(named: iconFile)
+        {
+            return image
+        }
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let data = try? Data(contentsOf: url),
+           let image = UIImage(data: data)
+        {
+            return image
+        }
+        return UIImage(named: "AppIcon")
+    }()
+    #endif
 }
 
 /// Centralized bundle version reader aligned with `scripts/sync_ios_version.py` Info.plist keys.
@@ -1241,111 +730,6 @@ enum GokeAppVersion: Sendable {
     }
 }
 
-/// Native Apple Settings-style `29×29pt` continuous rounded-square icon tile (`cornerRadius: 7`).
-struct GokeSettingsIconBadge: View {
-    private let systemImage: String
-    private let color: Color
-
-    init(systemImage: String, color: Color) {
-        self.systemImage = systemImage
-        self.color = color
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        Image(systemName: systemImage)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 29, height: 29)
-            .background {
-                shape.fill(
-                    LinearGradient(
-                        colors: [color.opacity(0.88), color],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay {
-                    shape.fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.16), Color.clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                    )
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Centered Apple-style feature header for campus & setup screens inside `.insetGrouped` lists.
-struct GokeFeatureHeader: View {
-    private let systemImage: String
-    private let color: Color
-    private let title: String
-    private let subtitle: String
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        systemImage: String,
-        color: Color,
-        title: String,
-        subtitle: String
-    ) {
-        self.systemImage = systemImage
-        self.color = color
-        self.title = title
-        self.subtitle = subtitle
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        VStack(spacing: GokeSpacing.md) {
-            Image(systemName: systemImage)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background {
-                    shape.fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.88), color],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.16), Color.clear],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                    }
-                }
-                .accessibilityHidden(true)
-
-            VStack(spacing: GokeSpacing.xs) {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(theme.ink)
-
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, GokeSpacing.sm)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-}
-
 // MARK: - iOS 17 Compatible Spinning Symbol Modifier
 
 /// Applies continuous SF Symbol rotation on iOS 18+, graceful `.pulse` feedback on iOS 17,
@@ -1378,192 +762,6 @@ extension View {
     /// iOS 17-safe spinning SF Symbol effect (`.rotate` on iOS 18+, `.pulse` on iOS 17, static when degraded).
     func gokeSpinningSymbol(isActive: Bool) -> some View {
         modifier(GokeSpinningSymbolModifier(isActive: isActive))
-    }
-}
-
-// MARK: - GokeSegmentedPill
-
-/// Segmented picker (2–4 equal-width options). Renders the system `Picker(.segmented)` by default
-/// (native glass on iOS 26); falls back to the custom sliding capsule when `style == .capsule` or any
-/// option carries a per-option `activeTint` (e.g. semantic Priority colors).
-struct GokeSegmentedPill<Value: Hashable & Sendable>: View {
-    enum Style: Sendable { case system, capsule }
-
-    struct Option: Identifiable, Sendable {
-        let value: Value
-        let label: String
-        let activeTint: Color?
-        var id: Value { value }
-
-        init(_ value: Value, _ label: String, activeTint: Color? = nil) {
-            self.value = value
-            self.label = label
-            self.activeTint = activeTint
-        }
-    }
-
-    private let options: [Option]
-    @Binding private var selection: Value
-    private let height: CGFloat
-    private let onSelect: ((Value) -> Void)?
-    private let style: Style
-
-    @Namespace private var pillNamespace
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.gokePerformance) private var performance
-
-    init(
-        options: [Option],
-        selection: Binding<Value>,
-        height: CGFloat = 40,
-        onSelect: ((Value) -> Void)? = nil,
-        style: Style = .system
-    ) {
-        self.options = options
-        self._selection = selection
-        self.height = height
-        self.onSelect = onSelect
-        self.style = style
-    }
-
-    init(
-        options: [(Value, String)],
-        selection: Binding<Value>,
-        height: CGFloat = 40,
-        onSelect: ((Value) -> Void)? = nil,
-        style: Style = .system
-    ) {
-        self.options = options.map { Option($0.0, $0.1) }
-        self._selection = selection
-        self.height = height
-        self.onSelect = onSelect
-        self.style = style
-    }
-
-    private var trackColor: Color {
-        theme.tertiaryFill
-    }
-
-    private var thumbColor: Color {
-        colorScheme == .dark ? theme.tertiarySystemBackground : theme.systemBackground
-    }
-
-    private var usesCapsule: Bool {
-        style == .capsule || options.contains { $0.activeTint != nil }
-    }
-
-    @ViewBuilder
-    var body: some View {
-        if usesCapsule {
-            capsuleBody
-        } else {
-            Picker("", selection: Binding(
-                get: { selection },
-                set: { newValue in
-                    selection = newValue
-                    onSelect?(newValue)
-                }
-            )) {
-                ForEach(options) { option in
-                    Text(option.label).tag(option.value)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        }
-    }
-
-    private var capsuleBody: some View {
-        let simplifyMotion = reduceMotion || performance.shouldSimplifyMotion
-        return HStack(spacing: 0) {
-            ForEach(options) { option in
-                let isSelected = option.value == selection
-                let resolvedActiveTint = option.activeTint ?? theme.accent
-                Button {
-                    if selection != option.value {
-                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                            selection = option.value
-                        }
-                    } else {
-                        // Allow re-tapping the active option (e.g. confirming "无" in QuickAdd priority)
-                        // without wrapping in a competing thumb-slide animation.
-                        selection = option.value
-                    }
-                    onSelect?(option.value)
-                } label: {
-                    Text(option.label)
-                        .font(GokeTypography.labelLarge.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? resolvedActiveTint : theme.muted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(MintPressableButtonStyle(scale: isSelected ? 0.98 : 0.96))
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill(thumbColor)
-                            .matchedGeometryEffect(id: "goke-segmented-thumb", in: pillNamespace)
-                    }
-                }
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            }
-        }
-        .padding(4)
-        .frame(minHeight: height)
-        .background(Capsule().fill(trackColor))
-    }
-}
-
-// MARK: - GokeReturnPill
-
-/// Unified crisp return-to-anchor pill (`"回今天"` / `"回本周"`) for Today, Calendar, and Timetable headers.
-///
-/// Renders a >=32pt visual capsule (`theme.accentContainer` + `theme.onAccentContainer`) inside a
-/// HIG-compliant >=44pt vertical hit target with `.mintCompact` tactile press and zero tap haptics.
-struct GokeReturnPill: View {
-    private let title: String
-    private let systemImage: String?
-    private let accessibilityLabel: String?
-    private let action: () -> Void
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        _ title: String = "回今天",
-        systemImage: String? = nil,
-        accessibilityLabel: String? = nil,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.accessibilityLabel = accessibilityLabel
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.caption.weight(.semibold))
-                }
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(theme.onAccentContainer)
-            .padding(.horizontal, GokeSpacing.md)
-            .frame(minHeight: 32)
-            .background(Capsule().fill(theme.accentContainer))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.mintCompact)
-        .accessibilityLabel(accessibilityLabel ?? title)
     }
 }
 
@@ -1630,45 +828,5 @@ struct GokeShrinkWrappingScrollView<Content: View>: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - GokeConflictCard
-
-/// Unified time-conflict alert card matching Android `Kit.ConflictCard` (`16pt` radius, `conflictBg` fill,
-/// warning icon + bold `removed` title + caller-supplied conflict rows).
-struct GokeConflictCard<Content: View>: View {
-    private let title: String
-    private let content: Content
-
-    @Environment(\.gokeTheme) private var theme
-
-    init(
-        title: String,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.removed)
-                Text(title)
-                    .font(GokeTypography.labelLarge.weight(.bold))
-                    .foregroundStyle(theme.removed)
-            }
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .fill(theme.conflictBg)
-        )
     }
 }

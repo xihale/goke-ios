@@ -51,10 +51,12 @@ public struct HotWaterView: View {
     @State private var password: String = ""
     @State private var smsCode: String = ""
     @State private var smsCountdown: Int = 0
+    @State private var isSendingSms: Bool = false
     @State private var smsTimerTask: Task<Void, Never>?
     @State private var userIdInput: String = ""
     @State private var uuidInput: String = ""
     @State private var showUnbindConfirm: Bool = false
+    @State private var showNotifyDeniedAlert: Bool = false
     @State private var didAutoToggle: Bool = false
     @State private var dismissedErrorKey: String?
     @State private var bleAuthStatus: HotWaterBleAuthStatus = .notDetermined
@@ -100,9 +102,12 @@ public struct HotWaterView: View {
         List {
             if !client.isSupported {
                 Section {
-                    CampusUnsupportedBanner(
-                        message: "当前开源构建未包含智慧热水协议适配器，仅支持界面预览；请使用官方安装包"
+                    Label(
+                        "当前开源构建未包含智慧热水协议适配器，仅支持界面预览；请使用官方安装包",
+                        systemImage: "exclamationmark.triangle.fill"
                     )
+                    .font(.footnote)
+                    .foregroundStyle(theme.error)
                 }
                 .listRowBackground(theme.surface)
             }
@@ -116,7 +121,8 @@ public struct HotWaterView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("智慧热水")
         #if os(iOS)
@@ -187,9 +193,24 @@ public struct HotWaterView: View {
         .onChange(of: currentErrorKey) { _, _ in
             dismissedErrorKey = nil
         }
+        .onChange(of: bindMode) { _, _ in
+            dismissedErrorKey = currentErrorKey
+        }
         .onDisappear {
             smsTimerTask?.cancel()
             smsTimerTask = nil
+        }
+        .alert("未开启通知权限", isPresented: $showNotifyDeniedAlert) {
+            Button("取消", role: .cancel) {}
+            #if canImport(UIKit)
+            Button("前往系统设置") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            #endif
+        } message: {
+            Text("系统通知权限已关闭，请前往系统设置开启后再启用洗浴结算通知。")
         }
         .alert("解绑账号？", isPresented: $showUnbindConfirm) {
             Button("取消", role: .cancel) {}
@@ -215,80 +236,118 @@ public struct HotWaterView: View {
     private var bindSection: some View {
         Group {
             Section {
-                GokeSegmentedPill(
-                    options: BindMode.allCases.map { ($0, $0.title) },
-                    selection: $bindMode,
-                    height: 40
-                )
+                Picker("绑定方式", selection: $bindMode) {
+                    ForEach(BindMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .listRowBackground(Color.clear)
+                .listRowInsets(.init())
                 .listRowSeparator(.hidden)
             }
 
             Section {
                 switch bindMode {
                 case .password:
-                    TextField("手机号", text: $phone)
-                        .focused($focusedField, equals: .phone)
-                        #if os(iOS)
-                        .keyboardType(.phonePad)
-                        .textContentType(.telephoneNumber)
-                        #endif
-                    SecureField("密码", text: $password)
-                        .focused($focusedField, equals: .password)
-                        #if os(iOS)
-                        .textContentType(.password)
-                        #endif
-                        .submitLabel(.go)
-                        .onSubmit {
-                            if canSubmitBind && !state.busy {
-                                Task { await submitBind() }
+                    LabeledContent("手机号") {
+                        TextField("请输入手机号", text: $phone)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .phone)
+                            #if os(iOS)
+                            .keyboardType(.phonePad)
+                            .textContentType(.telephoneNumber)
+                            #endif
+                            .foregroundStyle(theme.ink)
+                    }
+                    LabeledContent("密码") {
+                        SecureField("请输入密码", text: $password)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .password)
+                            #if os(iOS)
+                            .textContentType(.password)
+                            #endif
+                            .foregroundStyle(theme.ink)
+                            .submitLabel(.go)
+                            .onSubmit {
+                                if canSubmitBind && !state.busy {
+                                    Task { await submitBind() }
+                                }
                             }
-                        }
+                    }
 
                 case .sms:
-                    TextField("手机号", text: $phone)
-                        .focused($focusedField, equals: .phone)
-                        #if os(iOS)
-                        .keyboardType(.phonePad)
-                        .textContentType(.telephoneNumber)
-                        #endif
-                    HStack(spacing: 10) {
-                        TextField("短信验证码", text: $smsCode)
-                            .focused($focusedField, equals: .smsCode)
+                    LabeledContent("手机号") {
+                        TextField("请输入手机号", text: $phone)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .phone)
                             #if os(iOS)
-                            .keyboardType(.numberPad)
-                            .textContentType(.oneTimeCode)
+                            .keyboardType(.phonePad)
+                            .textContentType(.telephoneNumber)
                             #endif
-                        GokeMintActionPill(
-                            smsCountdown > 0 ? "\(smsCountdown)s" : "获取验证码",
-                            style: .tonal,
-                            isDisabled: state.busy
-                                || smsCountdown > 0
-                                || phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ) {
-                            Task { await sendSmsCode() }
+                            .foregroundStyle(theme.ink)
+                    }
+                    LabeledContent("验证码") {
+                        HStack(spacing: 10) {
+                            TextField("短信验证码", text: $smsCode)
+                                .multilineTextAlignment(.trailing)
+                                .focused($focusedField, equals: .smsCode)
+                                #if os(iOS)
+                                .keyboardType(.numberPad)
+                                .textContentType(.oneTimeCode)
+                                #endif
+                                .foregroundStyle(theme.ink)
+                            Button {
+                                Task { await sendSmsCode() }
+                            } label: {
+                                if isSendingSms {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                } else {
+                                    Text(smsCountdown > 0 ? "\(smsCountdown)s" : "获取验证码")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .monospacedDigit()
+                            .disabled(
+                                isSendingSms
+                                    || state.busy
+                                    || smsCountdown > 0
+                                    || phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            )
                         }
                     }
 
                 case .userId:
-                    TextField("UserID", text: $userIdInput)
-                        .focused($focusedField, equals: .userId)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                    TextField("UUID（留空自动生成）", text: $uuidInput)
-                        .focused($focusedField, equals: .uuid)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .submitLabel(.go)
-                        .onSubmit {
-                            if canSubmitBind && !state.busy {
-                                Task { await submitBind() }
+                    LabeledContent("UserID") {
+                        TextField("请输入 UserID", text: $userIdInput)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .userId)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .foregroundStyle(theme.ink)
+                    }
+                    LabeledContent("UUID") {
+                        TextField("留空自动生成", text: $uuidInput)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .uuid)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .foregroundStyle(theme.ink)
+                            .submitLabel(.go)
+                            .onSubmit {
+                                if canSubmitBind && !state.busy {
+                                    Task { await submitBind() }
+                                }
                             }
-                        }
+                    }
                 }
 
                 if shouldShowGenericErrorBanner {
@@ -301,18 +360,23 @@ public struct HotWaterView: View {
 
             Section {
                 let isSubmitDisabled = state.busy || !canSubmitBind
-                GokeFormSubmitButton(
-                    state.busy ? "绑定中…" : "绑定账号",
-                    isLoading: state.busy,
-                    isDisabled: isSubmitDisabled
-                ) {
+                Button {
                     Task { await submitBind() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if state.busy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(state.busy ? "绑定中…" : "绑定账号")
+                            .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .disabled(isSubmitDisabled)
             } footer: {
                 Text("账号凭证仅保存在本机钥匙串。")
             }
+            .listRowBackground(theme.surface)
         }
     }
 
@@ -323,18 +387,14 @@ public struct HotWaterView: View {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(phaseTint.opacity(0.14))
-                                .frame(width: 44, height: 44)
-                            Image(systemName: state.phase == .valveOpen ? "drop.fill" : "drop")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(phaseTint)
-                                .symbolEffect(
-                                    .pulse,
-                                    isActive: !simplifyMotion && (state.phase == .valveOpen || isWorking)
-                                )
-                        }
+                        Image(systemName: "drop.circle.fill")
+                            .font(.system(size: 40))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(phaseTint)
+                            .symbolEffect(
+                                .pulse,
+                                isActive: !simplifyMotion && (state.phase == .valveOpen || isWorking)
+                            )
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.config.dormLabel.isEmpty ? "智慧热水" : state.config.dormLabel)
@@ -358,9 +418,6 @@ public struct HotWaterView: View {
                         Text(phaseLabel)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(phaseTint)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(phaseTint.opacity(0.14), in: Capsule())
                     }
 
                     // Hero Balance Row
@@ -381,29 +438,21 @@ public struct HotWaterView: View {
                                 .foregroundStyle(balanceTint)
 
                             if state.isArrearage {
-                                GokeBadge("已欠费", tone: .error)
-                            } else if state.balanceYuan <= 3.0 {
-                                GokeBadge("余额不足", tone: .error)
+                                Text("已欠费")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.error)
+                            } else if state.balanceYuan <= 0 {
+                                Text("余额已用尽")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.error)
+                            } else if state.balanceYuan <= lowBalanceThreshold {
+                                Text("余额不足")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.error)
                             }
 
                             Spacer(minLength: 0)
                         }
-                    }
-
-                    // Live Elapsed Timer when Valve is Open
-                    if state.phase == .valveOpen {
-                        liveValveTimerBar
-                    }
-
-                    // Bluetooth Permission / Powered-Off Recovery Banners
-                    if isBluetoothDenied {
-                        bluetoothPermissionBanner
-                    } else if state.errorCode == .bluetoothDisabled && dismissedErrorKey != currentErrorKey {
-                        bluetoothPoweredOffBanner
-                    }
-
-                    if shouldShowGenericErrorBanner {
-                        errorBanner(code: state.errorCode, detail: state.errorDetail)
                     }
                 }
                 .padding(.vertical, 6)
@@ -411,21 +460,27 @@ public struct HotWaterView: View {
                     GokeMotion.snappy(reduceMotion: simplifyMotion),
                     value: state.phase
                 )
+
+                // Live Elapsed Timer when Valve is Open
+                if state.phase == .valveOpen {
+                    liveValveTimerBar
+                }
+
+                // Bluetooth Permission / Powered-Off Recovery Banners
+                if isBluetoothDenied {
+                    bluetoothPermissionBanner
+                } else if state.errorCode == .bluetoothDisabled && dismissedErrorKey != currentErrorKey {
+                    bluetoothPoweredOffBanner
+                }
+
+                if shouldShowGenericErrorBanner {
+                    errorBanner(code: state.errorCode, detail: state.errorDetail)
+                }
             }
             .listRowBackground(theme.surface)
 
             Section {
-                GokeFormSubmitButton(
-                    isWorking
-                        ? "通信中…"
-                        : (state.phase == .valveOpen ? "关水结算" : "一键开水"),
-                    systemImage: isWorking
-                        ? nil
-                        : (state.phase == .valveOpen ? "stop.circle.fill" : "play.circle.fill"),
-                    isLoading: isWorking,
-                    isDisabled: isWorking,
-                    tint: state.phase == .valveOpen ? theme.error : theme.accent
-                ) {
+                Button(role: state.phase == .valveOpen ? .destructive : nil) {
                     Task {
                         dismissedErrorKey = nil
                         let res = await client.toggleValve(repository: container.repository)
@@ -436,10 +491,41 @@ public struct HotWaterView: View {
                             )
                         }
                     }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isWorking {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: state.phase == .valveOpen ? "stop.circle.fill" : "play.circle.fill")
+                        }
+                        Text(
+                            isWorking
+                                ? "通信中…"
+                                : (state.phase == .valveOpen
+                                    ? "关水结算"
+                                    : (isBalanceBlockedForOpening ? "余额不足，无法开水" : "一键开水"))
+                        )
+                        .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .tint(
+                    isBalanceBlockedForOpening
+                        ? theme.muted
+                        : (state.phase == .valveOpen ? theme.error : theme.accent)
+                )
+                .disabled(isWorking || isBalanceBlockedForOpening)
+            } footer: {
+                if isBalanceBlockedForOpening {
+                    Text(
+                        state.isArrearage
+                            ? String(format: "当前水表已欠费（¥%.2f），请先充值后再开水。", state.balanceYuan)
+                            : String(format: "当前余额为 ¥%.2f，余额不足时无法开水，请先充值。", state.balanceYuan)
+                    )
+                    .foregroundStyle(theme.error)
+                }
             }
+            .listRowBackground(theme.surface)
         }
     }
 
@@ -452,14 +538,7 @@ public struct HotWaterView: View {
                 ? Date(timeIntervalSince1970: TimeInterval(state.lastActionAt) / 1000.0)
                 : Date())
 
-        return HStack(spacing: 8) {
-            Image(systemName: "timer")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(theme.accent)
-            Text("本次放水时长")
-                .font(.subheadline)
-                .foregroundStyle(theme.muted)
-            Spacer()
+        return LabeledContent {
             // Narrow TimelineView scope: only the 5-character elapsed timer text redraws each second.
             TimelineView(.periodic(from: .now, by: 1.0)) { context in
                 let elapsed = max(0, Int(context.date.timeIntervalSince(startDate)))
@@ -469,29 +548,29 @@ public struct HotWaterView: View {
                     .font(.headline.monospacedDigit())
                     .foregroundStyle(theme.accent)
             }
+        } label: {
+            Label("本次放水时长", systemImage: "timer")
+                .foregroundStyle(theme.accent)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            theme.accentContainer,
-            in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-        )
     }
 
     private var bluetoothPoweredOffBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: "bolt.horizontal.circle.fill")
-                .foregroundStyle(theme.modified)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("蓝牙未开启")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                Text("开启蓝牙后重试")
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("蓝牙未开启")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                    Text("开启蓝牙后重试")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            } icon: {
+                Image(systemName: "bolt.horizontal.circle.fill")
+                    .foregroundStyle(theme.modified)
             }
             Spacer(minLength: 4)
-            GokeMintActionPill("重试", style: .tonal, isDisabled: isWorking) {
+            Button("重试") {
                 Task {
                     dismissedErrorKey = nil
                     let res = await client.refreshStatusAndCheckArrears(
@@ -503,34 +582,40 @@ public struct HotWaterView: View {
                     }
                 }
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .disabled(isWorking)
         }
-        .padding(10)
-        .background(theme.modified.opacity(0.14), in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
     }
 
     private var bluetoothPermissionBanner: some View {
         HStack(spacing: 10) {
-            Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                .foregroundStyle(theme.error)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("未授予蓝牙权限")
-                    .font(.subheadline.weight(.semibold))
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("未授予蓝牙权限")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.error)
+                    Text("需开启蓝牙权限")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            } icon: {
+                Image(systemName: "antenna.radiowaves.left.and.right.slash")
                     .foregroundStyle(theme.error)
-                Text("需开启蓝牙权限")
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
             }
             Spacer(minLength: 4)
             #if canImport(UIKit)
-            GokeMintActionPill("去设置", style: .surface) {
+            Button("去设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
             #endif
         }
-        .padding(10)
-        .background(theme.errorContainer, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
     }
 
     // MARK: - Bills Entry
@@ -538,15 +623,8 @@ public struct HotWaterView: View {
     private var billsEntrySection: some View {
         Section {
             NavigationLink(value: GokeRoute.hotWaterBills) {
-                HStack(spacing: 12) {
-                    GokePaperIcon(
-                        systemImage: "list.bullet.rectangle.portrait",
-                        color: theme.accent
-                    )
-                    Text("账单")
-                        .font(.body)
-                        .foregroundStyle(theme.ink)
-                }
+                Label("账单", systemImage: "list.bullet.rectangle.portrait")
+                    .foregroundStyle(theme.ink)
             }
         }
         .listRowBackground(theme.surface)
@@ -578,25 +656,22 @@ public struct HotWaterView: View {
             .tint(theme.accent)
 
             if state.config.arrearsTodoEnabled {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("提醒阈值")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.muted)
-                    GokeSegmentedPill(
-                        options: [3, 5, 8, 10].map { ($0, "\($0) 元") },
-                        selection: Binding(
-                            get: { state.config.arrearsThresholdYuan },
-                            set: { yuan in
-                                client.updateArrearsConfig(
-                                    enabled: state.config.arrearsTodoEnabled,
-                                    thresholdYuan: yuan
-                                )
-                            }
-                        ),
-                        height: 36
+                Picker(
+                    "提醒阈值",
+                    selection: Binding(
+                        get: { state.config.arrearsThresholdYuan },
+                        set: { yuan in
+                            client.updateArrearsConfig(
+                                enabled: state.config.arrearsTodoEnabled,
+                                thresholdYuan: yuan
+                            )
+                        }
                     )
+                ) {
+                    ForEach([3, 5, 8, 10], id: \.self) { yuan in
+                        Text("\(yuan) 元").tag(yuan)
+                    }
                 }
-                .padding(.vertical, 2)
             }
 
             Toggle(
@@ -673,28 +748,42 @@ public struct HotWaterView: View {
         }
     }
 
+    private var lowBalanceThreshold: Double {
+        Double(max(1, state.config.arrearsThresholdYuan))
+    }
+
+    private var isBalanceBlockedForOpening: Bool {
+        state.phase != .valveOpen && (state.isArrearage || state.balanceYuan <= 0)
+    }
+
     private var balanceTint: Color {
-        if state.isArrearage || state.balanceYuan <= 3.0 {
+        if state.isArrearage || state.balanceYuan <= lowBalanceThreshold {
             return theme.error
         }
-        if state.balanceYuan < 10.0 {
+        if state.balanceYuan < max(10.0, lowBalanceThreshold * 2.0) {
             return theme.modified
         }
         return theme.accent
     }
 
     private func errorBanner(code: HotWaterErrorCode, detail: String) -> some View {
-        let message = HotWaterUIFormat.errorMessage(code: code, detail: detail)
+        let message = HotWaterUIFormat.errorMessage(
+            code: code,
+            detail: detail,
+            balanceYuan: state.isBound ? state.balanceYuan : nil
+        )
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(theme.error)
-                    .font(.subheadline)
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.error)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.error)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(theme.error)
+                }
                 Spacer(minLength: 4)
                 Button {
                     dismissedErrorKey = currentErrorKey
@@ -702,10 +791,8 @@ public struct HotWaterView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("关闭错误提示")
             }
             if code == .networkError || code == .bleError {
@@ -718,17 +805,18 @@ public struct HotWaterView: View {
                     Label("复制报错信息", systemImage: "doc.on.doc")
                         .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
-        .padding(10)
-        .background(theme.errorContainer, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
     }
 
     private func sendSmsCode() async {
         let trimmedPhone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPhone.isEmpty else { return }
+        guard !trimmedPhone.isEmpty, !isSendingSms else { return }
         dismissedErrorKey = nil
+        isSendingSms = true
+        defer { isSendingSms = false }
         let res = await client.sendSmsCode(phone: trimmedPhone)
         if res.ok {
             actions.showToast(message: "验证码已发送")
@@ -790,9 +878,23 @@ public struct HotWaterView: View {
     private func requestNotificationPermissionIfNeeded() {
         #if canImport(UserNotifications)
         Task {
-            _ = try? await UNUserNotificationCenter.current().requestAuthorization(
-                options: [.alert, .sound, .badge]
-            )
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            switch settings.authorizationStatus {
+            case .denied:
+                client.updateShowerNotifyEnabled(false)
+                showNotifyDeniedAlert = true
+            case .notDetermined:
+                let granted = (try? await center.requestAuthorization(
+                    options: [.alert, .sound, .badge]
+                )) ?? false
+                if !granted {
+                    client.updateShowerNotifyEnabled(false)
+                    showNotifyDeniedAlert = true
+                }
+            default:
+                break
+            }
         }
         #endif
     }
@@ -842,14 +944,20 @@ public struct HotWaterBillsView: View {
     public var body: some View {
         List {
             Section {
-                GokeSegmentedPill(
-                    options: BillTab.allCases.map { ($0, $0.title) },
-                    selection: $selectedTab,
-                    height: 38
-                )
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                Picker("账单分类", selection: $selectedTab) {
+                    ForEach(BillTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .listRowBackground(Color.clear)
+                .listRowInsets(.init())
+                .listRowSeparator(.hidden)
+            }
 
-                if selectedTab == .current && activeState.loaded && !activeState.orders.isEmpty {
+            if selectedTab == .current && activeState.loaded && !activeState.orders.isEmpty {
+                Section {
                     let total =
                         activeState.totalAmount
                         ?? activeState.orders.reduce(0.0) { $0 + (Double($1.usePrice) ?? 0.0) }
@@ -865,8 +973,8 @@ public struct HotWaterBillsView: View {
                             .foregroundStyle(theme.accent)
                     }
                 }
+                .listRowBackground(theme.surface)
             }
-            .listRowBackground(theme.surface)
 
             if activeState.loading && activeState.orders.isEmpty {
                 Section {
@@ -880,22 +988,23 @@ public struct HotWaterBillsView: View {
                 .listRowBackground(theme.surface)
             } else if let err = activeState.error, activeState.orders.isEmpty {
                 Section {
-                    GokeEmptyState(
-                        systemImage: "exclamationmark.triangle",
-                        title: "账单加载失败",
-                        subtitle: HotWaterUIFormat.errorMessage(code: err),
-                        primaryActionTitle: "重试",
-                        onPrimaryAction: {
+                    ContentUnavailableView {
+                        Label("账单加载失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(HotWaterUIFormat.errorMessage(code: err))
+                    } actions: {
+                        Button("重试") {
                             Task { await loadPage(for: selectedTab, pageIndex: 1, append: false) }
                         }
-                    )
+                        .buttonStyle(.borderedProminent)
+                    }
                     .listRowBackground(Color.clear)
                 }
             } else if activeState.loaded && activeState.orders.isEmpty {
                 Section {
-                    GokeEmptyState(
-                        systemImage: "drop",
-                        title: selectedTab == .current ? "暂无未结算账单" : "暂无历史账单"
+                    ContentUnavailableView(
+                        selectedTab == .current ? "暂无未结算账单" : "暂无历史账单",
+                        systemImage: "drop"
                     )
                     .listRowBackground(Color.clear)
                 }
@@ -915,7 +1024,7 @@ public struct HotWaterBillsView: View {
                                 .foregroundStyle(theme.error)
                                 .lineLimit(2)
                             Spacer(minLength: 4)
-                            GokeMintActionPill("重试", style: .tonal) {
+                            Button("重试") {
                                 Task {
                                     await loadPage(
                                         for: selectedTab,
@@ -924,6 +1033,9 @@ public struct HotWaterBillsView: View {
                                     )
                                 }
                             }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                         }
                     }
 
@@ -953,7 +1065,8 @@ public struct HotWaterBillsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
         .navigationTitle("账单")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -1007,7 +1120,7 @@ public struct HotWaterBillsView: View {
                 )
                 .font(.caption2)
                 .monospacedDigit()
-                .foregroundStyle(theme.muted.opacity(0.75))
+                .foregroundStyle(theme.muted)
                 .lineLimit(1)
             }
 
@@ -1023,12 +1136,6 @@ public struct HotWaterBillsView: View {
                     Text(order.isPaid ? "已结算" : "未结算")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(order.isPaid ? theme.muted : theme.modified)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            (order.isPaid ? theme.muted : theme.modified).opacity(0.14),
-                            in: Capsule()
-                        )
                 }
             }
         }
@@ -1086,7 +1193,11 @@ public struct HotWaterBillsView: View {
 // MARK: - Formatting & Error Descriptions
 
 private enum HotWaterUIFormat {
-    static func errorMessage(code: HotWaterErrorCode, detail: String = "") -> String {
+    static func errorMessage(
+        code: HotWaterErrorCode,
+        detail: String = "",
+        balanceYuan: Double? = nil
+    ) -> String {
         if code == .authFailed,
            !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            detail.unicodeScalars.contains(where: { $0.value > 127 })
@@ -1109,7 +1220,10 @@ private enum HotWaterUIFormat {
         case .deviceDisabled:
             return "当前水表不可用或处于欠费停用状态"
         case .insufficientBalance:
-            return "当前余额不足（¥0.00），请先充值后再开水"
+            if let balanceYuan {
+                return String(format: "当前余额不足（¥%.2f），请先充值后再开水", balanceYuan)
+            }
+            return "当前余额不足，请先充值后再开水"
         case .authFailed:
             return "账号认证失败，请检查手机号、密码或验证码"
         case .networkError:

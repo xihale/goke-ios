@@ -44,6 +44,27 @@ enum CampusHelpers {
         return timestampFormatter.string(from: date)
     }
 
+    static func compactTermLabel(_ termCode: String) -> String {
+        let trimmed = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 6, let year = Int(trimmed.prefix(4)) else {
+            return trimmed
+        }
+        let y1 = year % 100
+        let y2 = (year + 1) % 100
+        switch trimmed.suffix(2) {
+        case "01": return String(format: "%02d-%02d 秋", y1, y2)
+        case "02": return String(format: "%02d-%02d 春", y1, y2)
+        default: return trimmed
+        }
+    }
+
+    static func isValidTermCode(_ termCode: String) -> Bool {
+        let trimmed = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 6, Int(trimmed.prefix(4)) != nil else { return false }
+        let suffix = trimmed.suffix(2)
+        return suffix == "01" || suffix == "02"
+    }
+
     static func jxfwErrorMessage(_ error: Error) -> String {
         if let err = error as? JxfwError {
             switch err.kind {
@@ -91,58 +112,6 @@ enum CampusHelpers {
     }
 }
 
-struct CampusUnsupportedBanner: View {
-    let message: String
-
-    @Environment(\.gokeTheme) private var theme
-
-    var body: some View {
-        Label {
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(theme.ink)
-        } icon: {
-            Image(systemName: "info.circle.fill")
-                .foregroundStyle(theme.accent)
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-private struct CampusErrorRow: View {
-    let message: String
-    var allowCopy: Bool = false
-
-    @Environment(ActionDispatcher.self) private var actions
-    @Environment(\.gokeTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-            Label {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.error)
-                    .textSelection(.enabled)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(theme.error)
-            }
-            if allowCopy {
-                Button {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = message
-                    #endif
-                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                } label: {
-                    Label("复制报错信息", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.mintCompact)
-            }
-        }
-    }
-}
-
 // MARK: - 1. JxfwImportView (GDUT Academic Portal Timetable & Exams Sync)
 
 public struct JxfwImportView: View {
@@ -166,10 +135,13 @@ public struct JxfwImportView: View {
 
     @State private var username: String = ""
     @State private var password: String = ""
+    @State private var savedPassword: String = ""
     @State private var rememberCredentials: Bool = true
     @State private var hasSavedCredentials: Bool = false
 
     @State private var termCode: String = JxfwParse.currentTerm(today: .today())
+    @State private var showCustomTermAlert: Bool = false
+    @State private var customTermInput: String = ""
     @State private var syncMode: SyncMode = .full
     @State private var selectedWeek: Int = 1
     @State private var includeExams: Bool = true
@@ -183,15 +155,54 @@ public struct JxfwImportView: View {
     public init() {}
 
     private var currentSemester: Semester? { container.liveSnapshot.currentSemester }
+    private var effectivePassword: String {
+        if !password.isEmpty { return password }
+        return hasSavedCredentials ? savedPassword : ""
+    }
     private var maxWeeks: Int { max(1, currentSemester?.totalWeeks ?? 20) }
+    private var termOptions: [String] {
+        let suggested = CampusHelpers.suggestedTerms()
+        let trimmed = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !suggested.contains(trimmed) {
+            return [trimmed] + suggested
+        }
+        return suggested
+    }
 
     public var body: some View {
         Form {
             if !container.jxfwClient.isSupported {
                 Section {
-                    CampusUnsupportedBanner(
-                        message: "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
-                    )
+                    Label {
+                        Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                    } icon: {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                .listRowBackground(theme.surface)
+            }
+            if currentSemester == nil {
+                Section {
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Label {
+                            Text("尚未创建学期，请先创建学期后再导入教务课表")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.ink)
+                        } icon: {
+                            Image(systemName: "calendar.badge.exclamationmark")
+                                .foregroundStyle(theme.modified)
+                        }
+                        NavigationLink(value: GokeRoute.editTimetable) {
+                            Text("前往创建学期")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.vertical, 2)
                 }
                 .listRowBackground(theme.surface)
             }
@@ -213,10 +224,30 @@ public struct JxfwImportView: View {
 
             if let errorMessage {
                 Section {
-                    CampusErrorRow(
-                        message: errorMessage,
-                        allowCopy: CampusHelpers.isUnexpectedBannerMessage(errorMessage)
-                    )
+                    VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+                        Label {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                                .textSelection(.enabled)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+                        if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
+                            Button {
+                                #if canImport(UIKit)
+                                UIPasteboard.general.string = errorMessage
+                                #endif
+                                actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                            } label: {
+                                Label("复制报错信息", systemImage: "doc.on.doc")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
                 }
                 .listRowBackground(theme.errorContainer)
             }
@@ -236,13 +267,41 @@ public struct JxfwImportView: View {
                 }
             }
             .listRowBackground(theme.surface)
+
+            if hasSavedCredentials {
+                Section {
+                    Button("清除已保存密码", role: .destructive) {
+                        Task { await clearSavedCredentials() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .listRowBackground(theme.surface)
+            }
         }
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .navigationTitle("教务系统")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         #endif
+        .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
+            TextField("如 202601", text: $customTermInput)
+                .keyboardType(.numberPad)
+            Button("取消", role: .cancel) {}
+            Button("确定") {
+                let trimmed = customTermInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if CampusHelpers.isValidTermCode(trimmed) {
+                    termCode = trimmed
+                } else {
+                    actions.showToast(message: "请输入 6 位学期代码（如 202601 或 202602）")
+                }
+            }
+        } message: {
+            Text("输入 6 位学期代码（如 202601 表示 2026-2027 第一学期，02 表示第二学期）。")
+        }
         .task {
             await loadInitialState()
         }
@@ -250,26 +309,26 @@ public struct JxfwImportView: View {
 
     private var credentialsSection: some View {
         Section {
-            TextField("学号", text: $username)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
-                .textContentType(.username)
-                .foregroundStyle(theme.ink)
+            LabeledContent("学号") {
+                TextField("请输入学号", text: $username)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .textContentType(.username)
+                    .foregroundStyle(theme.ink)
+            }
 
-            SecureField("密码", text: $password)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textContentType(.password)
-                .foregroundStyle(theme.ink)
+            LabeledContent("密码") {
+                SecureField(hasSavedCredentials ? "已保存，留空则沿用" : "请输入密码", text: $password)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.password)
+                    .foregroundStyle(theme.ink)
+            }
 
             Toggle("保存密码", isOn: $rememberCredentials)
-
-            if hasSavedCredentials {
-                Button("清除已保存密码", role: .destructive) {
-                    Task { await clearSavedCredentials() }
-                }
-            }
         } header: {
             Text("教务账号")
         } footer: {
@@ -280,49 +339,36 @@ public struct JxfwImportView: View {
 
     private var syncConfigSection: some View {
         Section {
-            GokeSegmentedPill(
-                options: SyncMode.allCases.map { ($0, $0.title) },
-                selection: $syncMode,
-                height: 38
-            )
-            .padding(.vertical, 2)
-
-            HStack(spacing: GokeSpacing.sm) {
-                TextField("学期代码（如 202601）", text: $termCode)
-                    .keyboardType(.numberPad)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.ink)
-
-                Menu {
-                    ForEach(CampusHelpers.suggestedTerms(), id: \.self) { code in
-                        Button {
-                            termCode = code
-                        } label: {
-                            if termCode == code {
-                                Label("\(code)（\(JxfwParse.termLabel(code))）", systemImage: "checkmark")
-                            } else {
-                                Text("\(code)（\(JxfwParse.termLabel(code))）")
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(JxfwParse.termLabel(termCode))
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                    }
+            Picker("同步模式", selection: $syncMode) {
+                ForEach(SyncMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
                 }
             }
 
+            Picker("学期", selection: $termCode) {
+                ForEach(termOptions, id: \.self) { code in
+                    Text(JxfwParse.termLabel(code)).tag(code)
+                }
+            }
+
+            LabeledContent("学期代码") {
+                Button("自定义（\(termCode)）") {
+                    customTermInput = termCode
+                    showCustomTermAlert = true
+                }
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(theme.accent)
+            }
+
             if syncMode == .weekly {
-                GokeMintStepper(
-                    "目标周次",
-                    valueText: "第 \(selectedWeek) 周",
-                    value: $selectedWeek,
-                    in: 1...maxWeeks
-                )
+                Stepper(value: $selectedWeek, in: 1...maxWeeks) {
+                    LabeledContent("目标周次") {
+                        Text("第 \(selectedWeek) 周")
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                }
             }
 
             Toggle("同时同步考试", isOn: $includeExams)
@@ -342,9 +388,14 @@ public struct JxfwImportView: View {
         Section("变更预览") {
             LabeledContent("同步状态") {
                 if plan.isNoop {
-                    GokeBadge("已是最新", tone: .success)
+                    Text("已是最新")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.success)
                 } else {
-                    GokeBadge("\(plan.changeSet.changes.count) 项变更", tone: .accent)
+                    Text("\(plan.changeSet.changes.count) 项变更")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.accent)
                 }
             }
 
@@ -417,34 +468,47 @@ public struct JxfwImportView: View {
 
     private var fetchActionSection: some View {
         Section {
-            GokeFormSubmitButton(
-                isBusy
-                    ? "获取中…"
-                    : (syncMode == .full ? "获取课表" : "校准第 \(selectedWeek) 周"),
-                systemImage: "arrow.down.circle.fill",
-                isLoading: isBusy,
-                isDisabled: isBusy
-                    || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || password.isEmpty
-            ) {
+            Button {
                 Task { await runFetchAndPreview() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(
+                        isBusy
+                            ? "获取中…"
+                            : (syncMode == .full ? "获取课表" : "校准第 \(selectedWeek) 周")
+                    )
+                    .font(.body.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            .disabled(
+                isBusy
+                    || currentSemester == nil
+                    || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || effectivePassword.isEmpty
+            )
         }
+        .listRowBackground(theme.surface)
     }
 
     // MARK: - Actions
 
     private func loadInitialState() async {
         let savedAccount = (try? await container.keychain.get(.jxfwAccount)) ?? nil
-        let savedPassword = (try? await container.keychain.get(.jxfwPassword)) ?? nil
+        let storedPassword = (try? await container.keychain.get(.jxfwPassword)) ?? nil
         if let savedAccount, !savedAccount.isEmpty {
             username = savedAccount
         }
-        if let savedPassword, !savedPassword.isEmpty {
-            password = savedPassword
+        if let storedPassword, !storedPassword.isEmpty {
+            savedPassword = storedPassword
+            password = ""
             hasSavedCredentials = true
+        } else {
+            savedPassword = ""
+            hasSavedCredentials = false
         }
         if let savedTerm = container.appGroup.userDefaults.string(forKey: CampusStorageKeys.lastJxfwTerm),
            !savedTerm.isEmpty {
@@ -460,14 +524,16 @@ public struct JxfwImportView: View {
         try? await container.keychain.delete(.jxfwPassword)
         await container.jxfwClient.resetSession()
         hasSavedCredentials = false
+        savedPassword = ""
         password = ""
         actions.showToast(message: "已清除本地保存的教务凭据")
     }
 
     private func runFetchAndPreview() async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pwd = effectivePassword
         let term = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !user.isEmpty, !password.isEmpty else { return }
+        guard !user.isEmpty, !pwd.isEmpty else { return }
         guard let semester = currentSemester else {
             errorMessage = "当前没有可用学期，请先在课表管理中创建一个学期。"
             return
@@ -483,15 +549,23 @@ public struct JxfwImportView: View {
         }
 
         do {
-            if rememberCredentials {
-                try? await container.keychain.set(user, for: .jxfwAccount)
-                try? await container.keychain.set(password, for: .jxfwPassword)
-                hasSavedCredentials = true
-            }
             container.appGroup.userDefaults.set(term, forKey: CampusStorageKeys.lastJxfwTerm)
 
             progressMessage = "正在登录广工统一身份认证..."
-            try await container.jxfwClient.login(username: user, password: password)
+            try await container.jxfwClient.login(username: user, password: pwd)
+
+            // Only persist or clear Keychain credentials AFTER authentication succeeds.
+            if rememberCredentials {
+                try? await container.keychain.set(user, for: .jxfwAccount)
+                try? await container.keychain.set(pwd, for: .jxfwPassword)
+                savedPassword = pwd
+                password = ""
+                hasSavedCredentials = true
+            } else if hasSavedCredentials {
+                try? await container.keychain.delete(.jxfwPassword)
+                savedPassword = ""
+                hasSavedCredentials = false
+            }
 
             let exams: [JxfwExam]?
             if includeExams {
@@ -533,6 +607,7 @@ public struct JxfwImportView: View {
                     weekInstances: weekInstances
                 )
                 pendingPlan = plan
+                GokeFeedback.play(.success)
 
             case .weekly:
                 progressMessage = "正在拉取第 \(selectedWeek) 周课表..."
@@ -546,6 +621,7 @@ public struct JxfwImportView: View {
                     exams: exams
                 )
                 pendingPlan = plan
+                GokeFeedback.play(.success)
             }
         } catch {
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
@@ -588,7 +664,9 @@ public struct GradesView: View {
 
     @State private var username: String = ""
     @State private var password: String = ""
+    @State private var hasSavedCredentials: Bool = false
     @State private var showLoginSheet: Bool = false
+    @State private var inspectedGrade: IdentifiableGrade?
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
 
@@ -668,35 +746,82 @@ public struct GradesView: View {
     public var body: some View {
         Group {
             if grades.isEmpty && !isLoading && errorMessage == nil {
-                GokeEmptyState(
-                    systemImage: "chart.bar.doc.horizontal",
-                    title: container.jxfwClient.isSupported ? "暂无成绩" : "开源构建未包含教务适配器",
-                    subtitle: container.jxfwClient.isSupported
-                        ? "登录教务后获取"
-                        : "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
-                    primaryActionTitle: container.jxfwClient.isSupported ? "登录教务" : nil,
-                    onPrimaryAction: container.jxfwClient.isSupported ? {
-                        Task { await refreshGrades(allowPrompt: true) }
-                    } : nil
-                )
+                ContentUnavailableView {
+                    Label(
+                        container.jxfwClient.isSupported ? "暂无成绩" : "开源构建未包含教务适配器",
+                        systemImage: "chart.bar.doc.horizontal"
+                    )
+                } description: {
+                    Text(
+                        container.jxfwClient.isSupported
+                            ? (hasSavedCredentials ? "下拉或点击下方按钮获取最新成绩" : "登录教务后获取")
+                            : "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
+                    )
+                } actions: {
+                    if container.jxfwClient.isSupported {
+                        Button(hasSavedCredentials ? "获取成绩" : "登录教务") {
+                            Task { await refreshGrades(allowPrompt: true) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     if !container.jxfwClient.isSupported {
                         Section {
-                            CampusUnsupportedBanner(
-                                message: "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
-                            )
+                            Label {
+                                Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.ink)
+                            } icon: {
+                                Image(systemName: "info.circle.fill")
+                                    .foregroundStyle(theme.accent)
+                            }
                         }
                         .listRowBackground(theme.surface)
                     }
 
                     if let errorMessage {
                         Section {
-                            CampusErrorRow(
-                                message: errorMessage,
-                                allowCopy: CampusHelpers.isUnexpectedBannerMessage(errorMessage)
-                            )
+                            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                                Label {
+                                    Text(errorMessage)
+                                        .font(.subheadline)
+                                        .foregroundStyle(theme.error)
+                                        .textSelection(.enabled)
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(theme.error)
+                                }
+                                HStack(spacing: GokeSpacing.md) {
+                                    Button("重试") {
+                                        Task { await refreshGrades(allowPrompt: false) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+
+                                    Button("重新登录") {
+                                        showLoginSheet = true
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+
+                                    if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
+                                        Button("复制报错信息") {
+                                            #if canImport(UIKit)
+                                            UIPasteboard.general.string = errorMessage
+                                            #endif
+                                            actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .buttonBorderShape(.capsule)
+                                        .controlSize(.small)
+                                    }
+                                }
+                            }
                         }
                         .listRowBackground(theme.errorContainer)
                     }
@@ -718,7 +843,8 @@ public struct GradesView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
-                .gokePaperListStyle()
+                .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
                 .searchable(text: $searchText, prompt: "搜索课程名、代码或类别")
                 .refreshable {
                     await refreshGrades(allowPrompt: true)
@@ -754,9 +880,16 @@ public struct GradesView: View {
             casLoginSheet
                 .gokeSheet(detents: [.medium, .large])
         }
+        .sheet(item: $inspectedGrade) { item in
+            gradeDetailSheet(item.grade)
+                .gokeSheet(detents: [.medium, .large])
+        }
         .task {
             loadCachedGrades()
             await loadSavedCredentials()
+            if grades.isEmpty && hasSavedCredentials && container.jxfwClient.isSupported {
+                await refreshGrades(allowPrompt: false)
+            }
         }
     }
 
@@ -919,11 +1052,11 @@ public struct GradesView: View {
     private var gradesListSection: some View {
         Section {
             if displayedGrades.isEmpty {
-                GokeEmptyState(
-                    systemImage: "magnifyingglass",
-                    title: searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ContentUnavailableView(
+                    searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "暂无成绩"
-                        : "未找到「\(searchText)」"
+                        : "未找到「\(searchText)」",
+                    systemImage: "magnifyingglass"
                 )
                 .listRowBackground(Color.clear)
             } else {
@@ -962,15 +1095,16 @@ public struct GradesView: View {
                     }()
 
                     Button {
-                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                            if !isSimulatorMode {
-                                isSimulatorMode = true
+                        if isSimulatorMode {
+                            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
+                                if excludedKeys.contains(grade.filterKey) {
+                                    excludedKeys.remove(grade.filterKey)
+                                } else {
+                                    excludedKeys.insert(grade.filterKey)
+                                }
                             }
-                            if excludedKeys.contains(grade.filterKey) {
-                                excludedKeys.remove(grade.filterKey)
-                            } else {
-                                excludedKeys.insert(grade.filterKey)
-                            }
+                        } else {
+                            inspectedGrade = item
                         }
                     } label: {
                         HStack(alignment: .center, spacing: GokeSpacing.md) {
@@ -987,28 +1121,14 @@ public struct GradesView: View {
                                     .strikethrough(isExcluded || isSuperseded)
                                     .lineLimit(2)
 
-                                HStack(spacing: GokeSpacing.xs) {
-                                    if !grade.term.isEmpty {
-                                        Text(grade.term)
-                                            .monospacedDigit()
-                                    }
-                                    if let credit = grade.credit {
-                                        Text("· \(formatDecimal(credit)) 学分")
-                                            .monospacedDigit()
-                                    }
-                                    if !grade.category.isEmpty {
-                                        Text("· \(grade.category)")
-                                    }
-                                    if !grade.examType.isEmpty, grade.examType != "正常考试" {
-                                        Text("· \(grade.examType)")
-                                    }
-                                    if !grade.status.isEmpty, grade.status != grade.examType {
-                                        Text("· \(grade.status)")
-                                    }
+                                let subtitle = gradeRowSubtitle(grade)
+                                if !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.muted)
+                                        .lineLimit(2)
                                 }
-                                .font(.caption)
-                                .foregroundStyle(theme.muted)
-                                .lineLimit(1)
                             }
 
                             Spacer(minLength: GokeSpacing.sm)
@@ -1020,7 +1140,9 @@ public struct GradesView: View {
                                     .strikethrough(isSuperseded && !isDeferred && !isUngraded)
                                     .foregroundStyle(scoreColor)
                                 if isSuperseded {
-                                    GokeBadge("已重修", tone: .muted)
+                                    Text("已重修")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.muted)
                                 } else if !isDeferred && !isUngraded, let gpa = grade.gpa {
                                     Text("绩点 \(String(format: "%.1f", gpa))")
                                         .font(.caption)
@@ -1032,7 +1154,6 @@ public struct GradesView: View {
                         .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
                     .foregroundStyle(theme.ink)
                 }
             }
@@ -1048,18 +1169,24 @@ public struct GradesView: View {
         NavigationStack {
             Form {
                 Section("教务账号") {
-                    TextField("学号", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .textContentType(.username)
-                        .foregroundStyle(theme.ink)
+                    LabeledContent("学号") {
+                        TextField("请输入学号", text: $username)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .textContentType(.username)
+                            .foregroundStyle(theme.ink)
+                    }
 
-                    SecureField("密码", text: $password)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.password)
-                        .foregroundStyle(theme.ink)
+                    LabeledContent("密码") {
+                        SecureField("请输入密码", text: $password)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(.password)
+                            .foregroundStyle(theme.ink)
+                    }
                 }
                 .listRowBackground(theme.surface)
 
@@ -1076,12 +1203,99 @@ public struct GradesView: View {
                 }
                 .listRowBackground(theme.surface)
             }
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("登录教务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { showLoginSheet = false }
+                }
+            }
+        }
+        .tint(theme.accent)
+    }
+
+    private func gradeRowSubtitle(_ grade: JxfwGrade) -> String {
+        var parts: [String] = []
+        if !grade.term.isEmpty {
+            parts.append(CampusHelpers.compactTermLabel(grade.term))
+        }
+        if let credit = grade.credit {
+            parts.append("\(formatDecimal(credit)) 学分")
+        }
+        if !grade.category.isEmpty {
+            parts.append(grade.category)
+        }
+        if !grade.examType.isEmpty, grade.examType != "正常考试" {
+            parts.append(grade.examType)
+        }
+        let status = grade.status.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !status.isEmpty, status != grade.examType, !status.hasPrefix("成绩导入") {
+            parts.append(status)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func gradeDetailSheet(_ grade: JxfwGrade) -> some View {
+        NavigationStack {
+            List {
+                Section("课程信息") {
+                    LabeledContent("课程名称", value: grade.name)
+                    if !grade.code.isEmpty {
+                        LabeledContent("课程代码") {
+                            Text(grade.code).monospacedDigit()
+                        }
+                    }
+                    if !grade.term.isEmpty {
+                        LabeledContent("开课学期", value: JxfwParse.termLabel(grade.term))
+                    }
+                    if let credit = grade.credit {
+                        LabeledContent("学分") {
+                            Text(formatDecimal(credit)).monospacedDigit()
+                        }
+                    }
+                    if !grade.category.isEmpty {
+                        LabeledContent("课程类别", value: grade.category)
+                    }
+                    if !grade.studyMode.isEmpty {
+                        LabeledContent("修读方式", value: grade.studyMode)
+                    }
+                }
+                .listRowBackground(theme.surface)
+
+                Section("成绩详情") {
+                    LabeledContent("成绩") {
+                        Text(grade.score.isEmpty ? "—" : grade.score)
+                            .font(.headline)
+                            .monospacedDigit()
+                    }
+                    if let gpa = grade.gpa {
+                        LabeledContent("绩点") {
+                            Text(String(format: "%.2f", gpa)).monospacedDigit()
+                        }
+                    }
+                    if !grade.examType.isEmpty {
+                        LabeledContent("考试性质", value: grade.examType)
+                    }
+                    if !grade.status.isEmpty {
+                        LabeledContent("状态备注", value: grade.status)
+                    }
+                }
+                .listRowBackground(theme.surface)
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .navigationTitle("成绩详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { inspectedGrade = nil }
                 }
             }
         }
@@ -1117,6 +1331,7 @@ public struct GradesView: View {
         if let pwd = (try? await container.keychain.get(.jxfwPassword)) ?? nil {
             password = pwd
         }
+        hasSavedCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
     private func refreshGrades(allowPrompt: Bool, forceRelogin: Bool = false) async {
@@ -1141,6 +1356,7 @@ public struct GradesView: View {
                 try await container.jxfwClient.login(username: user, password: password)
                 try? await container.keychain.set(user, for: .jxfwAccount)
                 try? await container.keychain.set(password, for: .jxfwPassword)
+                hasSavedCredentials = true
             }
             let fetched: [JxfwGrade]
             do {
@@ -1153,6 +1369,7 @@ public struct GradesView: View {
             }
             grades = fetched
             saveGradesCache(fetched)
+            GokeFeedback.play(.success)
             actions.showToast(message: "已更新 \(fetched.count) 门课程成绩")
         } catch {
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
@@ -1214,19 +1431,44 @@ public struct PhysicalTestView: View {
         List {
             if !container.tzcsClient.isSupported {
                 Section {
-                    CampusUnsupportedBanner(
-                        message: "当前开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包"
-                    )
+                    Label {
+                        Text("当前开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                    } icon: {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(theme.accent)
+                    }
                 }
                 .listRowBackground(theme.surface)
             }
 
             if let errorMessage {
                 Section {
-                    CampusErrorRow(
-                        message: errorMessage,
-                        allowCopy: CampusHelpers.isUnexpectedBannerMessage(errorMessage)
-                    )
+                    VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+                        Label {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                                .textSelection(.enabled)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+                        if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
+                            Button {
+                                #if canImport(UIKit)
+                                UIPasteboard.general.string = errorMessage
+                                #endif
+                                actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                            } label: {
+                                Label("复制报错信息", systemImage: "doc.on.doc")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
                 }
                 .listRowBackground(theme.errorContainer)
             }
@@ -1243,7 +1485,17 @@ public struct PhysicalTestView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
+        .refreshable {
+            if reports.isEmpty {
+                await loadCaptcha()
+            } else {
+                await refreshUsingSessionOrPrompt()
+            }
+        }
         .navigationTitle("体测成绩")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -1278,49 +1530,58 @@ public struct PhysicalTestView: View {
     private var tzcsLoginSection: some View {
         Group {
             Section {
-                TextField("学号", text: $username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.asciiCapable)
-                    .textContentType(.username)
-                    .foregroundStyle(theme.ink)
-
-                SecureField("密码（初始为身份证后六位）", text: $password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textContentType(.password)
-                    .foregroundStyle(theme.ink)
-
-                HStack(spacing: GokeSpacing.md) {
-                    TextField("4 位验证码", text: $vercode)
+                LabeledContent("学号") {
+                    TextField("请输入学号", text: $username)
+                        .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.asciiCapable)
-                        .monospacedDigit()
+                        .textContentType(.username)
                         .foregroundStyle(theme.ink)
+                }
 
-                    Button {
-                        Task { await loadCaptcha() }
-                    } label: {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
-                                .fill(theme.surfaceHighest)
-                                .frame(width: 108, height: 38)
+                LabeledContent("密码") {
+                    SecureField("初始为身份证后六位", text: $password)
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.password)
+                        .foregroundStyle(theme.ink)
+                }
 
-                            if isFetchingCaptcha {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else if let captchaData {
-                                captchaImageView(data: captchaData)
-                            } else {
-                                Text("点击获取")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(theme.accent)
+                LabeledContent("验证码") {
+                    HStack(spacing: GokeSpacing.md) {
+                        TextField("4 位", text: $vercode)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+
+                        Button {
+                            Task { await loadCaptcha() }
+                        } label: {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                                    .fill(theme.surfaceHighest)
+                                    .frame(width: 108, height: 38)
+
+                                if isFetchingCaptcha {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else if let captchaData {
+                                    captchaImageView(data: captchaData)
+                                } else {
+                                    Text("点击获取")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(theme.accent)
+                                }
                             }
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("刷新图形验证码")
                     }
-                    .buttonStyle(.mintCompact)
-                    .accessibilityLabel("刷新图形验证码")
                 }
 
                 if !reports.isEmpty {
@@ -1337,20 +1598,26 @@ public struct PhysicalTestView: View {
             .listRowBackground(theme.surface)
 
             Section {
-                GokeFormSubmitButton(
-                    isLoading ? "查询中…" : "登录并查询",
-                    systemImage: "figure.run",
-                    isLoading: isLoading,
-                    isDisabled: isLoading
+                Button {
+                    Task { await loginAndFetchReports() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(isLoading ? "查询中…" : "登录并查询")
+                            .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(
+                    isLoading
                         || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || password.isEmpty
                         || vercode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ) {
-                    Task { await loginAndFetchReports() }
-                }
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                )
             }
+            .listRowBackground(theme.surface)
         }
     }
 
@@ -1387,10 +1654,11 @@ public struct PhysicalTestView: View {
                     )
                 ) {
                     ForEach(reports, id: \.year) { report in
+                        let yearText = String(report.year)
                         Text(
                             report.totalGrade.isEmpty
-                                ? "\(report.year) 年"
-                                : "\(report.year) 年 · \(report.totalGrade)"
+                                ? "\(yearText) 年"
+                                : "\(yearText) 年 · \(report.totalGrade)"
                         )
                         .tag(report.year)
                     }
@@ -1401,7 +1669,7 @@ public struct PhysicalTestView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .lastTextBaseline, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(activeReport.map { "\($0.year) 年度总分" } ?? "体测总分")
+                        Text(activeReport.map { "\(String($0.year)) 年度总分" } ?? "体测总分")
                             .font(.caption.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(theme.muted)
@@ -1411,9 +1679,11 @@ public struct PhysicalTestView: View {
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: activeReport?.year)
-                                .foregroundStyle(theme.accent)
+                                .foregroundStyle(totalScoreColor(for: activeReport))
                             if let grade = activeReport?.totalGrade, !grade.isEmpty {
-                                GokeBadge(grade, tone: gradeTone(grade))
+                                Text(grade)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(gradeColor(grade))
                             }
                         }
                     }
@@ -1462,11 +1732,8 @@ public struct PhysicalTestView: View {
     private func reportDetailsSection(_ report: TzcsYearReport) -> some View {
         Section("单项明细（\(report.items.count)）") {
             if report.items.isEmpty {
-                GokeEmptyState(
-                    systemImage: "figure.run",
-                    title: "本学年暂无单项记录"
-                )
-                .listRowBackground(Color.clear)
+                ContentUnavailableView("本学年暂无单项记录", systemImage: "figure.run")
+                    .listRowBackground(Color.clear)
             } else {
                 ForEach(Array(report.items.enumerated()), id: \.offset) { _, item in
                     VStack(alignment: .leading, spacing: GokeSpacing.xs) {
@@ -1479,7 +1746,9 @@ public struct PhysicalTestView: View {
                                         .foregroundStyle(theme.ink)
                                 }
                                 if !item.grade.isEmpty {
-                                    GokeBadge(item.grade, tone: gradeTone(item.grade))
+                                    Text(item.grade)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(gradeColor(item.grade))
                                 }
                             }
                         } label: {
@@ -1489,7 +1758,7 @@ public struct PhysicalTestView: View {
                                     .foregroundStyle(theme.ink)
                                 HStack(spacing: GokeSpacing.sm) {
                                     if !item.rawValue.isEmpty {
-                                        Text("成绩 \(item.rawValue)")
+                                        Text("成绩 \(Self.formatRawValue(item.rawValue))")
                                             .monospacedDigit()
                                     }
                                     if let weighted = item.weightedScore {
@@ -1519,11 +1788,41 @@ public struct PhysicalTestView: View {
         .listRowBackground(theme.surface)
     }
 
-    private func gradeTone(_ grade: String) -> GokeBadge.Tone {
-        if grade.contains("优") { return .success }
-        if grade.contains("良") { return .accent }
-        if grade.contains("不及格") { return .error }
-        return .secondary
+    private func totalScoreColor(for report: TzcsYearReport?) -> Color {
+        guard let report else { return theme.accent }
+        let trimmedScore = report.totalScore.trimmingCharacters(in: .whitespacesAndNewlines)
+        if report.totalGrade.contains("不及格") {
+            return theme.error
+        }
+        if let numeric = Double(trimmedScore), numeric < 60.0 {
+            return theme.error
+        }
+        if report.totalGrade.contains("优") {
+            return theme.success
+        }
+        return theme.accent
+    }
+
+    private static func formatRawValue(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("分.秒") else { return trimmed }
+        let numericPart = trimmed
+            .replacingOccurrences(of: "分.秒", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = numericPart.split(separator: ".", maxSplits: 1)
+        if parts.count == 2,
+           let mins = Int(parts[0]),
+           let secs = Int(parts[1]) {
+            return String(format: "%d分%02d秒", mins, secs)
+        }
+        return trimmed
+    }
+
+    private func gradeColor(_ grade: String) -> Color {
+        if grade.contains("优") { return theme.success }
+        if grade.contains("良") { return theme.accent }
+        if grade.contains("不及格") { return theme.error }
+        return theme.secondary
     }
 
     private func progressTint(for grade: String) -> Color {
@@ -1567,15 +1866,19 @@ public struct PhysicalTestView: View {
         }
     }
 
-    private func loadCaptcha() async {
+    private func loadCaptcha(clearError: Bool = true) async {
         isFetchingCaptcha = true
-        errorMessage = nil
+        if clearError {
+            errorMessage = nil
+        }
         defer { isFetchingCaptcha = false }
         do {
             captchaData = try await container.tzcsClient.fetchCaptchaChallenge()
             vercode = ""
         } catch {
-            errorMessage = error.localizedDescription
+            if errorMessage == nil {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1587,11 +1890,12 @@ public struct PhysicalTestView: View {
             let fetched = try await container.tzcsClient.fetchAllReports()
             applyFetchedReports(fetched)
             showLoginCard = false
+            GokeFeedback.play(.success)
             actions.showToast(message: "体测成绩已刷新")
         } catch {
             showLoginCard = true
             errorMessage = error.localizedDescription
-            await loadCaptcha()
+            await loadCaptcha(clearError: false)
         }
     }
 
@@ -1614,11 +1918,12 @@ public struct PhysicalTestView: View {
             let fetched = try await container.tzcsClient.fetchAllReports()
             applyFetchedReports(fetched)
             showLoginCard = false
+            GokeFeedback.play(.success)
             actions.showToast(message: "已获取 \(fetched.count) 个学年体测报告")
         } catch {
             errorMessage = error.localizedDescription
             if let tzErr = error as? TzcsError, tzErr.kind == .captcha {
-                await loadCaptcha()
+                await loadCaptcha(clearError: false)
             }
         }
     }
@@ -1644,7 +1949,9 @@ public struct EmptyClassroomsView: View {
 
     @State private var username: String = ""
     @State private var password: String = ""
+    @State private var hasSavedCredentials: Bool = false
     @State private var isAuthenticated: Bool = false
+    @State private var showLoginSheet: Bool = false
 
     @State private var buildings: [ClassroomBuilding] = []
     @State private var selectedCampus: String = ""
@@ -1780,19 +2087,60 @@ public struct EmptyClassroomsView: View {
         List {
             if !container.jwcwxClient.isSupported {
                 Section {
-                    CampusUnsupportedBanner(
-                        message: "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
-                    )
+                    Label {
+                        Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                    } icon: {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(theme.accent)
+                    }
                 }
                 .listRowBackground(theme.surface)
             }
 
             if let errorMessage {
                 Section {
-                    CampusErrorRow(
-                        message: errorMessage,
-                        allowCopy: CampusHelpers.isUnexpectedBannerMessage(errorMessage)
-                    )
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Label {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                                .textSelection(.enabled)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+                        HStack(spacing: GokeSpacing.md) {
+                            if isAuthenticated && !selectedBuildingCode.isEmpty {
+                                Button("重试") {
+                                    Task { await loadRoomsAndOccupancy() }
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                            }
+
+                            Button("重新登录") {
+                                showLoginSheet = true
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+
+                            if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
+                                Button("复制报错信息") {
+                                    #if canImport(UIKit)
+                                    UIPasteboard.general.string = errorMessage
+                                    #endif
+                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
                 }
                 .listRowBackground(theme.errorContainer)
             }
@@ -1805,7 +2153,10 @@ public struct EmptyClassroomsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .gokePaperListStyle()
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .searchable(text: $searchQuery, prompt: "搜索教室号")
         .refreshable {
             if isAuthenticated && !selectedBuildingCode.isEmpty {
@@ -1818,8 +2169,15 @@ public struct EmptyClassroomsView: View {
         .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
-            if isAuthenticated {
-                ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showLoginSheet = true
+                } label: {
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityLabel("教务账号")
+
+                if isAuthenticated {
                     Button {
                         Task { await loadRoomsAndOccupancy() }
                     } label: {
@@ -1830,6 +2188,10 @@ public struct EmptyClassroomsView: View {
                     .accessibilityLabel(isLoadingRooms ? "正在刷新教室状态" : "刷新教室状态")
                 }
             }
+        }
+        .sheet(isPresented: $showLoginSheet) {
+            casLoginSheet
+                .gokeSheet(detents: [.medium, .large])
         }
         .sheet(item: Binding(
             get: { inspectedRoom.map(InspectedRoomItem.init) },
@@ -1855,18 +2217,48 @@ public struct EmptyClassroomsView: View {
         var id: String { room.code }
     }
 
+    private var casLoginSheet: some View {
+        NavigationStack {
+            Form {
+                casLoginSection
+            }
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
+            .navigationTitle("登录教务")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showLoginSheet = false }
+                }
+            }
+        }
+        .tint(theme.accent)
+    }
+
     private var casLoginSection: some View {
         Section("教务账号") {
-            TextField("学号", text: $username)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
-                .textContentType(.username)
+            LabeledContent("学号") {
+                TextField("请输入学号", text: $username)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .textContentType(.username)
+                    .foregroundStyle(theme.ink)
+            }
 
-            SecureField("密码", text: $password)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textContentType(.password)
+            LabeledContent("密码") {
+                SecureField("请输入密码", text: $password)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.password)
+                    .foregroundStyle(theme.ink)
+            }
 
             Button {
                 Task { await signInAndLoadBuildings() }
@@ -1998,22 +2390,22 @@ public struct EmptyClassroomsView: View {
         } else if filteredRooms.isEmpty {
             Section {
                 if !searchQuery.isEmpty {
-                    GokeEmptyState(
-                        systemImage: "magnifyingglass",
-                        title: "未找到「\(searchQuery)」"
+                    ContentUnavailableView(
+                        "未找到「\(searchQuery)」",
+                        systemImage: "magnifyingglass"
                     )
                 } else {
-                    GokeEmptyState(
+                    ContentUnavailableView(
+                        "暂无符合条件的教室",
                         systemImage: "building.2",
-                        title: "暂无符合条件的教室",
-                        subtitle: "调整节次或切换教学楼试试"
+                        description: Text("调整节次或切换教学楼试试")
                     )
                 }
             }
             .listRowBackground(Color.clear)
         } else {
             ForEach(groupedRooms) { group in
-                Section("\(group.title) · \(loadedDate.description)（\(group.rooms.count)）") {
+                Section {
                     ForEach(group.rooms, id: \.code) { room in
                         let occupied = occupiedPeriods(for: room)
                         let free = isRoomFree(room)
@@ -2034,29 +2426,48 @@ public struct EmptyClassroomsView: View {
                                             .foregroundStyle(theme.muted)
                                     }
                                     Spacer()
-                                    GokeBadge(free ? "空闲" : "有占用", tone: free ? .success : .muted)
+                                    Text(free ? "空闲" : "有占用")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(free ? theme.success : theme.muted)
                                 }
 
-                                HStack(spacing: 3) {
-                                    ForEach(1...maxPeriod, id: \.self) { p in
-                                        let isOcc = occupied.contains(p)
-                                        let isTargeted = selectedPeriods.contains(p)
-                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                            .fill(
-                                                isOcc
-                                                    ? theme.outline.opacity(0.35)
-                                                    : theme.accent.opacity(isTargeted ? 0.85 : 0.3)
-                                            )
-                                            .frame(height: 8)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 3) {
+                                        ForEach(1...maxPeriod, id: \.self) { p in
+                                            let isOcc = occupied.contains(p)
+                                            let isTargeted = selectedPeriods.contains(p)
+                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                .fill(
+                                                    isOcc
+                                                        ? theme.outline.opacity(0.35)
+                                                        : theme.accent.opacity(isTargeted ? 0.85 : 0.3)
+                                                )
+                                                .frame(height: 8)
+                                        }
                                     }
+                                    HStack {
+                                        Text("第1节")
+                                        Spacer()
+                                        Text("第\(maxPeriod / 2)节")
+                                        Spacer()
+                                        Text("第\(maxPeriod)节")
+                                    }
+                                    .font(.system(size: 10))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.muted)
                                 }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(periodBarAccessibilityLabel(occupied: occupied))
                             }
                             .padding(.vertical, 2)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.mintRow)
                         .foregroundStyle(theme.ink)
                     }
+                } header: {
+                    Text("\(group.title) · \(loadedDate.description)（\(group.rooms.count)）")
+                } footer: {
+                    Text("绿色表示空闲（深绿为所选时段），灰色表示已占用")
                 }
                 .listRowBackground(theme.surface)
             }
@@ -2070,10 +2481,7 @@ public struct EmptyClassroomsView: View {
             List {
                 if items.isEmpty {
                     Section {
-                        GokeEmptyState(
-                            systemImage: "checkmark.circle",
-                            title: "全天空闲"
-                        )
+                        ContentUnavailableView("全天空闲", systemImage: "checkmark.circle")
                     }
                     .listRowBackground(Color.clear)
                 } else {
@@ -2085,10 +2493,9 @@ public struct EmptyClassroomsView: View {
                                         .font(.headline)
                                         .foregroundStyle(theme.ink)
                                     Spacer()
-                                    GokeBadge(
-                                        occupancyTypeLabel(occ.type),
-                                        tone: occ.type == .EXAM ? .error : .secondary
-                                    )
+                                    Text(occupancyTypeLabel(occ.type))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(occ.type == .EXAM ? theme.error : theme.secondary)
                                 }
                                 Text("节次：第 \(occ.periods.map(String.init).joined(separator: ", ")) 节")
                                     .font(.subheadline)
@@ -2117,7 +2524,8 @@ public struct EmptyClassroomsView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .gokePaperListStyle()
+            .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
             .navigationTitle(room.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2127,6 +2535,20 @@ public struct EmptyClassroomsView: View {
             }
         }
         .tint(theme.accent)
+    }
+
+    private func periodBarAccessibilityLabel(occupied: Set<Int>) -> String {
+        let occupiedSorted = occupied.filter { $0 >= 1 && $0 <= maxPeriod }.sorted()
+        if occupiedSorted.isEmpty {
+            return "全天 1 至 \(maxPeriod) 节全部空闲"
+        }
+        let freeSorted = (1...maxPeriod).filter { !occupied.contains($0) }
+        let occDesc = occupiedSorted.map(String.init).joined(separator: "、")
+        if freeSorted.isEmpty {
+            return "全天均被占用，占用节次：第 \(occDesc) 节"
+        }
+        let freeDesc = freeSorted.map(String.init).joined(separator: "、")
+        return "空闲节次：第 \(freeDesc) 节；已占用节次：第 \(occDesc) 节"
     }
 
     private func occupancyTypeLabel(_ type: OccupancyType) -> String {
@@ -2160,11 +2582,12 @@ public struct EmptyClassroomsView: View {
         if let pwd = (try? await container.keychain.get(.jxfwPassword)) ?? nil {
             password = pwd
         }
+        hasSavedCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
         let alreadyAuthed = await container.jwcwxClient.isAuthenticated
         isAuthenticated = alreadyAuthed
         if alreadyAuthed {
             await loadBuildings()
-        } else if !username.isEmpty && !password.isEmpty {
+        } else if hasSavedCredentials {
             await signInAndLoadBuildings()
         }
     }
@@ -2178,8 +2601,16 @@ public struct EmptyClassroomsView: View {
 
         do {
             try await container.jwcwxClient.login(username: user, password: password)
+            // Persist credentials to Keychain ONLY after authentication succeeds.
+            try? await container.keychain.set(user, for: .jxfwAccount)
+            try? await container.keychain.set(password, for: .jxfwPassword)
+            hasSavedCredentials = true
             isAuthenticated = true
+            showLoginSheet = false
             await loadBuildings()
+            if !selectedBuildingCode.isEmpty {
+                await loadRoomsAndOccupancy()
+            }
         } catch {
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
             if CampusHelpers.isUnexpectedJxfwError(error) {
@@ -2188,12 +2619,34 @@ public struct EmptyClassroomsView: View {
         }
     }
 
+    private func reloginSilentlyIfPossible() async -> Bool {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else { return false }
+        do {
+            try await container.jwcwxClient.login(username: user, password: password)
+            isAuthenticated = true
+            return true
+        } catch {
+            isAuthenticated = false
+            return false
+        }
+    }
+
     private func loadBuildings() async {
         isLoadingAuth = true
         errorMessage = nil
         defer { isLoadingAuth = false }
         do {
-            let list = try await container.jwcwxClient.fetchBuildings()
+            let list: [ClassroomBuilding]
+            do {
+                list = try await container.jwcwxClient.fetchBuildings()
+            } catch let err as JxfwError where err.kind == .session {
+                if await reloginSilentlyIfPossible() {
+                    list = try await container.jwcwxClient.fetchBuildings()
+                } else {
+                    throw err
+                }
+            }
             buildings = list
             if selectedCampus.isEmpty {
                 selectedCampus = campuses.first ?? ""
@@ -2202,6 +2655,9 @@ public struct EmptyClassroomsView: View {
                 selectedBuildingCode = first.code
             }
         } catch {
+            if let err = error as? JxfwError, err.kind == .session {
+                isAuthenticated = false
+            }
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jwcwx.buildings", error: error)
@@ -2226,16 +2682,31 @@ public struct EmptyClassroomsView: View {
         let date = selectedDate
         let client = container.jwcwxClient
         do {
-            async let fetchedRooms = client.fetchRooms(buildingCode: code)
-            async let fetchedOcc = client.fetchOccupancy(buildingCode: code, date: date)
-            let (r, o) = try await (fetchedRooms, fetchedOcc)
+            let (r, o): ([ClassroomRoom], [ClassroomOccupancy])
+            do {
+                async let fetchedRooms = client.fetchRooms(buildingCode: code)
+                async let fetchedOcc = client.fetchOccupancy(buildingCode: code, date: date)
+                (r, o) = try await (fetchedRooms, fetchedOcc)
+            } catch let err as JxfwError where err.kind == .session {
+                if await reloginSilentlyIfPossible() {
+                    async let retryRooms = client.fetchRooms(buildingCode: code)
+                    async let retryOcc = client.fetchOccupancy(buildingCode: code, date: date)
+                    (r, o) = try await (retryRooms, retryOcc)
+                } else {
+                    throw err
+                }
+            }
             guard gen == loadGeneration else { return }
             rooms = r
             occupancy = o
             loadedBuildingName = buildingName
             loadedDate = date
+            GokeFeedback.play(.success)
         } catch {
             guard gen == loadGeneration else { return }
+            if let err = error as? JxfwError, err.kind == .session {
+                isAuthenticated = false
+            }
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jwcwx.rooms", error: error)

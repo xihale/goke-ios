@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 
-/// Concrete screen factory wiring all 5 root tabs, 25 `GokeRoute` destinations,
+/// Concrete screen factory wiring all 5 root tabs, 24 `GokeRoute` destinations,
 /// and 9 `GokeSheet` modals directly into `RootTabView` with zero `AnyView` type erasure
 /// and named destination/sheet wrapper views to avoid leaking huge `_ConditionalContent` typerefs.
 @MainActor
@@ -100,12 +100,6 @@ struct GokeRouteDestinationView: View {
             PhysicalTestView()
         case .classrooms:
             EmptyClassroomsView()
-        case .campusResources(let initialTab, let initialQuery, let initialCode):
-            CampusResourcesView(
-                initialTab: initialTab,
-                initialQuery: initialQuery,
-                initialCode: initialCode
-            )
         case .hotWater(let autoToggle):
             HotWaterView(autoToggle: autoToggle)
         case .hotWaterBills:
@@ -128,8 +122,6 @@ struct GokeRouteDestinationView: View {
             PreferencesSettingsView()
         case .reminders:
             ReminderSettingsView()
-        case .widgetsGallery:
-            WidgetsGalleryView()
         case .about:
             AboutView()
         }

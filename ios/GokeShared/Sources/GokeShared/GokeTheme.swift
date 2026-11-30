@@ -522,10 +522,10 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
         muted: Native.secondaryLabel,
         outline: Native.opaqueSeparator,
         outlineVariant: Native.separator,
-        accent: .accentColor,
+        accent: Native.mintAccent,
         onAccent: .white,
-        accentContainer: Color.accentColor.opacity(0.15),
-        onAccentContainer: .accentColor,
+        accentContainer: Native.mintAccent.opacity(0.15),
+        onAccentContainer: Native.mintAccent,
         secondary: Native.orange,
         onSecondary: .white,
         secondaryContainer: Native.orange.opacity(0.15),
@@ -565,6 +565,8 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
 
 /// Authentic iOS system colors (UIKit-backed on iOS, Apple-spec constants elsewhere).
 private enum Native {
+    static var mintAccent: Color { Color(light: 0x2E776C, dark: 0x7CCDBA) }
+
     #if canImport(UIKit)
     static var systemBackground: Color { Color(uiColor: .systemBackground) }
     static var secondarySystemBackground: Color { Color(uiColor: .secondarySystemBackground) }

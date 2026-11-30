@@ -6,71 +6,6 @@ import GokeShared
 import UIKit
 #endif
 
-// MARK: - Mint Paper Form Primitives (File-Scoped)
-
-private struct CoursePaperSection<Content: View>: View {
-    let title: String?
-    let footer: String?
-    let footerColor: Color?
-    let content: Content
-
-    init(
-        _ title: String? = nil,
-        footer: String? = nil,
-        footerColor: Color? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.footer = footer
-        self.footerColor = footerColor
-        self.content = content()
-    }
-
-    /// Native grouped `Section`: each child becomes a genuine Form row with system separators.
-    var body: some View {
-        Section {
-            content
-        } header: {
-            if let title, !title.isEmpty { Text(title) }
-        } footer: {
-            if let footer, !footer.isEmpty {
-                Text(footer).foregroundStyle(footerColor ?? Color.secondary)
-            }
-        }
-    }
-}
-
-/// Native Form rows draw their own separators; kept as a no-op for call-site compatibility.
-private struct CoursePaperDivider: View {
-    var body: some View { EmptyView() }
-}
-
-private struct CoursePaperStepperRow: View {
-    let title: String
-    let valueLabel: String
-    @Binding var value: Int
-    let range: ClosedRange<Int>
-
-    var body: some View {
-        Stepper(value: $value, in: range) {
-            LabeledContent(title) {
-                Text(valueLabel).monospacedDigit()
-            }
-        }
-    }
-}
-
-private struct CoursePaperLabeledRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        LabeledContent(label) {
-            Text(value).monospacedDigit().multilineTextAlignment(.trailing)
-        }
-    }
-}
-
 // MARK: - 1. CourseDetailView
 
 /// Native iOS HIG detail view for a single `Course` using `List(.insetGrouped)` with
@@ -133,15 +68,15 @@ struct CourseDetailView: View {
             if let course {
                 detailList(course: course)
             } else {
-                GokeEmptyState(
-                    systemImage: "book.closed",
-                    title: "课程已不存在",
-                    subtitle: "该课程可能已被删除或移除",
-                    primaryActionTitle: "返回",
-                    onPrimaryAction: { dismiss() }
-                )
+                ContentUnavailableView {
+                    Label("课程已不存在", systemImage: "book.closed")
+                } description: {
+                    Text("该课程可能已被删除或移除")
+                } actions: {
+                    Button("返回") { dismiss() }
+                        .buttonStyle(.borderedProminent)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.paper.ignoresSafeArea())
             }
         }
         .navigationTitle("课程详情")
@@ -156,15 +91,19 @@ struct CourseDetailView: View {
                 }
             }
         }
-        .confirmationDialog("删除此课程？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-            Button("移入回收站", role: .destructive) {
+        .confirmationDialog(
+            "删除此上课时段？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("仅删除本时段", role: .destructive) {
                 if let course {
                     deleteCourse(course)
                 }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("可在回收站恢复")
+            Text("仅移除当前上课时段（及其调停课记录），同课程其他时段不受影响；可在回收站恢复。")
         }
         .sheet(isPresented: $showExceptionSheet) {
             if let course {
@@ -190,8 +129,7 @@ struct CourseDetailView: View {
         )
 
         return Form {
-            Group {
-                // Botanical Top Header Card
+            Section {
                 VStack(alignment: .leading, spacing: GokeSpacing.sm) {
                     HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
                         Text(course.name)
@@ -199,7 +137,9 @@ struct CourseDetailView: View {
                             .foregroundStyle(pair.foreground)
 
                         if course.isExam {
-                            GokeBadge("考试", tone: .tertiary)
+                            Text("考试")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.tertiary)
                         }
                     }
 
@@ -215,26 +155,16 @@ struct CourseDetailView: View {
                                     isRoomExpanded.toggle()
                                 }
                             } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "mappin.and.ellipse")
-                                        .font(.caption.weight(.medium))
-                                    Text(isRoomExpanded ? "收起全部 \(roomLocations.count) 处地点" : "\(roomLocations[0]) 等 \(roomLocations.count) 处")
-                                        .font(.footnote.weight(.medium))
-                                        .monospacedDigit()
-                                    Image(systemName: "chevron.down")
-                                        .font(.caption2.weight(.semibold))
-                                        .rotationEffect(.degrees(isRoomExpanded ? 180 : 0))
-                                }
-                                .foregroundStyle(pair.foreground)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background {
-                                    Capsule().fill(pair.foreground.opacity(0.12))
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                                Label(
+                                    isRoomExpanded ? "收起全部 \(roomLocations.count) 处地点" : "\(roomLocations[0]) 等 \(roomLocations.count) 处",
+                                    systemImage: isRoomExpanded ? "chevron.up" : "mappin.and.ellipse"
+                                )
+                                .monospacedDigit()
                             }
-                            .buttonStyle(.mintCompact)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .tint(pair.foreground)
 
                             if isRoomExpanded {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -256,217 +186,143 @@ struct CourseDetailView: View {
                         }
                     }
                 }
-                .padding(GokeSpacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous)
-                        .fill(pair.background)
-                )
+                .padding(.vertical, 4)
+            }
+            .listRowBackground(pair.background)
 
-                // Course Attributes
-                CoursePaperSection("课程信息") {
-                    if !course.teacher.isEmpty {
-                        CoursePaperLabeledRow(label: "教师", value: course.teacher)
-                        CoursePaperDivider()
-                    }
+            Section("课程信息") {
+                if !course.teacher.isEmpty {
+                    LabeledContent("教师", value: course.teacher)
+                }
 
-                    CoursePaperLabeledRow(
-                        label: "时间",
-                        value: periodTimeClockRange(course: course, semester: semester)
-                    )
-                    CoursePaperDivider()
+                LabeledContent("时间") {
+                    Text(periodTimeClockRange(course: course, semester: semester))
+                        .monospacedDigit()
+                }
 
-                    if weeksSummary.isEmpty {
-                        CoursePaperLabeledRow(label: "周次", value: "未设置")
-                        CoursePaperDivider()
-                    }
+                LabeledContent("周次", value: weeksSummary.isEmpty ? "未设置" : "第 \(weeksSummary) 周")
+                    .monospacedDigit()
 
-                    CoursePaperLabeledRow(label: "提醒", value: reminderDescription(course: course))
+                LabeledContent("提醒", value: reminderDescription(course: course))
 
-                    if !course.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        CoursePaperDivider()
-                        courseNotesCard(parsed: parsedNotes, activeWeek: activeWeek)
+                if !course.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    courseNotesCard(parsed: parsedNotes, activeWeek: activeWeek)
+                }
+            }
+
+            Section("单周调停课") {
+                ForEach(exceptions) { ex in
+                    HStack(spacing: GokeSpacing.md) {
+                        Text(ex.type == .CANCEL ? "停课" : "调课")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(ex.type == .CANCEL ? theme.error : .secondary)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("原第 \(ex.week) 周")
+                                .font(.body.weight(.medium))
+                                .monospacedDigit()
+
+                            if ex.type == .RESCHEDULE {
+                                Text(rescheduleSummary(ex: ex, course: course))
+                                    .font(.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer(minLength: GokeSpacing.xs)
+
+                        Button("恢复", role: .destructive) {
+                            GokeHaptics.destructiveConfirm()
+                            removeException(ex, courseName: course.name)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .accessibilityLabel("恢复第 \(ex.week) 周原安排")
                     }
                 }
 
-                // Single-Week Exceptions
-                CoursePaperSection("单周调停课") {
-                    ForEach(exceptions) { ex in
-                        HStack(spacing: GokeSpacing.md) {
-                            GokeBadge(
-                                ex.type == .CANCEL ? "停课" : "调课",
-                                tone: ex.type == .CANCEL ? .error : .secondary
-                            )
+                Button {
+                    router.startTimetableReschedulePicking(courseId: course.id)
+                    dismiss()
+                } label: {
+                    Label("在课表上调课", systemImage: "calendar.day.timeline.left")
+                }
 
+                Button {
+                    showExceptionSheet = true
+                } label: {
+                    Label("新增单周调停课", systemImage: "calendar.badge.clock")
+                }
+            }
+
+            Section("关联待办") {
+                ForEach(relatedTasks) { task in
+                    HStack(alignment: .center, spacing: GokeSpacing.sm) {
+                        GokeReminderCheck(
+                            isDone: task.done,
+                            tint: theme.accent,
+                            label: task.title,
+                            simplifyMotion: simplifyMotion
+                        ) {
+                            toggleTask(task)
+                        }
+
+                        Button {
+                            router.present(.todoEdit(taskId: task.id))
+                        } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("原第 \(ex.week) 周")
-                                    .font(GokeTypography.bodyMedium.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.ink)
+                                Text(task.title)
+                                    .font(.body)
+                                    .strikethrough(task.done)
+                                    .foregroundStyle(task.done ? .secondary : .primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
 
-                                if ex.type == .RESCHEDULE {
-                                    Text(rescheduleSummary(ex: ex, course: course))
+                                if task.dueBeforeNextClass {
+                                    Text("下次上课前截止")
+                                        .font(.footnote)
+                                        .foregroundStyle(theme.accent)
+                                } else if let due = task.due {
+                                    Text("截止 \(due.date.month)/\(due.date.day)\(task.dueHasTime ? " \(due.time.description)" : "")")
                                         .font(.footnote)
                                         .monospacedDigit()
-                                        .foregroundStyle(theme.muted)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
-
-                            Spacer(minLength: GokeSpacing.xs)
-
-                            Button {
-                                GokeHaptics.destructiveConfirm()
-                                removeException(ex, courseName: course.name)
-                            } label: {
-                                Text("恢复")
-                                    .font(GokeTypography.labelMedium.weight(.semibold))
-                                    .foregroundStyle(theme.error)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(theme.conflictBg, in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                            .accessibilityLabel("恢复第 \(ex.week) 周原安排")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.vertical, 2)
-                        CoursePaperDivider()
+                        .buttonStyle(.plain)
                     }
-
-                    Button {
-                        router.startTimetableReschedulePicking(courseId: course.id)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: GokeSpacing.sm) {
-                            Image(systemName: "calendar.day.timeline.left")
-                                .font(.body)
-                                .foregroundStyle(theme.accent)
-                                .frame(width: 24)
-                            Text("在课表上调课")
-                                .font(GokeTypography.bodyLarge)
-                                .foregroundStyle(theme.ink)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.muted.opacity(0.6))
+                    .opacity(task.done ? 0.5 : 1.0)
+                    .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: task.done)
+                    .contextMenu {
+                        Button(task.done ? "标为未完成" : "标为已完成", systemImage: task.done ? "arrow.uturn.backward" : "checkmark.circle") {
+                            toggleTask(task)
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.mintRow)
-
-                    CoursePaperDivider()
-
-                    Button {
-                        showExceptionSheet = true
-                    } label: {
-                        HStack(spacing: GokeSpacing.sm) {
-                            Image(systemName: "calendar.badge.clock")
-                                .font(.body)
-                                .foregroundStyle(theme.accent)
-                                .frame(width: 24)
-                            Text("新增单周调停课")
-                                .font(GokeTypography.bodyLarge)
-                                .foregroundStyle(theme.ink)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.muted.opacity(0.6))
+                        Button("改期", systemImage: "calendar.badge.clock") {
+                            router.present(.rescheduleTask(taskId: task.id))
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        Divider()
+                        Button("删除", systemImage: "trash", role: .destructive) {
+                            deleteTask(task)
+                        }
                     }
-                    .buttonStyle(.mintRow)
                 }
 
-                // Related Course Tasks
-                CoursePaperSection("关联待办") {
-                    ForEach(relatedTasks) { task in
-                        HStack(alignment: .center, spacing: GokeSpacing.sm) {
-                            GokeCheckBox(
-                                isChecked: task.done,
-                                priority: task.priority,
-                                accessibilityLabel: task.done ? "取消完成 \(task.title)" : "完成 \(task.title)",
-                                onToggle: { toggleTask(task) }
-                            )
-
-                            Button {
-                                router.present(.todoEdit(taskId: task.id))
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(task.title)
-                                        .font(GokeTypography.bodyLarge)
-                                        .strikethrough(task.done, color: theme.muted)
-                                        .foregroundStyle(task.done ? theme.muted : theme.ink)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-
-                                    if task.dueBeforeNextClass {
-                                        Text("下次上课前截止")
-                                            .font(.footnote)
-                                            .foregroundStyle(theme.accent)
-                                    } else if let due = task.due {
-                                        Text("截止 \(due.date.month)/\(due.date.day)\(task.dueHasTime ? " \(due.time.description)" : "")")
-                                            .font(.footnote)
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.muted)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintRow)
-                        }
-                        .opacity(task.done ? 0.5 : 1.0)
-                        .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: task.done)
-                        .contextMenu {
-                            Button(task.done ? "标为未完成" : "标为已完成", systemImage: task.done ? "arrow.uturn.backward" : "checkmark.circle") {
-                                toggleTask(task)
-                            }
-                            Button("改期", systemImage: "calendar.badge.clock") {
-                                router.present(.rescheduleTask(taskId: task.id))
-                            }
-                            Divider()
-                            Button("删除", systemImage: "trash", role: .destructive) {
-                                deleteTask(task)
-                            }
-                        }
-
-                        CoursePaperDivider()
-                    }
-
-                    Button {
-                        router.present(.todoEdit(courseId: course.id))
-                    } label: {
-                        HStack(spacing: GokeSpacing.sm) {
-                            Image(systemName: "plus.circle")
-                                .font(.body)
-                                .foregroundStyle(theme.accent)
-                                .frame(width: 24)
-                            Text("添加待办")
-                                .font(GokeTypography.bodyLarge.weight(.medium))
-                                .foregroundStyle(theme.accent)
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.mintRow)
-                }
-
-                // Destructive Delete
                 Button {
-                    showDeleteConfirm = true
+                    router.present(.todoEdit(courseId: course.id))
                 } label: {
-                    Text("删除课程")
-                        .font(GokeTypography.bodyLarge.weight(.medium))
-                        .foregroundStyle(theme.error)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
+                    Label("添加待办", systemImage: "plus.circle")
                 }
-                .buttonStyle(.mintRow)
+            }
+
+            Section {
+                Button("删除课程", role: .destructive) {
+                    showDeleteConfirm = true
+                }
+                .frame(maxWidth: .infinity)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -501,9 +357,11 @@ struct CourseDetailView: View {
             HStack(spacing: GokeSpacing.xs) {
                 Text("课程备注")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                 if !parsed.currentWeekNotes.isEmpty, let activeWeek {
-                    GokeBadge("第 \(activeWeek) 周", tone: .accent)
+                    Text("第 \(activeWeek) 周")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
                 }
             }
 
@@ -512,20 +370,13 @@ struct CourseDetailView: View {
                     ForEach(Array(parsed.focusedNotes.enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(.subheadline)
-                            .foregroundStyle(theme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(GokeSpacing.md)
-                .background {
-                    RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                        .fill(parsed.currentWeekNotes.isEmpty ? theme.surfaceHighest : theme.accentContainer.opacity(0.45))
                 }
             } else if parsed.hasOtherWeeks {
                 Text("本周无备注")
                     .font(.footnote)
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
             }
 
             if parsed.hasOtherWeeks {
@@ -544,14 +395,14 @@ struct CourseDetailView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.borderless)
 
                 if isAllNotesExpanded {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(parsed.otherWeekLines.enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.footnote)
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -575,7 +426,7 @@ struct CourseDetailView: View {
         if offsets.isEmpty {
             return course.remindMinutes == 0 ? "不提醒" : "跟随全局"
         }
-        return GokeMultiReminderPicker.formatSummary(offsets, emptyLabel: "跟随全局", prefix: "课前")
+        return offsets.sorted().map { "课前 \($0) 分钟" }.joined(separator: "、")
     }
 
     private func rescheduleSummary(ex: CourseException, course: Course) -> String {
@@ -685,112 +536,64 @@ private struct CourseExceptionSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    CoursePaperSection("原上课周次") {
-                        HStack {
-                            Text("原周次")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Picker("原周次", selection: $sourceWeek) {
-                                ForEach(selectableSourceWeeks, id: \.self) { w in
-                                    Text("第 \(w) 周").tag(w)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(theme.accent)
+                Section("原上课周次") {
+                    Picker("原周次", selection: $sourceWeek) {
+                        ForEach(selectableSourceWeeks, id: \.self) { w in
+                            Text("第 \(w) 周").tag(w)
                         }
-
-                        CoursePaperDivider()
-
-                        GokeSegmentedPill(
-                            options: [(.RESCHEDULE, "单周调课"), (.CANCEL, "单周停课")],
-                            selection: $exceptionType
-                        )
                     }
+                    .tint(theme.accent)
 
-                    if exceptionType == .RESCHEDULE {
-                        CoursePaperSection("调课目标") {
-                            HStack {
-                                Text("新周次")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Picker("新周次", selection: $newWeek) {
-                                    ForEach(1...totalWeeks, id: \.self) { w in
-                                        Text("第 \(w) 周").tag(w)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .tint(theme.accent)
+                    Picker("调停课类型", selection: $exceptionType) {
+                        Text("单周调课").tag(ExceptionType.RESCHEDULE)
+                        Text("单周停课").tag(ExceptionType.CANCEL)
+                    }
+                    .tint(theme.accent)
+                }
+
+                if exceptionType == .RESCHEDULE {
+                    Section("调课目标") {
+                        Picker("新周次", selection: $newWeek) {
+                            ForEach(1...totalWeeks, id: \.self) { w in
+                                Text("第 \(w) 周").tag(w)
                             }
-
-                            CoursePaperDivider()
-
-                            HStack {
-                                Text("星期")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Picker("星期", selection: $newDayOfWeek) {
-                                    ForEach(1...7, id: \.self) { d in
-                                        Text(TodayFormatters.weekdayLabel(d)).tag(d)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .tint(theme.accent)
-                            }
-
-                            CoursePaperDivider()
-
-                            HStack {
-                                Text("开始节次")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Picker("开始节次", selection: $newStartPeriod) {
-                                    ForEach(periods) { p in
-                                        Text("第 \(p.index) 节 (\(p.start.description))").tag(p.index)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .tint(theme.accent)
-                                .onChange(of: newStartPeriod) { _, nextStart in
-                                    if newEndPeriod < nextStart {
-                                        newEndPeriod = nextStart
-                                    }
-                                }
-                            }
-
-                            CoursePaperDivider()
-
-                            HStack {
-                                Text("结束节次")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.muted)
-                                Spacer()
-                                Picker("结束节次", selection: $newEndPeriod) {
-                                    ForEach(periods.filter { $0.index >= newStartPeriod }) { p in
-                                        Text("第 \(p.index) 节 (\(p.end.description))").tag(p.index)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .tint(theme.accent)
-                            }
-
-                            CoursePaperDivider()
-
-                            TextField("新教室（留空则沿用原教室）", text: $newRoom)
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
                         }
+                        .tint(theme.accent)
+
+                        Picker("星期", selection: $newDayOfWeek) {
+                            ForEach(1...7, id: \.self) { d in
+                                Text(TodayFormatters.weekdayLabel(d)).tag(d)
+                            }
+                        }
+                        .tint(theme.accent)
+
+                        Picker("开始节次", selection: $newStartPeriod) {
+                            ForEach(periods) { p in
+                                Text("第 \(p.index) 节 (\(p.start.description))").tag(p.index)
+                            }
+                        }
+                        .monospacedDigit()
+                        .tint(theme.accent)
+                        .onChange(of: newStartPeriod) { _, nextStart in
+                            if newEndPeriod < nextStart {
+                                newEndPeriod = nextStart
+                            }
+                        }
+
+                        Picker("结束节次", selection: $newEndPeriod) {
+                            ForEach(periods.filter { $0.index >= newStartPeriod }) { p in
+                                Text("第 \(p.index) 节 (\(p.end.description))").tag(p.index)
+                            }
+                        }
+                        .monospacedDigit()
+                        .tint(theme.accent)
+
+                        TextField("新教室（留空则沿用原教室）", text: $newRoom)
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("单周调停课")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -860,7 +663,7 @@ private struct CourseExceptionSheet: View {
 // MARK: - 2. CourseEditView
 
 /// Native SwiftUI `Form` editor for creating and editing multi-slot `Course` records atomically
-/// with live `GokeConflictCard` clash detection, interactive week-grid picker, and 8 botanical colors.
+/// with live conflict clash detection, interactive week-grid picker, and 8 botanical colors.
 struct CourseEditView: View {
     let courseId: String?
     let initialDayOfWeek: Int?
@@ -883,6 +686,7 @@ struct CourseEditView: View {
         var weeks: Set<Int>
         var room: String
         var remindMinutesList: [Int]
+        var suppressReminder: Bool = false
         var startTime: String?
         var endTime: String?
     }
@@ -904,6 +708,7 @@ struct CourseEditView: View {
     @State private var activeSlotIndex: Int = 0
     @State private var originalSiblings: [Course] = []
     @State private var showDeleteConfirm: Bool = false
+    @State private var showDiscardConfirm: Bool = false
     @State private var baselineDraft: DraftSnapshot?
     @FocusState private var isNameFocused: Bool
 
@@ -953,6 +758,7 @@ struct CourseEditView: View {
         var name: String
         var teacher: String
         var colorIndex: Int
+        var kind: EventKind
         var remindPersistent: Bool
         var note: String
         var slots: [SlotDraft]
@@ -961,8 +767,14 @@ struct CourseEditView: View {
     private var currentDraft: DraftSnapshot {
         DraftSnapshot(
             name: name, teacher: teacher, colorIndex: colorIndex,
-            remindPersistent: remindPersistent, note: note, slots: slots
+            kind: kind, remindPersistent: remindPersistent, note: note, slots: slots
         )
+    }
+
+    private var invalidWeekSlotNumbers: [Int] {
+        slots.enumerated().compactMap { idx, slot in
+            slot.weeks.isEmpty ? (idx + 1) : nil
+        }
     }
 
     private var isDirty: Bool {
@@ -1049,361 +861,301 @@ struct CourseEditView: View {
                         onSave: { saveCourse() }
                     )
             }
-            .gokeSheet(detents: Set([.large]))
         } else {
             editorForm
+                .navigationBarBackButtonHidden(isDirty)
+                .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                    Button("放弃更改", role: .destructive) {
+                        dismiss()
+                    }
+                    Button("继续编辑", role: .cancel) {}
+                }
         }
     }
 
     private var editorForm: some View {
         Form {
-            Group {
-                if !conflicts.isEmpty {
-                    GokeConflictCard(title: "与已有课程时间冲突（\(conflicts.count) 处）") {
-                        ForEach(conflicts.prefix(4)) { item in
-                            Text("\(item.title)（\(item.detail)）")
-                                .font(.subheadline)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.ink)
+            if !invalidWeekSlotNumbers.isEmpty && slots.count > 1 {
+                Section {
+                    Label(
+                        "时段 \(invalidWeekSlotNumbers.map(String.init).joined(separator: "、")) 未选择上课周次，请补充后再保存",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(theme.error)
+                }
+            }
+
+            if !conflicts.isEmpty {
+                Section {
+                    ForEach(conflicts.prefix(4)) { item in
+                        Text("\(item.title)（\(item.detail)）")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                    }
+                    if conflicts.count > 4 {
+                        Text("另有 \(conflicts.count - 4) 处冲突")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .textCase(nil)
+                }
+            }
+
+            Section {
+                TextField("课程名称", text: $name)
+                    .font(.title3)
+                    .focused($isNameFocused)
+
+                TextField("教师（选填）", text: $teacher)
+
+                Toggle("标记为考试", isOn: Binding(
+                    get: { kind == .EXAM },
+                    set: { isExam in
+                        kind = isExam ? .EXAM : .NORMAL
+                        if isExam {
+                            remindPersistent = true
                         }
-                        if conflicts.count > 4 {
-                            Text("另有 \(conflicts.count - 4) 处冲突")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                    }
+                ))
+                .tint(theme.accent)
+
+                if kind == .EXAM {
+                    Toggle("考试持续提醒", isOn: $remindPersistent)
+                        .tint(theme.accent)
+                }
+            } header: {
+                Text("基本信息")
+            } footer: {
+                if slots.count > 1 {
+                    Text("名称、教师与备注对全部时段生效")
+                }
+            }
+
+            if !slots.isEmpty {
+                let idx = safeActiveSlotIndex
+                let currentSlot = slots[idx]
+
+                if slots.count > 1 {
+                    Section("上课时段（共 \(slots.count) 个）") {
+                        ForEach(Array(slots.enumerated()), id: \.element.id) { sIdx, slot in
+                            let isSelected = sIdx == idx
+                            let span = slot.startPeriod == slot.endPeriod
+                                ? "第\(slot.startPeriod)节"
+                                : "第\(slot.startPeriod)–\(slot.endPeriod)节"
+                            let weekStr = slot.weeks.isEmpty ? "未选周次" : "第 \(WeekSets.format(slot.weeks)) 周"
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    activeSlotIndex = sIdx
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(isSelected ? theme.accent : .secondary)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("\(TodayFormatters.weekdayLabel(slot.dayOfWeek)) \(span)\(slot.room.isEmpty ? "" : " · \(slot.room)")")
+                                                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                                .foregroundStyle(.primary)
+                                                .monospacedDigit()
+                                            Text(weekStr)
+                                                .font(.caption)
+                                                .foregroundStyle(slot.weeks.isEmpty ? theme.error : .secondary)
+                                                .monospacedDigit()
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button(role: .destructive) {
+                                    removeSlot(at: sIdx)
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除第 \(sIdx + 1) 个时段")
+                            }
                         }
                     }
                 }
 
-                CoursePaperSection(
-                    "基本信息",
-                    footer: slots.count > 1 ? "名称、教师与备注对全部时段生效" : nil
-                ) {
-                    VStack(spacing: GokeSpacing.sm) {
-                        TextField("课程名称", text: $name)
-                            .font(GokeTypography.bodyLarge.weight(.medium))
-                            .foregroundStyle(theme.ink)
-                            .focused($isNameFocused)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                Section(slots.count > 1 ? "编辑时段 \(idx + 1)" : "上课时间") {
+                    TextField("教室（选填）", text: slotRoomBinding(at: idx))
 
-                        TextField("教师（选填）", text: $teacher)
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                    }
-
-                    CoursePaperDivider()
-
-                    Toggle(isOn: Binding(
-                        get: { kind == .EXAM },
-                        set: { isExam in
-                            kind = isExam ? .EXAM : .NORMAL
-                            if isExam {
-                                remindPersistent = true
-                            }
+                    Picker("星期", selection: slotDayBinding(at: idx)) {
+                        ForEach(1...7, id: \.self) { dow in
+                            Text(TodayFormatters.weekdayLabel(dow)).tag(dow)
                         }
-                    )) {
-                        Text("标记为考试")
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
                     }
                     .tint(theme.accent)
 
-                    if kind == .EXAM {
-                        CoursePaperDivider()
-                        Toggle(isOn: $remindPersistent) {
-                            Text("考试持续提醒")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.ink)
-                        }
-                        .tint(theme.accent)
-                    }
-                }
-
-                if !slots.isEmpty {
-                    let idx = safeActiveSlotIndex
-                    let currentSlot = slots[idx]
-
-                    if slots.count > 1 {
-                        CoursePaperSection("上课时段（共 \(slots.count) 个）") {
-                            ForEach(Array(slots.enumerated()), id: \.element.id) { sIdx, slot in
-                                let isSelected = sIdx == idx
-                                let span = slot.startPeriod == slot.endPeriod
-                                    ? "第\(slot.startPeriod)节"
-                                    : "第\(slot.startPeriod)–\(slot.endPeriod)节"
-                                let weekStr = slot.weeks.isEmpty ? "未选周次" : "第 \(WeekSets.format(slot.weeks)) 周"
-
-                                if sIdx > 0 {
-                                    CoursePaperDivider()
-                                }
-
-                                HStack(spacing: 10) {
-                                    Button {
-                                        activeSlotIndex = sIdx
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(isSelected ? theme.accent : theme.muted)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("\(TodayFormatters.weekdayLabel(slot.dayOfWeek)) \(span)\(slot.room.isEmpty ? "" : " · \(slot.room)")")
-                                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                                    .foregroundStyle(theme.ink)
-                                                    .monospacedDigit()
-                                                Text(weekStr)
-                                                    .font(.caption)
-                                                    .foregroundStyle(slot.weeks.isEmpty ? theme.error : theme.muted)
-                                                    .monospacedDigit()
-                                            }
-                                            Spacer()
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.mintRow)
-
-                                    Button {
-                                        removeSlot(at: sIdx)
-                                    } label: {
-                                        Image(systemName: "minus.circle")
-                                            .foregroundStyle(theme.error)
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.mintCompact)
-                                    .accessibilityLabel("删除第 \(sIdx + 1) 个时段")
-                                }
-                            }
+                    Picker("开始节次", selection: slotStartPeriodBinding(at: idx)) {
+                        ForEach(periods) { p in
+                            Text("第 \(p.index) 节 · \(p.start.description)").tag(p.index)
                         }
                     }
+                    .monospacedDigit()
+                    .tint(theme.accent)
 
-                    CoursePaperSection(slots.count > 1 ? "编辑时段 \(idx + 1)" : "上课时间") {
-                        TextField("教室（选填）", text: slotRoomBinding(at: idx))
-                            .font(GokeTypography.bodyMedium)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-
-                        CoursePaperDivider()
-
-                        HStack {
-                            Text("星期")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Picker("星期", selection: slotDayBinding(at: idx)) {
-                                ForEach(1...7, id: \.self) { dow in
-                                    Text(TodayFormatters.weekdayLabel(dow)).tag(dow)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .font(GokeTypography.bodyMedium.weight(.medium))
-                            .tint(theme.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                    Picker("结束节次", selection: slotEndPeriodBinding(at: idx)) {
+                        ForEach(periods.filter { $0.index >= currentSlot.startPeriod }) { p in
+                            Text("第 \(p.index) 节 · \(p.end.description)").tag(p.index)
                         }
-                        .frame(minHeight: 40)
-
-                        CoursePaperDivider()
-
-                        HStack {
-                            Text("开始节次")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Picker("开始节次", selection: slotStartPeriodBinding(at: idx)) {
-                                ForEach(periods) { p in
-                                    Text("第 \(p.index) 节 · \(p.start.description)").tag(p.index)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .font(GokeTypography.bodyMedium.weight(.medium))
-                            .monospacedDigit()
-                            .tint(theme.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                        }
-                        .frame(minHeight: 40)
-
-                        CoursePaperDivider()
-
-                        HStack {
-                            Text("结束节次")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.muted)
-                            Spacer()
-                            Picker("结束节次", selection: slotEndPeriodBinding(at: idx)) {
-                                ForEach(periods.filter { $0.index >= currentSlot.startPeriod }) { p in
-                                    Text("第 \(p.index) 节 · \(p.end.description)").tag(p.index)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .font(GokeTypography.bodyMedium.weight(.medium))
-                            .monospacedDigit()
-                            .tint(theme.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                        }
-                        .frame(minHeight: 40)
-
-                        CoursePaperDivider()
-
-                        GokeMultiReminderPicker(
-                            "课前提醒",
-                            selection: slotReminderBinding(at: idx),
-                            presets: GokeMultiReminderPicker.coursePresets,
-                            emptyLabel: "跟随全局",
-                            prefix: "课前"
-                        )
-
-                        CoursePaperDivider()
-
-                        Button {
-                            appendSlot()
-                        } label: {
-                            HStack(spacing: GokeSpacing.sm) {
-                                Image(systemName: "plus.circle")
-                                    .foregroundStyle(theme.accent)
-                                Text("添加时段")
-                                    .font(GokeTypography.bodyMedium.weight(.medium))
-                                    .foregroundStyle(theme.accent)
-                                Spacer()
-                            }
-                            .frame(minHeight: 38)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintRow)
                     }
+                    .monospacedDigit()
+                    .tint(theme.accent)
 
-                    CoursePaperSection(
-                        slots.count > 1 ? "时段 \(idx + 1) 上课周次" : "上课周次",
-                        footer: currentSlot.weeks.isEmpty
-                            ? "请至少选 1 周"
-                            : "第 \(WeekSets.format(currentSlot.weeks)) 周 · 共 \(currentSlot.weeks.count) 周",
-                        footerColor: currentSlot.weeks.isEmpty ? theme.error : theme.muted
-                    ) {
-                        HStack(spacing: 6) {
-                            weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks), slotIndex: idx)
-                            weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)), slotIndex: idx)
-                            weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks), slotIndex: idx)
-                            weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks), slotIndex: idx)
-                        }
-                        .padding(.bottom, GokeSpacing.sm)
-
-                        let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-                        LazyVGrid(columns: gridCols, spacing: 6) {
-                            ForEach(1...totalWeeks, id: \.self) { w in
-                                let selected = currentSlot.weeks.contains(w)
+                    let currentReminders = slotReminderBinding(at: idx).wrappedValue
+                    let isSuppressed = slots[idx].suppressReminder
+                    let reminderSummary: String = if isSuppressed {
+                        "不提醒"
+                    } else if currentReminders.isEmpty {
+                        "跟随全局"
+                    } else {
+                        currentReminders.sorted().map { "课前 \($0) 分钟" }.joined(separator: "、")
+                    }
+                    LabeledContent("课前提醒") {
+                        Menu {
+                            Button {
+                                slots[idx].suppressReminder = false
+                                slotReminderBinding(at: idx).wrappedValue = []
+                            } label: {
+                                if !isSuppressed && currentReminders.isEmpty {
+                                    Label("跟随全局", systemImage: "checkmark")
+                                } else {
+                                    Text("跟随全局")
+                                }
+                            }
+                            Button {
+                                slots[idx].suppressReminder = true
+                                slotReminderBinding(at: idx).wrappedValue = []
+                            } label: {
+                                if isSuppressed {
+                                    Label("不提醒", systemImage: "checkmark")
+                                } else {
+                                    Text("不提醒")
+                                }
+                            }
+                            Divider()
+                            ForEach([5, 10, 15, 30, 60], id: \.self) { mins in
+                                let isOn = !isSuppressed && currentReminders.contains(mins)
                                 Button {
-                                    if selected {
-                                        slots[idx].weeks.remove(w)
+                                    slots[idx].suppressReminder = false
+                                    var next = currentReminders
+                                    if isOn {
+                                        next.removeAll { $0 == mins }
                                     } else {
-                                        slots[idx].weeks.insert(w)
+                                        next.append(mins)
+                                        next.sort()
                                     }
+                                    slotReminderBinding(at: idx).wrappedValue = next
                                 } label: {
-                                    Text("\(w)")
-                                        .font(.subheadline.weight(selected ? .semibold : .regular))
-                                        .monospacedDigit()
-                                        .foregroundStyle(selected ? theme.onAccentContainer : theme.muted)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 40)
-                                        .background {
-                                            RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                                                .fill(selected ? theme.accentContainer : theme.surfaceHighest)
-                                        }
-                                        .contentShape(RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                                    if isOn {
+                                        Label("课前 \(mins) 分钟", systemImage: "checkmark")
+                                    } else {
+                                        Text("课前 \(mins) 分钟")
+                                    }
                                 }
-                                .buttonStyle(.mintCompact)
                             }
+                        } label: {
+                            Text(reminderSummary)
+                                .foregroundStyle(theme.accent)
+                                .monospacedDigit()
                         }
+                    }
 
-                        if !currentSlot.weeks.isEmpty {
-                            CoursePaperDivider()
-                            Button {
-                                slots[idx].weeks = []
-                            } label: {
-                                Text("清空")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(theme.error)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                        }
+                    Button {
+                        appendSlot()
+                    } label: {
+                        Label("添加时段", systemImage: "plus.circle")
                     }
                 }
 
-                CoursePaperSection("课程配色") {
-                    HStack(spacing: 0) {
-                        ForEach(theme.courseColors, id: \.index) { pair in
-                            let selected = colorIndex == pair.index
-                            Button {
-                                colorIndex = pair.index
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(pair.background)
-                                        .frame(width: 32, height: 32)
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(
-                                                    selected ? pair.foreground : theme.outlineVariant.opacity(0.45),
-                                                    lineWidth: selected ? 2 : 0.5
-                                                )
-                                        }
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(pair.foreground)
-                                    }
-                                }
+                Section {
+                    HStack(spacing: 6) {
+                        weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks), slotIndex: idx)
+                        weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)), slotIndex: idx)
+                        weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks), slotIndex: idx)
+                        weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks), slotIndex: idx)
+                    }
+
+                    let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
+                    LazyVGrid(columns: gridCols, spacing: 6) {
+                        ForEach(1...totalWeeks, id: \.self) { w in
+                            weekCellButton(week: w, selected: currentSlot.weeks.contains(w), slotIndex: idx)
+                        }
+                    }
+
+                    if !currentSlot.weeks.isEmpty {
+                        Button("清空", role: .destructive) {
+                            slots[idx].weeks = []
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                } header: {
+                    Text(slots.count > 1 ? "时段 \(idx + 1) 上课周次" : "上课周次")
+                } footer: {
+                    Text(
+                        currentSlot.weeks.isEmpty
+                            ? "请至少选 1 周"
+                            : "第 \(WeekSets.format(currentSlot.weeks)) 周 · 共 \(currentSlot.weeks.count) 周"
+                    )
+                    .foregroundStyle(currentSlot.weeks.isEmpty ? theme.error : .secondary)
+                }
+            }
+
+            Section("课程配色") {
+                HStack(spacing: 0) {
+                    ForEach(theme.courseColors, id: \.index) { pair in
+                        let selected = colorIndex == pair.index
+                        Button {
+                            colorIndex = pair.index
+                        } label: {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(pair.foreground)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.mintCompact)
-                            .accessibilityLabel("配色 \(pair.name)")
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("配色 \(pair.name)")
                     }
                 }
+            }
 
-                CoursePaperSection("备注") {
-                    TextField("备注（选填）", text: $note, axis: .vertical)
-                        .font(GokeTypography.bodyMedium)
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(3...6)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                }
+            Section("备注") {
+                TextField("备注（选填）", text: $note, axis: .vertical)
+                    .lineLimit(3...6)
+            }
 
-                if existingCourse != nil {
-                    Button {
+            if existingCourse != nil {
+                Section {
+                    Button("删除课程", role: .destructive) {
                         showDeleteConfirm = true
-                    } label: {
-                        Text("删除课程")
-                            .font(GokeTypography.bodyLarge.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.error)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
                     }
-                    .buttonStyle(.mintRow)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .navigationTitle(existingCourse == nil ? "新建课程" : "编辑课程")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !isSheet {
+                if isDirty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("取消") {
+                            showDiscardConfirm = true
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         saveCourse()
@@ -1413,11 +1165,26 @@ struct CourseEditView: View {
                 }
             }
         }
-        .confirmationDialog("删除此课程？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-            Button("移入回收站", role: .destructive) {
+        .confirmationDialog(
+            originalSiblings.count > 1
+                ? "删除整门课程（共 \(originalSiblings.count) 个时段）？"
+                : "删除此课程？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(
+                originalSiblings.count > 1 ? "删除全部 \(originalSiblings.count) 个时段" : "移入回收站",
+                role: .destructive
+            ) {
                 deleteCourse()
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text(
+                originalSiblings.count > 1
+                    ? "将同时移除该课程的全部 \(originalSiblings.count) 个上课时段及调停课记录，可在回收站恢复。"
+                    : "可在回收站恢复"
+            )
         }
         .onAppear {
             loadInitialState()
@@ -1431,26 +1198,58 @@ struct CourseEditView: View {
         }
     }
 
+    @ViewBuilder
     private func weekPresetPill(title: String, target: Set<Int>, slotIndex: Int) -> some View {
         let isActive = slotIndex < slots.count && slots[slotIndex].weeks == target
-        return Button {
-            guard slotIndex < slots.count else { return }
-            slots[slotIndex].weeks = target
-        } label: {
-            Text(title)
-                .font(.caption.weight(isActive ? .semibold : .medium))
-                .monospacedDigit()
-                .foregroundStyle(isActive ? theme.onAccentContainer : theme.muted)
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background {
-                    RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                        .fill(isActive ? theme.accentContainer : theme.surfaceHighest)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+        if isActive {
+            Button(title) {
+                guard slotIndex < slots.count else { return }
+                slots[slotIndex].weeks = target
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        } else {
+            Button(title) {
+                guard slotIndex < slots.count else { return }
+                slots[slotIndex].weeks = target
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.mintCompact)
+    }
+
+    @ViewBuilder
+    private func weekCellButton(week: Int, selected: Bool, slotIndex: Int) -> some View {
+        let action = {
+            if selected {
+                slots[slotIndex].weeks.remove(week)
+            } else {
+                slots[slotIndex].weeks.insert(week)
+            }
+        }
+        if selected {
+            Button(action: action) {
+                Text("\(week)")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Button(action: action) {
+                Text("\(week)")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
     }
 
     private func slotRoomBinding(at index: Int) -> Binding<String> {
@@ -1555,6 +1354,7 @@ struct CourseEditView: View {
                     weeks: c.weeks,
                     room: c.room,
                     remindMinutesList: c.effectiveRemindMinutes,
+                    suppressReminder: c.effectiveRemindMinutes.isEmpty && c.remindMinutes == 0,
                     startTime: c.startTime,
                     endTime: c.endTime
                 )
@@ -1628,7 +1428,8 @@ struct CourseEditView: View {
         for draft in slots {
             let trimmedRoom = draft.room.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedEnd = max(draft.startPeriod, draft.endPeriod)
-            let normalizedReminds = Reminders.normalize(draft.remindMinutesList)
+            let normalizedReminds = draft.suppressReminder ? [] : Reminders.normalize(draft.remindMinutesList)
+            let savedRemindMinutes: Int? = draft.suppressReminder ? 0 : normalizedReminds.first
 
             if let base = draft.base {
                 var updated = base
@@ -1640,7 +1441,7 @@ struct CourseEditView: View {
                 updated.endPeriod = resolvedEnd
                 updated.weeks = draft.weeks
                 updated.colorIndex = colorIndex
-                updated.remindMinutes = normalizedReminds.first
+                updated.remindMinutes = savedRemindMinutes
                 updated.remindMinutesList = normalizedReminds
                 updated.kind = kind
                 updated.remindPersistent = effectivePersistent
@@ -1661,7 +1462,7 @@ struct CourseEditView: View {
                     endPeriod: resolvedEnd,
                     weeks: draft.weeks,
                     colorIndex: colorIndex,
-                    remindMinutes: normalizedReminds.first,
+                    remindMinutes: savedRemindMinutes,
                     note: trimmedNote,
                     source: .MANUAL,
                     updatedAt: nowMillis,
@@ -1744,6 +1545,8 @@ struct EditTimetableView: View {
     @State private var searchText: String = ""
     @State private var activeSheet: EditTimetableActiveSheet?
     @State private var semesterToDelete: Semester?
+    @State private var courseToDelete: Course?
+    @State private var courseGroupToDelete: CourseGroup?
     @State private var jxfwAccount: String = ""
     @State private var expandedGroupIds: Set<String> = []
 
@@ -1810,125 +1613,64 @@ struct EditTimetableView: View {
         Form {
             Group {
                 if trimmedQuery.isEmpty {
-                    jxfwSyncCard
+                    Section {
+                        jxfwSyncCard
+                    }
                 }
 
                 if !semesters.isEmpty {
                     if !filteredSemesters.isEmpty {
-                        CoursePaperSection("全部学期") {
-                            ForEach(Array(filteredSemesters.enumerated()), id: \.element.id) { idx, sem in
-                                if idx > 0 {
-                                    CoursePaperDivider()
-                                }
+                        Section("全部学期") {
+                            ForEach(filteredSemesters) { sem in
                                 semesterRow(sem)
                             }
                         }
                     }
 
                     if !groupedCurrentSemesterCourses.isEmpty {
-                        CoursePaperSection("当前学期课程（\(groupedCurrentSemesterCourses.count) 门）") {
-                            ForEach(Array(groupedCurrentSemesterCourses.enumerated()), id: \.element.id) { idx, group in
-                                if idx > 0 {
-                                    CoursePaperDivider()
-                                }
+                        Section("当前学期课程（\(groupedCurrentSemesterCourses.count) 门）") {
+                            ForEach(groupedCurrentSemesterCourses) { group in
                                 courseGroupRow(group)
+                            }
+                        }
+                    } else if trimmedQuery.isEmpty, live.currentSemester != nil {
+                        Section("当前学期课程") {
+                            Button {
+                                router.present(.courseEdit())
+                            } label: {
+                                Label("添加第一门课程", systemImage: "plus.circle")
                             }
                         }
                     }
 
                     if trimmedQuery.isEmpty, let current = live.currentSemester {
-                        CoursePaperSection("工具") {
+                        Section("工具") {
                             NavigationLink(value: GokeRoute.periods(semesterId: current.id)) {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    Image(systemName: "clock")
-                                        .font(.body)
-                                        .foregroundStyle(theme.accent)
-                                        .frame(width: 24)
-                                    Text("节次时间")
-                                        .font(GokeTypography.bodyLarge)
-                                        .foregroundStyle(theme.ink)
-                                    Spacer(minLength: GokeSpacing.sm)
+                                LabeledContent {
                                     Text("\(current.periods.count) 节")
-                                        .font(.footnote)
                                         .monospacedDigit()
-                                        .foregroundStyle(theme.muted)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
+                                } label: {
+                                    Label("节次时间", systemImage: "clock")
                                 }
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.mintRow)
-
-                            CoursePaperDivider()
 
                             Button {
                                 router.present(.timetableExport)
                             } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    Image(systemName: "square.and.arrow.up")
-                                        .font(.body)
-                                        .foregroundStyle(theme.accent)
-                                        .frame(width: 24)
-                                    Text("导出与分享")
-                                        .font(GokeTypography.bodyLarge)
-                                        .foregroundStyle(theme.ink)
-                                    Spacer(minLength: GokeSpacing.sm)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
-                                }
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
+                                Label("导出与分享", systemImage: "square.and.arrow.up")
                             }
-                            .buttonStyle(.mintRow)
-
-                            CoursePaperDivider()
 
                             Button {
                                 router.push(.importFile())
                             } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    Image(systemName: "doc.badge.plus")
-                                        .font(.body)
-                                        .foregroundStyle(theme.accent)
-                                        .frame(width: 24)
-                                    Text("导入文件")
-                                        .font(GokeTypography.bodyLarge)
-                                        .foregroundStyle(theme.ink)
-                                    Spacer(minLength: GokeSpacing.sm)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
-                                }
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
+                                Label("导入文件", systemImage: "doc.badge.plus")
                             }
-                            .buttonStyle(.mintRow)
-
-                            CoursePaperDivider()
 
                             Button {
                                 activeSheet = .copySemester(current)
                             } label: {
-                                HStack(spacing: GokeSpacing.sm) {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.body)
-                                        .foregroundStyle(theme.accent)
-                                        .frame(width: 24)
-                                    Text("复制到下学期")
-                                        .font(GokeTypography.bodyLarge)
-                                        .foregroundStyle(theme.ink)
-                                    Spacer(minLength: GokeSpacing.sm)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.muted.opacity(0.6))
-                                }
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
+                                Label("复制到下学期", systemImage: "doc.on.doc")
                             }
-                            .buttonStyle(.mintRow)
                         }
                     }
                 }
@@ -1938,23 +1680,22 @@ struct EditTimetableView: View {
         .searchable(text: $searchText, prompt: "搜索学期、课程、教室或教师")
         .overlay {
             if semesters.isEmpty {
-                GokeEmptyState(
-                    systemImage: "books.vertical",
-                    title: "暂无学期课表",
-                    subtitle: "新建一个学期，或直接从广工教务导入",
-                    primaryActionTitle: "新建学期",
-                    onPrimaryAction: { activeSheet = .createSemester },
-                    secondaryActionTitle: "广工教务导入",
-                    onSecondaryAction: { router.push(.jxfw) }
-                )
-                .padding(.horizontal, GokeSpacing.lg)
+                ContentUnavailableView {
+                    Label("暂无学期课表", systemImage: "books.vertical")
+                } description: {
+                    Text("新建一个学期，或直接从广工教务导入")
+                } actions: {
+                    Button("新建学期") { activeSheet = .createSemester }
+                        .buttonStyle(.borderedProminent)
+                    Button("广工教务导入") { router.push(.jxfw) }
+                        .buttonStyle(.bordered)
+                }
             } else if !trimmedQuery.isEmpty && filteredSemesters.isEmpty && groupedCurrentSemesterCourses.isEmpty {
-                GokeEmptyState(
+                ContentUnavailableView(
+                    "未找到「\(searchText)」",
                     systemImage: "magnifyingglass",
-                    title: "未找到「\(searchText)」",
-                    subtitle: "试试搜索其他学期、课程、教室或教师"
+                    description: Text("试试搜索其他学期、课程、教室或教师")
                 )
-                .padding(.horizontal, GokeSpacing.lg)
             }
         }
         .navigationTitle("课表与学期")
@@ -2018,6 +1759,46 @@ struct EditTimetableView: View {
         } message: {
             Text("该学期及其下所有课程与调课记录会一并移入回收站，可随时撤销或恢复。")
         }
+        .confirmationDialog(
+            "删除课程时段「\(courseToDelete?.name ?? "")」？",
+            isPresented: Binding(
+                get: { courseToDelete != nil },
+                set: { if !$0 { courseToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("移入回收站", role: .destructive) {
+                if let target = courseToDelete {
+                    deleteCourse(target)
+                }
+                courseToDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                courseToDelete = nil
+            }
+        } message: {
+            Text("将同时移除该时段关联的调停课记录，可在回收站恢复。")
+        }
+        .confirmationDialog(
+            "删除整门课程「\(courseGroupToDelete?.name ?? "")」（共 \(courseGroupToDelete?.courses.count ?? 0) 个时段）？",
+            isPresented: Binding(
+                get: { courseGroupToDelete != nil },
+                set: { if !$0 { courseGroupToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除全部时段", role: .destructive) {
+                if let target = courseGroupToDelete {
+                    deleteCourseGroup(target)
+                }
+                courseGroupToDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                courseGroupToDelete = nil
+            }
+        } message: {
+            Text("将同时移除该课程所有时段及关联调停课记录，可在回收站恢复。")
+        }
     }
 
     private var jxfwSyncCard: some View {
@@ -2025,19 +1806,15 @@ struct EditTimetableView: View {
             router.push(.jxfw)
         } label: {
             HStack(spacing: GokeSpacing.md) {
-                ZStack {
-                    Circle()
-                        .fill(theme.accentContainer)
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "graduationcap.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(theme.onAccentContainer)
-                }
+                Image(systemName: "graduationcap.circle.fill")
+                    .font(.largeTitle)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(theme.accent)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("广工教务")
-                        .font(GokeTypography.titleMedium)
-                        .foregroundStyle(theme.ink)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
                     if let current = live.currentSemester {
                         let curWeek = SemesterCalendar(semester: current).currentWeek(today: .today())
                         Text(jxfwAccount.isEmpty
@@ -2045,28 +1822,19 @@ struct EditTimetableView: View {
                              : "学号 \(jxfwAccount) · \(current.name)")
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     } else {
                         Text(jxfwAccount.isEmpty ? "导入课表与考试" : "学号 \(jxfwAccount)")
                             .font(.caption)
                             .monospacedDigit()
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.muted.opacity(0.6))
             }
-            .padding(GokeSpacing.md)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.lg, style: .continuous))
         }
-        .buttonStyle(.mintRow)
+        .tint(.primary)
     }
 
     private func semesterRow(_ sem: Semester) -> some View {
@@ -2078,39 +1846,33 @@ struct EditTimetableView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: GokeSpacing.xs) {
                         Text(sem.name)
-                            .font(GokeTypography.titleMedium)
-                            .foregroundStyle(theme.ink)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
 
                         if sem.isCurrent {
-                            GokeBadge("当前", tone: .accent)
+                            Text("当前")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.accent)
                         }
                     }
 
                     Text("第 1 周起 \(sem.week1Monday.description) · 共 \(sem.totalWeeks) 周 · \(courseCount) 门课")
                         .font(.footnote)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.mintRow)
+            .buttonStyle(.plain)
 
             if !sem.isCurrent {
-                Button {
+                Button("设为当前") {
                     setCurrentSemester(sem)
-                } label: {
-                    Text("设为当前")
-                        .font(GokeTypography.labelSmall.weight(.semibold))
-                        .foregroundStyle(theme.onAccentContainer)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(theme.accentContainer, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintCompact)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
             }
 
             Menu {
@@ -2134,7 +1896,7 @@ struct EditTimetableView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.muted)
+                    .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -2186,29 +1948,26 @@ struct EditTimetableView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: GokeSpacing.md) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(pair.foreground)
-                            .frame(width: 3.5, height: 34)
+                    HStack(spacing: GokeSpacing.sm) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(pair.foreground)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(group.name)
-                                    .font(GokeTypography.bodyLarge)
-                                    .foregroundStyle(theme.ink)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text("\(group.courses.count) 时段")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .monospacedDigit()
                                     .foregroundStyle(pair.foreground)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(pair.background, in: Capsule())
                             }
                             Text(subtitle)
                                 .font(.footnote)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
 
@@ -2216,23 +1975,21 @@ struct EditTimetableView: View {
 
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.muted)
+                            .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(isExpanded ? 0 : -90))
                     }
-                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.mintRow)
+                .buttonStyle(.plain)
                 .contextMenu {
                     Button("删除整门课程", systemImage: "trash", role: .destructive) {
-                        deleteCourseGroup(group)
+                        courseGroupToDelete = group
                     }
                 }
 
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(group.courses) { course in
-                            CoursePaperDivider()
                             courseRow(course)
                                 .padding(.leading, 14)
                         }
@@ -2259,41 +2016,32 @@ struct EditTimetableView: View {
         }
 
         return NavigationLink(value: GokeRoute.courseDetail(courseId: course.id)) {
-            HStack(spacing: GokeSpacing.md) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(pair.foreground)
-                    .frame(width: 3.5, height: 34)
+            HStack(spacing: GokeSpacing.sm) {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(pair.foreground)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(course.name)
-                        .font(GokeTypography.bodyLarge)
-                        .foregroundStyle(theme.ink)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text(metaParts.joined(separator: " · "))
                         .font(.footnote)
                         .monospacedDigit()
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-
-                Spacer(minLength: GokeSpacing.xs)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.muted.opacity(0.6))
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.mintRow)
         .contextMenu {
             Button("编辑课程", systemImage: "pencil") {
                 router.push(.courseEdit(courseId: course.id))
             }
             Divider()
             Button("删除", systemImage: "trash", role: .destructive) {
-                deleteCourse(course)
+                courseToDelete = course
             }
         }
     }
@@ -2326,18 +2074,26 @@ struct EditTimetableView: View {
 
     private func deleteCourse(_ course: Course) {
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var changes: [Change] = [.remove(before: .course(course))]
+        for ex in container.liveSnapshot.exceptions where ex.courseId == course.id {
+            changes.append(.remove(before: .courseException(ex)))
+        }
         let cs = ChangeSet(
             description: "删除课程「\(course.name)」",
             source: .MANUAL,
             createdAt: nowMillis,
-            changes: [.remove(before: .course(course))]
+            changes: changes
         )
         Task { _ = await actions.commit(cs, label: "已删除「\(course.name)」") }
     }
 
     private func deleteCourseGroup(_ group: CourseGroup) {
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let changes = group.courses.map { Change.remove(before: .course($0)) }
+        let targetIds = Set(group.courses.map(\.id))
+        var changes: [Change] = group.courses.map { .remove(before: .course($0)) }
+        for ex in container.liveSnapshot.exceptions where targetIds.contains(ex.courseId) {
+            changes.append(.remove(before: .courseException(ex)))
+        }
         let cs = ChangeSet(
             description: "删除课程「\(group.name)」共 \(group.courses.count) 个时段",
             source: .MANUAL,
@@ -2370,45 +2126,28 @@ private struct CopySemesterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    CoursePaperSection("新学期信息") {
+                Section("新学期信息") {
+                    LabeledContent("名称") {
                         TextField("新学期名称", text: $name)
-                            .font(GokeTypography.bodyLarge)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-
-                        CoursePaperDivider()
-
-                        DatePicker(selection: $week1Date, displayedComponents: [.date]) {
-                            Text("第 1 周周一")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.ink)
-                        }
-                        .tint(theme.accent)
-
-                        CoursePaperDivider()
-
-                        CoursePaperStepperRow(
-                            title: "总周数",
-                            valueLabel: "\(totalWeeks) 周",
-                            value: $totalWeeks,
-                            range: 1...30
-                        )
+                            .multilineTextAlignment(.trailing)
                     }
 
-                    CoursePaperSection(
-                        footer: "保留原有作息时间并设为当前"
-                    ) {
-                        Toggle(isOn: $copyCourses) {
-                            Text("同时复制 \(courses.count) 条排课记录")
-                                .font(GokeTypography.bodyMedium)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.ink)
-                        }
+                    DatePicker("第 1 周周一", selection: $week1Date, displayedComponents: [.date])
                         .tint(theme.accent)
+
+                    Stepper(value: $totalWeeks, in: 1...30) {
+                        LabeledContent("总周数") {
+                            Text("\(totalWeeks) 周").monospacedDigit()
+                        }
                     }
+                }
+
+                Section {
+                    Toggle("同时复制 \(courses.count) 条排课记录", isOn: $copyCourses)
+                        .monospacedDigit()
+                        .tint(theme.accent)
+                } footer: {
+                    Text("保留原有作息时间并设为当前")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -2485,7 +2224,7 @@ private struct CopySemesterSheet: View {
     }
 }
 
-private struct SemesterFormSheet: View {
+struct SemesterFormSheet: View {
     let semester: Semester?
 
     @Environment(AppContainer.self) private var container
@@ -2506,47 +2245,31 @@ private struct SemesterFormSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    CoursePaperSection("学期信息") {
+                Section("学期信息") {
+                    LabeledContent("名称") {
                         TextField("学期名称", text: $name)
-                            .font(GokeTypography.bodyLarge)
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(theme.surfaceHighest, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-
-                        CoursePaperDivider()
-
-                        DatePicker(selection: $week1Date, displayedComponents: [.date]) {
-                            Text("第 1 周周一")
-                                .font(GokeTypography.bodyMedium)
-                                .foregroundStyle(theme.ink)
-                        }
-                        .tint(theme.accent)
-
-                        CoursePaperDivider()
-
-                        CoursePaperStepperRow(
-                            title: "总周数",
-                            valueLabel: "\(totalWeeks) 周",
-                            value: $totalWeeks,
-                            range: 1...30
-                        )
+                            .multilineTextAlignment(.trailing)
                     }
 
-                    if semester == nil {
-                        CoursePaperSection {
-                            Toggle(isOn: $makeCurrent) {
-                                Text("创建后设为当前学期")
-                                    .font(GokeTypography.bodyMedium)
-                                    .foregroundStyle(theme.ink)
-                            }
-                            .tint(theme.accent)
+                    DatePicker("第 1 周周一", selection: $week1Date, displayedComponents: [.date])
+                        .tint(theme.accent)
+
+                    Stepper(value: $totalWeeks, in: 1...30) {
+                        LabeledContent("总周数") {
+                            Text("\(totalWeeks) 周").monospacedDigit()
                         }
+                    }
+                }
+
+                if semester == nil {
+                    Section {
+                        Toggle("创建后设为当前学期", isOn: $makeCurrent)
+                            .tint(theme.accent)
                     }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle(semester == nil ? "新建学期" : "编辑学期")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2641,7 +2364,27 @@ struct PeriodsEditView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var periods: [EditablePeriod] = []
+    @State private var baselinePeriods: [(LocalTime, LocalTime)] = []
     @State private var didLoad: Bool = false
+    @State private var showResetConfirm: Bool = false
+    @State private var showDiscardConfirm: Bool = false
+
+    private var isDirty: Bool {
+        guard didLoad else { return false }
+        guard periods.count == baselinePeriods.count else { return true }
+        return zip(periods, baselinePeriods).contains { $0.start != $1.0 || $0.end != $1.1 }
+    }
+
+    private var overlappingPeriodPairs: [(Int, Int)] {
+        guard periods.count >= 2 else { return [] }
+        var pairs: [(Int, Int)] = []
+        for idx in 1..<periods.count {
+            if periods[idx].start < periods[idx - 1].end {
+                pairs.append((idx, idx + 1))
+            }
+        }
+        return pairs
+    }
 
     private struct EditablePeriod: Identifiable, Equatable {
         let id: UUID
@@ -2672,21 +2415,27 @@ struct PeriodsEditView: View {
             if let sem = targetSemester {
                 periodsList(semester: sem)
             } else {
-                GokeEmptyState(
-                    systemImage: "clock",
-                    title: "暂无可编辑的学期",
-                    subtitle: nil,
-                    primaryActionTitle: "返回",
-                    onPrimaryAction: { dismiss() }
-                )
+                ContentUnavailableView {
+                    Label("暂无可编辑的学期", systemImage: "clock")
+                } actions: {
+                    Button("返回") { dismiss() }
+                        .buttonStyle(.borderedProminent)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.paper.ignoresSafeArea())
             }
         }
         .navigationTitle("节次时间设置")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .navigationBarBackButtonHidden(isDirty)
         .toolbar {
+            if isDirty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") {
+                        showDiscardConfirm = true
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("保存") {
                     savePeriods()
@@ -2694,6 +2443,20 @@ struct PeriodsEditView: View {
                 .fontWeight(.semibold)
                 .disabled(periods.isEmpty || targetSemester == nil)
             }
+        }
+        .confirmationDialog("恢复默认作息？", isPresented: $showResetConfirm, titleVisibility: .visible) {
+            Button("恢复默认", role: .destructive) {
+                periods = GdutPeriods.default.map { EditablePeriod(start: $0.start, end: $0.end) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将覆盖当前自定义节次时间，需点击「保存」才会生效。")
+        }
+        .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) {
+                dismiss()
+            }
+            Button("继续编辑", role: .cancel) {}
         }
         .onAppear {
             loadInitialPeriods()
@@ -2708,102 +2471,71 @@ struct PeriodsEditView: View {
         let eveningIndices = periods.count > 9 ? Array(9..<periods.count) : []
 
         return Form {
-            Group {
-                if !morningIndices.isEmpty {
-                    CoursePaperSection("\(semester.name) · 上午（第 1–\(morningIndices.count) 节）") {
-                        ForEach(Array(morningIndices.enumerated()), id: \.element) { offset, idx in
-                            if offset > 0 {
-                                CoursePaperDivider()
-                            }
-                            periodRow(index: idx, item: periods[idx])
-                        }
+            if !overlappingPeriodPairs.isEmpty {
+                Section {
+                    Label(
+                        "以下相邻节次时间存在重叠：" + overlappingPeriodPairs.map { "第\($0.0)–\($0.1)节" }.joined(separator: "、"),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(theme.error)
+                }
+            }
+
+            if !morningIndices.isEmpty {
+                Section("\(semester.name) · 上午（第 1–\(morningIndices.count) 节）") {
+                    ForEach(morningIndices, id: \.self) { idx in
+                        periodRow(index: idx, item: periods[idx])
                     }
                 }
+            }
 
-                if !afternoonIndices.isEmpty {
-                    CoursePaperSection("下午（第 5–\(4 + afternoonIndices.count) 节）") {
-                        ForEach(Array(afternoonIndices.enumerated()), id: \.element) { offset, idx in
-                            if offset > 0 {
-                                CoursePaperDivider()
-                            }
-                            periodRow(index: idx, item: periods[idx])
-                        }
+            if !afternoonIndices.isEmpty {
+                Section("下午（第 5–\(4 + afternoonIndices.count) 节）") {
+                    ForEach(afternoonIndices, id: \.self) { idx in
+                        periodRow(index: idx, item: periods[idx])
                     }
                 }
+            }
 
-                if !eveningIndices.isEmpty {
-                    CoursePaperSection("晚上（第 10–\(periods.count) 节）") {
-                        ForEach(Array(eveningIndices.enumerated()), id: \.element) { offset, idx in
-                            if offset > 0 {
-                                CoursePaperDivider()
-                            }
-                            periodRow(index: idx, item: periods[idx])
-                        }
+            if !eveningIndices.isEmpty {
+                Section("晚上（第 10–\(periods.count) 节）") {
+                    ForEach(eveningIndices, id: \.self) { idx in
+                        periodRow(index: idx, item: periods[idx])
                     }
                 }
+            }
 
-                CoursePaperSection {
-                    Button {
-                        appendPeriod()
+            Section {
+                Button {
+                    appendPeriod()
+                } label: {
+                    Label(
+                        periods.count >= Self.maxPeriodCount
+                            ? "已达上限（最多 \(Self.maxPeriodCount) 节）"
+                            : "添加第 \(periods.count + 1) 节",
+                        systemImage: "plus.circle"
+                    )
+                    .monospacedDigit()
+                }
+                .disabled(periods.count >= Self.maxPeriodCount)
+
+                if periods.count > 1 {
+                    Button(role: .destructive) {
+                        GokeHaptics.destructiveConfirm()
+                        periods.removeLast()
                     } label: {
-                        HStack(spacing: GokeSpacing.sm) {
-                            Image(systemName: "plus.circle")
-                                .foregroundStyle(periods.count >= Self.maxPeriodCount ? theme.muted : theme.accent)
-                            Text(
-                                periods.count >= Self.maxPeriodCount
-                                    ? "已达上限（最多 \(Self.maxPeriodCount) 节）"
-                                    : "添加第 \(periods.count + 1) 节"
-                            )
-                            .font(GokeTypography.bodyLarge.weight(.medium))
+                        Label("删除最后一节（第 \(periods.count) 节）", systemImage: "minus.circle")
                             .monospacedDigit()
-                            .foregroundStyle(periods.count >= Self.maxPeriodCount ? theme.muted : theme.accent)
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.mintRow)
-                    .disabled(periods.count >= Self.maxPeriodCount)
-
-                    if periods.count > 1 {
-                        CoursePaperDivider()
-                        Button {
-                            GokeHaptics.destructiveConfirm()
-                            periods.removeLast()
-                        } label: {
-                            HStack(spacing: GokeSpacing.sm) {
-                                Image(systemName: "minus.circle")
-                                    .foregroundStyle(theme.error)
-                                Text("删除最后一节（第 \(periods.count) 节）")
-                                    .font(GokeTypography.bodyLarge)
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.error)
-                                Spacer()
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.mintRow)
-                    }
-
-                    CoursePaperDivider()
-
-                    Button {
-                        periods = GdutPeriods.default.map { EditablePeriod(start: $0.start, end: $0.end) }
-                    } label: {
-                        HStack(spacing: GokeSpacing.sm) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .foregroundStyle(theme.muted)
-                            Text("恢复默认")
-                                .font(GokeTypography.bodyLarge)
-                                .foregroundStyle(theme.ink)
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.mintRow)
                 }
+
+                Button {
+                    showResetConfirm = true
+                } label: {
+                    Label("恢复默认", systemImage: "arrow.counterclockwise")
+                }
+                .tint(.primary)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -2812,14 +2544,10 @@ struct PeriodsEditView: View {
     private func periodRow(index: Int, item: EditablePeriod) -> some View {
         let durationMins = max(0, item.end.totalMinutes - item.start.totalMinutes)
         return HStack(spacing: GokeSpacing.sm) {
-            Text("\(index + 1)")
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(theme.onAccentContainer)
-                .frame(width: 28, height: 28)
-                .background {
-                    Circle().fill(theme.accentContainer)
-                }
+            Image(systemName: "\(index + 1).circle.fill")
+                .font(.title3)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.accent)
 
             DatePicker(
                 "",
@@ -2885,6 +2613,7 @@ struct PeriodsEditView: View {
         didLoad = true
         let source = (targetSemester?.periods ?? GdutPeriods.default).sorted { $0.index < $1.index }
         periods = source.map { EditablePeriod(start: $0.start, end: $0.end) }
+        baselinePeriods = source.map { ($0.start, $0.end) }
     }
 
     private func appendPeriod() {
@@ -3010,7 +2739,7 @@ struct TimetableExportSheet: View {
 
     init(initialWeek: Int? = nil) {
         self.initialWeek = initialWeek
-        self._mode = State(initialValue: initialWeek == nil ? .quickShare : .localExport)
+        self._mode = State(initialValue: .localExport)
     }
 
     private var semester: Semester? {
@@ -3080,13 +2809,8 @@ struct TimetableExportSheet: View {
                     }
                     .background(Color(.systemGroupedBackground).ignoresSafeArea())
                 } else {
-                    GokeEmptyState(
-                        systemImage: "qrcode",
-                        title: "暂无可分享的课表",
-                        subtitle: nil
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                    ContentUnavailableView("暂无可分享的课表", systemImage: "qrcode")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .navigationTitle(mode.title)
@@ -3184,25 +2908,24 @@ struct TimetableExportSheet: View {
                             #if canImport(UIKit)
                             UIPasteboard.general.string = rec.shareUrl
                             #endif
+                            GokeFeedback.play(.success)
                             shareToast = "已复制分享链接"
                         } label: {
                             Label("复制", systemImage: "doc.on.doc")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(theme.onAccentContainer)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(theme.accentContainer, in: Capsule())
+                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
 
                         if let url = URL(string: rec.shareUrl) {
                             ShareLink(item: url) {
                                 Label("分享", systemImage: "square.and.arrow.up")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(theme.ink)
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                    .background(theme.surfaceHighest, in: Capsule())
+                                    .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                         }
 
                         Button {
@@ -3211,12 +2934,11 @@ struct TimetableExportSheet: View {
                             }
                         } label: {
                             Label(showShareQR ? "收起" : "二维码", systemImage: "qrcode")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(theme.ink)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(theme.surfaceHighest, in: Capsule())
+                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                     }
                     .padding(.vertical, 2)
 
@@ -3242,9 +2964,7 @@ struct TimetableExportSheet: View {
             }
 
             Section {
-                HStack(spacing: GokeSpacing.sm) {
-                    Text("展示名称")
-                        .foregroundStyle(theme.ink)
+                LabeledContent("展示名称") {
                     TextField("选填", text: $shareDisplayName)
                         .foregroundStyle(theme.ink)
                         .multilineTextAlignment(.trailing)
@@ -3257,9 +2977,7 @@ struct TimetableExportSheet: View {
                             .foregroundStyle(theme.muted)
                     }
                 } else {
-                    HStack(spacing: GokeSpacing.sm) {
-                        Text("学号")
-                            .foregroundStyle(theme.ink)
+                    LabeledContent("学号") {
                         TextField("用于生成固定短链", text: $shareStudentId)
                             .monospacedDigit()
                             .foregroundStyle(theme.ink)
@@ -3301,28 +3019,40 @@ struct TimetableExportSheet: View {
             .listRowBackground(theme.surface)
 
             Section {
-                GokeFormSubmitButton(
-                    activeShare == nil ? "生成分享链接" : "更新在线课表",
-                    systemImage: activeShare == nil ? "link.badge.plus" : "arrow.triangle.2.circlepath",
-                    isLoading: shareBusy,
-                    isDisabled: shareBusy
-                ) {
+                Button {
                     Task { await publishQuickShare(semester: semester) }
+                } label: {
+                    HStack(spacing: 8) {
+                        if shareBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: activeShare == nil ? "link.badge.plus" : "arrow.triangle.2.circlepath")
+                        }
+                        Text(activeShare == nil ? "生成分享链接" : "更新在线课表")
+                            .font(.body.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                .disabled(shareBusy)
+            } footer: {
+                if let shareError {
+                    Text(shareError)
+                        .foregroundStyle(theme.error)
+                }
+            }
+            .listRowBackground(theme.surface)
 
-                if activeShare != nil {
+            if activeShare != nil {
+                Section {
                     Button("撤销在线分享", role: .destructive) {
                         confirmDeleteShare = true
                     }
                     .frame(maxWidth: .infinity)
                     .disabled(shareBusy)
-                    .listRowBackground(theme.surface)
                 }
+                .listRowBackground(theme.surface)
             }
         }
-        .gokePaperListStyle()
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -3346,6 +3076,15 @@ struct TimetableExportSheet: View {
             .listRowBackground(theme.surface)
 
             Section {
+                if exportedPNGURL == nil && exportedXLSXURL == nil && exportedICSURL == nil && exportedJSONURL == nil && exportError == nil {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("正在生成导出文件…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
                 if let pngURL = exportedPNGURL {
                     ShareLink(
                         item: pngURL,
@@ -3405,7 +3144,6 @@ struct TimetableExportSheet: View {
             }
             .listRowBackground(theme.surface)
         }
-        .gokePaperListStyle()
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -3448,7 +3186,7 @@ struct TimetableExportSheet: View {
         do {
             let client = try TimetableShareClient(baseURL: targetURL)
             let payload = try SharedTimetable.fromSnapshot(
-                container.snapshot,
+                container.liveSnapshot,
                 displayName: shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
                 expiresAt: chosenExpiry
             )
@@ -3479,6 +3217,7 @@ struct TimetableExportSheet: View {
             )
             await TimetableShareStorage.saveRecord(record, manageToken: res.manageToken ?? token)
             activeShare = record
+            GokeFeedback.play(.success)
             shareToast = "在线课表已同步（短码 \(res.code)）"
         } catch {
             shareError = error.localizedDescription
@@ -3535,6 +3274,7 @@ struct TimetableExportSheet: View {
         await TimetableShareStorage.clearRecord()
         activeShare = nil
         showShareQR = false
+        GokeFeedback.play(.delete)
         shareToast = "已撤销在线分享"
     }
 
@@ -3552,10 +3292,6 @@ struct TimetableExportSheet: View {
                     .resizable()
                     .scaledToFit()
                     .clipShape(.rect(cornerRadius: GokeRadius.md))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                            .stroke(theme.separator.opacity(0.45), lineWidth: 0.75)
-                    }
             } else {
                 ProgressView("正在渲染高清课表…")
                     .frame(maxWidth: .infinity, minHeight: 220)
@@ -3573,9 +3309,11 @@ struct TimetableExportSheet: View {
     private func regenerateOutputs() {
         guard let sem = semester else { return }
         exportError = nil
+        var exportErrors: [String] = []
+        let live = container.liveSnapshot
 
         guard let layout = TimetableLayout.buildWeek(
-            snapshot: container.snapshot,
+            snapshot: live,
             semester: sem,
             week: selectedWeek,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
@@ -3608,12 +3346,12 @@ struct TimetableExportSheet: View {
             )
         } catch {
             exportedPNGURL = nil
-            exportError = error.localizedDescription
+            exportErrors.append("PNG：\(error.localizedDescription)")
         }
 
         do {
             let xlsxData = try TimetableXlsxExporter.write(
-                snapshot: container.snapshot,
+                snapshot: live,
                 includeTeacher: showTeacher
             )
             let xlsxURL = FileManager.default.temporaryDirectory
@@ -3622,21 +3360,28 @@ struct TimetableExportSheet: View {
             exportedXLSXURL = xlsxURL
         } catch {
             exportedXLSXURL = nil
+            exportErrors.append("Excel：\(error.localizedDescription)")
         }
 
-        if let icsString = ICSCodec.writeTimetable(snapshot: container.snapshot),
+        if let icsString = ICSCodec.writeTimetable(snapshot: live),
            let data = icsString.data(using: .utf8)
         {
             let icsURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("Goke_\(safeName)_timetable.ics")
-            if (try? data.write(to: icsURL, options: .atomic)) != nil {
+            do {
+                try data.write(to: icsURL, options: .atomic)
                 exportedICSURL = icsURL
+            } catch {
+                exportedICSURL = nil
+                exportErrors.append("ICS：\(error.localizedDescription)")
             }
+        } else {
+            exportedICSURL = nil
         }
 
         do {
             let payload = try SharedTimetable.fromSnapshot(
-                container.snapshot,
+                live,
                 displayName: shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
                 expiresAt: ShareExpiry.maxMillis(sem)
             )
@@ -3649,6 +3394,11 @@ struct TimetableExportSheet: View {
             }
         } catch {
             exportedJSONURL = nil
+            exportErrors.append("JSON：\(error.localizedDescription)")
+        }
+
+        if !exportErrors.isEmpty {
+            exportError = "部分格式生成失败（\(exportErrors.joined(separator: "；"))）"
         }
     }
 }

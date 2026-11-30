@@ -2,6 +2,7 @@ import Foundation
 import GokeCore
 import GokeShared
 import SwiftUI
+import UserNotifications
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -242,18 +243,19 @@ public struct QuickSnoozeOverlayView: View {
                     onDismiss()
                 }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                cardContent
-                    .padding(.horizontal, GokeSpacing.lg)
-                    .padding(.vertical, GokeSpacing.lg)
-                    .frame(maxWidth: 420)
+            GeometryReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    cardContent
+                        .padding(.horizontal, GokeSpacing.lg)
+                        .padding(.vertical, GokeSpacing.lg)
+                        .frame(maxWidth: 420)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .center)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-            .frame(maxWidth: .infinity)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxHeight: .infinity, alignment: .center)
         }
+        .gokeKeyboardDoneToolbar()
         .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
         .accessibilityAddTraits(.isModal)
     }
@@ -290,7 +292,9 @@ public struct QuickSnoozeOverlayView: View {
 
     private var headerSection: some View {
         HStack(alignment: .center, spacing: GokeSpacing.sm) {
-            GokeBadge(categoryBadgeTitle, systemImage: categoryIcon, tone: payload.timeSensitive ? .tertiary : .accent)
+            Label(categoryBadgeTitle, systemImage: categoryIcon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(payload.timeSensitive ? theme.tertiary : theme.accent)
             Spacer()
             Button {
                 customFieldFocused = false
@@ -303,7 +307,7 @@ public struct QuickSnoozeOverlayView: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Circle())
             }
-            .buttonStyle(.mintCompact)
+            .buttonStyle(.plain)
             .padding(.trailing, -10)
             .padding(.vertical, -8)
             .accessibilityLabel("关闭提醒预览")
@@ -423,7 +427,7 @@ public struct QuickSnoozeOverlayView: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.mintCompact)
+                    .buttonStyle(.plain)
                     .padding(.leading, -10)
                     .accessibilityLabel("返回")
                     Spacer()
@@ -444,18 +448,28 @@ public struct QuickSnoozeOverlayView: View {
                         commitSnooze(option: option)
                     } badge: {
                         if option.isAtTarget {
-                            Image(systemName: "alarm")
-                                .font(.title2.weight(.medium))
-                                .foregroundStyle(theme.accent)
+                            VStack(spacing: 2) {
+                                Image(systemName: "alarm")
+                                    .font(.title3.weight(.medium))
+                                Text("准点")
+                                    .font(.footnote.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(theme.accent)
                         } else if option.isTomorrowMorning {
                             Image(systemName: "moon.stars")
                                 .font(.title2.weight(.medium))
                                 .foregroundStyle(theme.accent)
                         } else {
-                            SnoozeClockBadge(
-                                text: snoozeShortBadge(for: option),
-                                tint: theme.accent
-                            )
+                            VStack(spacing: 2) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.title3.weight(.medium))
+                                Text(snoozeShortBadge(for: option))
+                                    .font(.footnote.weight(.semibold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(theme.accent)
                         }
                     }
                 }
@@ -472,7 +486,7 @@ public struct QuickSnoozeOverlayView: View {
                 } badge: {
                     Image(systemName: "pencil")
                         .font(.title2.weight(.medium))
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(showCustomInput ? theme.onAccent : theme.accent)
                 }
             }
 
@@ -482,15 +496,9 @@ public struct QuickSnoozeOverlayView: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
+                        .textFieldStyle(.roundedBorder)
                         .font(.body)
                         .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(
-                            theme.secondaryFill,
-                            in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
-                        )
                         .focused($customFieldFocused)
                         .submitLabel(.done)
                         .onSubmit {
@@ -550,6 +558,7 @@ public struct QuickSnoozeOverlayView: View {
         }
     }
 
+    @ViewBuilder
     private func snoozeGridTile<Badge: View>(
         label: String,
         accessibilityLabel: String,
@@ -557,45 +566,51 @@ public struct QuickSnoozeOverlayView: View {
         action: @escaping () -> Void,
         @ViewBuilder badge: () -> Badge
     ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                ZStack {
-                    badge()
-                }
-                .frame(minHeight: 38)
-
-                Text(label)
-                    .font(.footnote.weight(selected ? .semibold : .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(selected ? theme.accent : Color.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+        let content = VStack(spacing: 6) {
+            ZStack {
+                badge()
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
-            .background(
-                selected ? theme.accent.opacity(0.16) : Color.clear,
-                in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+            .frame(minHeight: 36)
+
+            Text(label)
+                .font(.footnote.weight(selected ? .semibold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(selected ? AnyShapeStyle(theme.onAccent) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .buttonStyle(.mintCompact)
-        .disabled(isWorking)
-        .accessibilityLabel(accessibilityLabel)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+
+        if selected {
+            Button(action: action) {
+                content
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(theme.accent)
+            .disabled(isWorking)
+            .accessibilityLabel(accessibilityLabel)
+        } else {
+            Button(action: action) {
+                content
+            }
+            .buttonStyle(.bordered)
+            .disabled(isWorking)
+            .accessibilityLabel(accessibilityLabel)
+        }
     }
 
     private func snoozeShortBadge(for option: GokeSnoozeOption) -> String {
         if option.delayMinutes < 60 {
-            return "\(option.delayMinutes) m"
+            return "\(option.delayMinutes)分"
         }
         if option.delayMinutes % 1440 == 0 {
-            return "\(option.delayMinutes / 1440) d"
+            return "\(option.delayMinutes / 1440)天"
         }
         if option.delayMinutes % 60 == 0 {
-            return "\(option.delayMinutes / 60) h"
+            return "\(option.delayMinutes / 60)小时"
         }
-        return "\(option.delayMinutes) m"
+        return "\(option.delayMinutes)分"
     }
 
     private func snoozeSubLabel(for option: GokeSnoozeOption) -> String {
@@ -606,6 +621,26 @@ public struct QuickSnoozeOverlayView: View {
             return option.triggerAt.time.description
         }
         return "\(option.triggerAt.date.month)月\(option.triggerAt.date.day)日 \(option.triggerAt.time.description)"
+    }
+
+    private func isNotificationAuthorized() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func formatFireAt(_ fireAt: LocalDateTime, relativeTo now: LocalDateTime) -> String {
+        if fireAt.date == now.date {
+            return fireAt.time.description
+        }
+        if fireAt.date == now.date.addingDays(1) {
+            return "明天 \(fireAt.time.description)"
+        }
+        return "\(fireAt.date.month)月\(fireAt.date.day)日 \(fireAt.time.description)"
     }
 
     private func commitSnooze(option: GokeSnoozeOption) {
@@ -619,6 +654,12 @@ public struct QuickSnoozeOverlayView: View {
         }
         let delayMinutes = max(1, Int(ceil(Double(liveNow.secondsUntil(fireAt)) / 60.0)))
         Task {
+            guard await isNotificationAuthorized() else {
+                GokeHaptics.destructiveConfirm()
+                actions.showToast(message: "通知权限未开启，请在系统设置中允许通知")
+                isWorking = false
+                return
+            }
             await container.reminderScheduler.scheduleSnooze(
                 entityId: payload.entityId,
                 category: payload.category,
@@ -631,7 +672,7 @@ public struct QuickSnoozeOverlayView: View {
                 targetAt: payload.targetAt
             )
             GokeFeedback.play(.success)
-            actions.showToast(message: "已延后至 \(fireAt.time.description) 提醒")
+            actions.showToast(message: "已延后至 \(formatFireAt(fireAt, relativeTo: liveNow)) 提醒")
             isWorking = false
             onDismiss()
         }
@@ -639,8 +680,15 @@ public struct QuickSnoozeOverlayView: View {
 
     private func commitCustomSnooze(minutes: Int) {
         isWorking = true
-        let fireAt = LocalDateTime.now().addingMinutes(minutes)
+        let liveNow = LocalDateTime.now()
+        let fireAt = liveNow.addingMinutes(minutes)
         Task {
+            guard await isNotificationAuthorized() else {
+                GokeHaptics.destructiveConfirm()
+                actions.showToast(message: "通知权限未开启，请在系统设置中允许通知")
+                isWorking = false
+                return
+            }
             await container.reminderScheduler.scheduleSnooze(
                 entityId: payload.entityId,
                 category: payload.category,
@@ -653,7 +701,7 @@ public struct QuickSnoozeOverlayView: View {
                 targetAt: payload.targetAt
             )
             GokeFeedback.play(.success)
-            actions.showToast(message: "已延后 \(GokeSnoozePlanner.formatSpan(minutes))（\(fireAt.time.description)）")
+            actions.showToast(message: "已延后 \(GokeSnoozePlanner.formatSpan(minutes))（\(formatFireAt(fireAt, relativeTo: liveNow))）")
             isWorking = false
             onDismiss()
         }
@@ -673,77 +721,6 @@ public struct QuickSnoozeOverlayView: View {
             _ = router.handleDeepLink(url)
         }
         onDismiss()
-    }
-}
-
-// MARK: - Frameless Clock-Arc Snooze Badge (Parity with Android SnoozeClockBadge)
-
-private struct SnoozeClockBadge: View {
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        VStack(spacing: 1) {
-            Canvas { context, size in
-                let stroke: CGFloat = 2
-                let radius = (size.width - stroke * 3) / 2
-                let cx = size.width / 2
-                let cy = radius + stroke
-                let center = CGPoint(x: cx, y: cy)
-
-                var arc = Path()
-                arc.addArc(
-                    center: center,
-                    radius: radius,
-                    startAngle: .degrees(188),
-                    endAngle: .degrees(352),
-                    clockwise: false
-                )
-                context.stroke(
-                    arc,
-                    with: .color(tint),
-                    style: StrokeStyle(lineWidth: stroke, lineCap: .round)
-                )
-
-                // Clockwise arrowhead at the right tip (~352°)
-                let endRad = 352.0 * Double.pi / 180.0
-                let tip = CGPoint(
-                    x: cx + radius * CGFloat(cos(endRad)),
-                    y: cy + radius * CGFloat(sin(endRad))
-                )
-                let headLen: CGFloat = 3.6
-                var arrow = Path()
-                arrow.move(to: tip)
-                arrow.addLine(to: CGPoint(x: tip.x - headLen * 0.95, y: tip.y - headLen * 0.25))
-                arrow.move(to: tip)
-                arrow.addLine(to: CGPoint(x: tip.x + headLen * 0.25, y: tip.y - headLen * 0.95))
-                context.stroke(
-                    arrow,
-                    with: .color(tint),
-                    style: StrokeStyle(lineWidth: stroke, lineCap: .round)
-                )
-
-                // Tiny clock hands inside the arc
-                let handBaseY = cy - 1.5
-                var hands = Path()
-                hands.move(to: CGPoint(x: cx, y: handBaseY))
-                hands.addLine(to: CGPoint(x: cx, y: handBaseY - 4.8))
-                hands.move(to: CGPoint(x: cx, y: handBaseY))
-                hands.addLine(to: CGPoint(x: cx + 3.2, y: handBaseY))
-                context.stroke(
-                    hands,
-                    with: .color(tint),
-                    style: StrokeStyle(lineWidth: stroke * 0.9, lineCap: .round)
-                )
-            }
-            .frame(width: 30, height: 16)
-
-            Text(text)
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-                .lineLimit(1)
-        }
     }
 }
 

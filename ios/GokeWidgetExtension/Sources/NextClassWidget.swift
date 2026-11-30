@@ -148,7 +148,7 @@ private struct NextClassWidgetView: View {
                         }
 
                         if case .ongoing(let progress) = phase {
-                            thinProgressBar(progress: progress, tint: dotColor, track: pair.background)
+                            nativeProgressBar(for: occ, progress: progress, tint: dotColor)
                         }
                     }
                 }
@@ -233,7 +233,7 @@ private struct NextClassWidgetView: View {
                     }
 
                     if case .ongoing(let progress) = phase {
-                        thinProgressBar(progress: progress, tint: dotColor, track: pair.background)
+                        nativeProgressBar(for: occ, progress: progress, tint: dotColor)
                             .padding(.top, 5)
                     }
 
@@ -355,7 +355,7 @@ private struct NextClassWidgetView: View {
                             .lineLimit(1)
 
                         if case .ongoing(let progress) = phase {
-                            thinProgressBar(progress: progress, tint: dotColor, track: pair.background)
+                            nativeProgressBar(for: occ, progress: progress, tint: dotColor)
                                 .padding(.top, 2)
                         }
 
@@ -488,19 +488,27 @@ private struct NextClassWidgetView: View {
         return Text(WidgetFormat.hhmm(occ.start.time))
     }
 
-    private func thinProgressBar(progress: Double, tint: Color, track: Color) -> some View {
-        let clamped = min(max(progress, 0.04), 1.0)
-        return GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(isAccented ? Color.primary.opacity(0.18) : track.opacity(0.65))
-                Capsule()
-                    .fill(tint)
-                    .frame(width: max(4, geo.size.width * CGFloat(clamped)))
-                    .widgetAccentable()
+    @ViewBuilder
+    private func nativeProgressBar(for occ: CourseOccurrence, progress: Double, tint: Color) -> some View {
+        let startDate = occ.start.toDate()
+        let endDate = occ.end.toDate()
+        Group {
+            if endDate > startDate {
+                ProgressView(
+                    timerInterval: startDate...endDate,
+                    countsDown: false
+                ) {
+                    EmptyView()
+                } currentValueLabel: {
+                    EmptyView()
+                }
+            } else {
+                ProgressView(value: min(max(progress, 0.04), 1.0))
+                    .labelsHidden()
             }
         }
-        .frame(height: 3)
+        .tint(tint)
+        .widgetAccentable()
     }
 
     private func quietStatusPrefix(occ: CourseOccurrence, inProgress: Bool, isExam: Bool) -> String {
@@ -548,8 +556,19 @@ private struct NextClassWidgetView: View {
                     : occ.room
 
                 VStack(alignment: .leading, spacing: 2) {
+                    let isToday = occ.date == entry.localNow.date
+                    let dayLabel = isToday ? "" : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)
                     HStack(spacing: 4) {
-                        Text(inProgress ? (isExam ? "考试中" : "上课中") : (examDisplay?.badgeShort ?? WidgetFormat.hhmm(occ.start.time)))
+                        let leadingText: String = {
+                            if inProgress {
+                                return isExam ? "考试中" : "上课中"
+                            }
+                            if isToday {
+                                return examDisplay?.badgeShort ?? WidgetFormat.hhmm(occ.start.time)
+                            }
+                            return "\(dayLabel) \(WidgetFormat.hhmm(occ.start.time))"
+                        }()
+                        Text(leadingText)
                             .font(.system(size: 11, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
@@ -557,14 +576,14 @@ private struct NextClassWidgetView: View {
                         Text("·")
                             .font(.system(size: 11))
                             .layoutPriority(1)
-                        if occ.date == entry.localNow.date {
+                        if isToday {
                             countdownView(for: occ, inProgress: inProgress)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .frame(minWidth: 0)
                         } else {
-                            Text(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
+                            Text(examDisplay?.badgeShort ?? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
                                 .font(.system(size: 11, weight: .medium))
                                 .monospacedDigit()
                                 .lineLimit(1)
@@ -627,13 +646,18 @@ private struct NextClassWidgetView: View {
                     }
 
                     VStack(spacing: 1) {
+                        let isToday = occ.date == entry.localNow.date
                         Text(WidgetFormat.hhmm(inProgress ? occ.end.time : occ.start.time))
                             .font(.system(size: d < 48 ? 11.5 : 13, weight: .bold, design: .monospaced))
                             .monospacedDigit()
                             .minimumScaleFactor(0.75)
                             .lineLimit(1)
                             .widgetAccentable()
-                        Text(isExam ? WidgetFormat.splitExamDisplay(occ.course.name).badgeShort : WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
+                        Text(
+                            !isToday
+                                ? WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)
+                                : (isExam ? WidgetFormat.splitExamDisplay(occ.course.name).badgeShort : WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
+                        )
                             .font(.system(size: 9, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -659,9 +683,11 @@ private struct NextClassWidgetView: View {
                 let isExam = occ.course.isExam
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
+                let isToday = occ.date == entry.localNow.date
+                let dayPrefix = isToday ? "" : "\(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)) "
                 let prefix = entry.isInProgress(occ)
                     ? (isExam ? "考试中" : "上课中")
-                    : (examDisplay != nil ? "\(examDisplay!.badgeShort) \(WidgetFormat.hhmm(occ.start.time))" : WidgetFormat.hhmm(occ.start.time))
+                    : (examDisplay != nil ? "\(dayPrefix)\(examDisplay!.badgeShort) \(WidgetFormat.hhmm(occ.start.time))" : "\(dayPrefix)\(WidgetFormat.hhmm(occ.start.time))")
                 let venue = isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
