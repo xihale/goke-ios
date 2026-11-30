@@ -1082,7 +1082,7 @@ struct TimetableView: View {
             shiftPreview = nil
         }
         Task {
-            await actions.commit(cs, toastMessage: "已导入 \(count) 次排班")
+            await actions.commit(cs, label: "已导入 \(count) 次排班")
         }
     }
 
@@ -1091,13 +1091,13 @@ struct TimetableView: View {
         let cached = WorkStudyPreferencesCache.cachedJobName(defaults: container.appGroup.userDefaults)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard cached.isEmpty else { return }
-        let user = (container.keychain.string(for: .jxfwAccount) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = container.keychain.string(for: .jxfwPassword) ?? ""
-        guard !user.isEmpty, !pass.isEmpty else { return }
 
         let monthStr = YearMonth.current().description
         let jobId = settingsStore.settings.workStudyJobId
         Task {
+            let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
+            guard !user.isEmpty, !pass.isEmpty else { return }
             do {
                 try await container.workStudyClient.login(username: user, password: pass)
                 let res = try await container.workStudyClient.fetchTimesheet(month: monthStr, jobApplicationId: jobId)
@@ -1138,7 +1138,7 @@ struct TimetableView: View {
                             createdAt: nowMs,
                             changes: changes
                         )
-                        await actions.commit(cs, toastMessage: nil)
+                        await actions.commit(cs, showToast: false)
                     }
                 }
             } catch {

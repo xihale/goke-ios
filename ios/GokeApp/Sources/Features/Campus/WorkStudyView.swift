@@ -35,6 +35,7 @@ struct WorkStudyView: View {
     @State private var selectedMonth: YearMonth = .current()
     @State private var remoteResult: WorkStudyTimesheetResult?
     @State private var isLoadingRemote = false
+    @State private var hasSavedCasCredentials = true
     @State private var remoteError: String?
     @State private var showPushSheet = false
     @State private var showSettingsSheet = false
@@ -401,16 +402,11 @@ struct WorkStudyView: View {
 
     // MARK: - Actions
 
-    private var hasSavedCasCredentials: Bool {
-        let user = (container.keychain.string(for: .jxfwAccount) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = container.keychain.string(for: .jxfwPassword) ?? ""
-        return !user.isEmpty && !pass.isEmpty
-    }
-
     private func refreshRemote(silent: Bool) async {
         guard container.workStudyClient.isSupported else { return }
-        let user = (container.keychain.string(for: .jxfwAccount) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = container.keychain.string(for: .jxfwPassword) ?? ""
+        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
+        hasSavedCasCredentials = !user.isEmpty && !pass.isEmpty
         guard !user.isEmpty, !pass.isEmpty else {
             if !silent {
                 remoteError = "请先在「教务导入」登录学号与密码"
@@ -446,7 +442,6 @@ struct WorkStudyView: View {
             courseId: shift.courseId,
             week: shift.week,
             type: .CANCEL,
-            source: .MANUAL,
             updatedAt: nowMs
         )
         let cs = ChangeSet(
@@ -457,7 +452,7 @@ struct WorkStudyView: View {
             changes: [.add(after: .courseException(exception))]
         )
         Task {
-            await actions.commit(cs, toastMessage: "已取消 \(formatShortDate(shift.date)) 排班")
+            await actions.commit(cs, label: "已取消 \(formatShortDate(shift.date)) 排班")
         }
     }
 }
@@ -624,8 +619,8 @@ private struct WorkStudyPushSheet: View {
             errorMessage = "当前构建未包含勤工俭学适配器"
             return
         }
-        let user = (container.keychain.string(for: .jxfwAccount) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let pass = container.keychain.string(for: .jxfwPassword) ?? ""
+        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         guard !user.isEmpty, !pass.isEmpty else {
             errorMessage = "请先在「教务导入」登录学号与密码"
             return
