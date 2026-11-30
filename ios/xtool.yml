@@ -6,6 +6,13 @@ infoPath: GokeApp/Resources/Info.plist
 entitlementsPath: GokeApp/Resources/GokeApp.entitlements
 resources:
   - GokeApp/Resources/Assets.xcassets
+  - GokeApp/Resources/Sounds/goke_sfx_celebrate.caf
+  - GokeApp/Resources/Sounds/goke_sfx_complete.caf
+  - GokeApp/Resources/Sounds/goke_sfx_pop.caf
+  - GokeApp/Resources/Sounds/goke_sfx_undo.caf
+  - GokeApp/Resources/Sounds/goke_chime_bell.caf
+  - GokeApp/Resources/Sounds/goke_chime_gentle.caf
+  - GokeApp/Resources/Sounds/goke_chime_pulse.caf
 extensions:
   - product: GokeWidgetExtension
     infoPath: GokeWidgetExtension/Resources/Info.plist

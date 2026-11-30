@@ -37,9 +37,9 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>12279</string>
+	<string>12029</string>
 	<key>GokeDisplayVersion</key>
-	<string>0.0.1-beta.27</string>
+	<string>0.0.1-beta.2</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>sidestore</string>
@@ -59,7 +59,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Goke 需要完全访问系统日历，以实现课程与待办事项的双向同步。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Goke 需要访问校园局域网，以连接校园资料库、课表快传与内网服务。</string>
+	<string>Goke 需要访问校园局域网，以连接课表快传与内网服务。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

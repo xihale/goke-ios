@@ -69,6 +69,21 @@ def compute_version_code(
     return base + stage * 1_000 + pre_num * 10 + max(0, min(commits_after, 9))
 
 
+def _has_ios_tags(repo_root: Path) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "tag", "-l", "ios-v[0-9]*"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+    except OSError:
+        return False
+
+
 def _git_describe(repo_root: Path, match_pattern: str) -> str:
     try:
         proc = subprocess.run(
@@ -125,26 +140,20 @@ def resolve_version(
         if parsed is not None:
             return parsed
 
-    last_describe = ""
-    candidates: list[tuple[int, int, IosVersion]] = []
-    for priority, pattern in enumerate(("ios-v[0-9]*", "v[0-9]*")):
-        describe = _git_describe(repo_root, pattern)
-        if describe:
-            last_describe = describe
-            parsed = parse_version_string(describe, include_commits=include_commits)
-            if parsed is not None:
-                # Pick the highest monotonic version code; prefer ios-v* on ties.
-                candidates.append((int(parsed.build_number), -priority, parsed))
-    if candidates:
-        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return candidates[0][2]
+    # Query ios-v* tags ONLY; fall back to v* ONLY when zero ios-v* tags exist in the repo.
+    pattern = "ios-v[0-9]*" if _has_ios_tags(repo_root) else "v[0-9]*"
+    describe = _git_describe(repo_root, pattern)
+    if describe:
+        parsed = parse_version_string(describe, include_commits=include_commits)
+        if parsed is not None:
+            return parsed
 
     code = compute_version_code(0, 0, 1, "beta.1", 0)
     return IosVersion(
         short_version="0.0.1",
         build_number=str(code),
         display_version="0.0.1-beta.1",
-        git_describe=explicit_tag or last_describe or "fallback",
+        git_describe=explicit_tag or describe or "fallback",
     )
 
 

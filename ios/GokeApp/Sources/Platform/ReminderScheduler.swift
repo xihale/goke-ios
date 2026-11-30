@@ -3,6 +3,9 @@ import GokeCore
 #if canImport(AudioToolbox)
 import AudioToolbox
 #endif
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
@@ -63,11 +66,13 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
         case .silent:
             return nil
         case .systemDefault, .mintBell, .gentleChime, .focusPulse:
-            // Bundled custom .caf sounds can be added to Resources later;
-            // fall back cleanly to `.default` when no custom audio file is bundled.
-            if let fileName = bundledSoundFileName,
-               Bundle.main.url(forResource: fileName, withExtension: "caf") != nil {
-                return UNNotificationSound(named: UNNotificationSoundName("\(fileName).caf"))
+            if let fileName = bundledSoundFileName {
+                if Bundle.main.url(forResource: fileName, withExtension: "caf") != nil {
+                    return UNNotificationSound(named: UNNotificationSoundName("\(fileName).caf"))
+                }
+                if Bundle.main.url(forResource: fileName, withExtension: "caf", subdirectory: "Sounds") != nil {
+                    return UNNotificationSound(named: UNNotificationSoundName("Sounds/\(fileName).caf"))
+                }
             }
             return .default
         }
@@ -83,14 +88,31 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
         }
     }
 
-    /// Plays a short system preview tone on iOS so the user can audition the chime.
+    private var bundledSoundURL: URL? {
+        guard let fileName = bundledSoundFileName else { return nil }
+        return Bundle.main.url(forResource: fileName, withExtension: "caf")
+            ?? Bundle.main.url(forResource: fileName, withExtension: "caf", subdirectory: "Sounds")
+    }
+
+    /// Plays a short preview tone on iOS so the user can audition the chime.
+    /// Bundled `.caf` chimes play via `AVAudioPlayer` with `.ambient` audio session
+    /// (honoring the hardware Silent switch and mixing cleanly with background music).
     func playPreview() {
+        if self == .silent { return }
+        #if canImport(AVFoundation)
+        if let url = bundledSoundURL {
+            Task { @MainActor in
+                ReminderChimePreviewPlayer.shared.play(url: url)
+            }
+            return
+        }
+        #endif
         #if canImport(AudioToolbox)
         let soundID: SystemSoundID? = switch self {
         case .systemDefault: 1007 // Tri-tone
-        case .mintBell: 1013      // Bell
-        case .gentleChime: 1016   // Tweet / Chime
-        case .focusPulse: 1057    // Tink
+        case .mintBell: 1013      // Bell fallback
+        case .gentleChime: 1016   // Tweet / Chime fallback
+        case .focusPulse: 1057    // Tink fallback
         case .silent: nil
         }
         if let soundID {
@@ -99,6 +121,38 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
         #endif
     }
 }
+
+#if canImport(AVFoundation)
+@MainActor
+private final class ReminderChimePreviewPlayer {
+    static let shared = ReminderChimePreviewPlayer()
+
+    private var audioSessionConfigured = false
+    private var activePlayer: AVAudioPlayer?
+
+    func play(url: URL) {
+        if !audioSessionConfigured {
+            audioSessionConfigured = true
+            #if os(iOS)
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            } catch {
+                // Non-fatal: fall back to default session behavior.
+            }
+            #endif
+        }
+        do {
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.volume = 0.85
+            player.prepareToPlay()
+            activePlayer = player
+            player.play()
+        } catch {
+            // Non-fatal preview failure.
+        }
+    }
+}
+#endif
 
 /// Payload delivered to `QuickSnoozeOverlayView` when a reminder notification is tapped.
 public struct QuickSnoozePayload: Identifiable, Equatable, Sendable {
