@@ -19,6 +19,7 @@ public enum EventKind: String, Sendable, Hashable, Codable, CaseIterable {
     case NORMAL
     case EXAM
     case COUNTDOWN
+    case SHIFT
 }
 
 public enum ExceptionType: String, Sendable, Hashable, Codable, CaseIterable {
@@ -230,6 +231,10 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
 
     public var isExam: Bool {
         kind == .EXAM
+    }
+
+    public var isShift: Bool {
+        kind == .SHIFT
     }
 
     public var startLocalTime: LocalTime? {

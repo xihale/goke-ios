@@ -28,6 +28,10 @@ public struct UnavailableCampusAdapterFactory: CampusAdapterFactory, Sendable {
     public func makeHotWaterBackend() -> any HotWaterAdapterBackend {
         UnavailableHotWaterAdapterBackend()
     }
+
+    public func makeWorkStudyClient() -> any WorkStudyAdapterClient {
+        UnavailableWorkStudyAdapterClient()
+    }
 }
 
 public struct UnavailableJxfwAdapterClient: JxfwAdapterClient, Sendable {
@@ -281,5 +285,57 @@ public struct UnavailableHotWaterAdapterBackend: HotWaterAdapterBackend, Sendabl
             ),
             consumeSummary: nil
         )
+    }
+}
+
+public struct UnavailableWorkStudyAdapterClient: WorkStudyAdapterClient, Sendable {
+    public let isSupported: Bool = false
+
+    public init() {}
+
+    private func unsupported() -> WorkStudyError {
+        WorkStudyError(CampusAdapterErrorMessages.unsupported, kind: .unsupported)
+    }
+
+    public func login(username: String, password: String) async throws {
+        throw unsupported()
+    }
+
+    public func resetSession() async {}
+
+    public func fetchBaseInfo() async throws -> WorkStudyStudentInfo {
+        throw unsupported()
+    }
+
+    public func fetchJobs(pageSize: Int) async throws -> [WorkStudyJobApplication] {
+        throw unsupported()
+    }
+
+    public func resolveJobApplication() async throws -> WorkStudyJobApplication {
+        throw unsupported()
+    }
+
+    public func fetchTimesheet(
+        month: String,
+        jobApplicationId: String
+    ) async throws -> WorkStudyTimesheetResult {
+        throw unsupported()
+    }
+
+    public func submitEntries(
+        month: String,
+        jobApplicationId: String,
+        entries: [PlannedTimesheetEntry],
+        localTotalHours: Double
+    ) async throws -> WorkStudySubmitResult {
+        throw unsupported()
+    }
+
+    public func deleteEntry(
+        month: String,
+        jobApplicationId: String,
+        id: String
+    ) async throws -> WorkStudyTimesheetResult {
+        throw unsupported()
     }
 }

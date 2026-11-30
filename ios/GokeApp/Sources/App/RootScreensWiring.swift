@@ -104,6 +104,8 @@ struct GokeRouteDestinationView: View {
             HotWaterView(autoToggle: autoToggle)
         case .hotWaterBills:
             HotWaterBillsView()
+        case .workStudy:
+            WorkStudyView()
         case .calendarSync:
             CalendarSyncView()
         case .dataManagement:

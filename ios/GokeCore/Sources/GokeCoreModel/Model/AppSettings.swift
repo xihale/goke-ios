@@ -58,8 +58,13 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var quickRemindMinutesList: [Int]
     public var quickRemindPersistentMinutesList: [Int]
     public var quickRemindBangPersistent: Bool
+    public var shiftPersonName: String
+    public var workStudyHourlyWage: Double
+    public var workStudyJobId: String
+    public var workStudyOnePeriodOneHour: Bool
 
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
+    public static let defaultWorkStudyHourlyWage: Double = 23.7
 
     public var effectiveCourseRemindMinutes: [Int] {
         let normalized = Reminders.normalize(
@@ -127,7 +132,11 @@ public struct AppSettings: Sendable, Hashable, Codable {
         quickRemindKeyword: String = QuickAddConfig.defaultRemindKeyword,
         quickRemindMinutesList: [Int] = QuickAddConfig.defaultRemindMinutes,
         quickRemindPersistentMinutesList: [Int] = QuickAddConfig.defaultRemindMinutes,
-        quickRemindBangPersistent: Bool = true
+        quickRemindBangPersistent: Bool = true,
+        shiftPersonName: String = "",
+        workStudyHourlyWage: Double = AppSettings.defaultWorkStudyHourlyWage,
+        workStudyJobId: String = "",
+        workStudyOnePeriodOneHour: Bool = false
     ) {
         self.themeSource = themeSource
         self.preset = preset
@@ -174,6 +183,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
             ? QuickAddConfig.defaultRemindMinutes
             : normPersistent
         self.quickRemindBangPersistent = quickRemindBangPersistent
+        self.shiftPersonName = shiftPersonName
+        self.workStudyHourlyWage = workStudyHourlyWage
+        self.workStudyJobId = workStudyJobId
+        self.workStudyOnePeriodOneHour = workStudyOnePeriodOneHour
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -185,6 +198,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case parcelEnabled, parcelWindowStart, parcelWindowEnd, weekStartsMonday, unifiedTasks
         case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes, dismissedUpdateVersion
         case quickRemindKeyword, quickRemindMinutesList, quickRemindPersistentMinutesList, quickRemindBangPersistent
+        case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,6 +250,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
         let normPersistent = Reminders.normalize(rawPersistent)
         self.quickRemindPersistentMinutesList = normPersistent.isEmpty ? QuickAddConfig.defaultRemindMinutes : normPersistent
         self.quickRemindBangPersistent = try c.decodeIfPresent(Bool.self, forKey: .quickRemindBangPersistent) ?? defaults.quickRemindBangPersistent
+        self.shiftPersonName = try c.decodeIfPresent(String.self, forKey: .shiftPersonName) ?? defaults.shiftPersonName
+        self.workStudyHourlyWage = try c.decodeIfPresent(Double.self, forKey: .workStudyHourlyWage) ?? defaults.workStudyHourlyWage
+        self.workStudyJobId = try c.decodeIfPresent(String.self, forKey: .workStudyJobId) ?? defaults.workStudyJobId
+        self.workStudyOnePeriodOneHour = try c.decodeIfPresent(Bool.self, forKey: .workStudyOnePeriodOneHour) ?? defaults.workStudyOnePeriodOneHour
     }
 
     public static let `default` = AppSettings()

@@ -425,17 +425,29 @@ actor ReminderScheduler {
             )
             for occ in occurrences {
                 let isExam = occ.course.isExam
-                let enabled = isExam ? settings.remindExam : settings.remindCourse
+                let isShift = occ.course.isShift
+                let isHighPriority = isExam || isShift
+                let enabled = isHighPriority ? settings.remindExam : settings.remindCourse
                 guard enabled else { continue }
 
                 let rawLeads = occ.course.effectiveRemindMinutes
                 let leads = rawLeads.isEmpty
-                    ? (isExam ? settings.effectiveExamRemindMinutes : settings.effectiveCourseRemindMinutes)
+                    ? (isHighPriority ? settings.effectiveExamRemindMinutes : settings.effectiveCourseRemindMinutes)
                     : rawLeads
                 let roomPart = occ.room.isEmpty ? "" : " · \(occ.room)"
                 let baseSubtitle = "\(occ.start.time.description)–\(occ.end.time.description)\(roomPart)"
-                let subtitle = isExam && !occ.course.name.contains("考") ? "考试 · \(baseSubtitle)" : baseSubtitle
-                let title = isExam && !occ.course.name.contains("考") ? "考试：\(occ.course.name)" : occ.course.name
+                let subtitle: String
+                let title: String
+                if isExam {
+                    subtitle = !occ.course.name.contains("考") ? "考试 · \(baseSubtitle)" : baseSubtitle
+                    title = !occ.course.name.contains("考") ? "考试：\(occ.course.name)" : occ.course.name
+                } else if isShift {
+                    subtitle = !occ.course.name.contains("排班") ? "排班 · \(baseSubtitle)" : baseSubtitle
+                    title = !occ.course.name.contains("排班") ? "排班：\(occ.course.name)" : occ.course.name
+                } else {
+                    subtitle = baseSubtitle
+                    title = occ.course.name
+                }
 
                 for lead in leads where lead >= 0 {
                     let fireAt = occ.start.addingMinutes(-lead)
@@ -443,15 +455,18 @@ actor ReminderScheduler {
                     let leadText: String
                     if isExam {
                         leadText = lead == 0 ? "考试即将开始" : "\(Self.formatLeadTime(lead))后开始考试"
+                    } else if isShift {
+                        leadText = lead == 0 ? "排班即将开始" : "\(Self.formatLeadTime(lead))后开始排班"
                     } else {
                         leadText = lead == 0 ? "即将开始" : "\(Self.formatLeadTime(lead))后上课"
                     }
-                    let urgent = isExam && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes
+                    let urgent = isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes
+                    let idSegment = isExam ? "exam.course" : (isShift ? "shift.course" : "course")
                     // Explicitly omit `occ.course.notes` from notification title/subtitle/body for clean alert parity.
                     candidates.append(
                         PlannedReminder(
-                            identifier: "\(Self.managedPrefix)\(isExam ? "exam.course" : "course").\(occ.id).\(lead)",
-                            category: isExam ? .exam : .course,
+                            identifier: "\(Self.managedPrefix)\(idSegment).\(occ.id).\(lead)",
+                            category: isHighPriority ? .exam : .course,
                             entityId: occ.course.id,
                             fireAt: fireAt,
                             targetAt: occ.start,

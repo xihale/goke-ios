@@ -281,6 +281,187 @@ public extension HotWaterAdapterBackend {
     }
 }
 
+// MARK: - Work-Study (勤工俭学) Adapter Contract
+
+public enum WorkStudyErrorKind: String, Sendable, Hashable, Codable {
+    case network
+    case credentials
+    case captcha
+    case session
+    case protocolError
+    case unsupported
+    case other
+}
+
+public struct WorkStudyError: Error, LocalizedError, Sendable, Hashable {
+    public let message: String
+    public let kind: WorkStudyErrorKind
+
+    public init(_ message: String, kind: WorkStudyErrorKind = .other) {
+        self.message = message
+        self.kind = kind
+    }
+
+    public var errorDescription: String? { message }
+}
+
+/// Student profile info from `/api/v1/student/base/info`.
+public struct WorkStudyStudentInfo: Sendable, Hashable, Codable {
+    public var name: String
+    public var studentNumber: String
+
+    public init(name: String = "", studentNumber: String = "") {
+        self.name = name
+        self.studentNumber = studentNumber
+    }
+}
+
+/// Job application entry from `/api/v1/student/work-study/job/apply`.
+public struct WorkStudyJobApplication: Sendable, Hashable, Codable, Identifiable {
+    public var id: String
+    public var jobId: String
+    public var jobName: String
+    public var status: String
+    public var isSelfReport: Bool
+    public var createdAt: String
+    public var updatedAt: String
+
+    public init(
+        id: String,
+        jobId: String = "",
+        jobName: String = "",
+        status: String = "",
+        isSelfReport: Bool = false,
+        createdAt: String = "",
+        updatedAt: String = ""
+    ) {
+        self.id = id
+        self.jobId = jobId
+        self.jobName = jobName
+        self.status = status
+        self.isSelfReport = isSelfReport
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Single submitted timesheet record on the work-study server.
+public struct WorkStudyTimesheetItem: Sendable, Hashable, Codable, Identifiable {
+    public var id: String
+    public var jobApplicationId: String
+    public var workDate: String
+    public var timeSequence: [String]
+    public var evaluation: String
+    public var workingHours: Double
+
+    public init(
+        id: String,
+        jobApplicationId: String,
+        workDate: String,
+        timeSequence: [String],
+        evaluation: String,
+        workingHours: Double
+    ) {
+        self.id = id
+        self.jobApplicationId = jobApplicationId
+        self.workDate = workDate
+        self.timeSequence = timeSequence
+        self.evaluation = evaluation
+        self.workingHours = workingHours
+    }
+}
+
+/// Monthly timesheet summary returned by the work-study server.
+public struct WorkStudyBrief: Sendable, Hashable, Codable {
+    public var workDays: Int
+    public var hourlyWage: Double
+    public var workingHours: Double
+    public var wage: Double
+
+    public init(
+        workDays: Int,
+        hourlyWage: Double,
+        workingHours: Double,
+        wage: Double
+    ) {
+        self.workDays = workDays
+        self.hourlyWage = hourlyWage
+        self.workingHours = workingHours
+        self.wage = wage
+    }
+}
+
+/// Result of fetching a monthly timesheet.
+public struct WorkStudyTimesheetResult: Sendable, Hashable, Codable {
+    public var jobApplicationId: String
+    public var jobName: String
+    public var items: [WorkStudyTimesheetItem]
+    public var brief: WorkStudyBrief?
+
+    public var totalHours: Double {
+        brief?.workingHours ?? items.reduce(0.0) { $0 + $1.workingHours }
+    }
+
+    public init(
+        jobApplicationId: String = "",
+        jobName: String = "",
+        items: [WorkStudyTimesheetItem] = [],
+        brief: WorkStudyBrief? = nil
+    ) {
+        self.jobApplicationId = jobApplicationId
+        self.jobName = jobName
+        self.items = items
+        self.brief = brief
+    }
+}
+
+/// Result of submitting local shift entries to the work-study server.
+public struct WorkStudySubmitResult: Sendable, Hashable, Codable {
+    public var submittedCount: Int
+    public var timesheet: WorkStudyTimesheetResult
+
+    public init(submittedCount: Int, timesheet: WorkStudyTimesheetResult) {
+        self.submittedCount = submittedCount
+        self.timesheet = timesheet
+    }
+}
+
+/// Protocol-neutral Work-Study (勤工俭学) client contract.
+public protocol WorkStudyAdapterClient: Sendable {
+    var isSupported: Bool { get }
+
+    func login(username: String, password: String) async throws
+    func resetSession() async
+    func fetchBaseInfo() async throws -> WorkStudyStudentInfo
+    func fetchJobs(pageSize: Int) async throws -> [WorkStudyJobApplication]
+    func resolveJobApplication() async throws -> WorkStudyJobApplication
+    func fetchTimesheet(
+        month: String,
+        jobApplicationId: String
+    ) async throws -> WorkStudyTimesheetResult
+    func submitEntries(
+        month: String,
+        jobApplicationId: String,
+        entries: [PlannedTimesheetEntry],
+        localTotalHours: Double
+    ) async throws -> WorkStudySubmitResult
+    func deleteEntry(
+        month: String,
+        jobApplicationId: String,
+        id: String
+    ) async throws -> WorkStudyTimesheetResult
+}
+
+public extension WorkStudyAdapterClient {
+    func fetchJobs() async throws -> [WorkStudyJobApplication] {
+        try await fetchJobs(pageSize: 100)
+    }
+
+    func fetchTimesheet(month: String) async throws -> WorkStudyTimesheetResult {
+        try await fetchTimesheet(month: month, jobApplicationId: "")
+    }
+}
+
 // MARK: - Campus Adapter Factory Contract
 
 /// Root factory contract: implemented by private `GokeAdapters` when present,
@@ -293,4 +474,11 @@ public protocol CampusAdapterFactory: Sendable {
     func makeJwcwxClient() -> any JwcwxAdapterClient
     func makeTzcsClient() -> any TzcsAdapterClient
     func makeHotWaterBackend() -> any HotWaterAdapterBackend
+    func makeWorkStudyClient() -> any WorkStudyAdapterClient
+}
+
+public extension CampusAdapterFactory {
+    func makeWorkStudyClient() -> any WorkStudyAdapterClient {
+        UnavailableWorkStudyAdapterClient()
+    }
 }

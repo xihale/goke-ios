@@ -14,12 +14,14 @@ struct CampusAdapterLoaderTests {
         let jwcwx = factory.makeJwcwxClient()
         let tzcs = factory.makeTzcsClient()
         let hotWater = factory.makeHotWaterBackend()
+        let workStudy = factory.makeWorkStudyClient()
 
         #expect(jxfw.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(notices.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(jwcwx.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(tzcs.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(hotWater.isSupported == CampusAdapterLoader.hasPrivateAdapters)
+        #expect(workStudy.isSupported == CampusAdapterLoader.hasPrivateAdapters)
 
         if !CampusAdapterLoader.hasPrivateAdapters {
             do {

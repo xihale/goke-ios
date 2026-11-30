@@ -201,6 +201,7 @@ struct GokeAgendaRow: View {
             let kindTag: String? = switch event.kind {
             case .EXAM: examDisplay?.badgeFull ?? "考试"
             case .COUNTDOWN: "倒数日"
+            case .SHIFT: "排班"
             case .NORMAL: nil
             }
             let pair = theme.courseColor(index: event.colorIndex)
@@ -252,6 +253,7 @@ struct GokeAgendaRow: View {
             let kindTag: String? = switch task.extra["kind"] {
             case EventKind.EXAM.rawValue: examDisplay?.badgeFull ?? "考试"
             case EventKind.COUNTDOWN.rawValue: "倒数日"
+            case EventKind.SHIFT.rawValue: "排班"
             default: nil
             }
             let rawLocation = task.extra["location"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -450,6 +452,7 @@ struct GokeEventDetailSheet: View {
         switch event.kind {
         case .EXAM: "考试"
         case .COUNTDOWN: "倒数日"
+        case .SHIFT: "排班"
         case .NORMAL: nil
         }
     }
@@ -618,6 +621,7 @@ struct GokeEventDetailSheet: View {
         switch e.kind {
         case .EXAM: tags.append("考试")
         case .COUNTDOWN: tags.append("倒数日")
+        case .SHIFT: tags.append("排班")
         case .NORMAL: break
         }
         let cat = e.category.trimmingCharacters(in: .whitespacesAndNewlines)

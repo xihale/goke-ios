@@ -33,6 +33,7 @@ public final class AppContainer {
     @ObservationIgnored lazy var jxfwClient: any JxfwAdapterClient = campusAdapterFactory.makeJxfwClient()
     @ObservationIgnored lazy var tzcsClient: any TzcsAdapterClient = campusAdapterFactory.makeTzcsClient()
     @ObservationIgnored lazy var jwcwxClient: any JwcwxAdapterClient = campusAdapterFactory.makeJwcwxClient()
+    @ObservationIgnored lazy var workStudyClient: any WorkStudyAdapterClient = campusAdapterFactory.makeWorkStudyClient()
     @ObservationIgnored let eventKitBridge: EventKitBridge
     @ObservationIgnored let reminderScheduler: ReminderScheduler
     @ObservationIgnored let liveActivityManager: LiveActivityManager

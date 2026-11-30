@@ -55,6 +55,7 @@ enum GokeRoute: Hashable, Sendable {
     case classrooms
     case hotWater(autoToggle: Bool = false)
     case hotWaterBills
+    case workStudy
     case calendarSync
     case dataManagement
     case importFile(url: URL? = nil)

@@ -66,6 +66,7 @@ private struct EmptySlotDraft: Identifiable, Hashable {
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
     case export
+    case importShift
     case createSemester
     case previewCourse(CourseOccurrence)
     case emptySlot(EmptySlotDraft)
@@ -76,6 +77,7 @@ private enum TimetableActiveSheet: Identifiable {
         switch self {
         case .weekPicker: "weekPicker"
         case .export: "export"
+        case .importShift: "importShift"
         case .createSemester: "createSemester"
         case .previewCourse(let occ): "preview:\(occ.id)"
         case .emptySlot(let draft): "empty:\(draft.id)"
@@ -95,6 +97,7 @@ private struct TimetableCacheBaseKey: Equatable, Sendable {
     let timetableRevision: UInt64
     let semesterId: String?
     let defaultBlockMinutes: Int
+    let shiftPreviewToken: String?
 }
 
 private struct TimetableCacheKey: Equatable {
@@ -250,6 +253,7 @@ struct TimetableView: View {
     @State private var weekCache = WeekLayoutCacheBox()
     @State private var sessionTodoCounts: [CourseOccurrenceKey: Int] = [:]
     @State private var isGridDragging: Bool = false
+    @State private var shiftPreview: ShiftPreviewSession?
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
@@ -322,11 +326,16 @@ struct TimetableView: View {
         return selectedWeekDateRangeText
     }
 
+    private var effectiveLiveSnapshot: AppSnapshot {
+        shiftPreview?.previewSnapshot ?? container.liveSnapshot
+    }
+
     private var cacheBaseKey: TimetableCacheBaseKey {
         TimetableCacheBaseKey(
             timetableRevision: container.timetableRevision,
             semesterId: currentSemester?.id,
-            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes
+            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+            shiftPreviewToken: shiftPreview.map { "\($0.selectedPerson)#\($0.plan.changeSet.id)" }
         )
     }
 
@@ -432,6 +441,24 @@ struct TimetableView: View {
             case .export:
                 TimetableExportSheet(initialWeek: selectedWeek)
                     .gokeSheet(detents: Set([.large]))
+
+            case .importShift:
+                if let sem = currentSemester {
+                    ShiftImportSheet(semester: sem) { session in
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            shiftPreview = session
+                            if let firstConflict = session.conflicts.first {
+                                selectedWeekOverride = firstConflict.week
+                            } else if let range = session.plan.dateRange,
+                                      let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
+                                      (1...totalWeeks).contains(week)
+                            {
+                                selectedWeekOverride = week
+                            }
+                        }
+                    }
+                    .gokeSheet(detents: Set([.medium, .large]))
+                }
 
             case .createSemester:
                 SemesterFormSheet(semester: nil)
@@ -604,6 +631,11 @@ struct TimetableView: View {
                             Label("显示周末", systemImage: "calendar")
                         }
                         Button {
+                            activeSheet = .importShift
+                        } label: {
+                            Label("导入排班表", systemImage: "person.badge.clock")
+                        }
+                        Button {
                             activeSheet = .export
                         } label: {
                             Label("导出与分享课表", systemImage: "square.and.arrow.up")
@@ -687,7 +719,14 @@ struct TimetableView: View {
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if !hasSemesterCourses && !dismissedEmptyBanner {
+            if let preview = shiftPreview {
+                shiftPreviewBanner(session: preview, semester: semester)
+                    .padding(.horizontal, GokeSpacing.md)
+                    .padding(.vertical, GokeSpacing.xs)
+                    .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+
+            if !hasSemesterCourses && !dismissedEmptyBanner && shiftPreview == nil {
                 emptyTimetableBanner
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -921,6 +960,131 @@ struct TimetableView: View {
         .gokeGlassCard(cornerRadius: GokeRadius.lg, tint: theme.accent)
     }
 
+    private func shiftPreviewBanner(session: ShiftPreviewSession, semester: Semester) -> some View {
+        VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+            HStack(spacing: GokeSpacing.xs) {
+                Image(systemName: "person.badge.clock")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.accent)
+                Text("排班预览 · \(session.courseTitle)（共 \(session.plan.shiftCount) 班）")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("放弃") {
+                    withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
+                        shiftPreview = nil
+                    }
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.mini)
+
+                Button("应用") {
+                    applyShiftPreview(session)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.mini)
+                .disabled(session.plan.changeSet.isEmpty)
+            }
+
+            if session.schedule.people.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(session.schedule.people, id: \.self) { person in
+                            let isSelected = person == session.selectedPerson
+                            let count = session.schedule.shiftCounts[person] ?? 0
+                            Button {
+                                switchShiftPreviewPerson(person, in: session, semester: semester)
+                            } label: {
+                                Text("\(person) (\(count))")
+                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        Capsule().fill(isSelected ? theme.accent : theme.outlineVariant.opacity(0.28))
+                                    )
+                                    .foregroundStyle(isSelected ? Color.white : theme.ink)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if !session.conflicts.isEmpty {
+                let idx = session.conflictCursor % session.conflicts.count
+                let current = session.conflicts[idx]
+                Button {
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        selectedWeekOverride = max(1, min(totalWeeks, current.week))
+                        shiftPreview?.conflictCursor = (idx + 1) % session.conflicts.count
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                        Text("发现 \(session.conflicts.count) 处冲突：第 \(current.week) 周与「\(current.existingName)」重叠（点按跳转）")
+                            .font(.caption)
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
+                            .fill(Color.orange.opacity(0.14))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, GokeSpacing.md)
+        .padding(.vertical, GokeSpacing.sm)
+        .gokeGlassCard(cornerRadius: GokeRadius.lg, tint: theme.accent)
+    }
+
+    private func switchShiftPreviewPerson(
+        _ person: String,
+        in session: ShiftPreviewSession,
+        semester: Semester
+    ) {
+        guard person != session.selectedPerson else { return }
+        let updated = ShiftImportSheet.buildSession(
+            schedule: session.schedule,
+            fileName: session.fileName,
+            courseTitle: session.courseTitle,
+            person: person,
+            snapshot: container.liveSnapshot,
+            semester: semester
+        )
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            shiftPreview = updated
+            if let firstConflict = updated.conflicts.first {
+                selectedWeekOverride = max(1, min(totalWeeks, firstConflict.week))
+            }
+        }
+    }
+
+    private func applyShiftPreview(_ session: ShiftPreviewSession) {
+        settingsStore.update { $0.shiftPersonName = session.selectedPerson }
+        let cs = session.plan.changeSet
+        let count = session.plan.shiftCount
+        withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
+            shiftPreview = nil
+        }
+        Task {
+            await actions.commit(cs, toastMessage: "已导入 \(count) 次排班")
+        }
+    }
+
     private var emptySemesterView: some View {
         ContentUnavailableView {
             Label("还没有课表", systemImage: "calendar.day.timeline.left")
@@ -1015,7 +1179,7 @@ struct TimetableView: View {
             for: week,
             semester: semester,
             key: cacheBaseKey,
-            liveSnapshot: container.liveSnapshot
+            liveSnapshot: effectiveLiveSnapshot
         )
     }
 
@@ -1036,7 +1200,7 @@ struct TimetableView: View {
         )
         guard !missing.isEmpty else { return }
 
-        let live = container.liveSnapshot
+        let live = effectiveLiveSnapshot
         let built = await Task.detached(priority: .utility) {
             var results: [Int: TimetableWeekLayout] = [:]
             results.reserveCapacity(missing.count)
@@ -2398,6 +2562,16 @@ private struct TimetableWeekPageView: View {
                         .background {
                             Capsule().fill(inkColor.opacity(0.18))
                         }
+                } else if occ.course.isShift {
+                    Text("排班")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(inkColor)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background {
+                            Capsule().fill(inkColor.opacity(0.18))
+                        }
+                }
 
                     Text(fittedTitle.text)
                         .font(.system(size: fittedTitle.fontSize, weight: .bold))
@@ -3736,7 +3910,7 @@ private struct TimetableStackedClusterSheet: View {
                     case .course(let occ):
                         let pair = theme.courseColor(index: occ.course.colorIndex)
                         let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
-                        let kindLabel = occ.course.isExam ? "考试" : "课程"
+                        let kindLabel = occ.course.isExam ? "考试" : (occ.course.isShift ? "排班" : "课程")
                         Button {
                             onSelectCourse(occ)
                         } label: {

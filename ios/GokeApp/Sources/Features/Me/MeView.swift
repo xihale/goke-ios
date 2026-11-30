@@ -344,6 +344,12 @@ struct MeView: View {
                 detailColor: hw.tint,
                 route: .hotWater()
             )
+            navRow(
+                "勤工俭学",
+                systemImage: "briefcase",
+                tint: .mint,
+                route: .workStudy
+            )
         }
     }
 
@@ -718,6 +724,16 @@ private enum MeSettingsSearchCatalog {
             keywords: ["热水", "智慧热水", "水表", "洗澡", "蓝牙", "余额", "欠费", "账单", "hotwater", "ble"],
             systemImage: "drop",
             route: .hotWater(),
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "workStudy",
+            title: "勤工俭学",
+            section: "校园服务",
+            subtitle: "排班工时与月度报送",
+            keywords: ["勤工俭学", "勤工助学", "工时", "排班", "薪酬", "xsgl", "workstudy"],
+            systemImage: "briefcase",
+            route: .workStudy,
             isTopLevel: true
         ),
         MeSettingsSearchItem(
