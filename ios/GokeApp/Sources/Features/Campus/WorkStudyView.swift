@@ -3,9 +3,17 @@ import GokeCore
 import GokeShared
 import SwiftUI
 
-/// Lightweight storage helper for cached Work-Study job name (used by `ShiftImportSheet` for shift title resolution).
+/// Cached monthly cloud timesheet snapshot for offline display.
+struct WorkStudyCachedMonth: Sendable, Codable {
+    var result: WorkStudyTimesheetResult
+    var syncedAt: TimeInterval
+}
+
+/// Lightweight storage helper for cached Work-Study job name and per-month cloud timesheet snapshots.
 enum WorkStudyPreferencesCache {
     private static let jobNameKey = "app.goke.ios.workstudy.jobName.v1"
+    private static let monthsKey = "app.goke.ios.workstudy.months.v1"
+    private static let maxCachedMonths = 24
 
     static func cachedJobName(defaults: UserDefaults = AppGroupContainer.shared.userDefaults) -> String {
         defaults.string(forKey: jobNameKey) ?? ""
@@ -15,6 +23,43 @@ enum WorkStudyPreferencesCache {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         defaults.set(trimmed, forKey: jobNameKey)
+    }
+
+    static func cachedMonth(
+        _ month: String,
+        defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> WorkStudyCachedMonth? {
+        loadAllMonths(defaults: defaults)[month]
+    }
+
+    static func saveMonth(
+        _ month: String,
+        result: WorkStudyTimesheetResult,
+        syncedAt: TimeInterval = Date().timeIntervalSince1970,
+        defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        guard !month.isEmpty else { return }
+        var map = loadAllMonths(defaults: defaults)
+        map[month] = WorkStudyCachedMonth(result: result, syncedAt: syncedAt)
+        if map.count > maxCachedMonths {
+            let kept = map.sorted { $0.value.syncedAt > $1.value.syncedAt }.prefix(maxCachedMonths)
+            map = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: monthsKey)
+        }
+        if !result.jobName.isEmpty {
+            saveJobName(result.jobName, defaults: defaults)
+        }
+    }
+
+    private static func loadAllMonths(defaults: UserDefaults) -> [String: WorkStudyCachedMonth] {
+        guard let data = defaults.data(forKey: monthsKey),
+              let decoded = try? JSONDecoder().decode([String: WorkStudyCachedMonth].self, from: data)
+        else {
+            return [:]
+        }
+        return decoded
     }
 }
 
@@ -32,11 +77,13 @@ struct WorkStudyView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
 
+    private static let remoteFreshInterval: TimeInterval = 60
+
     @State private var selectedMonth: YearMonth = .current()
     @State private var remoteResult: WorkStudyTimesheetResult?
     @State private var isLoadingRemote = false
+    @State private var isOffline = false
     @State private var hasSavedCasCredentials = true
-    @State private var remoteError: String?
     @State private var showPushSheet = false
     @State private var showSettingsSheet = false
     @State private var shiftToCancel: LocalShiftOccurrence?
@@ -45,11 +92,18 @@ struct WorkStudyView: View {
         settingsStore.settings
     }
 
+    private var effectiveHourlyWage: Double {
+        if let remoteWage = remoteResult?.brief?.hourlyWage, remoteWage > 0 {
+            return remoteWage
+        }
+        return settings.workStudyHourlyWage
+    }
+
     private var monthSummary: WorkStudyMonthSummary {
         WorkStudyLogic.summarizeMonth(
             snapshot: container.liveSnapshot,
             month: selectedMonth,
-            hourlyWage: settings.workStudyHourlyWage,
+            hourlyWage: effectiveHourlyWage,
             onePeriodOneHour: settings.workStudyOnePeriodOneHour
         )
     }
@@ -99,9 +153,12 @@ struct WorkStudyView: View {
                 initialRemote: remoteResult,
                 onSubmitted: { updated in
                     remoteResult = updated
-                    if !updated.jobName.isEmpty {
-                        WorkStudyPreferencesCache.saveJobName(updated.jobName, defaults: container.appGroup.userDefaults)
-                    }
+                    isOffline = false
+                    WorkStudyPreferencesCache.saveMonth(
+                        selectedMonth.description,
+                        result: updated,
+                        defaults: container.appGroup.userDefaults
+                    )
                 }
             )
             .gokeSheet(detents: [.medium, .large])
@@ -133,7 +190,16 @@ struct WorkStudyView: View {
             }
         }
         .task(id: selectedMonth) {
-            await refreshRemote(silent: true)
+            let cached = WorkStudyPreferencesCache.cachedMonth(
+                selectedMonth.description,
+                defaults: container.appGroup.userDefaults
+            )
+            remoteResult = cached?.result
+            isOffline = false
+            let isFresh = cached.map { Date().timeIntervalSince1970 - $0.syncedAt < Self.remoteFreshInterval } ?? false
+            if !isFresh {
+                await refreshRemote(silent: true)
+            }
         }
     }
 
@@ -198,6 +264,17 @@ struct WorkStudyView: View {
 
     private var heroSummarySection: some View {
         let summary = monthSummary
+        let hasLocalData = !summary.shifts.isEmpty
+        let useRemoteForWorked = summary.workedHours <= WorkStudyLogic.hoursEpsilon && remoteResult != nil
+        let workedHours = useRemoteForWorked ? (remoteResult?.totalHours ?? 0) : summary.workedHours
+        let remoteWage: Double = {
+            if let briefWage = remoteResult?.brief?.wage, briefWage > 0 {
+                return briefWage
+            }
+            return (remoteResult?.totalHours ?? 0) * effectiveHourlyWage
+        }()
+        let workedWage = useRemoteForWorked ? remoteWage : summary.workedWage
+
         return Section {
             VStack(alignment: .leading, spacing: GokeSpacing.md) {
                 HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.lg) {
@@ -205,11 +282,11 @@ struct WorkStudyView: View {
                         Text("已上工")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(formatCurrency(summary.workedWage))
+                        Text(formatCurrency(workedWage))
                             .font(.title2.weight(.bold))
                             .monospacedDigit()
                             .foregroundStyle(.primary)
-                        Text("\(formatHours(summary.workedHours)) 小时 · \(formatCurrency(summary.hourlyWage))/h")
+                        Text("\(formatHours(workedHours)) 小时 · \(formatCurrency(summary.hourlyWage))/h")
                             .font(.caption)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -221,14 +298,20 @@ struct WorkStudyView: View {
                         Text("本月预计")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(formatCurrency(summary.estimatedWage))
-                            .font(.title3.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.accent)
-                        Text("\(formatHours(summary.totalHours)) 小时 · 共 \(summary.shifts.count) 班")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                        if hasLocalData {
+                            Text(formatCurrency(summary.estimatedWage))
+                                .font(.title3.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.accent)
+                            Text("\(formatHours(summary.totalHours)) 小时 · 共 \(summary.shifts.count) 班")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("无数据")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -252,15 +335,13 @@ struct WorkStudyView: View {
         } footer: {
             if !container.workStudyClient.isSupported {
                 Text("当前为开源构建，仅提供本地排班工时统计；工时报送需私有校园适配器。")
-            } else if let remoteError {
-                Text(remoteError)
-                    .foregroundStyle(.orange)
             }
         }
     }
 
     @ViewBuilder
     private func cloudComparisonRow(summary: WorkStudyMonthSummary) -> some View {
+        let hasLocalData = !summary.shifts.isEmpty
         HStack(spacing: 6) {
             if isLoadingRemote {
                 ProgressView()
@@ -269,27 +350,49 @@ struct WorkStudyView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let remote = remoteResult {
-                let diff = WorkStudyLogic.compareWithRemote(summary: summary, remoteHours: remote.totalHours)
-                Image(systemName: diff.isMatched ? "checkmark.circle.fill" : "cloud")
-                    .font(.caption)
-                    .foregroundStyle(diff.isMatched ? theme.accent : .secondary)
-                Text("云端已报 \(formatHours(remote.totalHours)) 小时（\(remote.items.count) 天）")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if diff.isMatched {
-                    Text("已一致")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                } else if WorkStudyLogic.canPush(localHours: summary.totalHours, cloudHours: remote.totalHours) {
-                    Text("可补报")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                } else if remote.totalHours > summary.totalHours + WorkStudyLogic.hoursEpsilon {
-                    Text("云端更高")
-                        .font(.caption2)
+                if isOffline {
+                    Image(systemName: "icloud.slash")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                    Text("离线数据 · 云端 \(formatHours(remote.totalHours)) 小时")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("离线")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else if !hasLocalData {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(theme.accent)
+                    Text("云端已报 \(formatHours(remote.totalHours)) 小时（\(remote.items.count) 天）")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } else {
+                    let diff = WorkStudyLogic.compareWithRemote(summary: summary, remoteHours: remote.totalHours)
+                    Image(systemName: diff.isMatched ? "checkmark.circle.fill" : "cloud")
+                        .font(.caption)
+                        .foregroundStyle(diff.isMatched ? theme.accent : .secondary)
+                    Text("云端已报 \(formatHours(remote.totalHours)) 小时（\(remote.items.count) 天）")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if diff.isMatched {
+                        Text("已一致")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                    } else if WorkStudyLogic.canPush(localHours: summary.totalHours, cloudHours: remote.totalHours) {
+                        Text("可补报")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                    } else if remote.totalHours > summary.totalHours + WorkStudyLogic.hoursEpsilon {
+                        Text("云端更高")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             } else if !hasSavedCasCredentials {
                 Image(systemName: "person.crop.circle.badge.exclamationmark")
@@ -303,6 +406,13 @@ struct WorkStudyView: View {
                     router.push(.jxfw)
                 }
                 .font(.caption.weight(.semibold))
+            } else if isOffline {
+                Image(systemName: "icloud.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("离线 · 暂无云端缓存")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else {
                 Image(systemName: "cloud")
                     .font(.caption)
@@ -404,33 +514,35 @@ struct WorkStudyView: View {
 
     private func refreshRemote(silent: Bool) async {
         guard container.workStudyClient.isSupported else { return }
+        let targetMonth = selectedMonth.description
         let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         hasSavedCasCredentials = !user.isEmpty && !pass.isEmpty
         guard !user.isEmpty, !pass.isEmpty else {
-            if !silent {
-                remoteError = "请先在「教务导入」登录学号与密码"
-            }
             return
         }
 
         isLoadingRemote = true
-        remoteError = nil
         defer { isLoadingRemote = false }
 
         do {
             try await container.workStudyClient.login(username: user, password: pass)
             let result = try await container.workStudyClient.fetchTimesheet(
-                month: selectedMonth.description,
+                month: targetMonth,
                 jobApplicationId: settings.workStudyJobId
             )
-            remoteResult = result
-            if !result.jobName.isEmpty {
-                WorkStudyPreferencesCache.saveJobName(result.jobName, defaults: container.appGroup.userDefaults)
+            WorkStudyPreferencesCache.saveMonth(
+                targetMonth,
+                result: result,
+                defaults: container.appGroup.userDefaults
+            )
+            if selectedMonth.description == targetMonth {
+                remoteResult = result
+                isOffline = false
             }
         } catch {
-            if !silent {
-                remoteError = error.localizedDescription
+            if selectedMonth.description == targetMonth {
+                isOffline = true
             }
         }
     }
