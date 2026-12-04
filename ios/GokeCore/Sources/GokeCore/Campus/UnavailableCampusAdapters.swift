@@ -70,6 +70,38 @@ public struct UnavailableJxfwAdapterClient: JxfwAdapterClient, Sendable {
         throw unsupported()
     }
 
+    public func fetchGradesViaTranscript(username: String, password: String) async throws -> [JxfwGrade] {
+        throw unsupported()
+    }
+
+    public func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge? {
+        throw unsupported()
+    }
+
+    public func verifyLoginCaptcha(
+        canvasLength: Int,
+        moveLength: Int,
+        tracks: [JxfwSliderTrack]
+    ) async throws -> Bool {
+        throw unsupported()
+    }
+
+    public func loadEvaluations() async throws -> [EvalItem] {
+        throw unsupported()
+    }
+
+    public func loadEvaluationForm(item: EvalItem) async throws -> EvalForm {
+        throw unsupported()
+    }
+
+    public func submitEvaluation(form: EvalForm, submission: EvalSubmission) async throws {
+        throw unsupported()
+    }
+
+    public func submitAllEvaluations(preset: EvalPreset, comment: String) async throws -> EvalBatchResult {
+        throw unsupported()
+    }
+
     public func fetchXkWindowStatus() async throws -> XkWindowStatus {
         throw unsupported()
     }

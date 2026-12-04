@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 
-/// Concrete screen factory wiring all 5 root tabs, 24 `GokeRoute` destinations,
+/// Concrete screen factory wiring all 5 root tabs, 25 `GokeRoute` destinations,
 /// and 9 `GokeSheet` modals directly into `RootTabView` with zero `AnyView` type erasure
 /// and named destination/sheet wrapper views to avoid leaking huge `_ConditionalContent` typerefs.
 @MainActor
@@ -96,6 +96,8 @@ struct GokeRouteDestinationView: View {
             CourseSelectionView()
         case .grades:
             GradesView()
+        case .evaluation(let courseName):
+            JxfwEvaluationView(targetCourseName: courseName)
         case .physicalTest:
             PhysicalTestView()
         case .classrooms:

@@ -228,6 +228,8 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
     public var studyMode: String
     public var examType: String
     public var status: String
+    /// 教务标记为「未评教」（`wpj=1`）：成绩被服务端隐藏，评教后才会返回。
+    public var unevaluated: Bool = false
 
     public init(
         term: String,
@@ -239,7 +241,8 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         category: String = "",
         studyMode: String = "",
         examType: String = "",
-        status: String = ""
+        status: String = "",
+        unevaluated: Bool = false
     ) {
         self.term = term
         self.code = code
@@ -251,10 +254,11 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         self.studyMode = studyMode
         self.examType = examType
         self.status = status
+        self.unevaluated = unevaluated
     }
 
     private enum CodingKeys: String, CodingKey {
-        case term, code, name, credit, score, gpa, category, studyMode, examType, status
+        case term, code, name, credit, score, gpa, category, studyMode, examType, status, unevaluated
     }
 
     public init(from decoder: Decoder) throws {
@@ -269,6 +273,8 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         self.studyMode = try c.decodeIfPresent(String.self, forKey: .studyMode) ?? ""
         self.examType = try c.decodeIfPresent(String.self, forKey: .examType) ?? ""
         self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        // 旧缓存（无 `unevaluated` 键）必须仍能解码，故用 decodeIfPresent 兜底 false。
+        self.unevaluated = try c.decodeIfPresent(Bool.self, forKey: .unevaluated) ?? false
     }
 
     public var filterKey: String { "\(term)|\(code)|\(name)" }

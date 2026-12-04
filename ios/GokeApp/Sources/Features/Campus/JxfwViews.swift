@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import GokeCore
 import SwiftUI
@@ -8,13 +9,19 @@ import UIKit
 
 // MARK: - Shared Campus Cache Keys & Helpers
 
-private enum CampusStorageKeys {
+/// 校园缓存键；`MeView` 的「成绩单直查」等入口复用同一份，避免出现两套不一致的 key。
+enum CampusStorageKeys {
     static let gradesCache = "app.goke.ios.campus.gradesCache.v1"
     static let gradesUpdatedAt = "app.goke.ios.campus.gradesUpdatedAt.v1"
     static let tzcsCache = "app.goke.ios.campus.tzcsCache.v1"
     static let tzcsUpdatedAt = "app.goke.ios.campus.tzcsUpdatedAt.v1"
     static let lastJxfwTerm = "app.goke.ios.campus.lastJxfwTerm.v1"
     static let tzcsCookiesKey: KeychainKey = .custom("campus.tzcs.cookies")
+}
+
+extension Notification.Name {
+    /// 「成绩单直查」等外部入口改写成绩缓存后广播，成绩页据此重新读取缓存。
+    static let gokeCampusGradesCacheDidChange = Notification.Name("app.goke.ios.campus.gradesCacheDidChange")
 }
 
 @MainActor
@@ -151,6 +158,11 @@ public struct JxfwImportView: View {
     @State private var errorMessage: String?
     @State private var pendingPlan: JxfwPlan?
     @State private var fetchedWeek1Monday: LocalDate?
+
+    /// 统一认证滑块验证码挑战；登录前呈现，校验通过后才真正 login。
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var showCaptchaSheet: Bool = false
+    @State private var isPreparingCaptcha: Bool = false
 
     public init() {}
 
@@ -301,6 +313,11 @@ public struct JxfwImportView: View {
             }
         } message: {
             Text("输入 6 位学期代码（如 202601 表示 2026-2027 第一学期，02 表示第二学期）。")
+        }
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+            }
         }
         .task {
             await loadInitialState()
@@ -486,6 +503,7 @@ public struct JxfwImportView: View {
             }
             .disabled(
                 isBusy
+                    || isPreparingCaptcha
                     || currentSemester == nil
                     || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || effectivePassword.isEmpty
@@ -529,7 +547,29 @@ public struct JxfwImportView: View {
         actions.showToast(message: "已清除本地保存的教务凭据")
     }
 
+    /// 拉取入口：先向教务准备滑块验证码挑战；无需验证码（或准备失败）时沿用原有直接登录。
     private func runFetchAndPreview() async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pwd = effectivePassword
+        guard !user.isEmpty, !pwd.isEmpty else { return }
+        guard currentSemester != nil else {
+            errorMessage = "当前没有可用学期，请先在课表管理中创建一个学期。"
+            return
+        }
+
+        isPreparingCaptcha = true
+        defer { isPreparingCaptcha = false }
+        let challenge = try? await container.jxfwClient.prepareLoginCaptcha(username: user)
+        guard let challenge else {
+            await performFetchAndPreview(retryLeft: 1)
+            return
+        }
+        captchaChallenge = challenge
+        showCaptchaSheet = true
+    }
+
+    /// 验证码通过或无需验证码后的登录 + 拉取；`retryLeft` 归零后不再重新准备挑战，避免死循环。
+    private func performFetchAndPreview(retryLeft: Int) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let pwd = effectivePassword
         let term = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -623,12 +663,61 @@ public struct JxfwImportView: View {
                 pendingPlan = plan
                 GokeFeedback.play(.success)
             }
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            // 登录被滑块验证码拦截：重新准备一次挑战（有界重试）。
+            await presentCaptchaForRetry(retryLeft: retryLeft - 1)
         } catch {
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.import", error: error)
             }
         }
+    }
+
+    /// 重新准备挑战并呈现；服务端判定无需验证码时直接再试一次（重试次数已收敛）。
+    private func presentCaptchaForRetry(retryLeft: Int) async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else { return }
+        do {
+            if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
+                captchaChallenge = challenge
+                showCaptchaSheet = true
+                return
+            }
+            await performFetchAndPreview(retryLeft: retryLeft)
+        } catch {
+            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            if CampusHelpers.isUnexpectedJxfwError(error) {
+                container.recordError(source: "Jxfw.import", error: error)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jxfwClient
+        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                Task { await performFetchAndPreview(retryLeft: 1) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+            }
+        )
     }
 
     private func commitPendingPlan(_ plan: JxfwPlan) async {
@@ -645,6 +734,7 @@ public struct JxfwImportView: View {
 
 public struct GradesView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
@@ -669,6 +759,12 @@ public struct GradesView: View {
     @State private var inspectedGrade: IdentifiableGrade?
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
+
+    /// 统一认证滑块验证码挑战；`showCaptchaSheet` 挂在登录面板上，`showRootCaptchaSheet` 挂在成绩页根上。
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var showCaptchaSheet: Bool = false
+    @State private var showRootCaptchaSheet: Bool = false
+    @State private var isPreparingCaptcha: Bool = false
 
     public init() {}
 
@@ -891,6 +987,14 @@ public struct GradesView: View {
                 await refreshGrades(allowPrompt: false)
             }
         }
+        .sheet(isPresented: $showRootCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
+            loadCachedGrades()
+        }
     }
 
     private var gpaSummarySection: some View {
@@ -1049,6 +1153,34 @@ public struct GradesView: View {
         }
     }
 
+    @ViewBuilder
+    private func gradeScoreColumn(
+        scoreText: String,
+        scoreColor: Color,
+        isSuperseded: Bool,
+        isDeferred: Bool,
+        isUngraded: Bool,
+        gpa: Double?
+    ) -> some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(scoreText)
+                .font(.headline)
+                .monospacedDigit()
+                .strikethrough(isSuperseded && !isDeferred && !isUngraded)
+                .foregroundStyle(scoreColor)
+            if isSuperseded {
+                Text("已重修")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.muted)
+            } else if !isDeferred && !isUngraded, let gpa {
+                Text("绩点 \(String(format: "%.1f", gpa))")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.muted)
+            }
+        }
+    }
+
     private var gradesListSection: some View {
         Section {
             if displayedGrades.isEmpty {
@@ -1067,6 +1199,7 @@ public struct GradesView: View {
                         || excludedCategories.contains(grade.studyMode)
                     let isDeferred = JxfwParse.isDeferredGrade(grade)
                     let isUngraded = JxfwParse.isUngradedGrade(grade)
+                    let isUnevaluated = grade.unevaluated
                     let isSuperseded = supersededKeys.contains(grade.filterKey)
                     let passed = JxfwParse.isPassedGrade(grade)
                     let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1074,11 +1207,11 @@ public struct GradesView: View {
                     let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
                     let isFailed = !isDeferred && !isUngraded && !isSuperseded
                         && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
-                    let scoreText = isDeferred
-                        ? "缓考"
-                        : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore))
+                    let scoreText = isUnevaluated
+                        ? "未评教"
+                        : (isDeferred ? "缓考" : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore)))
                     let scoreColor: Color = {
-                        if isExcluded || isDeferred || isUngraded || isSuperseded {
+                        if isExcluded || isDeferred || isUngraded || isSuperseded || isUnevaluated {
                             return theme.muted
                         }
                         if isFailed {
@@ -1094,67 +1227,82 @@ public struct GradesView: View {
                         return theme.ink
                     }()
 
-                    Button {
-                        if isSimulatorMode {
-                            withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                if excludedKeys.contains(grade.filterKey) {
-                                    excludedKeys.remove(grade.filterKey)
-                                } else {
-                                    excludedKeys.insert(grade.filterKey)
-                                }
-                            }
-                        } else {
-                            inspectedGrade = item
-                        }
-                    } label: {
-                        HStack(alignment: .center, spacing: GokeSpacing.md) {
+                    HStack(alignment: .center, spacing: GokeSpacing.md) {
+                        Button {
                             if isSimulatorMode {
-                                Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
-                                    .foregroundStyle(isExcluded ? theme.muted : theme.accent)
-                                    .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
+                                withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
+                                    if excludedKeys.contains(grade.filterKey) {
+                                        excludedKeys.remove(grade.filterKey)
+                                    } else {
+                                        excludedKeys.insert(grade.filterKey)
+                                    }
+                                }
+                            } else {
+                                inspectedGrade = item
                             }
+                        } label: {
+                            HStack(alignment: .center, spacing: GokeSpacing.md) {
+                                if isSimulatorMode {
+                                    Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
+                                        .foregroundStyle(isExcluded ? theme.muted : theme.accent)
+                                        .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
+                                }
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(grade.name)
-                                    .font(.body)
-                                    .foregroundStyle(theme.ink)
-                                    .strikethrough(isExcluded || isSuperseded)
-                                    .lineLimit(2)
-
-                                let subtitle = gradeRowSubtitle(grade)
-                                if !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(theme.muted)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(grade.name)
+                                        .font(.body)
+                                        .foregroundStyle(theme.ink)
+                                        .strikethrough(isExcluded || isSuperseded)
                                         .lineLimit(2)
+
+                                    let subtitle = gradeRowSubtitle(grade)
+                                    if !subtitle.isEmpty {
+                                        Text(subtitle)
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(theme.muted)
+                                            .lineLimit(2)
+                                    }
+                                }
+
+                                Spacer(minLength: GokeSpacing.sm)
+
+                                if !isUnevaluated {
+                                    gradeScoreColumn(
+                                        scoreText: scoreText,
+                                        scoreColor: scoreColor,
+                                        isSuperseded: isSuperseded,
+                                        isDeferred: isDeferred,
+                                        isUngraded: isUngraded,
+                                        gpa: grade.gpa
+                                    )
                                 }
                             }
-
-                            Spacer(minLength: GokeSpacing.sm)
-
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(scoreText)
-                                    .font(.headline)
-                                    .monospacedDigit()
-                                    .strikethrough(isSuperseded && !isDeferred && !isUngraded)
-                                    .foregroundStyle(scoreColor)
-                                if isSuperseded {
-                                    Text("已重修")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(theme.muted)
-                                } else if !isDeferred && !isUngraded, let gpa = grade.gpa {
-                                    Text("绩点 \(String(format: "%.1f", gpa))")
-                                        .font(.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(theme.muted)
-                                }
-                            }
+                            .contentShape(Rectangle())
                         }
-                        .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
-                        .contentShape(Rectangle())
+                        .foregroundStyle(theme.ink)
+
+                        if isUnevaluated {
+                            // 未评教：分数位显示「未评教」，绩点位换成主色「去评教」；
+                            // 独立按钮（不嵌在行按钮里），点击后经 AppRouter 进教评页。
+                            Button {
+                                router.push(.evaluation(courseName: grade.name))
+                            } label: {
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text(scoreText)
+                                        .font(.headline)
+                                        .foregroundStyle(scoreColor)
+                                    Text("去评教")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.accent)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("去评教：\(grade.name)")
+                        }
                     }
-                    .foregroundStyle(theme.ink)
+                    .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
                 }
             }
         } header: {
@@ -1192,14 +1340,17 @@ public struct GradesView: View {
 
                 Section {
                     Button {
-                        showLoginSheet = false
-                        Task { await refreshGrades(allowPrompt: false, forceRelogin: true) }
+                        Task { await startLogin() }
                     } label: {
                         Text("登录")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                    .disabled(
+                        username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || password.isEmpty
+                            || isPreparingCaptcha
+                    )
                 }
                 .listRowBackground(theme.surface)
             }
@@ -1216,6 +1367,11 @@ public struct GradesView: View {
             }
         }
         .tint(theme.accent)
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+            }
+        }
     }
 
     private func gradeRowSubtitle(_ grade: JxfwGrade) -> String {
@@ -1334,7 +1490,7 @@ public struct GradesView: View {
         hasSavedCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
-    private func refreshGrades(allowPrompt: Bool, forceRelogin: Bool = false) async {
+    private func refreshGrades(allowPrompt: Bool) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         if user.isEmpty || password.isEmpty {
             if allowPrompt {
@@ -1348,35 +1504,147 @@ public struct GradesView: View {
         defer { isLoading = false }
 
         do {
-            if forceRelogin {
-                await container.jxfwClient.resetSession()
-            }
             let authed = await container.jxfwClient.isAuthenticated
             if !authed {
-                try await container.jxfwClient.login(username: user, password: password)
-                try? await container.keychain.set(user, for: .jxfwAccount)
-                try? await container.keychain.set(password, for: .jxfwPassword)
-                hasSavedCredentials = true
+                try await loginAndPersistCredentials(user: user)
             }
-            let fetched: [JxfwGrade]
-            do {
-                fetched = try await container.jxfwClient.fetchGrades(termCode: "")
-            } catch let err as JxfwError where err.kind == .session {
-                try await container.jxfwClient.login(username: user, password: password)
-                try? await container.keychain.set(user, for: .jxfwAccount)
-                try? await container.keychain.set(password, for: .jxfwPassword)
-                fetched = try await container.jxfwClient.fetchGrades(termCode: "")
-            }
-            grades = fetched
-            saveGradesCache(fetched)
-            GokeFeedback.play(.success)
-            actions.showToast(message: "已更新 \(fetched.count) 门课程成绩")
+            let fetched = try await fetchGradesWithRelogin(user: user)
+            applyFetchedGrades(fetched)
+        } catch let err as JxfwError where err.kind == .captcha {
+            // 登录被滑块验证码拦截：重新准备一次挑战，而不是直接报错退出。
+            await retryLoginWithCaptcha(user: user)
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
-            if CampusHelpers.isUnexpectedJxfwError(error) {
-                container.recordError(source: "Jxfw.grades", error: error)
-            }
+            handleLoadError(error)
         }
+    }
+
+    private func loginAndPersistCredentials(user: String) async throws {
+        try await container.jxfwClient.login(username: user, password: password)
+        try? await container.keychain.set(user, for: .jxfwAccount)
+        try? await container.keychain.set(password, for: .jxfwPassword)
+        hasSavedCredentials = true
+    }
+
+    private func fetchGradesWithRelogin(user: String) async throws -> [JxfwGrade] {
+        do {
+            return try await container.jxfwClient.fetchGrades(termCode: "")
+        } catch let err as JxfwError where err.kind == .session {
+            try await loginAndPersistCredentials(user: user)
+            return try await container.jxfwClient.fetchGrades(termCode: "")
+        }
+    }
+
+    /// 写入缓存前保留成绩单补齐的成绩：仅对教务仍标记「未评教」的行沿用缓存里的分数。
+    private func applyFetchedGrades(_ fetched: [JxfwGrade]) {
+        let merged = JxfwParse.carryOverHidden(fresh: fetched, existing: grades)
+        grades = merged
+        saveGradesCache(merged)
+        GokeFeedback.play(.success)
+        actions.showToast(message: "已更新 \(fetched.count) 门课程成绩")
+    }
+
+    private func handleLoadError(_ error: Error) {
+        errorMessage = CampusHelpers.jxfwErrorMessage(error)
+        if CampusHelpers.isUnexpectedJxfwError(error) {
+            container.recordError(source: "Jxfw.grades", error: error)
+        }
+    }
+
+    // MARK: - Login & Slider Captcha
+
+    /// 登录按钮入口：先向教务准备滑块验证码挑战；无需验证码（或准备失败）时沿用原有直接登录。
+    private func startLogin() async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else { return }
+
+        isPreparingCaptcha = true
+        defer { isPreparingCaptcha = false }
+
+        let challenge = try? await container.jxfwClient.prepareLoginCaptcha(username: user)
+        guard let challenge else {
+            await completeLogin(user: user, resetSession: true, allowCaptchaRetry: true)
+            return
+        }
+        presentCaptcha(challenge)
+    }
+
+    /// 验证码通过或无需验证码后的登录 + 拉取成绩。
+    private func completeLogin(user: String, resetSession: Bool, allowCaptchaRetry: Bool) async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            if resetSession {
+                await container.jxfwClient.resetSession()
+            }
+            try await loginAndPersistCredentials(user: user)
+            let fetched = try await fetchGradesWithRelogin(user: user)
+            applyFetchedGrades(fetched)
+            showLoginSheet = false
+        } catch let err as JxfwError where err.kind == .captcha {
+            if allowCaptchaRetry {
+                await retryLoginWithCaptcha(user: user)
+            } else {
+                handleLoadError(err)
+                showLoginSheet = false
+            }
+        } catch {
+            handleLoadError(error)
+            showLoginSheet = false
+        }
+    }
+
+    private func retryLoginWithCaptcha(user: String) async {
+        do {
+            if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
+                presentCaptcha(challenge)
+                return
+            }
+            await completeLogin(user: user, resetSession: false, allowCaptchaRetry: false)
+        } catch {
+            handleLoadError(error)
+            showLoginSheet = false
+        }
+    }
+
+    /// 登录面板仍打开时用内嵌 sheet，否则用成绩页根级 sheet，避免同时呈现两个 sheet。
+    private func presentCaptcha(_ challenge: JxfwSliderChallenge) {
+        captchaChallenge = challenge
+        if showLoginSheet {
+            showCaptchaSheet = true
+        } else {
+            showRootCaptchaSheet = true
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jxfwClient
+        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                showRootCaptchaSheet = false
+                captchaChallenge = nil
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                showRootCaptchaSheet = false
+                captchaChallenge = nil
+            }
+        )
     }
 
     private func formatDecimal(_ value: Double) -> String {

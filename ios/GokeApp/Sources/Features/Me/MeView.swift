@@ -18,7 +18,8 @@ private final class MeCampusSummaryCacheBox {
 /// hub row, tinted-badge navigation rows with live trailing status, and `.searchable` over the
 /// settings catalog.
 struct MeView: View {
-    private static let gradesCacheKey = "app.goke.ios.campus.gradesCache.v1"
+    private static let gradesCacheKey = CampusStorageKeys.gradesCache
+    private static let gradesUpdatedAtKey = CampusStorageKeys.gradesUpdatedAt
     private static let tzcsCacheKey = "app.goke.ios.campus.tzcsCache.v1"
     private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
     private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
@@ -48,6 +49,7 @@ struct MeView: View {
     @State private var selectedCalendarCount: Int = 0
     @State private var hotWaterClient: HotWaterClient?
     @State private var updateManager = AppUpdateManager.shared
+    @State private var isTranscriptLookupRunning: Bool = false
 
     init() {}
 
@@ -207,26 +209,40 @@ struct MeView: View {
         } else {
             Section {
                 ForEach(searchMatches) { item in
-                    NavigationLink(value: item.route) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(highlightedText(item.title, query: trimmedSearchQuery))
-                                    .font(GokeTypography.body)
-                                let metaText = item.subtitle.isEmpty ? item.section : "\(item.section) · \(item.subtitle)"
-                                Text(highlightedText(metaText, query: trimmedSearchQuery))
-                                    .font(GokeTypography.footnote)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        } icon: {
-                            Image(systemName: item.systemImage)
-                                .foregroundStyle(Self.badgeTint(forSection: item.section))
+                    if item.performsTranscriptLookup {
+                        Button {
+                            openTranscriptLookup()
+                        } label: {
+                            searchRowLabel(item)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        NavigationLink(value: item.route) {
+                            searchRowLabel(item)
                         }
                     }
                 }
             } header: {
                 Text("搜索结果 \(searchMatches.count)")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func searchRowLabel(_ item: MeSettingsSearchItem) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(highlightedText(item.title, query: trimmedSearchQuery))
+                    .font(GokeTypography.body)
+                let metaText = item.subtitle.isEmpty ? item.section : "\(item.section) · \(item.subtitle)"
+                Text(highlightedText(metaText, query: trimmedSearchQuery))
+                    .font(GokeTypography.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        } icon: {
+            Image(systemName: item.systemImage)
+                .foregroundStyle(Self.badgeTint(forSection: item.section))
         }
     }
 
@@ -326,6 +342,12 @@ struct MeView: View {
                 tint: .indigo,
                 route: .courseSelection
             )
+            navRow(
+                "教评",
+                systemImage: "pencil",
+                tint: .mint,
+                route: .evaluation()
+            )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
             navRow(
                 "教务通知",
@@ -350,6 +372,21 @@ struct MeView: View {
                 tint: .mint,
                 route: .workStudy
             )
+            // 「成绩单直查」：只有一行标题，无副标题、无确认弹窗。每次点击都会在教务生成一条只发起、
+            // 未提交的申请实例，因此只在用户点击时触发，不做任何自动或静默调用。
+            Button {
+                openTranscriptLookup()
+            } label: {
+                Label {
+                    Text("成绩单直查")
+                        .lineLimit(1)
+                } icon: {
+                    Image(systemName: "note.text")
+                        .foregroundStyle(theme.accent)
+                }
+                .font(GokeTypography.body)
+            }
+            .tint(.primary)
         }
     }
 
@@ -502,6 +539,51 @@ struct MeView: View {
         }
     }
 
+    // MARK: - Transcript Lookup
+
+    /// 进入「成绩与绩点」页并向教务申请一次成绩单（只发起、不提交）。
+    private func openTranscriptLookup() {
+        router.push(.grades)
+        Task { await fetchGradesViaTranscript() }
+    }
+
+    private func fetchGradesViaTranscript() async {
+        guard !isTranscriptLookupRunning else { return }
+        isTranscriptLookupRunning = true
+        defer { isTranscriptLookupRunning = false }
+
+        let keychain = container.keychain
+        let savedAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
+        guard let savedAccount, !savedAccount.isEmpty, let savedPassword, !savedPassword.isEmpty else {
+            actions.showToast(message: "请先登录教务后再试")
+            return
+        }
+
+        do {
+            let rows = try await container.jxfwClient.fetchGradesViaTranscript(
+                username: savedAccount,
+                password: savedPassword
+            )
+            let defaults = container.appGroup.userDefaults
+            let existing = defaults.data(forKey: Self.gradesCacheKey)
+                .flatMap { try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: $0) } ?? []
+            let merged = JxfwParse.mergeTranscript(rows, into: existing)
+            if let data = try? MintJSON.makeEncoder().encode(merged) {
+                defaults.set(data, forKey: Self.gradesCacheKey)
+            }
+            defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: Self.gradesUpdatedAtKey)
+            NotificationCenter.default.post(name: .gokeCampusGradesCacheDidChange, object: nil)
+            GokeFeedback.play(.success)
+        } catch {
+            if CampusHelpers.isUnexpectedJxfwError(error) {
+                container.recordError(source: "Jxfw.transcript", error: error)
+            }
+            actions.showToast(message: "成绩单获取失败，请稍后重试")
+        }
+    }
+
     // MARK: - Live Status Refresh
 
     private func refreshLiveStatuses() async {
@@ -607,6 +689,8 @@ private struct MeSettingsSearchItem: Identifiable {
     let systemImage: String
     let route: GokeRoute
     let isTopLevel: Bool
+    /// 点击即执行的入口（如「成绩单直查」）：搜索结果里渲染成按钮而不是 `NavigationLink`。
+    var performsTranscriptLookup: Bool = false
 }
 
 private enum MeSettingsSearchCatalog {
@@ -677,6 +761,16 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
+            id: "evaluation",
+            title: "教评",
+            section: "校园服务",
+            subtitle: "教师评价与一键提交",
+            keywords: ["教评", "评教", "教学评价", "教师评价", "问卷", "eval"],
+            systemImage: "pencil",
+            route: .evaluation(),
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
             id: "jxfwNotices",
             title: "教务通知",
             section: "校园服务",
@@ -695,6 +789,17 @@ private enum MeSettingsSearchCatalog {
             systemImage: "chart.bar.doc.horizontal",
             route: .grades,
             isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "transcript",
+            title: "成绩单直查",
+            section: "校园服务",
+            subtitle: "",
+            keywords: ["成绩单", "直查", "成绩单直查", "未评教", "transcript"],
+            systemImage: "note.text",
+            route: .grades,
+            isTopLevel: true,
+            performsTranscriptLookup: true
         ),
         MeSettingsSearchItem(
             id: "physicalTest",

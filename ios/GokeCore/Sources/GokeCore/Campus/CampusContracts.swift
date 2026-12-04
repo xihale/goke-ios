@@ -48,6 +48,31 @@ public protocol JxfwAdapterClient: Sendable {
     func fetchExams(term: String) async throws -> [JxfwExam]
     func fetchGrades(termCode: String) async throws -> [JxfwGrade]
 
+    /// 走门户「成绩单申请」补齐被未评教隐藏的成绩。
+    /// 每次调用都会在教务生成一条申请实例（只发起、不提交），因此只能在用户明确点击时调用。
+    /// 返回的 JxfwGrade 已按教务学期代码口径归一化（`term` 是 6 位数字代码）。
+    func fetchGradesViaTranscript(username: String, password: String) async throws -> [JxfwGrade]
+
+    /// 准备登录会话并按需返回滑块拼图验证码挑战。
+    /// 服务端判定当前账号无需验证码时返回 nil，调用方可直接 login；
+    /// 返回挑战时须先 verifyLoginCaptcha 通过，再调用 login（会复用这里准备好的会话）。
+    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge?
+
+    /// 提交滑块拖动轨迹完成校验；canvasLength / moveLength / tracks 口径同官方脚本。
+    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool
+
+    /// 拉取待评/已评教师课程列表（对应 `xswjxx!getTeaDataList.action`）。
+    func loadEvaluations() async throws -> [EvalItem]
+
+    /// 拉取单门课程的评教问卷。
+    func loadEvaluationForm(item: EvalItem) async throws -> EvalForm
+
+    /// 提交单门课程评教。
+    func submitEvaluation(form: EvalForm, submission: EvalSubmission) async throws
+
+    /// 一键批量评教（按档位预设答题并提交）。
+    func submitAllEvaluations(preset: EvalPreset, comment: String) async throws -> EvalBatchResult
+
     func fetchXkWindowStatus() async throws -> XkWindowStatus
     func fetchXkOpenPlans(term: String) async throws -> [XkOpenPlan]
     func fetchXkAvailableCourses(
@@ -92,6 +117,10 @@ public extension JxfwAdapterClient {
 
     func xkDrop(kcrwdm: String, kcmc: String = "") async throws -> XkActionResult {
         try await xkDrop(kcrwdm: kcrwdm, kcmc: kcmc)
+    }
+
+    func submitAllEvaluations(preset: EvalPreset, comment: String = "") async throws -> EvalBatchResult {
+        try await submitAllEvaluations(preset: preset, comment: comment)
     }
 }
 
