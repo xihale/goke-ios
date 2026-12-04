@@ -9,8 +9,8 @@ import BackgroundTasks
 public enum HotWaterArrearsScheduler {
     public static let backgroundTaskIdentifier = "app.goke.ios.hotwater.arrears"
     public static let checkIntervalSeconds: TimeInterval = 6 * 60 * 60
-    public static let extraKindKey = "hotwater_kind"
-    public static let extraKindArrears = "arrears"
+    public static let extraKindKey = HotWaterArrearsTodo.extraKindKey
+    public static let extraKindArrears = HotWaterArrearsTodo.extraKindArrears
 
     private static let dedupActor = ArrearsTodoActor()
 
@@ -112,33 +112,13 @@ private actor ArrearsTodoActor {
         nowMillis: Int64
     ) async {
         let snap = await repository.snapshot
-        let hasPending = snap.tasks.contains { task in
-            task.deletedAt == nil
-                && !task.done
-                && !task.dropped
-                && task.extra[HotWaterArrearsScheduler.extraKindKey] == HotWaterArrearsScheduler.extraKindArrears
+        guard let cs = HotWaterArrearsTodo.plan(
+            tasks: snap.tasks,
+            balanceYuan: balanceYuan,
+            nowMillis: nowMillis
+        ) else {
+            return
         }
-        guard !hasPending else { return }
-
-        let formatted = String(format: "%.2f", balanceYuan)
-        let task = GokeTask(
-            id: UUID().uuidString.lowercased(),
-            title: "热水余额不足，请及时充值",
-            note: "当前智慧热水可用余额 ¥\(formatted)，已低于提醒阈值。",
-            priority: 2,
-            source: .MANUAL,
-            extra: [
-                HotWaterArrearsScheduler.extraKindKey: HotWaterArrearsScheduler.extraKindArrears,
-                "balance_yuan": formatted,
-            ],
-            updatedAt: nowMillis
-        )
-        let cs = ChangeSet(
-            description: "自动创建热水充值待办",
-            source: .MANUAL,
-            createdAt: nowMillis,
-            changes: [.add(after: .task(task))]
-        )
         _ = try? await repository.commit(cs, record: true)
     }
 }

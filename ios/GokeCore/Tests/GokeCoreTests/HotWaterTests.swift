@@ -93,4 +93,113 @@ struct HotWaterTests {
         let loaded = try #require(HotWaterWidgetSnapshot.load(from: fileURL))
         #expect(loaded == full)
     }
+
+    @Test("HotWaterArrearsTodo creates Today task, reconciles Inbox task, and preserves dedup")
+    func arrearsTodoSchedulesOnTodayAndReconcilesInbox() throws {
+        let tz = try #require(TimeZone(secondsFromGMT: 8 * 3600))
+        // 2026-12-04 10:30:00 +08:00
+        let nowMillis: Int64 = 1_796_351_400_000
+        let expectedToday = LocalDate(year: 2026, month: 12, day: 4)
+        let expectedDue = expectedToday.atTime(hour: 23, minute: 59)
+        let nowLocal = LocalDateTime(date: expectedToday, time: LocalTime(hour: 10, minute: 30))
+
+        // 1. No pending task -> creates Today task (not Inbox)
+        let createCs = try #require(
+            HotWaterArrearsTodo.plan(
+                tasks: [],
+                balanceYuan: 3.50,
+                nowMillis: nowMillis,
+                timeZone: tz,
+                idGenerator: { "hw-task-1" }
+            )
+        )
+        #expect(createCs.changes.count == 1)
+        guard case .add(after: .task(let created)) = createCs.changes[0] else {
+            Issue.record("Expected .add(.task) change")
+            return
+        }
+        #expect(created.id == "hw-task-1")
+        #expect(created.due == expectedDue)
+        #expect(created.dueHasTime == false)
+        #expect(created.extra[HotWaterArrearsTodo.extraKindKey] == HotWaterArrearsTodo.extraKindArrears)
+        #expect(created.extra[HotWaterArrearsTodo.extraBalanceKey] == "3.50")
+        #expect(TaskLogic.bucketOf(task: created, due: created.due, now: nowLocal) == .TODAY)
+
+        // 2. Pending task already scheduled on Today -> dedup (returns nil)
+        #expect(
+            HotWaterArrearsTodo.plan(
+                tasks: [created],
+                balanceYuan: 3.00,
+                nowMillis: nowMillis + 60_000,
+                timeZone: tz
+            ) == nil
+        )
+
+        // 3. Pending task user-rescheduled to Tomorrow -> dedup & preserves schedule
+        var tomorrowTask = created
+        tomorrowTask.due = expectedToday.addingDays(1).atTime(hour: 23, minute: 59)
+        #expect(
+            HotWaterArrearsTodo.plan(
+                tasks: [tomorrowTask],
+                balanceYuan: 2.50,
+                nowMillis: nowMillis + 120_000,
+                timeZone: tz
+            ) == nil
+        )
+
+        // 4. Existing active task stuck in Inbox (due == nil) -> reconciled in-place to Today
+        let inboxTask = GokeTask(
+            id: "legacy-inbox-hw",
+            title: "热水余额不足，请及时充值",
+            priority: 2,
+            due: nil,
+            dueHasTime: false,
+            source: .MANUAL,
+            extra: [
+                HotWaterArrearsTodo.extraKindKey: HotWaterArrearsTodo.extraKindArrears,
+                HotWaterArrearsTodo.extraBalanceKey: "4.00",
+            ],
+            updatedAt: nowMillis - 10_000
+        )
+        #expect(TaskLogic.bucketOf(task: inboxTask, due: inboxTask.due, now: nowLocal) == .INBOX)
+        let reconcileCs = try #require(
+            HotWaterArrearsTodo.plan(
+                tasks: [inboxTask],
+                balanceYuan: 4.00,
+                nowMillis: nowMillis,
+                timeZone: tz
+            )
+        )
+        #expect(reconcileCs.changes.count == 1)
+        guard case .modify(before: .task(let before), after: .task(let after)) = reconcileCs.changes[0] else {
+            Issue.record("Expected .modify(.task) change")
+            return
+        }
+        #expect(before.id == "legacy-inbox-hw")
+        #expect(after.id == "legacy-inbox-hw")
+        #expect(after.due == expectedDue)
+        #expect(after.dueHasTime == false)
+        #expect(TaskLogic.bucketOf(task: after, due: after.due, now: nowLocal) == .TODAY)
+
+        // 5. Completed task -> creates a new Today task
+        var doneTask = created
+        doneTask.done = true
+        doneTask.doneAt = nowMillis
+        let recreateCs = try #require(
+            HotWaterArrearsTodo.plan(
+                tasks: [doneTask],
+                balanceYuan: 1.80,
+                nowMillis: nowMillis + 300_000,
+                timeZone: tz,
+                idGenerator: { "hw-task-2" }
+            )
+        )
+        guard case .add(after: .task(let recreated)) = recreateCs.changes[0] else {
+            Issue.record("Expected .add(.task) change after completion")
+            return
+        }
+        #expect(recreated.id == "hw-task-2")
+        #expect(recreated.due == expectedDue)
+        #expect(recreated.dueHasTime == false)
+    }
 }
