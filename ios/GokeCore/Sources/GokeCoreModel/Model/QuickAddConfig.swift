@@ -11,9 +11,9 @@ public struct QuickAddConfig: Sendable, Hashable, Codable {
     public var remindKeyword: String
     /// Default lead minutes when matching plain `提醒`.
     public var remindMinutesList: [Int]
-    /// Lead minutes when matching `提醒!` / `提醒！` (falls back to `effectiveRemindMinutes` when empty).
+    /// Lead minutes when matching `提醒!` / `提醒！` / `重要提醒` / `持续提醒` (falls back to `effectiveRemindMinutes` when empty).
     public var persistentRemindMinutesList: [Int]
-    /// Whether `提醒!` / `提醒！` enables persistent alarm reminders.
+    /// Whether `提醒!` / `提醒！` / `重要提醒` / `持续提醒` enables persistent alarm reminders.
     public var bangPersistent: Bool
 
     public init(

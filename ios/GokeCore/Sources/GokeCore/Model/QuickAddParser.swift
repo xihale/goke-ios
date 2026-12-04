@@ -276,9 +276,13 @@ public enum QuickAddParser {
         let kw = config.normalizedKeyword
         if !kw.isEmpty {
             let escKw = NSRegularExpression.escapedPattern(for: kw)
-            let prefixPattern = "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(escKw)\(remindBang))\(remindRB)"
-            let suffixPattern = "\(remindLB)(\(escKw)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
-            let standalonePattern = "\(remindLB)(\(escKw)\(remindBang))\(remindRB)"
+            let kwPattern = "(?:重要提醒|持续提醒|\(escKw))"
+            func isPersistentAlias(_ tokenText: String) -> Bool {
+                tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
+            }
+            let prefixPattern = "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
+            let suffixPattern = "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
+            let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
 
             func consumeOffsetPattern(_ pattern: String) {
                 var offset = 0
@@ -298,7 +302,8 @@ public enum QuickAddParser {
                         continue
                     }
                     remindOffsets.append(validMins)
-                    if !group(m, 6, in: text).isEmpty && config.bangPersistent {
+                    let hasBang = !group(m, 6, in: text).isEmpty || isPersistentAlias(group(m, 2, in: text))
+                    if hasBang && config.bangPersistent {
                         remindPersistent = true
                     }
                     eatNSRange(tokenRange, kind: .remind)
@@ -310,7 +315,7 @@ public enum QuickAddParser {
             consumeOffsetPattern(suffixPattern)
 
             while let m = firstMatch(standalonePattern, in: text) {
-                let hasBang = !group(m, 3, in: text).isEmpty
+                let hasBang = !group(m, 3, in: text).isEmpty || isPersistentAlias(group(m, 2, in: text))
                 if hasBang {
                     remindOffsets.append(contentsOf: config.effectivePersistentRemindMinutes)
                     if config.bangPersistent {

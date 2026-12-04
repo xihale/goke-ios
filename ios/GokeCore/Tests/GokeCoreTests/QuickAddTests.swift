@@ -41,6 +41,59 @@ struct QuickAddTests {
         #expect(bangFull.tokens.contains(QuickToken(text: "提醒！", kind: .remind)))
     }
 
+    @Test("Persistent aliases 重要提醒 and 持续提醒 match 提醒！ behavior")
+    func persistentAliasesImportantAndContinuousRemind() {
+        let important = QuickAddParser.parse("明天下午3点 开会 重要提醒", now: now)
+        #expect(important.title == "开会")
+        #expect(important.remindMinutesList == [0, 15])
+        #expect(important.remindPersistent)
+        #expect(important.tokens.contains(QuickToken(text: "重要提醒", kind: .remind)))
+
+        let continuous = QuickAddParser.parse("明天下午3点 开会 持续提醒", now: now)
+        #expect(continuous.title == "开会")
+        #expect(continuous.remindMinutesList == [0, 15])
+        #expect(continuous.remindPersistent)
+        #expect(continuous.tokens.contains(QuickToken(text: "持续提醒", kind: .remind)))
+
+        let prefixOffset = QuickAddParser.parse("提前15分钟重要提醒 交作业", now: now)
+        #expect(prefixOffset.title == "交作业")
+        #expect(prefixOffset.remindMinutesList == [15])
+        #expect(prefixOffset.remindPersistent)
+        #expect(prefixOffset.tokens.contains(QuickToken(text: "提前15分钟重要提醒", kind: .remind)))
+
+        let suffixOffset = QuickAddParser.parse("交作业 持续提醒30分钟", now: now)
+        #expect(suffixOffset.title == "交作业")
+        #expect(suffixOffset.remindMinutesList == [30])
+        #expect(suffixOffset.remindPersistent)
+        #expect(suffixOffset.tokens.contains(QuickToken(text: "持续提醒30分钟", kind: .remind)))
+
+        let mixedWithPlain = QuickAddParser.parse("交作业 重要提醒 提醒", now: now)
+        #expect(mixedWithPlain.title == "交作业")
+        #expect(mixedWithPlain.remindMinutesList == [0, 15])
+        #expect(mixedWithPlain.remindPersistent)
+        #expect(mixedWithPlain.tokens == [
+            QuickToken(text: "重要提醒", kind: .remind),
+            QuickToken(text: "提醒", kind: .remind),
+        ])
+
+        let priorityColocated = QuickAddParser.parse("买牛奶 持续提醒!高", now: now)
+        #expect(priorityColocated.title == "买牛奶")
+        #expect(priorityColocated.priority == 3)
+        #expect(priorityColocated.remindMinutesList == [0, 15])
+        #expect(priorityColocated.remindPersistent)
+
+        let boundaryNoMatch = QuickAddParser.parse("设置重要提醒 持续提醒小明", now: now)
+        #expect(boundaryNoMatch.title == "设置重要提醒 持续提醒小明")
+        #expect(boundaryNoMatch.remindMinutesList.isEmpty)
+        #expect(!boundaryNoMatch.remindPersistent)
+
+        let cfg = QuickAddConfig(persistentRemindMinutesList: [10, 0], bangPersistent: false)
+        let noPersistent = QuickAddParser.parse("交作业 重要提醒", now: now, config: cfg)
+        #expect(noPersistent.title == "交作业")
+        #expect(noPersistent.remindMinutesList == [0, 10])
+        #expect(!noPersistent.remindPersistent)
+    }
+
     @Test("Custom QuickAddConfig keyword, offsets, and blank disable")
     func customQuickAddConfig() {
         let cfg = QuickAddConfig(
