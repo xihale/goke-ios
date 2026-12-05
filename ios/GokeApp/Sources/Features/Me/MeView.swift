@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import GokeCore
 import GokeShared
@@ -7,6 +8,8 @@ import SwiftUI
 private final class MeCampusSummaryCacheBox {
     var hasDecodedGrades: Bool = false
     var lastGradesData: Data?
+    /// 上次计算均绩时用的培养方案课程编号；方案变了要重算。
+    var lastPlanCodes: [String]?
     var weightedGpa: Double?
 
     var hasDecodedTzcs: Bool = false
@@ -195,6 +198,10 @@ struct MeView: View {
             if newTab == .me && router.mePath.isEmpty {
                 Task { await refreshLiveStatuses() }
             }
+        }
+        // 成绩缓存变了（成绩页刷新 / 成绩单直查）要重算均绩；只读本机缓存，不触发任何网络请求。
+        .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
+            Task { await refreshLiveStatuses() }
         }
     }
 
@@ -597,23 +604,32 @@ struct MeView: View {
             !savedIds.isEmpty
         }
 
-        let needsGradesDecode = !campusSummaryCache.hasDecodedGrades || campusSummaryCache.lastGradesData != gradesData
+        // 与成绩页同一口径：有培养方案时只汇总方案命中的课程，抓不到方案时保持全课程。
+        let planCodes = container.jxfwClient.cachedStudyPlan()?.courseCodes ?? []
+        let needsGradesDecode = !campusSummaryCache.hasDecodedGrades
+            || campusSummaryCache.lastGradesData != gradesData
+            || campusSummaryCache.lastPlanCodes != planCodes
         let needsTzcsDecode = !campusSummaryCache.hasDecodedTzcs || campusSummaryCache.lastTzcsData != tzcsData
         let existingGpa = campusSummaryCache.weightedGpa
         let existingPhysicalScore = campusSummaryCache.physicalScore
 
         let summaryTask: Task<(gpa: Double?, physicalScore: String?), Never>? = (needsGradesDecode || needsTzcsDecode)
             ? Task.detached(priority: .utility) {
-                let gpa: Double? = if needsGradesDecode {
+                var gpa: Double? = existingGpa
+                if needsGradesDecode {
+                    gpa = nil
                     if let data = gradesData,
                        let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data),
                        !decoded.isEmpty {
-                        JxfwParse.summarizeGrades(decoded).weightedGpa
-                    } else {
-                        nil
+                        let counted: [JxfwGrade]
+                        if planCodes.isEmpty {
+                            counted = decoded
+                        } else {
+                            let keys = JxfwParse.countedGradeKeys(planCourseCodes: planCodes, grades: decoded)
+                            counted = decoded.filter { keys.contains($0.filterKey) }
+                        }
+                        gpa = JxfwParse.summarizeGrades(counted).weightedGpa
                     }
-                } else {
-                    existingGpa
                 }
 
                 let score: String? = if needsTzcsDecode {
@@ -656,6 +672,7 @@ struct MeView: View {
             if needsGradesDecode {
                 campusSummaryCache.hasDecodedGrades = true
                 campusSummaryCache.lastGradesData = gradesData
+                campusSummaryCache.lastPlanCodes = planCodes
                 campusSummaryCache.weightedGpa = summary.gpa
             }
             if needsTzcsDecode {

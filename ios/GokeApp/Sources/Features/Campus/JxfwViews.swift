@@ -751,6 +751,8 @@ public struct GradesView: View {
     @State private var excludedCategories: Set<String> = []
     @State private var excludedKeys: Set<String> = []
     @State private var searchText: String = ""
+    /// 当前专业培养方案内的课程编号（kcbh）；抓不到方案时为空，页面保持全课程口径、不分组。
+    @State private var planCodes: [String] = []
 
     @State private var username: String = ""
     @State private var password: String = ""
@@ -768,13 +770,41 @@ public struct GradesView: View {
 
     public init() {}
 
+    /// 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
+    private var grouping: Bool { !planCodes.isEmpty }
+
+    private var countedKeys: Set<String> {
+        grouping
+            ? JxfwParse.countedGradeKeys(planCourseCodes: planCodes, grades: grades)
+            : Set(grades.map(\.filterKey))
+    }
+
+    private var countedGrades: [JxfwGrade] {
+        grouping ? grades.filter { countedKeys.contains($0.filterKey) } : grades
+    }
+
+    /// 不计入汇总的课程（仅在有方案时才有）：照常列在计入课程之后。
+    private var excludedGrades: [JxfwGrade] {
+        grouping ? grades.filter { !countedKeys.contains($0.filterKey) } : []
+    }
+
     private var availableTerms: [String] {
-        Array(Set(grades.map(\.term).filter { !$0.isEmpty })).sorted(by: >)
+        Array(Set(countedGrades.map(\.term).filter { !$0.isEmpty })).sorted(by: >)
     }
 
     private var termScopedGrades: [JxfwGrade] {
-        guard let selectedTerm else { return grades }
-        return grades.filter { $0.term == selectedTerm }
+        guard let selectedTerm else { return countedGrades }
+        return countedGrades.filter { $0.term == selectedTerm }
+    }
+
+    private var termScopedExcludedGrades: [JxfwGrade] {
+        guard let selectedTerm else { return excludedGrades }
+        return excludedGrades.filter { $0.term == selectedTerm }
+    }
+
+    /// 「转专业前」= 不在当前专业培养方案内、且不是公共选修课的课程。
+    private var preTransferKeys: Set<String> {
+        grouping ? JxfwParse.preTransferGradeKeys(planCourseCodes: planCodes, grades: grades) : []
     }
 
     private var categories: [String] {
@@ -824,19 +854,32 @@ public struct GradesView: View {
         return plainCount > 0 ? (plainSum / Double(plainCount)) : nil
     }
 
-    private var displayedGrades: [JxfwGrade] {
+    /// 学期筛选与搜索对「计入」与「不计入」两段同样生效。
+    private func searchScoped(_ list: [JxfwGrade]) -> [JxfwGrade] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let list = query.isEmpty
-            ? termScopedGrades
-            : termScopedGrades.filter {
+        let filtered = query.isEmpty
+            ? list
+            : list.filter {
                 $0.name.localizedCaseInsensitiveContains(query)
                     || $0.code.localizedCaseInsensitiveContains(query)
                     || $0.category.localizedCaseInsensitiveContains(query)
             }
-        return list.sorted { lhs, rhs in
+        return filtered.sorted { lhs, rhs in
             if lhs.term != rhs.term { return lhs.term > rhs.term }
             return lhs.name < rhs.name
         }
+    }
+
+    private var displayedGrades: [JxfwGrade] {
+        searchScoped(termScopedGrades)
+    }
+
+    private var preTransferVisible: [JxfwGrade] {
+        searchScoped(termScopedExcludedGrades.filter { preTransferKeys.contains($0.filterKey) })
+    }
+
+    private var otherExcludedVisible: [JxfwGrade] {
+        searchScoped(termScopedExcludedGrades.filter { !preTransferKeys.contains($0.filterKey) })
     }
 
     public var body: some View {
@@ -925,6 +968,7 @@ public struct GradesView: View {
                     if !grades.isEmpty {
                         gpaSummarySection
                         gradesListSection
+                        excludedGradesSections
                     } else if isLoading {
                         Section {
                             HStack(spacing: GokeSpacing.md) {
@@ -982,6 +1026,7 @@ public struct GradesView: View {
         }
         .task {
             loadCachedGrades()
+            loadCachedStudyPlan()
             await loadSavedCredentials()
             if grades.isEmpty && hasSavedCredentials && container.jxfwClient.isSupported {
                 await refreshGrades(allowPrompt: false)
@@ -994,6 +1039,7 @@ public struct GradesView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
             loadCachedGrades()
+            loadCachedStudyPlan()
         }
     }
 
@@ -1143,9 +1189,9 @@ public struct GradesView: View {
         let grade: JxfwGrade
     }
 
-    private var identifiableDisplayedGrades: [IdentifiableGrade] {
+    private func identifiableGrades(_ list: [JxfwGrade]) -> [IdentifiableGrade] {
         var counts: [String: Int] = [:]
-        return displayedGrades.map { grade in
+        return list.map { grade in
             let base = "\(grade.filterKey)|\(grade.examType)|\(grade.status)"
             let index = counts[base, default: 0]
             counts[base] = index + 1
@@ -1183,7 +1229,7 @@ public struct GradesView: View {
 
     private var gradesListSection: some View {
         Section {
-            if displayedGrades.isEmpty {
+            if displayedGrades.isEmpty && preTransferVisible.isEmpty && otherExcludedVisible.isEmpty {
                 ContentUnavailableView(
                     searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "暂无成绩"
@@ -1192,117 +1238,8 @@ public struct GradesView: View {
                 )
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(identifiableDisplayedGrades) { item in
-                    let grade = item.grade
-                    let isExcluded = excludedKeys.contains(grade.filterKey)
-                        || excludedCategories.contains(grade.category)
-                        || excludedCategories.contains(grade.studyMode)
-                    let isDeferred = JxfwParse.isDeferredGrade(grade)
-                    let isUngraded = JxfwParse.isUngradedGrade(grade)
-                    let isUnevaluated = grade.unevaluated
-                    let isSuperseded = supersededKeys.contains(grade.filterKey)
-                    let passed = JxfwParse.isPassedGrade(grade)
-                    let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let numericScore = Double(trimmedScore)
-                    let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
-                    let isFailed = !isDeferred && !isUngraded && !isSuperseded
-                        && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
-                    let scoreText = isUnevaluated
-                        ? "未评教"
-                        : (isDeferred ? "缓考" : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore)))
-                    let scoreColor: Color = {
-                        if isExcluded || isDeferred || isUngraded || isSuperseded || isUnevaluated {
-                            return theme.muted
-                        }
-                        if isFailed {
-                            return theme.error
-                        }
-                        if let score = numericScore {
-                            if score >= 90.0 { return theme.success }
-                            if score >= 80.0 { return theme.accent }
-                            return theme.ink
-                        }
-                        if trimmedScore.contains("优") { return theme.success }
-                        if trimmedScore.contains("良") { return theme.accent }
-                        return theme.ink
-                    }()
-
-                    HStack(alignment: .center, spacing: GokeSpacing.md) {
-                        Button {
-                            if isSimulatorMode {
-                                withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                                    if excludedKeys.contains(grade.filterKey) {
-                                        excludedKeys.remove(grade.filterKey)
-                                    } else {
-                                        excludedKeys.insert(grade.filterKey)
-                                    }
-                                }
-                            } else {
-                                inspectedGrade = item
-                            }
-                        } label: {
-                            HStack(alignment: .center, spacing: GokeSpacing.md) {
-                                if isSimulatorMode {
-                                    Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
-                                        .foregroundStyle(isExcluded ? theme.muted : theme.accent)
-                                        .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
-                                }
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(grade.name)
-                                        .font(.body)
-                                        .foregroundStyle(theme.ink)
-                                        .strikethrough(isExcluded || isSuperseded)
-                                        .lineLimit(2)
-
-                                    let subtitle = gradeRowSubtitle(grade)
-                                    if !subtitle.isEmpty {
-                                        Text(subtitle)
-                                            .font(.caption)
-                                            .monospacedDigit()
-                                            .foregroundStyle(theme.muted)
-                                            .lineLimit(2)
-                                    }
-                                }
-
-                                Spacer(minLength: GokeSpacing.sm)
-
-                                if !isUnevaluated {
-                                    gradeScoreColumn(
-                                        scoreText: scoreText,
-                                        scoreColor: scoreColor,
-                                        isSuperseded: isSuperseded,
-                                        isDeferred: isDeferred,
-                                        isUngraded: isUngraded,
-                                        gpa: grade.gpa
-                                    )
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .foregroundStyle(theme.ink)
-
-                        if isUnevaluated {
-                            // 未评教：分数位显示「未评教」，绩点位换成主色「去评教」；
-                            // 独立按钮（不嵌在行按钮里），点击后经 AppRouter 进教评页。
-                            Button {
-                                router.push(.evaluation(courseName: grade.name))
-                            } label: {
-                                VStack(alignment: .trailing, spacing: 3) {
-                                    Text(scoreText)
-                                        .font(.headline)
-                                        .foregroundStyle(scoreColor)
-                                    Text("去评教")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.accent)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("去评教：\(grade.name)")
-                        }
-                    }
-                    .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
+                ForEach(identifiableGrades(displayedGrades)) { item in
+                    gradeRow(item)
                 }
             }
         } header: {
@@ -1311,6 +1248,147 @@ public struct GradesView: View {
                 .contentTransition(.numericText())
         }
         .listRowBackground(theme.surface)
+    }
+
+    /// 不计入汇总的课程照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
+    @ViewBuilder
+    private var excludedGradesSections: some View {
+        if grouping {
+            if !preTransferVisible.isEmpty {
+                Section {
+                    ForEach(identifiableGrades(preTransferVisible)) { item in
+                        gradeRow(item, appliesCategoryExclusion: false)
+                    }
+                } header: {
+                    Text("转专业前 · \(preTransferVisible.count) 门")
+                }
+                .listRowBackground(theme.surface)
+            }
+            if !otherExcludedVisible.isEmpty {
+                Section {
+                    ForEach(identifiableGrades(otherExcludedVisible)) { item in
+                        gradeRow(item, appliesCategoryExclusion: false)
+                    }
+                }
+                .listRowBackground(theme.surface)
+            }
+        }
+    }
+
+    /// 单行成绩；计入课程与不计入课程共用同一套行内标记（缓考 / 未出分 / 未评教 / 已重修 / 未通过）。
+    /// `appliesCategoryExclusion` 只对计入课程为 true：不计入课程本来就不在汇总里，类别筛选不该把它们也置灰。
+    @ViewBuilder
+    private func gradeRow(_ item: IdentifiableGrade, appliesCategoryExclusion: Bool = true) -> some View {
+        let grade = item.grade
+        let isExcluded = excludedKeys.contains(grade.filterKey)
+            || (appliesCategoryExclusion
+                && (excludedCategories.contains(grade.category) || excludedCategories.contains(grade.studyMode)))
+        let isDeferred = JxfwParse.isDeferredGrade(grade)
+            let isUngraded = JxfwParse.isUngradedGrade(grade)
+            let isUnevaluated = grade.unevaluated
+            let isSuperseded = supersededKeys.contains(grade.filterKey)
+            let passed = JxfwParse.isPassedGrade(grade)
+            let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
+            let numericScore = Double(trimmedScore)
+            let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
+            let isFailed = !isDeferred && !isUngraded && !isSuperseded
+                && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
+            let scoreText = isUnevaluated
+                ? "未评教"
+                : (isDeferred ? "缓考" : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore)))
+            let scoreColor: Color = {
+                if isExcluded || isDeferred || isUngraded || isSuperseded || isUnevaluated {
+                    return theme.muted
+                }
+                if isFailed {
+                    return theme.error
+                }
+                if let score = numericScore {
+                    if score >= 90.0 { return theme.success }
+                    if score >= 80.0 { return theme.accent }
+                    return theme.ink
+                }
+                if trimmedScore.contains("优") { return theme.success }
+                if trimmedScore.contains("良") { return theme.accent }
+                return theme.ink
+            }()
+
+            HStack(alignment: .center, spacing: GokeSpacing.md) {
+                Button {
+                    if isSimulatorMode {
+                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
+                            if excludedKeys.contains(grade.filterKey) {
+                                excludedKeys.remove(grade.filterKey)
+                            } else {
+                                excludedKeys.insert(grade.filterKey)
+                            }
+                        }
+                    } else {
+                        inspectedGrade = item
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: GokeSpacing.md) {
+                        if isSimulatorMode {
+                            Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
+                                .foregroundStyle(isExcluded ? theme.muted : theme.accent)
+                                .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(grade.name)
+                                .font(.body)
+                                .foregroundStyle(theme.ink)
+                                .strikethrough(isExcluded || isSuperseded)
+                                .lineLimit(2)
+
+                            let subtitle = gradeRowSubtitle(grade)
+                            if !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.muted)
+                                    .lineLimit(2)
+                            }
+                        }
+
+                        Spacer(minLength: GokeSpacing.sm)
+
+                        if !isUnevaluated {
+                            gradeScoreColumn(
+                                scoreText: scoreText,
+                                scoreColor: scoreColor,
+                                isSuperseded: isSuperseded,
+                                isDeferred: isDeferred,
+                                isUngraded: isUngraded,
+                                gpa: grade.gpa
+                            )
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(theme.ink)
+
+                if isUnevaluated {
+                    // 未评教：分数位显示「未评教」，绩点位换成主色「去评教」；
+                    // 独立按钮（不嵌在行按钮里），点击后经 AppRouter 进教评页。
+                    Button {
+                        router.push(.evaluation(courseName: grade.name))
+                    } label: {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(scoreText)
+                                .font(.headline)
+                                .foregroundStyle(scoreColor)
+                            Text("去评教")
+                                .font(.caption)
+                                .foregroundStyle(theme.accent)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("去评教：\(grade.name)")
+                }
+            }
+            .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
     }
 
     private var casLoginSheet: some View {
@@ -1460,6 +1538,11 @@ public struct GradesView: View {
 
     // MARK: - Data Loading
 
+    /// 读取本机缓存的当前专业培养方案；抓不到（nil / 空）时保持全课程口径、不分组。
+    private func loadCachedStudyPlan() {
+        planCodes = container.jxfwClient.cachedStudyPlan()?.courseCodes ?? []
+    }
+
     private func loadCachedGrades() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
@@ -1539,6 +1622,8 @@ public struct GradesView: View {
         let merged = JxfwParse.carryOverHidden(fresh: fetched, existing: grades)
         grades = merged
         saveGradesCache(merged)
+        // 成绩刷新成功后再读一次方案：适配器可能顺手更新了培养方案缓存。
+        loadCachedStudyPlan()
         GokeFeedback.play(.success)
         actions.showToast(message: "已更新 \(fetched.count) 门课程成绩")
     }

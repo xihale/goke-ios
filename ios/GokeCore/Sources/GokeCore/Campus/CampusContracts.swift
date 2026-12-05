@@ -48,6 +48,9 @@ public protocol JxfwAdapterClient: Sendable {
     func fetchExams(term: String) async throws -> [JxfwExam]
     func fetchGrades(termCode: String) async throws -> [JxfwGrade]
 
+    /// 本机缓存的当前专业培养方案；从未抓到或解析失败返回 nil。
+    func cachedStudyPlan() -> JxfwStudyPlan?
+
     /// 走门户「成绩单申请」补齐被未评教隐藏的成绩。
     /// 每次调用都会在教务生成一条申请实例（只发起、不提交），因此只能在用户明确点击时调用。
     /// 返回的 JxfwGrade 已按教务学期代码口径归一化（`term` 是 6 位数字代码）。
@@ -93,6 +96,10 @@ public protocol JxfwAdapterClient: Sendable {
 }
 
 public extension JxfwAdapterClient {
+    func cachedStudyPlan() -> JxfwStudyPlan? {
+        nil
+    }
+
     func fetchGrades(termCode: String = "") async throws -> [JxfwGrade] {
         try await fetchGrades(termCode: termCode)
     }
