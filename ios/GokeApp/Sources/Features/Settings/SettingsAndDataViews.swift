@@ -882,6 +882,14 @@ public struct ReminderSettingsView: View {
 
     private var liveActivitySection: some View {
         Section {
+            Toggle(
+                "灵动岛课程提醒",
+                isOn: Binding(
+                    get: { settingsStore.liveActivityEnabled },
+                    set: { settingsStore.liveActivityEnabled = $0 }
+                )
+            )
+
             LabeledContent("系统权限") {
                 Text(liveActivitiesEnabled ? "已开启" : "未开启")
                     .foregroundStyle(liveActivitiesEnabled ? theme.success : theme.muted)
