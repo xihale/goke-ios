@@ -24,6 +24,10 @@ import UserNotifications
 public final class AppContainer {
     static let remindersBackgroundTaskIdentifier = "app.goke.ios.reminders"
     private static let examSelfHealVersionKey = "goke_exam_self_heal_v1"
+    private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
+    private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
+    private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
+    private static let calendarExportCoursesKey = "app.goke.ios.calendarSync.exportCourses.v1"
 
     @ObservationIgnored let appGroup: AppGroupContainer
     @ObservationIgnored let settingsStore: AppSettingsStore
@@ -80,6 +84,7 @@ public final class AppContainer {
     @ObservationIgnored private var pendingQuickSnoozePayload: QuickSnoozePayload?
     @ObservationIgnored private nonisolated(unsafe) var snapshotStreamTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var eventKitObserverTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var calendarCourseSyncTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var deferredStartupTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var deferredForegroundTask: Task<Void, Never>?
 
@@ -173,6 +178,12 @@ public final class AppContainer {
             guard hadSnapshot else { return }
             let nextLive = self.liveSnapshot
             let nextDeletedCount = self.deletedRecordCount
+            if previousLive.courses != nextLive.courses
+                || previousLive.exceptions != nextLive.exceptions
+                || previousLive.semesters != nextLive.semesters
+            {
+                self.scheduleCourseCalendarSync()
+            }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let undoneId = self.actions.lastUndoneOpId
@@ -192,6 +203,7 @@ public final class AppContainer {
     deinit {
         snapshotStreamTask?.cancel()
         eventKitObserverTask?.cancel()
+        calendarCourseSyncTask?.cancel()
         deferredStartupTask?.cancel()
         deferredForegroundTask?.cancel()
     }
@@ -792,10 +804,57 @@ public final class AppContainer {
             for await next in stream {
                 guard !Task.isCancelled else { break }
                 guard let self else { break }
+                let previousLive = self.liveSnapshot
                 if self.applySnapshot(next), self.isHydrated {
                     self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+                    let nextLive = self.liveSnapshot
+                    if previousLive.courses != nextLive.courses
+                        || previousLive.exceptions != nextLive.exceptions
+                        || previousLive.semesters != nextLive.semesters
+                    {
+                        self.scheduleCourseCalendarSync()
+                    }
                 }
             }
+        }
+    }
+
+    /// Auto-syncs course/shift changes (including `CourseException(.CANCEL)`) to Apple Calendar when enabled, debounced.
+    private func scheduleCourseCalendarSync() {
+        guard !isInMemory else { return }
+        let defaults = appGroup.userDefaults
+        let syncEnabled: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
+            defaults.bool(forKey: Self.calendarSyncEnabledKey)
+        } else {
+            !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
+                || defaults.string(forKey: Self.calendarTargetIdKey) != nil
+        }
+        guard syncEnabled else { return }
+        let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
+        let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
+
+        calendarCourseSyncTask?.cancel()
+        calendarCourseSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self else { return }
+            let auth = await self.eventKitBridge.authorizationStatus()
+            guard auth == .fullAccess else { return }
+            let shouldSync: Bool
+            if exportCoursesEnabled {
+                shouldSync = true
+            } else {
+                let links = await self.eventKitBridge.loadLinks()
+                shouldSync = links.contains { key, link in
+                    link.kind == .course || key.hasPrefix("course:")
+                }
+            }
+            guard shouldSync else { return }
+            let latest = self.snapshot
+            _ = try? await self.eventKitBridge.exportCourses(
+                snapshot: latest,
+                semester: latest.live().currentSemester,
+                toCalendarId: targetId
+            )
         }
     }
 

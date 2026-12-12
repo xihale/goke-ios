@@ -265,15 +265,8 @@ struct WorkStudyView: View {
     private var heroSummarySection: some View {
         let summary = monthSummary
         let hasLocalData = !summary.shifts.isEmpty
-        let useRemoteForWorked = summary.workedHours <= WorkStudyLogic.hoursEpsilon && remoteResult != nil
-        let workedHours = useRemoteForWorked ? (remoteResult?.totalHours ?? 0) : summary.workedHours
-        let remoteWage: Double = {
-            if let briefWage = remoteResult?.brief?.wage, briefWage > 0 {
-                return briefWage
-            }
-            return (remoteResult?.totalHours ?? 0) * effectiveHourlyWage
-        }()
-        let workedWage = useRemoteForWorked ? remoteWage : summary.workedWage
+        let workedHours = summary.workedHours
+        let workedWage = summary.workedWage
 
         return Section {
             VStack(alignment: .leading, spacing: GokeSpacing.md) {
@@ -613,17 +606,28 @@ private struct WorkStudyPushSheet: View {
         Set((remote?.items ?? []).map { $0.workDate.trimmingCharacters(in: .whitespacesAndNewlines) })
     }
 
+    private var today: LocalDate {
+        LocalDate.today()
+    }
+
+    private var localHoursUpToToday: Double {
+        summary.shifts
+            .filter { $0.date <= today }
+            .reduce(0.0) { $0 + $1.hours }
+    }
+
     private var plannedEntries: [PlannedTimesheetEntry] {
         WorkStudyLogic.planFromLocalShifts(
             summary: summary,
             existingDates: remoteDates,
-            onePeriodOneHour: settingsStore.settings.workStudyOnePeriodOneHour
+            onePeriodOneHour: settingsStore.settings.workStudyOnePeriodOneHour,
+            maxDate: today
         )
     }
 
     private var canPush: Bool {
         remote != nil
-            && WorkStudyLogic.canPush(localHours: summary.totalHours, cloudHours: remoteHours)
+            && WorkStudyLogic.canPush(localHours: localHoursUpToToday, cloudHours: remoteHours)
             && !plannedEntries.isEmpty
     }
 
@@ -631,8 +635,8 @@ private struct WorkStudyPushSheet: View {
         NavigationStack {
             Form {
                 Section("工时核对（\(month.displayChinese)）") {
-                    LabeledContent("本地排班总工时") {
-                        Text("\(formatHours(summary.totalHours)) 小时")
+                    LabeledContent("截至今日本地工时") {
+                        Text("\(formatHours(localHoursUpToToday)) 小时")
                             .monospacedDigit()
                             .fontWeight(.semibold)
                     }
@@ -660,10 +664,10 @@ private struct WorkStudyPushSheet: View {
                 }
 
                 if let remote {
-                    if !WorkStudyLogic.canPush(localHours: summary.totalHours, cloudHours: remote.totalHours) {
+                    if !WorkStudyLogic.canPush(localHours: localHoursUpToToday, cloudHours: remote.totalHours) {
                         Section {
                             Label(
-                                "本地工时（\(formatHours(summary.totalHours)) h）未超过云端工时（\(formatHours(remote.totalHours)) h），为防止覆盖或回退已报工时，暂不可推送。",
+                                "本地截至今日工时（\(formatHours(localHoursUpToToday)) h）未超过云端工时（\(formatHours(remote.totalHours)) h），为防止覆盖或回退已报工时，暂不可推送。",
                                 systemImage: "shield.checkmark"
                             )
                             .font(.footnote)
@@ -763,7 +767,7 @@ private struct WorkStudyPushSheet: View {
                 month: month.description,
                 jobApplicationId: settingsStore.settings.workStudyJobId,
                 entries: plannedEntries,
-                localTotalHours: summary.totalHours
+                localTotalHours: localHoursUpToToday
             )
             remote = result.timesheet
             onSubmitted(result.timesheet)

@@ -544,9 +544,13 @@ actor EventKitBridge {
         var links = loadLinks()
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         var exportedCount = 0
+        var activeCourseLinkKeys = Set<String>()
+        var dirtyCalendar = false
+        var dirtyLinks = false
 
         for occ in occurrences {
             let linkKey = "course:\(occ.id)"
+            activeCourseLinkKeys.insert(linkKey)
             let ek = links[linkKey].flatMap { eventStore.event(withIdentifier: $0.ekEventIdentifier) }
                 ?? EKEvent(eventStore: eventStore)
             ek.calendar = targetCalendar
@@ -559,14 +563,34 @@ actor EventKitBridge {
             ek.notes = EventKitSyncTag.attach(to: noteBody, kind: .course, gokeId: occ.id)
             if let remind = occ.course.remindMinutes, remind >= 0 {
                 ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+            } else {
+                ek.alarms = nil
             }
             try eventStore.save(ek, span: .thisEvent, commit: false)
             links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
             exportedCount += 1
+            dirtyCalendar = true
+            dirtyLinks = true
         }
 
-        if exportedCount > 0 {
+        // Remove stale/cancelled course occurrences (e.g. CourseException(.CANCEL) or deleted courses).
+        let staleCourseLinks = links.filter { key, link in
+            (link.kind == .course || key.hasPrefix("course:")) && !activeCourseLinkKeys.contains(key)
+        }
+        for (key, link) in staleCourseLinks {
+            if let ek = eventStore.event(withIdentifier: link.ekEventIdentifier),
+               ek.calendar?.allowsContentModifications == true {
+                try? eventStore.remove(ek, span: .thisEvent, commit: false)
+                dirtyCalendar = true
+            }
+            links.removeValue(forKey: key)
+            dirtyLinks = true
+        }
+
+        if dirtyCalendar {
             try eventStore.commit()
+        }
+        if dirtyLinks {
             saveLinks(links)
         }
         return exportedCount
