@@ -1448,6 +1448,9 @@ struct CourseEditView: View {
                 updated.startTime = draft.startTime
                 updated.endTime = draft.endTime
                 updated.note = trimmedNote
+                if base.source == .IMPORT && JxfwSyncMapper.hasAcademicFieldDiff(before: base, after: updated) {
+                    updated.userModified = true
+                }
                 updated.updatedAt = nowMillis
                 changes.append(.modify(before: .course(base), after: .course(updated)))
             } else {

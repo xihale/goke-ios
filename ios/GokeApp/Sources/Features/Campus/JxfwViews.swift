@@ -157,6 +157,8 @@ public struct JxfwImportView: View {
     @State private var progressMessage: String?
     @State private var errorMessage: String?
     @State private var pendingPlan: JxfwPlan?
+    @State private var pendingDiffBefore: AppSnapshot?
+    @State private var showDiffSheet: Bool = false
     @State private var fetchedWeek1Monday: LocalDate?
 
     /// 统一认证滑块验证码挑战；登录前呈现，校验通过后才真正 login。
@@ -319,6 +321,20 @@ public struct JxfwImportView: View {
                 sliderCaptchaSheet(challenge: challenge)
             }
         }
+        .sheet(isPresented: $showDiffSheet) {
+            if let plan = pendingPlan, let beforeSnap = pendingDiffBefore {
+                let afterSnap = beforeSnap.applying(plan.changeSet, at: plan.changeSet.createdAt)
+                let report = TimetableDiff.fromChangeSet(before: beforeSnap, changeSet: plan.changeSet)
+                TimetableDiffView(
+                    before: beforeSnap,
+                    after: afterSnap,
+                    report: report,
+                    onConfirm: {
+                        Task { await commitPendingPlan(plan) }
+                    }
+                )
+            }
+        }
         .task {
             await loadInitialState()
         }
@@ -452,7 +468,7 @@ public struct JxfwImportView: View {
                         Text("\(plan.changeSet.modifyCount)")
                             .monospacedDigit()
                             .contentTransition(.numericText())
-                            .foregroundStyle(theme.onModified)
+                            .foregroundStyle(CourseColorPair.botanical[0].barColor)
                     }
                     LabeledContent("移除") {
                         Text("\(plan.changeSet.removeCount)")
@@ -471,6 +487,14 @@ public struct JxfwImportView: View {
             }
 
             if !plan.isNoop {
+                Button {
+                    showDiffSheet = true
+                } label: {
+                    Label("查看课表变更预览", systemImage: "rectangle.stack.badge.play")
+                        .font(.body.weight(.medium))
+                }
+                .disabled(isBusy)
+
                 Button {
                     Task { await commitPendingPlan(plan) }
                 } label: {
@@ -582,6 +606,7 @@ public struct JxfwImportView: View {
         isBusy = true
         errorMessage = nil
         pendingPlan = nil
+        pendingDiffBefore = nil
         fetchedWeek1Monday = nil
         defer {
             isBusy = false
@@ -637,8 +662,9 @@ public struct JxfwImportView: View {
                     }
                 }
 
+                let beforeSnap = container.snapshot
                 let plan = JxfwSyncMapper.fullImport(
-                    snapshot: container.snapshot,
+                    snapshot: beforeSnap,
                     semester: semester,
                     term: term,
                     lessons: lessons,
@@ -646,20 +672,23 @@ public struct JxfwImportView: View {
                     week1Monday: monday,
                     weekInstances: weekInstances
                 )
+                pendingDiffBefore = beforeSnap
                 pendingPlan = plan
                 GokeFeedback.play(.success)
 
             case .weekly:
                 progressMessage = "正在拉取第 \(selectedWeek) 周课表..."
                 let weekData = try await container.jxfwClient.fetchWeek(term: term, week: selectedWeek)
+                let beforeSnap = container.snapshot
                 let plan = JxfwSyncMapper.weeklyUpdate(
-                    snapshot: container.snapshot,
+                    snapshot: beforeSnap,
                     semester: semester,
                     term: term,
                     week: selectedWeek,
                     instances: weekData.instances,
                     exams: exams
                 )
+                pendingDiffBefore = beforeSnap
                 pendingPlan = plan
                 GokeFeedback.play(.success)
             }
@@ -726,6 +755,7 @@ public struct JxfwImportView: View {
         let ok = await actions.commit(plan.changeSet, label: plan.changeSet.description)
         if ok {
             pendingPlan = nil
+            pendingDiffBefore = nil
         }
     }
 }
@@ -1448,6 +1478,20 @@ public struct GradesView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+            }
+        }
+        .sheet(isPresented: $showDiffSheet) {
+            if let plan = pendingPlan, let beforeSnap = pendingDiffBefore {
+                let afterSnap = beforeSnap.applying(plan.changeSet, at: plan.changeSet.createdAt)
+                let report = TimetableDiff.fromChangeSet(before: beforeSnap, changeSet: plan.changeSet)
+                TimetableDiffView(
+                    before: beforeSnap,
+                    after: afterSnap,
+                    report: report,
+                    onConfirm: {
+                        Task { await commitPendingPlan(plan) }
+                    }
+                )
             }
         }
     }

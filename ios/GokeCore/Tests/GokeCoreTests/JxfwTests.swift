@@ -380,4 +380,129 @@ struct JxfwTests {
         #expect(summary.bestYear == 2026)
         #expect(summary.bestScore == 88.0)
     }
+
+    @Test("Overwrite-by-default sync deletes removed courses/exams while preserving userModified items and produces structured TimetableDiff")
+    func overwriteSyncAndStructuredDiff() throws {
+        let sem = Semester(
+            id: "sem-1",
+            name: "2026-2027 第一学期",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31)
+        )
+        let normalId = JxfwSyncMapper.courseId(term: "202601", day: 1, periods: [1, 2], name: "高等数学")
+        let editedId = JxfwSyncMapper.courseId(term: "202601", day: 2, periods: [3, 4], name: "大学英语")
+        let staleId = JxfwSyncMapper.courseId(term: "202601", day: 4, periods: [1, 2], name: "已退选课")
+
+        let normalCourse = Course(
+            id: normalId,
+            semesterId: sem.id,
+            name: "高等数学",
+            teacher: "张三",
+            room: "旧教室",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1, 2],
+            source: .IMPORT
+        )
+        let editedCourse = Course(
+            id: editedId,
+            semesterId: sem.id,
+            name: "大学英语",
+            teacher: "用户改过的老师",
+            room: "用户改过的教室",
+            dayOfWeek: 2,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: [1, 2],
+            source: .IMPORT,
+            userModified: true
+        )
+        let staleCourse = Course(
+            id: staleId,
+            semesterId: sem.id,
+            name: "已退选课",
+            dayOfWeek: 4,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            source: .IMPORT
+        )
+        let examToDelete = Course(
+            id: "jxfw-exam-course/202601/EX_DEL",
+            semesterId: sem.id,
+            name: "考试：已取消考试",
+            dayOfWeek: 6,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [16],
+            source: .IMPORT,
+            kind: .EXAM
+        )
+        let editedExam = Course(
+            id: "jxfw-exam-course/202601/EX_KEEP",
+            semesterId: sem.id,
+            name: "考试：用户调整过的考试",
+            dayOfWeek: 7,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: [16],
+            source: .IMPORT,
+            kind: .EXAM,
+            userModified: true
+        )
+
+        let snap0 = AppSnapshot(
+            semesters: [sem],
+            courses: [normalCourse, editedCourse, staleCourse, examToDelete, editedExam]
+        )
+
+        // Academic response: updates 高等数学 room, adds 线性代数, omits 已退选课 & 大学英语, returns empty exams [].
+        let lessons = [
+            JxfwLesson(kcmc: "高等数学", jcdm2: "01,02", zcs: "1,2", xq: "1", jxcdmcs: "新教室", teaxms: "张三"),
+            JxfwLesson(kcmc: "线性代数", jcdm2: "05,06", zcs: "1,2", xq: "3", jxcdmcs: "教2-201", teaxms: "王五"),
+        ]
+        let plan = JxfwSyncMapper.fullImport(
+            snapshot: snap0,
+            semester: sem,
+            term: "202601",
+            lessons: lessons,
+            exams: [],
+            now: 2000
+        )
+        let snap1 = snap0.applying(plan.changeSet, at: 2000)
+
+        // Normal course overwritten
+        let updatedMath = try #require(snap1.live().courses.first(where: { $0.id == normalId }))
+        #expect(updatedMath.room == "新教室")
+
+        // User-modified course & exam preserved (neither overwritten nor deleted)
+        let keptEdited = try #require(snap1.live().courses.first(where: { $0.id == editedId }))
+        #expect(keptEdited.room == "用户改过的教室")
+        #expect(keptEdited.userModified == true)
+        #expect(snap1.live().courses.contains(where: { $0.id == editedExam.id }))
+
+        // Stale course & removed exam deleted
+        #expect(!snap1.live().courses.contains(where: { $0.id == staleId }))
+        #expect(!snap1.live().courses.contains(where: { $0.id == examToDelete.id }))
+
+        // Structured TimetableDiff report
+        let report = TimetableDiff.fromChangeSet(before: snap0, changeSet: plan.changeSet)
+        #expect(report.addedCount == 1)
+        #expect(report.modifiedCount == 1)
+        #expect(report.removedCount == 2)
+        #expect(report.notificationSummary == "新增 1 项 · 修改 1 项 · 删除 2 项")
+        let modEntry = try #require(report.entries.first(where: { $0.kind == .modified }))
+        #expect(modEntry.fieldDiffs.contains(where: { $0.field == "教室" && $0.before == "旧教室" && $0.after == "新教室" }))
+
+        // Codable backwards compatibility for Course.userModified
+        let encoded = try MintJSON.makeEncoder().encode(keptEdited)
+        let decoded = try MintJSON.makeDecoder().decode(Course.self, from: encoded)
+        #expect(decoded.userModified == true)
+
+        // hasAcademicFieldDiff ignores color-only edits
+        var colorOnly = normalCourse
+        colorOnly.colorIndex = 6
+        #expect(!JxfwSyncMapper.hasAcademicFieldDiff(before: normalCourse, after: colorOnly))
+        #expect(JxfwSyncMapper.hasAcademicFieldDiff(before: normalCourse, after: updatedMath))
+    }
 }

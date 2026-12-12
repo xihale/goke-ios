@@ -224,6 +224,9 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
     public var updatedAt: Int64
     public var deletedAt: Int64?
     public var userId: String?
+    /// True once the user actively edits an academic-imported course/exam's core fields;
+    /// academic sync preserves user-adjusted items instead of overwriting or deleting them.
+    public var userModified: Bool
 
     public var effectiveRemindMinutes: [Int] {
         Reminders.normalize(primary: remindMinutes, list: remindMinutesList)
@@ -266,7 +269,8 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         kind: EventKind = .NORMAL,
         remindPersistent: Bool = false,
         startTime: String? = nil,
-        endTime: String? = nil
+        endTime: String? = nil,
+        userModified: Bool = false
     ) {
         self.id = id
         self.semesterId = semesterId
@@ -289,6 +293,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.userId = userId
+        self.userModified = userModified
     }
 
     public func withMeta(updatedAt: Int64, deletedAt: Int64?) -> Course {
@@ -301,7 +306,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, semesterId, name, teacher, room, dayOfWeek, startPeriod, endPeriod, weeks
         case colorIndex, remindMinutes, remindMinutesList, kind, remindPersistent, startTime, endTime
-        case note, source, updatedAt, deletedAt, userId
+        case note, source, updatedAt, deletedAt, userId, userModified
     }
 
     public init(from decoder: Decoder) throws {
@@ -332,6 +337,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
         self.userId = try c.decodeIfPresent(String.self, forKey: .userId)
+        self.userModified = try c.decodeIfPresent(Bool.self, forKey: .userModified) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -357,6 +363,9 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deletedAt, forKey: .deletedAt)
         try c.encode(userId, forKey: .userId)
+        if userModified {
+            try c.encode(userModified, forKey: .userModified)
+        }
     }
 }
 

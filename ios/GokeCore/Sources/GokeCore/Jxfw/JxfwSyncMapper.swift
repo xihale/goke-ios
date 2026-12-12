@@ -555,6 +555,9 @@ public enum JxfwSyncMapper {
             if let existing, existing.deletedAt != nil {
                 continue // Never resurrect user-deleted tombstones.
             }
+            if let existing, existing.userModified {
+                continue // Preserve user-actively-adjusted courses.
+            }
             let template = existing ?? liveImportedByName[key.slot.name]
             let importedNote = formatCourseRemarks(weeks: weeks, remarksByWeek: remarksByKey[key] ?? [:])
             let cleanTemplateNote = stripStaleExamRemarkLines(template?.note ?? "")
@@ -607,7 +610,7 @@ public enum JxfwSyncMapper {
         // Remove stale jxfw-imported courses in this semester (plus their exceptions).
         var removedCourseIds: Set<String> = []
         for c in snapshot.courses
-        where c.deletedAt == nil && c.source == .IMPORT && c.semesterId == semester.id
+        where c.deletedAt == nil && !c.userModified && c.source == .IMPORT && c.semesterId == semester.id
             && c.id.hasPrefix(coursePrefix) && !expectedIds.contains(c.id)
         {
             changes.append(.remove(before: .course(c)))
@@ -848,6 +851,22 @@ public enum JxfwSyncMapper {
         )
     }
 
+    /// Returns `true` if any academic-owned field differs between `before` and `after`
+    /// (ignoring personal display preferences like `colorIndex` and reminders).
+    public static func hasAcademicFieldDiff(before: Course, after: Course) -> Bool {
+        before.name != after.name
+            || before.teacher != after.teacher
+            || before.room != after.room
+            || before.dayOfWeek != after.dayOfWeek
+            || before.startPeriod != after.startPeriod
+            || before.endPeriod != after.endPeriod
+            || before.weeks != after.weeks
+            || before.note != after.note
+            || before.kind != after.kind
+            || before.startTime != after.startTime
+            || before.endTime != after.endTime
+    }
+
     private static func syncExamCourses(
         snapshot: AppSnapshot,
         semester: Semester,
@@ -864,6 +883,9 @@ public enum JxfwSyncMapper {
             let existing = snapshot.courses.first(where: { $0.id == want.id })
             if let existing, existing.deletedAt != nil {
                 continue // Never resurrect tombstones.
+            }
+            if let existing, existing.userModified {
+                continue // Preserve user-actively-adjusted exams.
             }
             if let existing {
                 var merged = existing
@@ -889,7 +911,7 @@ public enum JxfwSyncMapper {
 
         var removedIds: Set<String> = []
         for course in snapshot.courses
-        where course.deletedAt == nil && course.source == .IMPORT && course.semesterId == semester.id {
+        where course.deletedAt == nil && !course.userModified && course.source == .IMPORT && course.semesterId == semester.id {
             let isStaleScoped = course.id.hasPrefix(scopePrefix) && !expected.contains(course.id)
             let isLegacyCourseExam = legacyCoursePrefix.map { course.id.hasPrefix($0) } ?? false
             if isStaleScoped || isLegacyCourseExam {
@@ -1284,13 +1306,13 @@ public enum JxfwSyncMapper {
         // Cancel regular sessions replaced by official in-class exams or weekly exam remarks.
         var examCancelledSlots: Set<Slot> = []
         for slot in examSpecOrder + Array(officialExamSlots) {
-            guard let course = predicted[slot] else { continue }
+            guard let course = predicted[slot], !course.userModified else { continue }
             let id = exceptionId(courseId: course.id, week: week)
             putException(CourseException(id: id, courseId: course.id, week: week, type: .CANCEL))
             examCancelledSlots.insert(slot)
         }
         for slot in predictedOrder where !examCancelledSlots.contains(slot) {
-            guard let course = predicted[slot] else { continue }
+            guard let course = predicted[slot], !course.userModified else { continue }
             if matchOfficialExamIndex(entries: officialExamEntries, cal: cal, week: week, slot: slot) != nil {
                 let id = exceptionId(courseId: course.id, week: week)
                 putException(CourseException(id: id, courseId: course.id, week: week, type: .CANCEL))
@@ -1300,7 +1322,7 @@ public enum JxfwSyncMapper {
 
         // Same slot: compare room (subset equality) and merge weekly remark.
         for slot in predictedOrder where !examCancelledSlots.contains(slot) {
-            guard let course = predicted[slot], let actualRoomList = actualRooms[slot] else { continue }
+            guard let course = predicted[slot], !course.userModified, let actualRoomList = actualRooms[slot] else { continue }
             let actualSet = Set(actualRoomList)
             if !sameRoom(Set(parseRoomsOrdered(course.room)), actualSet) {
                 let id = exceptionId(courseId: course.id, week: week)
@@ -1344,7 +1366,7 @@ public enum JxfwSyncMapper {
             let instRemark = (actualRemarks[slot] ?? []).joined(separator: " · ")
 
             // Pair with an unmatched predicted slot of the same course name -> RESCHEDULE.
-            if let pairIdx = unmatchedPredicted.firstIndex(where: { $0.name == slot.name }) {
+            if let pairIdx = unmatchedPredicted.firstIndex(where: { $0.name == slot.name && predicted[$0]?.userModified != true }) {
                 let pairedSlot = unmatchedPredicted.remove(at: pairIdx)
                 if let course = predicted[pairedSlot] {
                     let id = exceptionId(courseId: course.id, week: week)
@@ -1380,7 +1402,8 @@ public enum JxfwSyncMapper {
             // Extra class on an existing slot with matching room & teacher -> add week to course.
             let slotCandidates = imported.filter { slotOf($0) == slot }
             if let matchedCourse = slotCandidates.first(where: { c in
-                sameRoom(Set(parseRoomsOrdered(c.room)), roomSet)
+                !c.userModified
+                    && sameRoom(Set(parseRoomsOrdered(c.room)), roomSet)
                     && (teacher.isEmpty || c.teacher.isEmpty || c.teacher == teacher)
             }) {
                 var updated = matchedCourse
@@ -1440,7 +1463,7 @@ public enum JxfwSyncMapper {
 
         // Remaining predicted slots missing from actual -> CANCEL.
         for slot in unmatchedPredicted {
-            guard let course = predicted[slot] else { continue }
+            guard let course = predicted[slot], !course.userModified else { continue }
             let id = exceptionId(courseId: course.id, week: week)
             putException(CourseException(id: id, courseId: course.id, week: week, type: .CANCEL))
         }
