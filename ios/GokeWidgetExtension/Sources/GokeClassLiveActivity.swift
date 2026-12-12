@@ -94,12 +94,24 @@ struct GokeClassLiveActivity: Widget {
                             .tint(brightTint)
                         }
 
-                        if let nextName = state.nextCourseName, !nextName.isEmpty {
-                            let nextRoom = state.nextCourseRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            Text("下节：\(nextName)\(nextRoom.isEmpty ? "" : " · \(nextRoom)")")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        let nextSummary = Self.nextCourseSummary(state: state)
+                        if nextSummary != nil || state.pendingTaskCount > 0 {
+                            HStack(alignment: .center, spacing: 8) {
+                                if let nextSummary {
+                                    Text(nextSummary)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if state.pendingTaskCount > 0 {
+                                    Self.pendingTaskPill(
+                                        count: state.pendingTaskCount,
+                                        foreground: brightText,
+                                        background: brightTint.opacity(0.2)
+                                    )
+                                }
+                            }
                         }
                     }
                     .environment(\.colorScheme, .dark)
@@ -194,6 +206,33 @@ struct GokeClassLiveActivity: Widget {
         case .inProgress: isExam ? "距交卷" : "距下课"
         case .ended: isExam ? "已结束" : "已下课"
         }
+    }
+
+    static func nextCourseSummary(state: GokeClassActivityState) -> String? {
+        guard let nextName = state.nextCourseName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !nextName.isEmpty
+        else {
+            return nil
+        }
+        let nextRoom = state.nextCourseRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "下节：\(nextName)\(nextRoom.isEmpty ? "" : " · \(nextRoom)")"
+    }
+
+    @ViewBuilder
+    static func pendingTaskPill(count: Int, foreground: Color, background: Color) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "checklist")
+                .font(.system(size: 9.5, weight: .semibold))
+            Text("\(count) 待办")
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(background, in: Capsule())
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder
@@ -298,13 +337,25 @@ private struct ClassLiveActivityLockScreenView: View {
                 .tint(isLuminanceReduced ? Color.secondary : accentColor)
             }
 
-            // Optional quiet footer for next class only
-            if let nextName = state.nextCourseName, !nextName.isEmpty {
-                let nextRoom = state.nextCourseRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                Text("下节：\(nextName)\(nextRoom.isEmpty ? "" : " · \(nextRoom)")")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            // Optional quiet footer for next class and/or pending course tasks
+            let nextSummary = GokeClassLiveActivity.nextCourseSummary(state: state)
+            if nextSummary != nil || state.pendingTaskCount > 0 {
+                HStack(alignment: .center, spacing: 8) {
+                    if let nextSummary {
+                        Text(nextSummary)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if state.pendingTaskCount > 0 {
+                        GokeClassLiveActivity.pendingTaskPill(
+                            count: state.pendingTaskCount,
+                            foreground: isLuminanceReduced ? Color.secondary : accentColor,
+                            background: (isLuminanceReduced ? Color.secondary : accentColor).opacity(0.14)
+                        )
+                    }
+                }
             }
         }
         .padding(.horizontal, 16)

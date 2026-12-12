@@ -11,7 +11,7 @@ public enum ClassActivityPhase: String, Codable, Hashable, Sendable {
 }
 
 /// Shared Live Activity state payload rendered in Dynamic Island & Lock Screen.
-/// Kept in `GokeApp/Sources/Shared` so both `GokeApp` and `GokeWidgetExtension` compile against it.
+/// Kept in `GokeShared/Sources/GokeShared` so both `GokeApp` and `GokeWidgetExtension` compile against it.
 public struct GokeClassActivityState: Codable, Hashable, Sendable {
     public var phase: ClassActivityPhase
     public var startDate: Date

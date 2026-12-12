@@ -98,6 +98,10 @@ public struct GokeApp: App {
                 }
                 .task {
                     await container.bootstrap()
+                    await container.liveActivityManager.sync(
+                        snapshot: container.liveSnapshot,
+                        enabled: container.settingsStore.liveActivityEnabled
+                    )
                     #if canImport(UIKit)
                     if let shortcutType = GokeAppDelegate.consumePendingShortcutType() {
                         _ = container.router.handleShortcutItemType(shortcutType)
@@ -129,6 +133,18 @@ public struct GokeApp: App {
                 }
                 .onChange(of: container.settingsStore.settings) { _, _ in
                     container.notifySettingsChanged()
+                }
+                .onChange(of: container.settingsStore.liveActivityEnabled) { _, enabled in
+                    Task {
+                        if enabled {
+                            await container.liveActivityManager.sync(
+                                snapshot: container.liveSnapshot,
+                                enabled: true
+                            )
+                        } else {
+                            await container.liveActivityManager.endAll()
+                        }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .gokeIntentDidMutateData)) { _ in
                     Task {

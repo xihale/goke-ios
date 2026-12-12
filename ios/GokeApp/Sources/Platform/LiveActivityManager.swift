@@ -55,14 +55,23 @@ public actor LiveActivityManager {
 
     /// Reconciles the active Live Activity against the latest `AppSnapshot`.
     /// Starts or updates an activity when a course is in progress or starts within `leadWindowMinutes`;
-    /// ends stale activities when no course is imminent.
+    /// ends stale activities when disabled or when no course is imminent.
     public func sync(
         snapshot: AppSnapshot,
         now: LocalDateTime = .now(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        enabled: Bool? = nil
     ) async {
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *), ActivityAuthorizationInfo().areActivitiesEnabled else {
+        guard #available(iOS 16.2, *) else {
+            return
+        }
+        let isEnabled = enabled ?? AppSettingsStore.isLiveActivityEnabled()
+        guard isEnabled else {
+            await endAll()
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             return
         }
         guard let nextUp = NextUps.find(snapshot: snapshot, now: now, horizonDays: 1) else {
@@ -80,7 +89,8 @@ public actor LiveActivityManager {
             return
         }
 
-        let following = NextUps.find(snapshot: snapshot, now: occ.end, horizonDays: 1)?.occurrence
+        let followingCandidate = NextUps.find(snapshot: snapshot, now: occ.end, horizonDays: 1)?.occurrence
+        let following = followingCandidate?.date == occ.date ? followingCandidate : nil
         _ = try? await startOrUpdate(
             occurrence: occ,
             pendingTaskCount: nextUp.tasks.count,

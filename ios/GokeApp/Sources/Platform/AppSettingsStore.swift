@@ -10,6 +10,21 @@ import GokeShared
 @Observable
 public final class AppSettingsStore {
     nonisolated static let storageKey = "app.goke.ios.settings.v1"
+    public nonisolated static let liveActivityEnabledKey = "app.goke.ios.liveActivityEnabled.v1"
+
+    /// Whether Goke automatically starts and updates class Live Activities on Dynamic Island & Lock Screen.
+    /// Defaults to `true`. Disabling immediately ends any active Live Activities.
+    public var liveActivityEnabled: Bool {
+        didSet {
+            guard liveActivityEnabled != oldValue else { return }
+            defaults.set(liveActivityEnabled, forKey: Self.liveActivityEnabledKey)
+            if !liveActivityEnabled {
+                Task {
+                    await LiveActivityManager.shared.endAll()
+                }
+            }
+        }
+    }
 
     var settings: AppSettings {
         didSet {
@@ -42,6 +57,7 @@ public final class AppSettingsStore {
         self.defaults = suite
         self.key = storageKey
         let loaded = Self.load(from: suite, key: storageKey)
+        self.liveActivityEnabled = Self.isLiveActivityEnabled(in: suite)
         self.settings = loaded
         self.resolvedTheme = Self.resolveTheme(from: loaded)
         self.preferredColorScheme = Self.resolveColorScheme(from: loaded.darkMode)
@@ -54,6 +70,7 @@ public final class AppSettingsStore {
         self.defaults = userDefaults
         self.key = storageKey
         let loaded = Self.load(from: userDefaults, key: storageKey)
+        self.liveActivityEnabled = Self.isLiveActivityEnabled(in: userDefaults)
         self.settings = loaded
         self.resolvedTheme = Self.resolveTheme(from: loaded)
         self.preferredColorScheme = Self.resolveColorScheme(from: loaded.darkMode)
@@ -73,11 +90,23 @@ public final class AppSettingsStore {
         if loaded != settings {
             settings = loaded
         }
+        let loadedLiveActivity = Self.isLiveActivityEnabled(in: defaults)
+        if loadedLiveActivity != liveActivityEnabled {
+            liveActivityEnabled = loadedLiveActivity
+        }
     }
 
     /// Resets all preferences back to `AppSettings.default`.
     func reset() {
         settings = .default
+        liveActivityEnabled = true
+    }
+
+    /// Reads whether automatic Live Activity updates are enabled (defaults to `true`).
+    public nonisolated static func isLiveActivityEnabled(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Bool {
+        defaults.object(forKey: liveActivityEnabledKey) as? Bool ?? true
     }
 
     private func persist(_ value: AppSettings) {
