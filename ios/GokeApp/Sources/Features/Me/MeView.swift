@@ -153,10 +153,11 @@ struct MeView: View {
                     searchResultsContent
                 } else {
                     campusHubSection
-                    campusSection
-                    preferencesSection
-                    syncAndDataSection
-                    moreSection
+                    academicSection
+                    campusToolsSection
+                    settingsSection
+                    dataConnectSection
+                    aboutSection
                 }
             }
             .listStyle(.insetGrouped)
@@ -255,9 +256,12 @@ struct MeView: View {
 
     private static func badgeTint(forSection section: String) -> Color {
         switch section {
-        case "校园服务": GokeTheme.native.accent
-        case "偏好设置", "显示与交互": .indigo
+        case "学业", "校园服务": GokeTheme.native.accent
+        case "校园工具": .teal
+        case "设置", "偏好设置", "显示与交互": .indigo
         case "课表与学期": .orange
+        case "数据与连接", "同步与数据": .green
+        case "关于", "更多": .gray
         case "提醒与通知": .red
         case "同步与数据", "数据与备份": .green
         case "关于", "更多": GokeTheme.native.accent
@@ -321,8 +325,23 @@ struct MeView: View {
 
     // MARK: - Sections
 
-    private var campusSection: some View {
-        Section("校园服务") {
+    private var academicSection: some View {
+        Section("学业") {
+            navRow(
+                "课表与学期",
+                systemImage: "tablecells",
+                tint: .orange,
+                route: .editTimetable
+            )
+            let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
+            navRow(
+                "教务通知",
+                systemImage: "bell.badge",
+                tint: .red,
+                detail: unreadNotices > 0 ? "\(unreadNotices) 条未读" : nil,
+                detailColor: unreadNotices > 0 ? theme.accent : nil,
+                route: .jxfwNotices
+            )
             navRow(
                 "成绩与绩点",
                 systemImage: "chart.bar.doc.horizontal",
@@ -338,12 +357,6 @@ struct MeView: View {
                 route: .physicalTest
             )
             navRow(
-                "空教室",
-                systemImage: "building.2",
-                tint: .teal,
-                route: .classrooms
-            )
-            navRow(
                 "选课",
                 systemImage: "books.vertical",
                 tint: .indigo,
@@ -354,30 +367,6 @@ struct MeView: View {
                 systemImage: "pencil",
                 tint: .mint,
                 route: .evaluation()
-            )
-            let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
-            navRow(
-                "教务通知",
-                systemImage: "bell.badge",
-                tint: .red,
-                detail: unreadNotices > 0 ? "\(unreadNotices) 条未读" : nil,
-                detailColor: unreadNotices > 0 ? theme.accent : nil,
-                route: .jxfwNotices
-            )
-            let hw = hotWaterStatusInfo
-            navRow(
-                "智慧热水",
-                systemImage: "drop",
-                tint: .teal,
-                detail: hw.text,
-                detailColor: hw.tint,
-                route: .hotWater()
-            )
-            navRow(
-                "勤工俭学",
-                systemImage: "briefcase",
-                tint: .mint,
-                route: .workStudy
             )
             // 「成绩单直查」：只有一行标题，无副标题、无确认弹窗。每次点击都会在教务生成一条只发起、
             // 未提交的申请实例，因此只在用户点击时触发，不做任何自动或静默调用。
@@ -397,8 +386,34 @@ struct MeView: View {
         }
     }
 
-    private var preferencesSection: some View {
-        Section("偏好设置") {
+    private var campusToolsSection: some View {
+        Section("校园工具") {
+            navRow(
+                "空教室",
+                systemImage: "building.2",
+                tint: .teal,
+                route: .classrooms
+            )
+            let hw = hotWaterStatusInfo
+            navRow(
+                "智慧热水",
+                systemImage: "drop",
+                tint: .teal,
+                detail: hw.text,
+                detailColor: hw.tint,
+                route: .hotWater()
+            )
+            navRow(
+                "勤工俭学",
+                systemImage: "briefcase",
+                tint: .mint,
+                route: .workStudy
+            )
+        }
+    }
+
+    private var settingsSection: some View {
+        Section("设置") {
             navRow(
                 "外观",
                 systemImage: "circle.lefthalf.filled",
@@ -420,16 +435,16 @@ struct MeView: View {
                 route: .reminders
             )
             navRow(
-                "课表与学期",
-                systemImage: "tablecells",
-                tint: .orange,
-                route: .editTimetable
+                "权限与可靠性",
+                systemImage: "checkmark.shield",
+                tint: .teal,
+                route: .reliability
             )
         }
     }
 
-    private var syncAndDataSection: some View {
-        Section("同步与数据") {
+    private var dataConnectSection: some View {
+        Section("数据与连接") {
             navRow(
                 "系统日历同步",
                 systemImage: "calendar.badge.clock",
@@ -459,8 +474,8 @@ struct MeView: View {
         }
     }
 
-    private var moreSection: some View {
-        Section("更多") {
+    private var aboutSection: some View {
+        Section("关于") {
             Button {
                 if updateManager.availableUpdate != nil {
                     updateManager.presentUpdateSheet()
@@ -760,7 +775,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "jxfw",
             title: "教务系统",
-            section: "校园服务",
+            section: "学业",
             subtitle: "同步课表、考试与成绩",
             keywords: ["教务", "课表", "导入", "考试", "gdut", "jxfw", "学号", "统一身份认证"],
             systemImage: "graduationcap",
@@ -770,7 +785,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "courseSelection",
             title: "选课",
-            section: "校园服务",
+            section: "学业",
             subtitle: "选课清单与余量",
             keywords: ["选课", "教务选课", "抢课", "公选", "专业课", "xk"],
             systemImage: "books.vertical",
@@ -780,7 +795,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "evaluation",
             title: "教评",
-            section: "校园服务",
+            section: "学业",
             subtitle: "教师评价与一键提交",
             keywords: ["教评", "评教", "教学评价", "教师评价", "问卷", "eval"],
             systemImage: "pencil",
@@ -790,7 +805,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "jxfwNotices",
             title: "教务通知",
-            section: "校园服务",
+            section: "学业",
             subtitle: "教务处公告与站内消息",
             keywords: ["教务通知", "公告", "通知", "教务处", "站内消息", "jwc", "notice"],
             systemImage: "bell.badge",
@@ -800,7 +815,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "grades",
             title: "成绩与绩点",
-            section: "校园服务",
+            section: "学业",
             subtitle: "成绩单与均绩",
             keywords: ["成绩", "绩点", "均绩", "gpa", "学分", "挂科", "排名"],
             systemImage: "chart.bar.doc.horizontal",
@@ -810,7 +825,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "transcript",
             title: "成绩单直查",
-            section: "校园服务",
+            section: "学业",
             subtitle: "",
             keywords: ["成绩单", "直查", "成绩单直查", "未评教", "transcript"],
             systemImage: "note.text",
@@ -821,9 +836,9 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "physicalTest",
             title: "体测成绩",
-            section: "校园服务",
-            subtitle: "体测报告与评分",
-            keywords: ["体测", "体育", "跑步", "肺活量", "bmi", "tzcs"],
+            section: "学业",
+            subtitle: "体测报告与成绩计算器",
+            keywords: ["体测", "计算器", "体育", "跑步", "肺活量", "bmi", "引体向上", "仰卧起坐", "跳远", "体前屈", "tzcs"],
             systemImage: "figure.run",
             route: .physicalTest,
             isTopLevel: true
@@ -831,7 +846,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "classrooms",
             title: "空教室",
-            section: "校园服务",
+            section: "校园工具",
             subtitle: "自习教室检索",
             keywords: ["空教室", "自习", "教学楼", "教室", "大学城", "东风路", "龙洞", "揭阳"],
             systemImage: "building.2",
@@ -841,7 +856,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "hotWater",
             title: "智慧热水",
-            section: "校园服务",
+            section: "校园工具",
             subtitle: "控阀、余额与账单",
             keywords: ["热水", "智慧热水", "水表", "洗澡", "蓝牙", "余额", "欠费", "账单", "hotwater", "ble"],
             systemImage: "drop",
@@ -851,7 +866,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "workStudy",
             title: "勤工俭学",
-            section: "校园服务",
+            section: "校园工具",
             subtitle: "排班工时与月度报送",
             keywords: ["勤工俭学", "勤工助学", "工时", "排班", "薪酬", "xsgl", "workstudy"],
             systemImage: "briefcase",
@@ -861,7 +876,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "appearance",
             title: "外观",
-            section: "偏好设置",
+            section: "设置",
             subtitle: "跟随系统 / 浅色 / 深色",
             keywords: ["外观", "深色", "浅色", "暗黑", "夜间", "appearance", "dark", "light"],
             systemImage: "circle.lefthalf.filled",
@@ -871,7 +886,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "preferences",
             title: "显示与交互",
-            section: "偏好设置",
+            section: "设置",
             subtitle: "课表、手势与流畅度",
             keywords: ["显示与交互", "通用偏好", "偏好", "设置", "教师", "周一", "时间块", "手势", "震动", "音效", "流畅", "省电", "preferences"],
             systemImage: "slider.horizontal.3",
@@ -881,7 +896,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "reminders",
             title: "提醒与通知",
-            section: "偏好设置",
+            section: "设置",
             subtitle: "课前、考试、摘要与灵动岛",
             keywords: ["提醒", "通知", "铃声", "提示音", "延后", "snooze", "简报", "摘要", "chime", "notification", "灵动岛", "实时活动"],
             systemImage: "bell",
@@ -889,9 +904,19 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
+            id: "reliability",
+            title: "权限与可靠性",
+            section: "设置",
+            subtitle: "通知、日历与实时活动自检",
+            keywords: ["权限", "可靠性", "自检", "保活", "通知权限", "reliability"],
+            systemImage: "checkmark.shield",
+            route: .reliability,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
             id: "editTimetable",
             title: "课表与学期",
-            section: "偏好设置",
+            section: "学业",
             subtitle: "切换学期与节次",
             keywords: ["学期", "开学日期", "周数", "课表管理", "复制学期"],
             systemImage: "tablecells",
@@ -901,7 +926,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "calendarSync",
             title: "系统日历同步",
-            section: "同步与数据",
+            section: "数据与连接",
             subtitle: "同步到 Apple 日历",
             keywords: ["日历", "apple", "eventkit", "系统日历", "写入日历"],
             systemImage: "calendar.badge.clock",
@@ -911,7 +936,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "dataManagement",
             title: "数据与备份",
-            section: "同步与数据",
+            section: "数据与连接",
             subtitle: "导入、导出与备份",
             keywords: ["备份", "恢复", "导出", "导入", "json", "ics", "xlsx", "excel", "数据"],
             systemImage: "arrow.up.arrow.down",
@@ -921,7 +946,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "trash",
             title: "回收站",
-            section: "同步与数据",
+            section: "数据与连接",
             subtitle: "恢复已删除项目",
             keywords: ["回收站", "恢复", "误删", "清空", "trash"],
             systemImage: "trash",
@@ -931,7 +956,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "history",
             title: "操作历史",
-            section: "同步与数据",
+            section: "数据与连接",
             subtitle: "查看与撤销变更",
             keywords: ["历史", "撤销", "重做", "undo", "redo", "changelog"],
             systemImage: "clock.arrow.circlepath",
@@ -941,7 +966,7 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "about",
             title: "关于",
-            section: "更多",
+            section: "关于",
             subtitle: "版本与日志",
             keywords: ["关于", "关于工课", "版本", "内测", "更新", "github", "about"],
             systemImage: "info.circle",

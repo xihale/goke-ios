@@ -99,7 +99,7 @@ struct GokeRouteDestinationView: View {
         case .evaluation(let courseName):
             JxfwEvaluationView(targetCourseName: courseName)
         case .physicalTest:
-            PhysicalTestView()
+            PhysicalTestHubView()
         case .classrooms:
             EmptyClassroomsView()
         case .hotWater(let autoToggle):
