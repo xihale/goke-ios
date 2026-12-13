@@ -142,6 +142,10 @@ public enum TimetableDiff {
         "\(o.course.id)|\(o.date)|\(o.startPeriod)|\(o.endPeriod)|\(o.room)|\(o.course.name)"
     }
 
+    private static func slotKey(_ o: CourseOccurrence) -> String {
+        "\(o.course.id)|\(o.date)|\(o.startPeriod)|\(o.endPeriod)"
+    }
+
     public static func week(
         before: AppSnapshot,
         after: AppSnapshot?,
@@ -154,10 +158,19 @@ public enum TimetableDiff {
         let a = occurrences(in: after, week: week)
         let aSigs = Set(a.map(signature))
         let bSigs = Set(b.map(signature))
+        let aSlotKeys = Set(a.map(slotKey))
         let oldIds = Set(before.live().courses.map(\.id))
 
-        let beforeCells = b.map { occ in
-            TimetableDiffCell(occ: occ, kind: aSigs.contains(signature(occ)) ? .normal : .removed)
+        let beforeCells: [TimetableDiffCell] = b.compactMap { occ in
+            if aSigs.contains(signature(occ)) {
+                return TimetableDiffCell(occ: occ, kind: .normal)
+            }
+            // Same course in the same slot edited in-place (e.g. room or title changed):
+            // suppress duplicate REMOVED cell so only the MODIFIED cell renders.
+            if aSlotKeys.contains(slotKey(occ)) {
+                return nil
+            }
+            return TimetableDiffCell(occ: occ, kind: .removed)
         }
         let afterCells = a
             .filter { !bSigs.contains(signature($0)) }

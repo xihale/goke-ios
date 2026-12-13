@@ -32,6 +32,14 @@ public struct UnavailableCampusAdapterFactory: CampusAdapterFactory, Sendable {
     public func makeWorkStudyClient() -> any WorkStudyAdapterClient {
         UnavailableWorkStudyAdapterClient()
     }
+
+    public func makeErkeClient() -> any ErkeAdapter {
+        UnavailableErkeAdapter()
+    }
+
+    public func makeRepairClient() -> any RepairAdapter {
+        UnavailableRepairAdapter()
+    }
 }
 
 public struct UnavailableJxfwAdapterClient: JxfwAdapterClient, Sendable {
@@ -368,6 +376,119 @@ public struct UnavailableWorkStudyAdapterClient: WorkStudyAdapterClient, Sendabl
         jobApplicationId: String,
         id: String
     ) async throws -> WorkStudyTimesheetResult {
+        throw unsupported()
+    }
+}
+
+public struct UnavailableErkeAdapter: ErkeAdapter, Sendable {
+    public let isSupported: Bool = false
+
+    public init() {}
+
+    private func unsupported() -> ErkeError {
+        ErkeError(CampusAdapterErrorMessages.unsupported, kind: .unsupported)
+    }
+
+    public func login(username: String, password: String) async throws -> String {
+        throw unsupported()
+    }
+
+    public func restoreToken(_ token: String) async {}
+
+    public func resetSession() async {}
+
+    public func fetchOverview() async throws -> ErkeOverview {
+        throw unsupported()
+    }
+
+    public func fetchModules() async throws -> [ErkeModuleProgress] {
+        throw unsupported()
+    }
+
+    public func fetchPeriodRecords() async throws -> [ErkePeriodRecord] {
+        throw unsupported()
+    }
+
+    public func fetchMyActivities(page: Int, query: String) async throws -> ErkeActivityPage {
+        throw unsupported()
+    }
+
+    public func fetchSquareActivities(
+        page: Int,
+        query: String,
+        status: String,
+        sortType: Int?
+    ) async throws -> ErkeActivityPage {
+        throw unsupported()
+    }
+
+    public func fetchActivityDetail(activityId: Int64) async throws -> ErkeActivityDetail {
+        throw unsupported()
+    }
+
+    public func applyActivity(activityId: Int64) async throws -> String {
+        throw unsupported()
+    }
+}
+
+public struct UnavailableRepairAdapter: RepairAdapter, Sendable {
+    public let isSupported: Bool = false
+
+    public init() {}
+
+    private func unsupported() -> RepairError {
+        RepairError(CampusAdapterErrorMessages.unsupported, kind: .unsupported)
+    }
+
+    public func login(username: String, password: String) async throws {
+        throw unsupported()
+    }
+
+    public func resetSession() async {}
+
+    public func fetchOrders() async throws -> [RepairOrder] {
+        throw unsupported()
+    }
+
+    public func fetchSchools(forceRefresh: Bool) async throws -> [RepairSchool] {
+        throw unsupported()
+    }
+
+    public func fetchBuildings(schoolId: String, forceRefresh: Bool) async throws -> [RepairBuilding] {
+        throw unsupported()
+    }
+
+    public func fetchFaultTypes(forceRefresh: Bool) async throws -> [RepairCategoryGroup] {
+        throw unsupported()
+    }
+
+    public func fetchOrderDetail(orderId: Int) async throws -> RepairOrderDetail {
+        throw unsupported()
+    }
+
+    public func uploadPhoto(jpegData: Data, fileName: String) async throws -> Int {
+        throw unsupported()
+    }
+
+    public func deletePhoto(index: Int) async throws {
+        throw unsupported()
+    }
+
+    public func resetPendingPhotos() async {}
+
+    public func submitRepair(_ request: RepairSubmitRequest) async throws -> String {
+        throw unsupported()
+    }
+
+    public func cancelOrder(orderId: Int) async throws {
+        throw unsupported()
+    }
+
+    public func fetchRatings(orderId: Int) async throws -> [RepairRating] {
+        throw unsupported()
+    }
+
+    public func submitRating(orderId: Int, num: Int, stars: Int, memo: String) async throws -> String {
         throw unsupported()
     }
 }

@@ -15,6 +15,8 @@ struct CampusAdapterLoaderTests {
         let tzcs = factory.makeTzcsClient()
         let hotWater = factory.makeHotWaterBackend()
         let workStudy = factory.makeWorkStudyClient()
+        let erke = factory.makeErkeClient()
+        let repair = factory.makeRepairClient()
 
         #expect(jxfw.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(notices.isSupported == CampusAdapterLoader.hasPrivateAdapters)
@@ -22,6 +24,8 @@ struct CampusAdapterLoaderTests {
         #expect(tzcs.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(hotWater.isSupported == CampusAdapterLoader.hasPrivateAdapters)
         #expect(workStudy.isSupported == CampusAdapterLoader.hasPrivateAdapters)
+        #expect(erke.isSupported == CampusAdapterLoader.hasPrivateAdapters)
+        #expect(repair.isSupported == CampusAdapterLoader.hasPrivateAdapters)
 
         if !CampusAdapterLoader.hasPrivateAdapters {
             do {
@@ -47,6 +51,24 @@ struct CampusAdapterLoaderTests {
                 #expect(code == .unsupported)
             } else {
                 Issue.record("Expected .err(.unsupported)")
+            }
+
+            do {
+                _ = try await erke.fetchOverview()
+                Issue.record("Expected ErkeError.unsupported")
+            } catch let err as ErkeError {
+                #expect(err.kind == .unsupported)
+            } catch {
+                Issue.record("Unexpected error: \(error)")
+            }
+
+            do {
+                _ = try await repair.fetchOrders()
+                Issue.record("Expected RepairError.unsupported")
+            } catch let err as RepairError {
+                #expect(err.kind == .unsupported)
+            } catch {
+                Issue.record("Unexpected error: \(error)")
             }
         }
     }

@@ -498,6 +498,97 @@ public extension WorkStudyAdapterClient {
     }
 }
 
+// MARK: - Second Classroom (`Erke`) Adapter Contract
+
+/// Second Classroom (`erke.gdut.edu.cn`) client contract.
+public protocol ErkeAdapter: Sendable {
+    var isSupported: Bool { get }
+
+    /// Authenticates via CAS and returns the bearer token for persistence in Keychain.
+    func login(username: String, password: String) async throws -> String
+    /// Restores a previously persisted bearer token into the active session.
+    func restoreToken(_ token: String) async
+    func resetSession() async
+
+    func fetchOverview() async throws -> ErkeOverview
+    func fetchModules() async throws -> [ErkeModuleProgress]
+    func fetchPeriodRecords() async throws -> [ErkePeriodRecord]
+    func fetchMyActivities(page: Int, query: String) async throws -> ErkeActivityPage
+    func fetchSquareActivities(
+        page: Int,
+        query: String,
+        status: String,
+        sortType: Int?
+    ) async throws -> ErkeActivityPage
+    func fetchActivityDetail(activityId: Int64) async throws -> ErkeActivityDetail
+    func applyActivity(activityId: Int64) async throws -> String
+}
+
+public typealias ErkeAdapterClient = ErkeAdapter
+
+public extension ErkeAdapter {
+    func fetchMyActivities(page: Int = 1, query: String = "") async throws -> ErkeActivityPage {
+        try await fetchMyActivities(page: page, query: query)
+    }
+
+    func fetchSquareActivities(
+        page: Int = 1,
+        query: String = "",
+        status: String = "",
+        sortType: Int? = nil
+    ) async throws -> ErkeActivityPage {
+        try await fetchSquareActivities(
+            page: page,
+            query: query,
+            status: status,
+            sortType: sortType
+        )
+    }
+}
+
+// MARK: - General Affairs Repair (`Repair`) Adapter Contract
+
+/// General Affairs Repair (`hqgl.gdut.edu.cn/wechat/`) foreground-only client contract.
+public protocol RepairAdapter: Sendable {
+    var isSupported: Bool { get }
+
+    func login(username: String, password: String) async throws
+    func resetSession() async
+
+    func fetchOrders() async throws -> [RepairOrder]
+    func fetchSchools(forceRefresh: Bool) async throws -> [RepairSchool]
+    func fetchBuildings(schoolId: String, forceRefresh: Bool) async throws -> [RepairBuilding]
+    func fetchFaultTypes(forceRefresh: Bool) async throws -> [RepairCategoryGroup]
+    func fetchOrderDetail(orderId: Int) async throws -> RepairOrderDetail
+    func uploadPhoto(jpegData: Data, fileName: String) async throws -> Int
+    func deletePhoto(index: Int) async throws
+    func resetPendingPhotos() async
+    func submitRepair(_ request: RepairSubmitRequest) async throws -> String
+    func cancelOrder(orderId: Int) async throws
+    func fetchRatings(orderId: Int) async throws -> [RepairRating]
+    func submitRating(orderId: Int, num: Int, stars: Int, memo: String) async throws -> String
+}
+
+public typealias RepairAdapterClient = RepairAdapter
+
+public extension RepairAdapter {
+    func fetchSchools(forceRefresh: Bool = false) async throws -> [RepairSchool] {
+        try await fetchSchools(forceRefresh: forceRefresh)
+    }
+
+    func fetchBuildings(schoolId: String, forceRefresh: Bool = false) async throws -> [RepairBuilding] {
+        try await fetchBuildings(schoolId: schoolId, forceRefresh: forceRefresh)
+    }
+
+    func fetchFaultTypes(forceRefresh: Bool = false) async throws -> [RepairCategoryGroup] {
+        try await fetchFaultTypes(forceRefresh: forceRefresh)
+    }
+
+    func uploadPhoto(jpegData: Data, fileName: String = "photo.jpg") async throws -> Int {
+        try await uploadPhoto(jpegData: jpegData, fileName: fileName)
+    }
+}
+
 // MARK: - Campus Adapter Factory Contract
 
 /// Root factory contract: implemented by private `GokeAdapters` when present,
@@ -511,10 +602,20 @@ public protocol CampusAdapterFactory: Sendable {
     func makeTzcsClient() -> any TzcsAdapterClient
     func makeHotWaterBackend() -> any HotWaterAdapterBackend
     func makeWorkStudyClient() -> any WorkStudyAdapterClient
+    func makeErkeClient() -> any ErkeAdapter
+    func makeRepairClient() -> any RepairAdapter
 }
 
 public extension CampusAdapterFactory {
     func makeWorkStudyClient() -> any WorkStudyAdapterClient {
         UnavailableWorkStudyAdapterClient()
+    }
+
+    func makeErkeClient() -> any ErkeAdapter {
+        UnavailableErkeAdapter()
+    }
+
+    func makeRepairClient() -> any RepairAdapter {
+        UnavailableRepairAdapter()
     }
 }

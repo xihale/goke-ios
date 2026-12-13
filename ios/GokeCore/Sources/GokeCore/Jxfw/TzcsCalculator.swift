@@ -404,8 +404,8 @@ public enum TzcsCalculator {
         .init(threshold: 233, score: 76), .init(threshold: 238, score: 74), .init(threshold: 243, score: 72),
         .init(threshold: 248, score: 70), .init(threshold: 253, score: 68), .init(threshold: 258, score: 66),
         .init(threshold: 263, score: 64), .init(threshold: 268, score: 62), .init(threshold: 274, score: 60),
-        .init(threshold: 294, score: 50), .init(threshold: 314, score: 40), .init(threshold: 334, score: 30),
-        .init(threshold: 354, score: 20), .init(threshold: 374, score: 10),
+        .init(threshold: 284, score: 50), .init(threshold: 294, score: 40), .init(threshold: 304, score: 30),
+        .init(threshold: 314, score: 20), .init(threshold: 324, score: 10),
     ]
 
     private static let run800FemaleUpper: [Step] = [
@@ -414,8 +414,8 @@ public enum TzcsCalculator {
         .init(threshold: 231, score: 76), .init(threshold: 236, score: 74), .init(threshold: 241, score: 72),
         .init(threshold: 246, score: 70), .init(threshold: 251, score: 68), .init(threshold: 256, score: 66),
         .init(threshold: 261, score: 64), .init(threshold: 266, score: 62), .init(threshold: 272, score: 60),
-        .init(threshold: 292, score: 50), .init(threshold: 312, score: 40), .init(threshold: 332, score: 30),
-        .init(threshold: 352, score: 20), .init(threshold: 372, score: 10),
+        .init(threshold: 282, score: 50), .init(threshold: 292, score: 40), .init(threshold: 302, score: 30),
+        .init(threshold: 312, score: 20), .init(threshold: 322, score: 10),
     ]
 
     // MARK: - 附加分加分表
@@ -583,19 +583,63 @@ public enum TzcsCalculator {
         return .fail
     }
 
+    /// Parses user-entered decimal text (supporting full-width digits/dots/minus and whitespace).
+    public static func parseDecimal(_ raw: String) -> Double? {
+        let text = normalizeNumericText(raw)
+        guard !text.isEmpty, let value = Double(text), value.isFinite else { return nil }
+        return value
+    }
+
+    /// Parses user-entered integer count (accepting integer-valued decimals like `"15.0"`).
+    public static func parseIntCount(_ raw: String) -> Int? {
+        let text = normalizeNumericText(raw)
+        guard !text.isEmpty else { return nil }
+        if let exact = Int(text) { return exact }
+        guard let d = Double(text), d.isFinite else { return nil }
+        let rounded = Int(d.rounded())
+        return abs(d - Double(rounded)) < 1e-6 ? rounded : nil
+    }
+
+    /// Converts meter-based height input (e.g. `1.75`) into centimeters (`175.0`).
+    public static func normalizeHeightCm(_ value: Double?) -> Double? {
+        value.map { v in (1.0...2.5).contains(v) ? round1(v * 100.0) : v }
+    }
+
+    /// Converts meter-based standing long jump input (e.g. `2.42`) into centimeters (`242.0`).
+    public static func normalizeJumpCm(_ value: Double?) -> Double? {
+        value.map { v in (0.5...4.0).contains(v) ? round1(v * 100.0) : v }
+    }
+
+    /// Parses endurance run duration text into total seconds.
+    /// Supports `3'45"`, `3'45`, `3′45`, `3:45`, `3分45秒`, `3分45.2秒`, `4分`, `4'`, `3.45` (3m45s), `225` / `225 秒`.
     public static func parseEnduranceSeconds(_ raw: String) -> Int? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = normalizeNumericText(raw)
         guard !text.isEmpty else { return nil }
 
-        // 匹配 m'ss" / m:ss / m分ss秒
-        if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分:：]\s*(\d{1,2})\s*["″”秒]?$"#),
-           m.count == 2,
+        // 匹配整分形式：4' / 4分 / 4分整
+        if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分]\s*整?$"#),
+           m.count == 1,
            let minVal = Int(m[0]),
-           let secVal = Int(m[1]),
-           (0...59).contains(secVal),
            (1...15).contains(minVal)
         {
-            return minVal * 60 + secVal
+            return minVal * 60
+        }
+
+        // 匹配 m'ss" / m:ss / m分ss.x秒（小数秒按国家标准向上取整）
+        if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分:：]\s*(\d{1,2}(?:\.\d+)?)\s*["″”秒sS]?$"#),
+           m.count == 2,
+           let minVal = Int(m[0]),
+           let secDouble = Double(m[1]),
+           secDouble.isFinite
+        {
+            let secVal = Int(ceil(secDouble - 1e-9))
+            if (0...59).contains(secVal), (1...15).contains(minVal) {
+                return minVal * 60 + secVal
+            }
+            if secVal == 60, (1...14).contains(minVal) {
+                return (minVal + 1) * 60
+            }
+            return nil
         }
 
         // 匹配 3.45 形式
@@ -611,10 +655,11 @@ public enum TzcsCalculator {
             return nil
         }
 
-        // 纯秒数
+        // 纯秒数（支持 "225 秒" / "225 s" / "225 S"）
         var stripped = text
         if stripped.hasSuffix("秒") { stripped.removeLast() }
-        if stripped.hasSuffix("s") { stripped.removeLast() }
+        if stripped.hasSuffix("s") || stripped.hasSuffix("S") { stripped.removeLast() }
+        stripped = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         if let secs = Int(stripped), (60...900).contains(secs) {
             return secs
         }
@@ -647,9 +692,15 @@ public enum TzcsCalculator {
             let raw = item.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if raw.isEmpty { continue }
 
-            if name.contains("身高") && !name.contains("体重") {
+            if name.contains("身高") && name.contains("体重") {
+                let nums = extractAllNumbers(raw)
+                if nums.count >= 2 {
+                    heightCm = normalizeHeightCm(nums[0])
+                    weightKg = nums[1]
+                }
+            } else if name.contains("身高") && !name.contains("体重") {
                 if let v = extractNumber(raw) {
-                    heightCm = (1.0...2.5).contains(v) ? round1(v * 100.0) : v
+                    heightCm = normalizeHeightCm(v)
                 }
             } else if name.contains("体重") && !name.contains("身高") && !name.contains("指数") && !name.uppercased().contains("BMI") {
                 if let v = extractNumber(raw) { weightKg = v }
@@ -661,7 +712,7 @@ public enum TzcsCalculator {
                 if let v = extractNumber(raw) { sitAndReachCm = v }
             } else if name.contains("立定跳远") {
                 if let v = extractNumber(raw) {
-                    standingLongJumpCm = (0.5...4.0).contains(v) ? round1(v * 100.0) : v
+                    standingLongJumpCm = normalizeJumpCm(v)
                 }
             } else if name.contains("引体向上") {
                 detectedGender = .male
@@ -736,10 +787,48 @@ public enum TzcsCalculator {
     }
 
     private static func extractNumber(_ raw: String) -> Double? {
+        let normalized = normalizeNumericText(raw)
         guard let regex = try? NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?"#) else { return nil }
-        let ns = raw as NSString
+        let ns = normalized as NSString
         let range = NSRange(location: 0, length: ns.length)
-        guard let match = regex.firstMatch(in: raw, range: range) else { return nil }
+        guard let match = regex.firstMatch(in: normalized, range: range) else { return nil }
         return Double(ns.substring(with: match.range))
+    }
+
+    private static func extractAllNumbers(_ raw: String) -> [Double] {
+        let normalized = normalizeNumericText(raw)
+        guard let regex = try? NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?"#) else { return [] }
+        let ns = normalized as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        return regex.matches(in: normalized, range: range).compactMap { match in
+            Double(ns.substring(with: match.range))
+        }
+    }
+
+    private static func normalizeNumericText(_ raw: String) -> String {
+        var result = ""
+        result.reserveCapacity(raw.count)
+        for ch in raw.trimmingCharacters(in: .whitespacesAndNewlines) {
+            switch ch {
+            case "０"..."９":
+                if let scalar = ch.unicodeScalars.first,
+                   let zeroScalar = UnicodeScalar("０").value as UInt32?,
+                   let asciiZero = UnicodeScalar(48 + (scalar.value - zeroScalar))
+                {
+                    result.append(Character(asciiZero))
+                } else {
+                    result.append(ch)
+                }
+            case "．", "。":
+                result.append(".")
+            case "－", "−", "—":
+                result.append("-")
+            case "：":
+                result.append(":")
+            default:
+                result.append(ch)
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
