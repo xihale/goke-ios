@@ -100,6 +100,8 @@ struct GokeRouteDestinationView: View {
             JxfwEvaluationView(targetCourseName: courseName)
         case .physicalTest:
             PhysicalTestHubView()
+        case .erke:
+            ErkeView()
         case .classrooms:
             EmptyClassroomsView()
         case .hotWater(let autoToggle):
@@ -108,6 +110,8 @@ struct GokeRouteDestinationView: View {
             HotWaterBillsView()
         case .workStudy:
             WorkStudyView()
+        case .repair:
+            RepairView()
         case .calendarSync:
             CalendarSyncView()
         case .dataManagement:

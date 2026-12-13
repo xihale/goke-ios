@@ -1803,6 +1803,15 @@ public struct PhysicalTestView: View {
         TzcsParse.summarizeReports(reports)
     }
 
+    private var graduationEstimate: TzcsGraduationEstimate {
+        let trimmedNo = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slots = TzcsGraduationEstimator.scoresFromReports(
+            reports,
+            studentNo: trimmedNo.isEmpty ? nil : trimmedNo
+        )
+        return TzcsGraduationEstimator.estimate(slots)
+    }
+
     private var activeReport: TzcsYearReport? {
         if let selectedYear, let found = reports.first(where: { $0.year == selectedYear }) {
             return found
@@ -1862,6 +1871,9 @@ public struct PhysicalTestView: View {
 
             if !reports.isEmpty {
                 summarySection
+                if graduationEstimate.status != .noData {
+                    TzcsGraduationBannerSection(estimate: graduationEstimate)
+                }
                 if let report = activeReport {
                     reportDetailsSection(report)
                 }

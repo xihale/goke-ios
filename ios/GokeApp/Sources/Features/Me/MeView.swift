@@ -15,6 +15,15 @@ private final class MeCampusSummaryCacheBox {
     var hasDecodedTzcs: Bool = false
     var lastTzcsData: Data?
     var physicalScore: String?
+
+    var hasDecodedErke: Bool = false
+    var lastErkeData: Data?
+    var erkeHoursText: String?
+
+    var hasDecodedRepair: Bool = false
+    var lastRepairStateData: Data?
+    var lastRepairPrefsData: Data?
+    var repairActiveCount: Int = 0
 }
 
 /// Root hub for the `Me` tab. Native iOS Settings-style `insetGrouped` list: a profile-style campus
@@ -45,6 +54,8 @@ struct MeView: View {
     @State private var jxfwStudentId: String?
     @State private var cachedWeightedGpa: Double?
     @State private var cachedPhysicalScore: String?
+    @State private var cachedErkeHoursText: String?
+    @State private var cachedRepairActiveCount: Int = 0
     @State private var campusSummaryCache = MeCampusSummaryCacheBox()
     @State private var reminderAuth: ReminderAuthorizationSnapshot = .denied
     @State private var calendarAuthState: EventKitAuthorizationState = .notDetermined
@@ -204,6 +215,12 @@ struct MeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
             Task { await refreshLiveStatuses() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .gokeCampusErkeCacheDidChange)) { _ in
+            Task { await refreshLiveStatuses() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gokeCampusRepairCacheDidChange)) { _ in
+            Task { await refreshLiveStatuses() }
+        }
     }
 
     // MARK: - Search Results
@@ -250,22 +267,22 @@ struct MeView: View {
             }
         } icon: {
             Image(systemName: item.systemImage)
-                .foregroundStyle(Self.badgeTint(forSection: item.section))
+                .foregroundStyle(Self.badgeTint(forSection: item.section, theme: theme))
         }
     }
 
-    private static func badgeTint(forSection section: String) -> Color {
+    private static func badgeTint(forSection section: String, theme: GokeTheme) -> Color {
         switch section {
-        case "学业", "校园服务": GokeTheme.native.accent
-        case "校园工具": .teal
-        case "设置", "偏好设置", "显示与交互": .indigo
-        case "课表与学期": .orange
-        case "数据与连接", "同步与数据": .green
-        case "关于", "更多": .gray
-        case "提醒与通知": .red
-        case "同步与数据", "数据与备份": .green
-        case "关于", "更多": GokeTheme.native.accent
-        default: .gray
+        case "学业", "校园服务", "课表与学期":
+            GokeIconTint.academic.color(in: theme)
+        case "校园工具":
+            GokeIconTint.campusTool.color(in: theme)
+        case "设置", "偏好设置", "显示与交互", "提醒与通知",
+             "数据与连接", "同步与数据", "数据与备份",
+             "关于", "更多":
+            GokeIconTint.neutral.color(in: theme)
+        default:
+            GokeIconTint.neutral.color(in: theme)
         }
     }
 
@@ -326,18 +343,19 @@ struct MeView: View {
     // MARK: - Sections
 
     private var academicSection: some View {
-        Section("学业") {
+        let academicTint = GokeIconTint.academic.color(in: theme)
+        return Section("学业") {
             navRow(
                 "课表与学期",
                 systemImage: "tablecells",
-                tint: .orange,
+                tint: academicTint,
                 route: .editTimetable
             )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
             navRow(
                 "教务通知",
                 systemImage: "bell.badge",
-                tint: .red,
+                tint: academicTint,
                 detail: unreadNotices > 0 ? "\(unreadNotices) 条未读" : nil,
                 detailColor: unreadNotices > 0 ? theme.accent : nil,
                 route: .jxfwNotices
@@ -345,27 +363,34 @@ struct MeView: View {
             navRow(
                 "成绩与绩点",
                 systemImage: "chart.bar.doc.horizontal",
-                tint: theme.accent,
+                tint: academicTint,
                 detail: cachedWeightedGpa.map { String(format: "均绩 %.2f", $0) },
                 route: .grades
             )
             navRow(
                 "体测成绩",
                 systemImage: "figure.run",
-                tint: .orange,
+                tint: academicTint,
                 detail: cachedPhysicalScore.map { "\($0) 分" },
                 route: .physicalTest
             )
             navRow(
+                "第二课堂",
+                systemImage: "star.circle",
+                tint: academicTint,
+                detail: cachedErkeHoursText,
+                route: .erke
+            )
+            navRow(
                 "选课",
                 systemImage: "books.vertical",
-                tint: .indigo,
+                tint: academicTint,
                 route: .courseSelection
             )
             navRow(
                 "教评",
                 systemImage: "pencil",
-                tint: .mint,
+                tint: academicTint,
                 route: .evaluation()
             )
             // 「成绩单直查」：只有一行标题，无副标题、无确认弹窗。每次点击都会在教务生成一条只发起、
@@ -378,7 +403,7 @@ struct MeView: View {
                         .lineLimit(1)
                 } icon: {
                     Image(systemName: "note.text")
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(academicTint)
                 }
                 .font(GokeTypography.body)
             }
@@ -387,88 +412,99 @@ struct MeView: View {
     }
 
     private var campusToolsSection: some View {
-        Section("校园工具") {
+        let toolTint = GokeIconTint.campusTool.color(in: theme)
+        return Section("校园工具") {
             navRow(
                 "空教室",
                 systemImage: "building.2",
-                tint: .teal,
+                tint: toolTint,
                 route: .classrooms
             )
             let hw = hotWaterStatusInfo
             navRow(
                 "智慧热水",
                 systemImage: "drop",
-                tint: .teal,
+                tint: toolTint,
                 detail: hw.text,
                 detailColor: hw.tint,
                 route: .hotWater()
             )
             navRow(
+                "校园报修",
+                systemImage: "wrench.and.screwdriver",
+                tint: toolTint,
+                detail: cachedRepairActiveCount > 0 ? "\(cachedRepairActiveCount) 单处理中" : nil,
+                detailColor: cachedRepairActiveCount > 0 ? theme.accent : nil,
+                route: .repair
+            )
+            navRow(
                 "勤工俭学",
                 systemImage: "briefcase",
-                tint: .mint,
+                tint: toolTint,
                 route: .workStudy
             )
         }
     }
 
     private var settingsSection: some View {
-        Section("设置") {
+        let neutralTint = GokeIconTint.neutral.color(in: theme)
+        return Section("设置") {
             navRow(
                 "外观",
                 systemImage: "circle.lefthalf.filled",
-                tint: .purple,
+                tint: neutralTint,
                 detail: appearanceName,
                 route: .appearance
             )
             navRow(
                 "显示与交互",
                 systemImage: "slider.horizontal.3",
-                tint: .gray,
+                tint: neutralTint,
                 route: .preferences
             )
             navRow(
                 "提醒与通知",
                 systemImage: "bell",
-                tint: .red,
+                tint: neutralTint,
                 detail: reminderStatusText,
                 route: .reminders
             )
             navRow(
                 "权限与可靠性",
                 systemImage: "checkmark.shield",
-                tint: .teal,
+                tint: neutralTint,
                 route: .reliability
             )
         }
     }
 
     private var dataConnectSection: some View {
-        Section("数据与连接") {
+        let neutralTint = GokeIconTint.neutral.color(in: theme)
+        return Section("数据与连接") {
             navRow(
                 "系统日历同步",
                 systemImage: "calendar.badge.clock",
-                tint: .red,
+                tint: neutralTint,
                 detail: calendarSyncStatusText,
                 route: .calendarSync
             )
             navRow(
                 "数据与备份",
                 systemImage: "arrow.up.arrow.down",
-                tint: .green,
+                tint: neutralTint,
                 route: .dataManagement
             )
             navRow(
                 "回收站",
                 systemImage: "trash",
-                tint: .gray,
+                tint: neutralTint,
                 detail: trashCount > 0 ? "\(trashCount)" : nil,
                 route: .trash
             )
             navRow(
                 "操作历史",
                 systemImage: "clock.arrow.circlepath",
-                tint: .gray,
+                tint: neutralTint,
                 route: .history
             )
         }
@@ -525,7 +561,7 @@ struct MeView: View {
             navRow(
                 "关于",
                 systemImage: "info.circle",
-                tint: .gray,
+                tint: GokeIconTint.neutral.color(in: theme),
                 detail: GokeAppVersion.shortLabel,
                 route: .about
             )
@@ -612,6 +648,9 @@ struct MeView: View {
         let defaults = container.appGroup.userDefaults
         let gradesData = defaults.data(forKey: Self.gradesCacheKey)
         let tzcsData = defaults.data(forKey: Self.tzcsCacheKey)
+        let erkeData = defaults.data(forKey: ErkeStorageKeys.stateCache)
+        let repairStateData = defaults.data(forKey: RepairStorageKeys.stateCache)
+        let repairPrefsData = defaults.data(forKey: RepairStorageKeys.quickDraftPrefs)
         let savedIds = defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []
         let calendarSyncFlag: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
             defaults.bool(forKey: Self.calendarSyncEnabledKey)
@@ -625,10 +664,17 @@ struct MeView: View {
             || campusSummaryCache.lastGradesData != gradesData
             || campusSummaryCache.lastPlanCodes != planCodes
         let needsTzcsDecode = !campusSummaryCache.hasDecodedTzcs || campusSummaryCache.lastTzcsData != tzcsData
+        let needsErkeDecode = !campusSummaryCache.hasDecodedErke || campusSummaryCache.lastErkeData != erkeData
+        let needsRepairDecode = !campusSummaryCache.hasDecodedRepair
+            || campusSummaryCache.lastRepairStateData != repairStateData
+            || campusSummaryCache.lastRepairPrefsData != repairPrefsData
         let existingGpa = campusSummaryCache.weightedGpa
         let existingPhysicalScore = campusSummaryCache.physicalScore
+        let existingErkeHours = campusSummaryCache.erkeHoursText
+        let existingRepairCount = campusSummaryCache.repairActiveCount
 
-        let summaryTask: Task<(gpa: Double?, physicalScore: String?), Never>? = (needsGradesDecode || needsTzcsDecode)
+        let summaryTask: Task<(gpa: Double?, physicalScore: String?, erkeHours: String?, repairCount: Int), Never>? =
+            (needsGradesDecode || needsTzcsDecode || needsErkeDecode || needsRepairDecode)
             ? Task.detached(priority: .utility) {
                 var gpa: Double? = existingGpa
                 if needsGradesDecode {
@@ -660,7 +706,36 @@ struct MeView: View {
                     existingPhysicalScore
                 }
 
-                return (gpa, score)
+                let erkeHours: String? = if needsErkeDecode {
+                    if let data = erkeData,
+                       let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data),
+                       let overview = decoded.overview {
+                        let formatted = overview.totalPeriods.rounded() == overview.totalPeriods
+                            ? String(format: "%.0f 学时", overview.totalPeriods)
+                            : String(format: "%.1f 学时", overview.totalPeriods)
+                        formatted
+                    } else {
+                        nil
+                    }
+                } else {
+                    existingErkeHours
+                }
+
+                let repairCount: Int = if needsRepairDecode {
+                    if let stateData = repairStateData,
+                       let decodedState = try? MintJSON.makeDecoder().decode(RepairState.self, from: stateData) {
+                        let localIds: Set<String> = repairPrefsData
+                            .flatMap { try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: $0) }?
+                            .locallyCompletedOrderIds ?? []
+                        decodedState.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: localIds) }.count
+                    } else {
+                        0
+                    }
+                } else {
+                    existingRepairCount
+                }
+
+                return (gpa, score, erkeHours, repairCount)
             }
             : nil
 
@@ -695,11 +770,26 @@ struct MeView: View {
                 campusSummaryCache.lastTzcsData = tzcsData
                 campusSummaryCache.physicalScore = summary.physicalScore
             }
+            if needsErkeDecode {
+                campusSummaryCache.hasDecodedErke = true
+                campusSummaryCache.lastErkeData = erkeData
+                campusSummaryCache.erkeHoursText = summary.erkeHours
+            }
+            if needsRepairDecode {
+                campusSummaryCache.hasDecodedRepair = true
+                campusSummaryCache.lastRepairStateData = repairStateData
+                campusSummaryCache.lastRepairPrefsData = repairPrefsData
+                campusSummaryCache.repairActiveCount = summary.repairCount
+            }
             cachedWeightedGpa = campusSummaryCache.weightedGpa
             cachedPhysicalScore = campusSummaryCache.physicalScore
+            cachedErkeHoursText = campusSummaryCache.erkeHoursText
+            cachedRepairActiveCount = campusSummaryCache.repairActiveCount
         } else {
             cachedWeightedGpa = existingGpa
             cachedPhysicalScore = existingPhysicalScore
+            cachedErkeHoursText = existingErkeHours
+            cachedRepairActiveCount = existingRepairCount
         }
 
         _ = await hotWaterHydrate
@@ -837,10 +927,20 @@ private enum MeSettingsSearchCatalog {
             id: "physicalTest",
             title: "体测成绩",
             section: "学业",
-            subtitle: "体测报告与成绩计算器",
-            keywords: ["体测", "计算器", "体育", "跑步", "肺活量", "bmi", "引体向上", "仰卧起坐", "跳远", "体前屈", "tzcs"],
+            subtitle: "体测报告、毕业预估与成绩计算器",
+            keywords: ["体测", "计算器", "毕业", "体育", "跑步", "肺活量", "bmi", "引体向上", "仰卧起坐", "跳远", "体前屈", "tzcs"],
             systemImage: "figure.run",
             route: .physicalTest,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "erke",
+            title: "第二课堂",
+            section: "学业",
+            subtitle: "学时进度、已报活动与活动广场",
+            keywords: ["第二课堂", "二课", "学时", "活动", "劳动学时", "报名", "erke"],
+            systemImage: "star.circle",
+            route: .erke,
             isTopLevel: true
         ),
         MeSettingsSearchItem(
@@ -861,6 +961,16 @@ private enum MeSettingsSearchCatalog {
             keywords: ["热水", "智慧热水", "水表", "洗澡", "蓝牙", "余额", "欠费", "账单", "hotwater", "ble"],
             systemImage: "drop",
             route: .hotWater(),
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "repair",
+            title: "校园报修",
+            section: "校园工具",
+            subtitle: "宿舍报修、工单进度与评价",
+            keywords: ["报修", "校园报修", "宿舍维修", "后勤", "空调", "水电", "工单", "hqgl", "repair"],
+            systemImage: "wrench.and.screwdriver",
+            route: .repair,
             isTopLevel: true
         ),
         MeSettingsSearchItem(

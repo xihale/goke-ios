@@ -880,28 +880,75 @@ public struct ReminderSettingsView: View {
         }
     }
 
+    private var backgroundRefreshStatusText: (label: String, isAvailable: Bool) {
+        #if canImport(UIKit)
+        switch UIApplication.shared.backgroundRefreshStatus {
+        case .available:
+            return ("已开启", true)
+        case .denied:
+            return ("已关闭", false)
+        case .restricted:
+            return ("受系统限制", false)
+        @unknown default:
+            return ("未知", false)
+        }
+        #else
+        return ("不可用", false)
+        #endif
+    }
+
     private var liveActivitySection: some View {
-        Section {
+        let bgRefresh = backgroundRefreshStatusText
+        return Section {
             Toggle(
                 "灵动岛课程提醒",
                 isOn: Binding(
                     get: { settingsStore.liveActivityEnabled },
-                    set: { settingsStore.liveActivityEnabled = $0 }
+                    set: { enabled in
+                        settingsStore.liveActivityEnabled = enabled
+                        Task {
+                            if enabled {
+                                await container.liveActivityManager.sync(snapshot: container.snapshot)
+                            } else {
+                                await container.liveActivityManager.endAll()
+                            }
+                            liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
+                            activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+                        }
+                    }
                 )
             )
 
-            LabeledContent("系统权限") {
+            LabeledContent("实时活动权限") {
                 Text(liveActivitiesEnabled ? "已开启" : "未开启")
                     .foregroundStyle(liveActivitiesEnabled ? theme.success : theme.muted)
             }
 
-            LabeledContent("当前状态") {
-                Text(liveActivitiesEnabled ? (activeLiveCourseId != nil ? "正在显示课程" : "待命中") : "未运行")
-                    .foregroundStyle(liveActivitiesEnabled && activeLiveCourseId != nil ? theme.accent : .secondary)
+            LabeledContent("后台 App 刷新") {
+                Text(bgRefresh.label)
+                    .foregroundStyle(bgRefresh.isAvailable ? theme.success : theme.modified)
             }
 
-            if liveActivitiesEnabled {
-                Button("立即检查并显示当前课程") {
+            LabeledContent("当前状态") {
+                let statusText: String = {
+                    if !settingsStore.liveActivityEnabled {
+                        return "已关闭"
+                    }
+                    if !liveActivitiesEnabled {
+                        return "待系统开启"
+                    }
+                    return activeLiveCourseId != nil ? "正在显示课程" : "待命中"
+                }()
+                Text(statusText)
+                    .foregroundStyle(
+                        settingsStore.liveActivityEnabled && liveActivitiesEnabled && activeLiveCourseId != nil
+                            ? theme.accent
+                            : .secondary
+                    )
+            }
+
+            if settingsStore.liveActivityEnabled && liveActivitiesEnabled {
+                Button("立即检查并更新课程状态") {
                     Task {
                         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
                         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
@@ -926,15 +973,17 @@ public struct ReminderSettingsView: View {
                         }
                     }
                 }
-            } else {
-                Button("前往系统设置开启") {
+            }
+
+            if !liveActivitiesEnabled || !bgRefresh.isAvailable {
+                Button("前往系统设置开启权限") {
                     SettingsUIHelpers.openAppSettings()
                 }
             }
         } header: {
-            Text("灵动岛与实时活动")
+            Text("灵动岛与后台刷新")
         } footer: {
-            Text("开启后，开课前 45 分钟会在锁屏与灵动岛自动显示下一节课的时间和教室。")
+            Text("开启后，开课前 45 分钟会在锁屏与灵动岛显示课程时间与教室；同时开启系统「后台 App 刷新」可保持提醒队列与小组件持续校准。")
         }
     }
 

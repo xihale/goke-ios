@@ -1,0 +1,1314 @@
+import Foundation
+import GokeCore
+import GokeShared
+import SwiftUI
+#if canImport(PhotosUI)
+import PhotosUI
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Repair Local Cache Keys
+
+enum RepairStorageKeys {
+    static let stateCache = "app.goke.ios.campus.repairState.v1"
+    static let quickDraftPrefs = "app.goke.ios.campus.repairQuickDraftPrefs.v1"
+}
+
+extension Notification.Name {
+    static let gokeCampusRepairCacheDidChange = Notification.Name("app.goke.ios.campus.repairCacheDidChange")
+}
+
+// MARK: - RepairView (General Affairs Repair / 校园报修)
+
+public struct RepairView: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
+
+    @State private var state: RepairState = RepairState()
+    @State private var prefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs()
+    @State private var isAuthenticatedSession: Bool = false
+    @State private var errorMessage: String?
+
+    @State private var showLoginSheet: Bool = false
+    @State private var showLogoutConfirm: Bool = false
+    @State private var showSubmitSheet: Bool = false
+    @State private var selectedOrder: RepairOrder?
+
+    public init() {}
+
+    private var isSupported: Bool {
+        container.repairClient.isSupported
+    }
+
+    private var activeOrders: [RepairOrder] {
+        state.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: prefs.locallyCompletedOrderIds) }
+    }
+
+    private var historyOrders: [RepairOrder] {
+        state.orders.filter { !$0.isEffectivelyActive(locallyCompletedIds: prefs.locallyCompletedOrderIds) }
+    }
+
+    public var body: some View {
+        List {
+            if !isSupported {
+                unsupportedBannerSection
+            }
+
+            if let errorMessage, !errorMessage.isEmpty {
+                Section {
+                    Label {
+                        Text(errorMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(theme.error)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(theme.error)
+                    }
+                }
+                .listRowBackground(theme.errorContainer)
+            }
+
+            if state.orders.isEmpty {
+                emptyOrdersSection
+            } else {
+                if !activeOrders.isEmpty {
+                    Section {
+                        ForEach(activeOrders) { order in
+                            orderRowButton(order, isHistory: false)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button {
+                                        toggleLocalCompleted(orderId: order.id, completed: true)
+                                    } label: {
+                                        Label("标记完工", systemImage: "checkmark.circle")
+                                    }
+                                    .tint(theme.accent)
+                                }
+                        }
+                    } header: {
+                        Text("进行中（\(activeOrders.count)）")
+                    } footer: {
+                        Text("提交超过 \(RepairConstants.autoCompleteDays) 天的未完结工单将自动归入历史记录，也可左滑手动标记完工。")
+                    }
+                }
+
+                if !historyOrders.isEmpty {
+                    Section("历史工单（\(historyOrders.count)）") {
+                        ForEach(historyOrders) { order in
+                            orderRowButton(order, isHistory: true)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    if prefs.locallyCompletedOrderIds.contains(String(order.id)) {
+                                        Button {
+                                            toggleLocalCompleted(orderId: order.id, completed: false)
+                                        } label: {
+                                            Label("移回进行中", systemImage: "arrow.uturn.backward")
+                                        }
+                                        .tint(.teal)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .gokeDetailScreen(title: "校园报修")
+        .refreshable {
+            await refreshOrders(allowInteractiveLogin: false)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Task { await refreshOrders(allowInteractiveLogin: true) }
+                } label: {
+                    if state.phase == .loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(state.phase == .loading || !isSupported)
+                .accessibilityLabel("刷新报修工单")
+
+                Button {
+                    if !isAuthenticatedSession && isSupported {
+                        showLoginSheet = true
+                    } else {
+                        showSubmitSheet = true
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .disabled(!isSupported)
+                .accessibilityLabel("新建报修")
+
+                Menu {
+                    Button {
+                        showLoginSheet = true
+                    } label: {
+                        Label(isAuthenticatedSession ? "切换账号" : "登录账号", systemImage: "person.badge.key")
+                    }
+                    .disabled(!isSupported)
+
+                    if isAuthenticatedSession || !state.orders.isEmpty {
+                        Button(role: .destructive) {
+                            showLogoutConfirm = true
+                        } label: {
+                            Label("退出登录并清除缓存", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("更多操作")
+            }
+        }
+        .sheet(isPresented: $showLoginSheet) {
+            RepairLoginSheet {
+                isAuthenticatedSession = true
+                Task { await refreshOrders(allowInteractiveLogin: false) }
+            }
+            .gokeSheet(detents: [.medium, .large])
+        }
+        .sheet(isPresented: $showSubmitSheet) {
+            RepairSubmitSheet(
+                state: $state,
+                prefs: $prefs,
+                onPrefsChanged: { savePrefs($0) },
+                onSubmitted: {
+                    Task { await refreshOrders(allowInteractiveLogin: false) }
+                }
+            )
+            .gokeSheet(detents: [.large])
+        }
+        .sheet(item: $selectedOrder) { order in
+            RepairOrderDetailSheet(
+                order: order,
+                isLocallyCompleted: prefs.locallyCompletedOrderIds.contains(String(order.id)),
+                onToggleLocalCompleted: { completed in
+                    toggleLocalCompleted(orderId: order.id, completed: completed)
+                },
+                onMutated: {
+                    Task { await refreshOrders(allowInteractiveLogin: false) }
+                }
+            )
+            .gokeSheet(detents: [.large])
+        }
+        .confirmationDialog("退出校园报修登录", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
+            Button("退出并清除本地缓存", role: .destructive) {
+                Task { await logout() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除本地保存的报修登录凭据与工单缓存。")
+        }
+        .task {
+            loadLocalCache()
+            await bootstrapSessionIfPossible()
+        }
+    }
+
+    // MARK: - Sections & Rows
+
+    private var unsupportedBannerSection: some View {
+        Section {
+            Label {
+                Text("当前开源构建未包含校园报修私有协议适配器，仅支持界面预览；请使用官方安装包。")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.ink)
+            } icon: {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(theme.accent)
+            }
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private var emptyOrdersSection: some View {
+        Section {
+            ContentUnavailableView {
+                Label(
+                    isSupported ? "暂无报修工单" : "暂无本地工单缓存",
+                    systemImage: "wrench.and.screwdriver"
+                )
+            } description: {
+                Text(
+                    isSupported
+                        ? "登录统一身份认证后可查看历史工单或点击右上角 + 提交新宿舍报修。"
+                        : "当前构建未包含适配器，无法在线查询或提交报修。"
+                )
+            } actions: {
+                if isSupported {
+                    Button(isAuthenticatedSession ? "新建报修" : "登录并同步") {
+                        if isAuthenticatedSession {
+                            showSubmitSheet = true
+                        } else {
+                            showLoginSheet = true
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private func orderRowButton(_ order: RepairOrder, isHistory: Bool) -> some View {
+        Button {
+            selectedOrder = order
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: GokeSpacing.sm) {
+                    Text(order.smallName.isEmpty ? "宿舍报修" : order.smallName)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    orderStatusBadge(order, isHistory: isHistory)
+                }
+
+                if !order.content.isEmpty {
+                    Text(order.content)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                let location = [order.schoolName, order.buildingName, order.address]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                if !location.isEmpty {
+                    Label(location, systemImage: "mappin.and.ellipse")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                HStack {
+                    if !order.dateCreated.isEmpty {
+                        Text(order.dateCreated)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if order.isAutoCompletedByAge() {
+                        Text("超 \(RepairConstants.autoCompleteDays) 天自动归档")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if prefs.locallyCompletedOrderIds.contains(String(order.id)) {
+                        Text("已本地标记完工")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if !order.workerName.isEmpty {
+                        Text("维修师傅：\(order.workerName)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .tint(.primary)
+    }
+
+    private func orderStatusBadge(_ order: RepairOrder, isHistory: Bool) -> some View {
+        let label: String = {
+            if order.isAutoCompletedByAge() || prefs.locallyCompletedOrderIds.contains(String(order.id)) {
+                return "已完成"
+            }
+            return order.statusName.isEmpty ? (isHistory ? "已完成" : "处理中") : order.statusName
+        }()
+
+        let tint: Color = {
+            if label.contains("取消") || label.contains("已完成") || label.contains("已完工") || label.contains("已评价") {
+                return .secondary
+            }
+            if label.contains("待评价") {
+                return .orange
+            }
+            if label.contains("维修") || label.contains("派单") || label.contains("受理") {
+                return .teal
+            }
+            return theme.accent
+        }()
+
+        return Text(label)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.14), in: Capsule())
+            .foregroundStyle(tint)
+    }
+
+    // MARK: - Persistence & Networking
+
+    private func loadLocalCache() {
+        let defaults = container.appGroup.userDefaults
+        if let data = defaults.data(forKey: RepairStorageKeys.stateCache),
+           let decoded = try? MintJSON.makeDecoder().decode(RepairState.self, from: data)
+        {
+            state = decoded
+        }
+        if let data = defaults.data(forKey: RepairStorageKeys.quickDraftPrefs),
+           let decoded = try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: data)
+        {
+            prefs = decoded
+        }
+    }
+
+    private func persistState(_ next: RepairState) {
+        let defaults = container.appGroup.userDefaults
+        if let data = try? MintJSON.makeEncoder().encode(next) {
+            defaults.set(data, forKey: RepairStorageKeys.stateCache)
+            NotificationCenter.default.post(name: .gokeCampusRepairCacheDidChange, object: nil)
+        }
+    }
+
+    private func savePrefs(_ next: RepairQuickDraftPrefs) {
+        prefs = next
+        let defaults = container.appGroup.userDefaults
+        if let data = try? MintJSON.makeEncoder().encode(next) {
+            defaults.set(data, forKey: RepairStorageKeys.quickDraftPrefs)
+            NotificationCenter.default.post(name: .gokeCampusRepairCacheDidChange, object: nil)
+        }
+    }
+
+    private func toggleLocalCompleted(orderId: Int, completed: Bool) {
+        var next = prefs
+        if completed {
+            next.locallyCompletedOrderIds.insert(String(orderId))
+        } else {
+            next.locallyCompletedOrderIds.remove(String(orderId))
+        }
+        savePrefs(next)
+        actions.showToast(message: completed ? "已标记为本地完工" : "已移回进行中")
+    }
+
+    private func bootstrapSessionIfPossible() async {
+        guard isSupported else { return }
+        let creds = await container.repairCredentials()
+        guard let account = creds.account, let password = creds.password,
+              !account.isEmpty, !password.isEmpty
+        else {
+            return
+        }
+        do {
+            try await container.repairClient.login(username: account, password: password)
+            isAuthenticatedSession = true
+            await refreshOrders(allowInteractiveLogin: false)
+        } catch {
+            if state.orders.isEmpty {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshOrders(allowInteractiveLogin: Bool) async {
+        guard isSupported else { return }
+        if !isAuthenticatedSession {
+            let creds = await container.repairCredentials()
+            if let account = creds.account, let password = creds.password,
+               !account.isEmpty, !password.isEmpty
+            {
+                do {
+                    try await container.repairClient.login(username: account, password: password)
+                    isAuthenticatedSession = true
+                } catch {
+                    errorMessage = error.localizedDescription
+                    if allowInteractiveLogin { showLoginSheet = true }
+                    return
+                }
+            } else {
+                if allowInteractiveLogin { showLoginSheet = true }
+                return
+            }
+        }
+
+        state.phase = .loading
+        errorMessage = nil
+        do {
+            let orders = try await container.repairClient.fetchOrders()
+            var updated = state
+            updated.orders = orders
+            updated.phase = .idle
+            updated.message = nil
+            updated.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
+            state = updated
+            persistState(updated)
+        } catch let err as RepairError where err.kind == .session || err.kind == .credentials {
+            isAuthenticatedSession = false
+            state.phase = .error
+            errorMessage = err.localizedDescription
+            if allowInteractiveLogin { showLoginSheet = true }
+        } catch {
+            state.phase = .error
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func logout() async {
+        await container.clearRepairCredentials()
+        isAuthenticatedSession = false
+        state = RepairState()
+        errorMessage = nil
+        container.appGroup.userDefaults.removeObject(forKey: RepairStorageKeys.stateCache)
+        NotificationCenter.default.post(name: .gokeCampusRepairCacheDidChange, object: nil)
+        actions.showToast(message: "已退出校园报修登录")
+    }
+}
+
+// MARK: - RepairLoginSheet
+
+private struct RepairLoginSheet: View {
+    let onSuccess: () -> Void
+
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var account: String = ""
+    @State private var password: String = ""
+    @State private var isSubmitting: Bool = false
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("学号") {
+                        TextField("统一身份认证学号", text: $account)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .textContentType(.username)
+                    }
+                    LabeledContent("密码") {
+                        SecureField("统一身份认证密码", text: $password)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(.password)
+                    }
+                } header: {
+                    Text("统一身份认证登录")
+                } footer: {
+                    Text("后勤报修系统仅在前台操作时连接，凭据加密保存在本机钥匙串中。")
+                }
+
+                if let errorText {
+                    Section {
+                        Text(errorText)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await submitLogin() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isSubmitting {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(isSubmitting ? "登录中…" : "登录")
+                                .font(.body.weight(.semibold))
+                            Spacer()
+                        }
+                    }
+                    .disabled(
+                        isSubmitting
+                            || account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || password.isEmpty
+                    )
+                }
+            }
+            .navigationTitle("登录校园报修")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task {
+                let creds = await container.repairCredentials()
+                if account.isEmpty, let savedAccount = creds.account {
+                    account = savedAccount
+                }
+                if password.isEmpty, let savedPassword = creds.password {
+                    password = savedPassword
+                }
+            }
+        }
+    }
+
+    private func submitLogin() async {
+        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAccount.isEmpty, !password.isEmpty else { return }
+        isSubmitting = true
+        errorText = nil
+        defer { isSubmitting = false }
+        do {
+            try await container.repairClient.login(username: trimmedAccount, password: password)
+            await container.saveRepairCredentials(account: trimmedAccount, password: password)
+            actions.showToast(message: "校园报修登录成功")
+            onSuccess()
+            dismiss()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - RepairOrderDetailSheet
+
+private struct RepairOrderDetailSheet: View {
+    let order: RepairOrder
+    let isLocallyCompleted: Bool
+    let onToggleLocalCompleted: (Bool) -> Void
+    let onMutated: () -> Void
+
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var detail: RepairOrderDetail?
+    @State private var ratings: [RepairRating] = []
+    @State private var isLoading: Bool = false
+    @State private var isSubmittingAction: Bool = false
+    @State private var showCancelConfirm: Bool = false
+    @State private var ratingStars: Int = 5
+    @State private var ratingMemo: String = ""
+    @State private var localCompletedFlag: Bool = false
+    @State private var loadError: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("工单信息") {
+                    LabeledContent("报修项目", value: order.smallName.isEmpty ? "宿舍报修" : order.smallName)
+                    LabeledContent("当前状态", value: order.statusName.isEmpty ? "—" : order.statusName)
+                    if !order.dateCreated.isEmpty {
+                        LabeledContent("提交时间") {
+                            Text(order.dateCreated).monospacedDigit()
+                        }
+                    }
+                    let address = detail?.repairAddress.isEmpty == false
+                        ? detail!.repairAddress
+                        : [order.schoolName, order.buildingName, order.address].filter { !$0.isEmpty }.joined(separator: " ")
+                    if !address.isEmpty {
+                        LabeledContent("报修地点", value: address)
+                    }
+                    let content = detail?.repairContent.isEmpty == false ? detail!.repairContent : order.content
+                    if !content.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("故障描述")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(content)
+                                .font(.subheadline)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+
+                if !order.workerName.isEmpty || !order.workerPhone.isEmpty {
+                    Section("维修人员") {
+                        if !order.workerName.isEmpty {
+                            LabeledContent("维修师傅", value: order.workerName)
+                        }
+                        if !order.workerPhone.isEmpty {
+                            Button {
+                                let digits = order.workerPhone.filter { $0.isNumber || $0 == "+" }
+                                if let url = URL(string: "tel://\(digits)") {
+                                    openURL(url)
+                                }
+                            } label: {
+                                LabeledContent("联系电话") {
+                                    Text(order.workerPhone)
+                                        .monospacedDigit()
+                                        .foregroundStyle(theme.accent)
+                                }
+                            }
+                            .tint(.primary)
+                        }
+                    }
+                }
+
+                if let timeline = detail?.timeline, !timeline.isEmpty {
+                    Section("处理进度") {
+                        ForEach(Array(timeline.enumerated()), id: \.offset) { _, node in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(node.title)
+                                        .font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    if !node.time.isEmpty {
+                                        Text(node.time)
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                ForEach(Array(node.details.enumerated()), id: \.offset) { _, field in
+                                    Text("\(field.label)：\(field.value)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                if !ratings.isEmpty {
+                    Section("已有评价") {
+                        ForEach(Array(ratings.enumerated()), id: \.offset) { _, r in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 4) {
+                                    ForEach(1...5, id: \.self) { star in
+                                        Image(systemName: star <= r.stars ? "star.fill" : "star")
+                                            .font(.caption)
+                                            .foregroundStyle(star <= r.stars ? .orange : .secondary)
+                                    }
+                                    Spacer()
+                                    if !r.dateCreated.isEmpty {
+                                        Text(r.dateCreated)
+                                            .font(.caption2)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if !r.content.isEmpty {
+                                    Text(r.content)
+                                        .font(.subheadline)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if order.canRate && container.repairClient.isSupported {
+                    Section("服务评价") {
+                        HStack {
+                            Text("评分")
+                            Spacer()
+                            HStack(spacing: 6) {
+                                ForEach(1...5, id: \.self) { star in
+                                    Button {
+                                        ratingStars = star
+                                    } label: {
+                                        Image(systemName: star <= ratingStars ? "star.fill" : "star")
+                                            .font(.title3)
+                                            .foregroundStyle(star <= ratingStars ? .orange : .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("\(star) 星")
+                                }
+                            }
+                        }
+
+                        TextField("评价留言（选填）", text: $ratingMemo, axis: .vertical)
+                            .lineLimit(2...4)
+
+                        Button {
+                            Task { await submitRating() }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if isSubmittingAction {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text("提交评价")
+                                    .font(.body.weight(.semibold))
+                                Spacer()
+                            }
+                        }
+                        .disabled(isSubmittingAction)
+                    }
+                }
+
+                if let loadError {
+                    Section {
+                        Text(loadError)
+                            .font(.caption)
+                            .foregroundStyle(theme.error)
+                    }
+                }
+
+                Section("工单操作") {
+                    if order.isActive && !order.isAutoCompletedByAge() {
+                        Button(localCompletedFlag ? "移回进行中" : "本地标记已完工") {
+                            localCompletedFlag.toggle()
+                            onToggleLocalCompleted(localCompletedFlag)
+                        }
+                    }
+
+                    if order.canCancel && container.repairClient.isSupported {
+                        Button("撤销报修单", role: .destructive) {
+                            showCancelConfirm = true
+                        }
+                        .disabled(isSubmittingAction)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("工单详情")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                if isLoading {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .confirmationDialog("撤销报修单", isPresented: $showCancelConfirm, titleVisibility: .visible) {
+                Button("确认撤销", role: .destructive) {
+                    Task { await cancelOrder() }
+                }
+                Button("保留工单", role: .cancel) {}
+            } message: {
+                Text("撤销后该工单将被取消，无法恢复。")
+            }
+            .task {
+                localCompletedFlag = isLocallyCompleted
+                await loadDetailAndRatings()
+            }
+        }
+    }
+
+    private func loadDetailAndRatings() async {
+        guard container.repairClient.isSupported else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            async let detailTask = container.repairClient.fetchOrderDetail(orderId: order.id)
+            async let ratingsTask = container.repairClient.fetchRatings(orderId: order.id)
+            detail = try await detailTask
+            ratings = (try? await ratingsTask) ?? []
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func cancelOrder() async {
+        isSubmittingAction = true
+        defer { isSubmittingAction = false }
+        do {
+            try await container.repairClient.cancelOrder(orderId: order.id)
+            actions.showToast(message: "已撤销报修单")
+            onMutated()
+            dismiss()
+        } catch {
+            actions.showToast(message: "撤销失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func submitRating() async {
+        isSubmittingAction = true
+        defer { isSubmittingAction = false }
+        let memo = String(ratingMemo.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxRatingMemoLength))
+        do {
+            let msg = try await container.repairClient.submitRating(
+                orderId: order.id,
+                num: order.num,
+                stars: ratingStars,
+                memo: memo
+            )
+            actions.showToast(message: msg.isEmpty ? "评价已提交" : msg)
+            onMutated()
+            dismiss()
+        } catch {
+            actions.showToast(message: "评价提交失败：\(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - RepairSubmitSheet
+
+private struct RepairSubmitSheet: View {
+    private struct UploadedPhotoItem: Identifiable {
+        let id = UUID()
+        let serverIndex: Int
+        let jpegData: Data
+    }
+
+    @Binding var state: RepairState
+    @Binding var prefs: RepairQuickDraftPrefs
+    let onPrefsChanged: (RepairQuickDraftPrefs) -> Void
+    let onSubmitted: () -> Void
+
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedSchoolId: String = ""
+    @State private var selectedBuildingId: String = ""
+    @State private var address: String = ""
+    @State private var selectedCategoryName: String = ""
+    @State private var selectedFaultId: String = ""
+    @State private var selectedAcBrand: String = RepairConstants.acBrands.first ?? "美的"
+    @State private var content: String = ""
+    @State private var phone: String = ""
+    @State private var onTime: String = ""
+
+    @State private var isLoadingMeta: Bool = false
+    @State private var isLoadingBuildings: Bool = false
+    @State private var isUploadingPhoto: Bool = false
+    @State private var isSubmitting: Bool = false
+    @State private var uploadedPhotos: [UploadedPhotoItem] = []
+    @State private var formError: String?
+
+    #if canImport(PhotosUI)
+    @State private var pickedPhotoItem: PhotosPickerItem?
+    #endif
+
+    private var currentBuildings: [RepairBuilding] {
+        state.buildingsBySchool[selectedSchoolId] ?? []
+    }
+
+    private var currentFaultItems: [RepairFaultType] {
+        state.faultCategories.first(where: { $0.largeName == selectedCategoryName })?.items ?? []
+    }
+
+    private var selectedFaultType: RepairFaultType? {
+        currentFaultItems.first(where: { $0.id == selectedFaultId })
+    }
+
+    private var canSubmit: Bool {
+        !isSubmitting
+            && !isUploadingPhoto
+            && !selectedSchoolId.isEmpty
+            && !selectedBuildingId.isEmpty
+            && !selectedFaultId.isEmpty
+            && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !prefs.presets.isEmpty {
+                    Section("常用位置") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: GokeSpacing.sm) {
+                                ForEach(prefs.presets) { preset in
+                                    Button {
+                                        applyPreset(preset)
+                                    } label: {
+                                        Text(preset.label)
+                                            .font(.caption.weight(.medium))
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                (prefs.activePresetId == preset.id ? theme.accent : theme.surfaceHighest)
+                                                    .opacity(prefs.activePresetId == preset.id ? 0.18 : 1.0),
+                                                in: Capsule()
+                                            )
+                                            .foregroundStyle(prefs.activePresetId == preset.id ? theme.accent : .primary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Section("报修位置") {
+                    Picker("校区", selection: $selectedSchoolId) {
+                        Text("请选择校区").tag("")
+                        ForEach(state.schools) { school in
+                            Text(school.name).tag(school.id)
+                        }
+                    }
+
+                    Picker("楼栋", selection: $selectedBuildingId) {
+                        if isLoadingBuildings {
+                            Text("加载楼栋中…").tag("")
+                        } else {
+                            Text("请选择楼栋").tag("")
+                            ForEach(currentBuildings) { building in
+                                Text(building.name).tag(building.id)
+                            }
+                        }
+                    }
+                    .disabled(selectedSchoolId.isEmpty || isLoadingBuildings)
+
+                    LabeledContent("房间号 / 位置") {
+                        TextField("如 西三 408", text: $address)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+
+                Section("故障信息") {
+                    Picker("故障大类", selection: $selectedCategoryName) {
+                        Text("请选择分类").tag("")
+                        ForEach(state.faultCategories, id: \.largeName) { group in
+                            Text(group.largeName).tag(group.largeName)
+                        }
+                    }
+
+                    Picker("具体项目", selection: $selectedFaultId) {
+                        Text("请选择项目").tag("")
+                        ForEach(currentFaultItems) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                    .disabled(currentFaultItems.isEmpty)
+
+                    if selectedFaultType?.requiresAcBrand == true {
+                        Picker("空调品牌", selection: $selectedAcBrand) {
+                            ForEach(RepairConstants.acBrands, id: \.self) { brand in
+                                Text(brand).tag(brand)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("请描述具体故障现象", text: $content, axis: .vertical)
+                            .lineLimit(3...6)
+                        HStack {
+                            Spacer()
+                            Text("\(content.count)/\(RepairConstants.maxContentLength)")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(content.count > RepairConstants.maxContentLength ? theme.error : .secondary)
+                        }
+                    }
+                }
+
+                Section("联系方式与预约") {
+                    LabeledContent("联系电话") {
+                        TextField("便于师傅联系", text: $phone)
+                            .multilineTextAlignment(.trailing)
+                            #if os(iOS)
+                            .keyboardType(.phonePad)
+                            #endif
+                    }
+                    LabeledContent("预约时段") {
+                        TextField("选填，如 下午 3 点后", text: $onTime)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+
+                photoSection
+
+                if let formError {
+                    Section {
+                        Text(formError)
+                            .font(.subheadline)
+                            .foregroundStyle(theme.error)
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
+            .navigationTitle("新建报修")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        Task { await container.repairClient.resetPendingPhotos() }
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await submitRepair() }
+                    } label: {
+                        if isSubmitting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("提交")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .disabled(!canSubmit)
+                }
+            }
+            .onChange(of: selectedSchoolId) { _, newSchoolId in
+                guard !newSchoolId.isEmpty else {
+                    selectedBuildingId = ""
+                    return
+                }
+                if !currentBuildings.contains(where: { $0.id == selectedBuildingId }) {
+                    selectedBuildingId = ""
+                }
+                if state.buildingsBySchool[newSchoolId]?.isEmpty ?? true {
+                    Task { await loadBuildings(for: newSchoolId) }
+                }
+            }
+            .onChange(of: selectedCategoryName) { _, _ in
+                if !currentFaultItems.contains(where: { $0.id == selectedFaultId }) {
+                    selectedFaultId = currentFaultItems.first?.id ?? ""
+                }
+            }
+            #if canImport(PhotosUI)
+            .onChange(of: pickedPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                pickedPhotoItem = nil
+                Task { await handlePickedPhoto(newItem) }
+            }
+            #endif
+            .task {
+                await container.repairClient.resetPendingPhotos()
+                await loadMetadata()
+                prefillFromPresetOrHistory()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var photoSection: some View {
+        Section {
+            if !uploadedPhotos.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GokeSpacing.sm) {
+                        ForEach(uploadedPhotos) { item in
+                            ZStack(alignment: .topTrailing) {
+                                #if canImport(UIKit)
+                                if let uiImage = UIImage(data: item.jpegData) {
+                                    Image(uiImage: uiImage)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 72, height: 72)
+                                        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                                }
+                                #else
+                                RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                                    .fill(theme.surfaceHighest)
+                                    .frame(width: 72, height: 72)
+                                #endif
+
+                                Button {
+                                    Task { await removePhoto(item) }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.white, theme.error)
+                                }
+                                .offset(x: 4, y: -4)
+                                .accessibilityLabel("删除照片")
+                            }
+                            .padding(.top, 4)
+                            .padding(.trailing, 4)
+                        }
+                    }
+                }
+            }
+
+            #if canImport(PhotosUI)
+            if uploadedPhotos.count < RepairConstants.maxPhotos {
+                PhotosPicker(
+                    selection: $pickedPhotoItem,
+                    matching: .images,
+                    photoLibrary: .shared()
+                ) {
+                    HStack {
+                        Label(
+                            isUploadingPhoto ? "上传照片中…" : "添加现场照片（\(uploadedPhotos.count)/\(RepairConstants.maxPhotos)）",
+                            systemImage: "photo.badge.plus"
+                        )
+                        if isUploadingPhoto {
+                            Spacer()
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(isUploadingPhoto || !container.repairClient.isSupported)
+            }
+            #endif
+        } header: {
+            Text("现场照片（选填）")
+        } footer: {
+            Text("最多上传 \(RepairConstants.maxPhotos) 张图片，上传后可直接随工单提交。")
+        }
+    }
+
+    private func loadMetadata() async {
+        guard container.repairClient.isSupported else { return }
+        isLoadingMeta = true
+        defer { isLoadingMeta = false }
+        do {
+            async let schoolsTask = container.repairClient.fetchSchools(forceRefresh: state.schools.isEmpty)
+            async let faultsTask = container.repairClient.fetchFaultTypes(forceRefresh: state.faultCategories.isEmpty)
+            let (schools, faults) = try await (schoolsTask, faultsTask)
+            state.schools = schools
+            state.faultCategories = faults
+            if selectedSchoolId.isEmpty, let first = schools.first {
+                selectedSchoolId = first.id
+                await loadBuildings(for: first.id)
+            }
+            if selectedCategoryName.isEmpty, let firstCat = faults.first {
+                selectedCategoryName = firstCat.largeName
+                selectedFaultId = firstCat.items.first?.id ?? ""
+            }
+        } catch {
+            formError = error.localizedDescription
+        }
+    }
+
+    private func loadBuildings(for schoolId: String) async {
+        guard container.repairClient.isSupported, !schoolId.isEmpty else { return }
+        isLoadingBuildings = true
+        defer { isLoadingBuildings = false }
+        do {
+            let buildings = try await container.repairClient.fetchBuildings(schoolId: schoolId, forceRefresh: false)
+            state.buildingsBySchool[schoolId] = buildings
+        } catch {
+            formError = error.localizedDescription
+        }
+    }
+
+    private func prefillFromPresetOrHistory() {
+        if let activeId = prefs.activePresetId,
+           let preset = prefs.presets.first(where: { $0.id == activeId })
+        {
+            applyPreset(preset)
+        } else if let first = prefs.presets.first {
+            applyPreset(first)
+        }
+        if phone.isEmpty, let recentPhone = state.orders.first(where: { !$0.phone.isEmpty })?.phone {
+            phone = recentPhone
+        }
+    }
+
+    private func applyPreset(_ preset: RepairLocationPreset) {
+        selectedSchoolId = preset.schoolId
+        selectedBuildingId = preset.buildingId
+        address = preset.address
+        if !preset.defaultAcBrand.isEmpty {
+            selectedAcBrand = preset.defaultAcBrand
+        }
+        var next = prefs
+        next.activePresetId = preset.id
+        onPrefsChanged(next)
+        if state.buildingsBySchool[preset.schoolId]?.isEmpty ?? true {
+            Task { await loadBuildings(for: preset.schoolId) }
+        }
+    }
+
+    #if canImport(PhotosUI)
+    private func handlePickedPhoto(_ item: PhotosPickerItem) async {
+        isUploadingPhoto = true
+        formError = nil
+        defer { isUploadingPhoto = false }
+        do {
+            guard let rawData = try await item.loadTransferable(type: Data.self) else {
+                return
+            }
+            let jpegData: Data
+            #if canImport(UIKit)
+            if let img = UIImage(data: rawData),
+               let compressed = img.jpegData(compressionQuality: 0.72)
+            {
+                jpegData = compressed
+            } else {
+                jpegData = rawData
+            }
+            #else
+            jpegData = rawData
+            #endif
+
+            let index = try await container.repairClient.uploadPhoto(
+                jpegData: jpegData,
+                fileName: "repair-\(uploadedPhotos.count + 1).jpg"
+            )
+            uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
+        } catch {
+            formError = "上传照片失败：\(error.localizedDescription)"
+        }
+    }
+    #endif
+
+    private func removePhoto(_ item: UploadedPhotoItem) async {
+        do {
+            try await container.repairClient.deletePhoto(index: item.serverIndex)
+            uploadedPhotos.removeAll { $0.id == item.id }
+        } catch {
+            formError = "删除照片失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func submitRepair() async {
+        let trimmedAddress = String(address.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxAddressLength))
+        let trimmedPhone = String(phone.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxPhoneLength))
+        let trimmedContent = String(content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxContentLength))
+        let ktBrand = selectedFaultType?.requiresAcBrand == true ? selectedAcBrand : ""
+
+        let request = RepairSubmitRequest(
+            schoolId: selectedSchoolId,
+            buildingId: selectedBuildingId,
+            wxType: selectedFaultId,
+            address: trimmedAddress,
+            phone: trimmedPhone,
+            content: trimmedContent,
+            ktBrand: ktBrand,
+            onTime: onTime.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+
+        isSubmitting = true
+        formError = nil
+        defer { isSubmitting = false }
+        do {
+            let msg = try await container.repairClient.submitRepair(request)
+            rememberCurrentLocationPreset(address: trimmedAddress, acBrand: ktBrand)
+            actions.showToast(message: msg.isEmpty ? "报修单已提交" : msg)
+            onSubmitted()
+            dismiss()
+        } catch {
+            formError = error.localizedDescription
+        }
+    }
+
+    private func rememberCurrentLocationPreset(address: String, acBrand: String) {
+        let schoolName = state.schools.first(where: { $0.id == selectedSchoolId })?.name ?? ""
+        let buildingName = currentBuildings.first(where: { $0.id == selectedBuildingId })?.name ?? ""
+        let label = [buildingName, address].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !label.isEmpty else { return }
+
+        let id = "\(selectedSchoolId)|\(selectedBuildingId)|\(address)"
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let preset = RepairLocationPreset(
+            id: id,
+            label: label,
+            schoolId: selectedSchoolId,
+            schoolName: schoolName,
+            buildingId: selectedBuildingId,
+            buildingName: buildingName,
+            address: address,
+            defaultAcBrand: acBrand,
+            lastUsedAt: nowMs
+        )
+        var next = prefs
+        next.presets.removeAll { $0.id == id }
+        next.presets.insert(preset, at: 0)
+        if next.presets.count > 5 {
+            next.presets = Array(next.presets.prefix(5))
+        }
+        next.activePresetId = id
+        onPrefsChanged(next)
+    }
+}

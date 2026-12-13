@@ -54,10 +54,12 @@ enum GokeRoute: Hashable, Sendable {
     /// 教评页；`courseName` 非空表示从成绩页「去评教」跳进来，命中唯一同名课程时由教评页直接打开问卷。
     case evaluation(courseName: String? = nil)
     case physicalTest
+    case erke
     case classrooms
     case hotWater(autoToggle: Bool = false)
     case hotWaterBills
     case workStudy
+    case repair
     case calendarSync
     case dataManagement
     case importFile(url: URL? = nil)
@@ -465,6 +467,14 @@ public final class AppRouter {
 
         case "tzcs", "physicaltest":
             setRoutes([.physicalTest], in: .me)
+            return true
+
+        case "erke", "secondclassroom":
+            setRoutes([.erke], in: .me)
+            return true
+
+        case "repair", "hqgl":
+            setRoutes([.repair], in: .me)
             return true
 
         case "classrooms", "jwcwx":

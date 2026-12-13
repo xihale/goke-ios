@@ -28,6 +28,11 @@ public final class AppContainer {
     private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
     private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
     private static let calendarExportCoursesKey = "app.goke.ios.calendarSync.exportCourses.v1"
+    private static let erkeAccountKey: KeychainKey = .custom("campus.erke.account")
+    private static let erkePasswordKey: KeychainKey = .custom("campus.erke.password")
+    private static let erkeTokenKey: KeychainKey = .custom("campus.erke.token")
+    private static let repairAccountKey: KeychainKey = .custom("campus.repair.account")
+    private static let repairPasswordKey: KeychainKey = .custom("campus.repair.password")
 
     @ObservationIgnored let appGroup: AppGroupContainer
     @ObservationIgnored let settingsStore: AppSettingsStore
@@ -38,6 +43,8 @@ public final class AppContainer {
     @ObservationIgnored lazy var tzcsClient: any TzcsAdapterClient = campusAdapterFactory.makeTzcsClient()
     @ObservationIgnored lazy var jwcwxClient: any JwcwxAdapterClient = campusAdapterFactory.makeJwcwxClient()
     @ObservationIgnored lazy var workStudyClient: any WorkStudyAdapterClient = campusAdapterFactory.makeWorkStudyClient()
+    @ObservationIgnored lazy var erkeClient: any ErkeAdapter = campusAdapterFactory.makeErkeClient()
+    @ObservationIgnored lazy var repairClient: any RepairAdapter = campusAdapterFactory.makeRepairClient()
     @ObservationIgnored let eventKitBridge: EventKitBridge
     @ObservationIgnored let reminderScheduler: ReminderScheduler
     @ObservationIgnored let liveActivityManager: LiveActivityManager
@@ -922,6 +929,79 @@ public final class AppContainer {
         case .snoozed:
             break
         }
+    }
+
+    // MARK: - Campus Credential Helpers (Erke & Repair)
+
+    func erkeCredentials() async -> (account: String?, password: String?, token: String?) {
+        let erkeAccount = ((try? await keychain.get(Self.erkeAccountKey)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let jxfwAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let account = (erkeAccount?.isEmpty == false) ? erkeAccount : ((jxfwAccount?.isEmpty == false) ? jxfwAccount : nil)
+
+        let erkePassword = (try? await keychain.get(Self.erkePasswordKey)) ?? nil
+        let jxfwPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
+        let password = (erkePassword?.isEmpty == false) ? erkePassword : ((jxfwPassword?.isEmpty == false) ? jxfwPassword : nil)
+
+        let rawToken = ((try? await keychain.get(Self.erkeTokenKey)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (rawToken?.isEmpty == false) ? rawToken : nil
+        return (account, password, token)
+    }
+
+    func saveErkeCredentials(account: String, password: String?, token: String?) async {
+        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAccount.isEmpty {
+            try? await keychain.set(trimmedAccount, for: Self.erkeAccountKey)
+        }
+        if let password, !password.isEmpty {
+            try? await keychain.set(password, for: Self.erkePasswordKey)
+        }
+        if let token {
+            let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedToken.isEmpty {
+                try? await keychain.delete(Self.erkeTokenKey)
+            } else {
+                try? await keychain.set(trimmedToken, for: Self.erkeTokenKey)
+            }
+        }
+    }
+
+    func clearErkeCredentials() async {
+        try? await keychain.delete(Self.erkeAccountKey)
+        try? await keychain.delete(Self.erkePasswordKey)
+        try? await keychain.delete(Self.erkeTokenKey)
+        await erkeClient.resetSession()
+    }
+
+    func repairCredentials() async -> (account: String?, password: String?) {
+        let repairAccount = ((try? await keychain.get(Self.repairAccountKey)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let jxfwAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let account = (repairAccount?.isEmpty == false) ? repairAccount : ((jxfwAccount?.isEmpty == false) ? jxfwAccount : nil)
+
+        let repairPassword = (try? await keychain.get(Self.repairPasswordKey)) ?? nil
+        let jxfwPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
+        let password = (repairPassword?.isEmpty == false) ? repairPassword : ((jxfwPassword?.isEmpty == false) ? jxfwPassword : nil)
+        return (account, password)
+    }
+
+    func saveRepairCredentials(account: String, password: String) async {
+        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAccount.isEmpty {
+            try? await keychain.set(trimmedAccount, for: Self.repairAccountKey)
+        }
+        if !password.isEmpty {
+            try? await keychain.set(password, for: Self.repairPasswordKey)
+        }
+    }
+
+    func clearRepairCredentials() async {
+        try? await keychain.delete(Self.repairAccountKey)
+        try? await keychain.delete(Self.repairPasswordKey)
+        await repairClient.resetSession()
     }
 
     private nonisolated static func writeDailyAutoBackupIfNeeded(

@@ -61,6 +61,7 @@ public struct PhysicalTestCalculatorView: View {
     @State private var strengthText: String = ""
     @State private var enduranceText: String = ""
     @State private var latestReport: TzcsYearReport?
+    @State private var cachedReports: [TzcsYearReport] = []
 
     public init() {}
 
@@ -68,19 +69,31 @@ public struct PhysicalTestCalculatorView: View {
         TzcsCalcInput(
             gender: gender,
             gradeLevel: gradeLevel,
-            heightCm: Double(heightText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            weightKg: Double(weightText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            vitalCapacityMl: Double(vitalText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            sprint50mSec: Double(sprintText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            sitAndReachCm: Double(sitReachText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            standingLongJumpCm: Double(jumpText.trimmingCharacters(in: .whitespacesAndNewlines)),
-            strengthCount: Int(strengthText.trimmingCharacters(in: .whitespacesAndNewlines)),
+            heightCm: TzcsCalculator.normalizeHeightCm(TzcsCalculator.parseDecimal(heightText)),
+            weightKg: TzcsCalculator.parseDecimal(weightText),
+            vitalCapacityMl: TzcsCalculator.parseDecimal(vitalText),
+            sprint50mSec: TzcsCalculator.parseDecimal(sprintText),
+            sitAndReachCm: TzcsCalculator.parseDecimal(sitReachText),
+            standingLongJumpCm: TzcsCalculator.normalizeJumpCm(TzcsCalculator.parseDecimal(jumpText)),
+            strengthCount: TzcsCalculator.parseIntCount(strengthText),
             enduranceSec: TzcsCalculator.parseEnduranceSeconds(enduranceText)
         )
     }
 
     private var result: TzcsCalcResult {
         TzcsCalculator.calculate(calcInput)
+    }
+
+    private var graduationEstimate: TzcsGraduationEstimate {
+        var slots = TzcsGraduationEstimator.scoresFromReports(cachedReports)
+        if result.completedCount > 0 {
+            if let firstEmpty = slots.firstIndex(where: { $0 == nil }) {
+                slots[firstEmpty] = result.totalScore
+            } else {
+                slots[3] = result.totalScore
+            }
+        }
+        return TzcsGraduationEstimator.estimate(slots)
     }
 
     private var hasAnyInput: Bool {
@@ -91,6 +104,12 @@ public struct PhysicalTestCalculatorView: View {
     public var body: some View {
         Form {
             summarySection
+            if graduationEstimate.status != .noData {
+                TzcsGraduationBannerSection(
+                    estimate: graduationEstimate,
+                    isCalculatorPreview: result.completedCount > 0
+                )
+            }
             profileSection
             bodySection
             metricsSection
@@ -309,6 +328,7 @@ public struct PhysicalTestCalculatorView: View {
         else {
             return
         }
+        cachedReports = decoded
         latestReport = TzcsParse.summarizeReports(decoded).latestReport
     }
 
@@ -338,6 +358,142 @@ public struct PhysicalTestCalculatorView: View {
     }
 
     private static func formatDecimal(_ value: Double) -> String {
+        if value.rounded() == value {
+            return String(format: "%.0f", value)
+        }
+        return String(format: "%.1f", value)
+    }
+}
+
+// MARK: - TzcsGraduationBannerSection
+
+/// Quiet inset-grouped graduation physical test score estimator powered by `TzcsGraduationEstimator`.
+struct TzcsGraduationBannerSection: View {
+    let estimate: TzcsGraduationEstimate
+    var isCalculatorPreview: Bool = false
+
+    @Environment(\.gokeTheme) private var theme
+
+    private static let yearLabels = ["大一", "大二", "大三", "大四"]
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.sm) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(estimate.finalScore != nil ? "毕业体测总评" : (isCalculatorPreview ? "毕业体测预估（含当前试算）" : "毕业体测预估"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+
+                        HStack(alignment: .firstTextBaseline, spacing: GokeSpacing.xs) {
+                            if let finalScore = estimate.finalScore {
+                                Text("\(Self.formatScore(finalScore)) 分")
+                                    .font(.system(.title2, design: .rounded, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(statusColor)
+                            } else {
+                                Text("已锁定 \(Self.formatScore(estimate.currentWeightedProgress)) 分")
+                                    .font(.system(.title3, design: .rounded, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(theme.ink)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(statusBadgeTitle)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(statusColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(statusColor)
+                }
+
+                HStack(spacing: GokeSpacing.sm) {
+                    ForEach(0..<4, id: \.self) { index in
+                        let score = index < estimate.yearScores.count ? estimate.yearScores[index] : nil
+                        VStack(spacing: 2) {
+                            Text(Self.yearLabels[index])
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(score.map(Self.formatScore) ?? "待测")
+                                .font(.caption.weight(score != nil ? .semibold : .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(score != nil ? theme.ink : .secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(theme.surfaceHighest.opacity(0.65), in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                    }
+                }
+
+                Text(guidanceCopy)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+        } footer: {
+            Text("按《国家学生体质健康标准》毕业总评 = 前三年均分 × 50% + 大四 × 50%（≥ 50 分达毕业线，≥ 60 分及格）。")
+        }
+    }
+
+    private var statusBadgeTitle: String {
+        switch estimate.status {
+        case .noData: "暂无成绩"
+        case .finalExcellent: "优秀 · 可毕业"
+        case .finalGood: "良好 · 可毕业"
+        case .finalPass: "及格 · 可毕业"
+        case .finalGradOnly: "达毕业线"
+        case .finalFail: "未达毕业线"
+        case .safeGraduated: "已稳过毕业线"
+        case .comfortable: "形势轻松"
+        case .moderate: "需保持发挥"
+        case .highRisk: "需重点备考"
+        case .critical: "风险较高"
+        }
+    }
+
+    private var statusColor: Color {
+        switch estimate.status {
+        case .finalExcellent, .finalGood, .safeGraduated:
+            theme.success
+        case .finalPass, .comfortable:
+            theme.accent
+        case .finalGradOnly, .moderate, .highRisk:
+            .orange
+        case .finalFail, .critical:
+            theme.error
+        case .noData:
+            .secondary
+        }
+    }
+
+    private var guidanceCopy: String {
+        if let finalScore = estimate.finalScore {
+            let lowerText = estimate.lowerAvg.map(Self.formatScore) ?? "—"
+            let seniorText = estimate.seniorScore.map(Self.formatScore) ?? "—"
+            return "4 学年成绩已录齐：前三年均分 \(lowerText) × 50% + 大四 \(seniorText) × 50% = \(Self.formatScore(finalScore)) 分。"
+        }
+        if estimate.status == .safeGraduated {
+            if estimate.neededPerRemainingForPass <= 0 {
+                return "当前加权分已同时满足 50 分毕业线与 60 分及格线，剩余 \(estimate.remainingCount) 年按期参加即可。"
+            }
+            return "当前加权分已锁定 50 分毕业线；若冲刺 60 分及格线，剩余 \(estimate.remainingCount) 年均分需 ≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分。"
+        }
+        if estimate.isOnlySeniorRemaining {
+            return "仅剩大四体测（占 50%）：大四需 ≥ \(Self.formatScore(estimate.neededPerRemainingForGrad)) 分达毕业线，≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分及格。"
+        }
+        let gradNeed = Self.formatScore(estimate.neededPerRemainingForGrad)
+        let passNeed = Self.formatScore(estimate.neededPerRemainingForPass)
+        if let keepPace = estimate.neededSeniorIfKeepPaceForGrad {
+            return "剩余 \(estimate.remainingCount) 年均分需 ≥ \(gradNeed) 分毕业（≥ \(passNeed) 分及格）；若保持当前低年级均分，大四需 ≥ \(Self.formatScore(keepPace)) 分。"
+        }
+        return "剩余 \(estimate.remainingCount) 年均分需 ≥ \(gradNeed) 分达毕业线，≥ \(passNeed) 分达及格线。"
+    }
+
+    private static func formatScore(_ value: Double) -> String {
         if value.rounded() == value {
             return String(format: "%.0f", value)
         }
