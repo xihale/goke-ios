@@ -492,7 +492,10 @@ struct JxfwTests {
         #expect(report.removedCount == 2)
         #expect(report.notificationSummary == "新增 1 项 · 修改 1 项 · 删除 2 项")
         let modEntry = try #require(report.entries.first(where: { $0.kind == .modified }))
-        #expect(modEntry.fieldDiffs.contains(where: { $0.field == "教室" && $0.before == "旧教室" && $0.after == "新教室" }))
+        let hasRoomDiff = modEntry.fieldDiffs.contains { diff in
+            diff.field == "教室" && diff.before == "旧教室" && diff.after == "新教室"
+        }
+        #expect(hasRoomDiff)
 
         // Codable backwards compatibility for Course.userModified
         let encoded = try MintJSON.makeEncoder().encode(keptEdited)

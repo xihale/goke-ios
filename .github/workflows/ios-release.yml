@@ -12,21 +12,26 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  verify:
+  release:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: release
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || '' }}
+          fetch-depth: 0
 
       - name: Check private adapters secret
         env:
@@ -62,60 +67,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-spm-
 
-      - name: Run GokeCore SwiftPM tests
-        working-directory: ios/GokeCore
-        run: swift test --parallel
-
-      - name: Run GokeAdapters SwiftPM tests
-        working-directory: adapters/ios/GokeAdapters
-        run: swift test --parallel
-
-      - name: Run GokeAdapterLoader SwiftPM tests
-        working-directory: ios/GokeAdapterLoader
-        run: swift test --parallel
-
-  build:
-    runs-on: macos-26
-    timeout-minutes: 25
-    # 私有适配器密钥存放在 release 环境
-    environment: release
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      HOMEBREW_NO_ENV_HINTS: "1"
-    outputs:
-      tag: ${{ steps.meta.outputs.tag }}
-      asset_name: ${{ steps.meta.outputs.asset_name }}
-      ipa_size: ${{ steps.meta.outputs.ipa_size }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || '' }}
-          fetch-depth: 0
-
-      - name: Check private adapters secret
-        env:
-          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+      - name: Run SwiftPM tests
         run: |
-          if [ -z "$ADAPTERS_SSH_KEY" ]; then
-            echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
-            exit 1
-          fi
-
-      - name: Checkout private adapters
-        uses: actions/checkout@v7
-        with:
-          repository: xihale/goke-adapters
-          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
-          path: adapters
-
-      - name: Verify private adapters mounted
-        run: |
-          if [ ! -f adapters/ios/GokeAdapters/Package.swift ]; then
-            echo "::error::adapters/ios/GokeAdapters/Package.swift 缺失，私有适配器仓库检出异常"
-            exit 1
-          fi
+          set -euo pipefail
+          (cd ios/GokeCore && swift test --parallel)
+          (cd adapters/ios/GokeAdapters && swift test --parallel)
+          (cd ios/GokeAdapterLoader && swift test --parallel)
 
       - name: Cache Homebrew downloads
         uses: actions/cache@v4
@@ -126,14 +83,12 @@ jobs:
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
-      - name: Sync iOS version from Git tag
+      - name: Sync iOS version & generate Xcode project
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
-        run: python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
-
-      - name: Generate Xcode project
-        working-directory: ios
-        run: xcodegen generate
+        run: |
+          python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
+          (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Release)
         uses: actions/cache@v4
@@ -180,9 +135,19 @@ jobs:
             "$RUNNER_TEMP/Payload/GokeApp.app"
           (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
-      - name: Prepare release asset
-        id: meta
+      - name: Upload xcodebuild logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: goke-ios-release-xcodebuild-logs
+          path: ${{ runner.temp }}/xcodebuild-*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish GitHub Release & update AltStore source
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
@@ -196,115 +161,54 @@ jobs:
           cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
           IPA_SIZE="$(wc -c < "release-payload/${ASSET_NAME}" | tr -d '[:space:]')"
           ls -lh "release-payload/${ASSET_NAME}"
-          {
-            echo "tag=${TAG_NAME}"
-            echo "asset_name=${ASSET_NAME}"
-            echo "ipa_size=${IPA_SIZE}"
-          } >> "$GITHUB_OUTPUT"
+
+          FLAGS=(--title "$TAG_NAME" --generate-notes)
           case "$VER" in
             *-alpha*|*-beta*|*-rc*)
-              echo "prerelease=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              FLAGS+=(--prerelease)
               ;;
           esac
-
-      - name: Upload release payload
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-release-payload
-          path: release-payload
-          retention-days: 1
-
-      - name: Upload xcodebuild logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: goke-ios-release-xcodebuild-logs
-          path: ${{ runner.temp }}/xcodebuild-*.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-  publish:
-    needs: [verify, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-
-      - name: Download release payload
-        uses: actions/download-artifact@v8
-        with:
-          name: ios-release-payload
-          path: release-payload
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ needs.build.outputs.tag }}
-          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
-          IS_PRERELEASE: ${{ needs.build.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-          ASSET="release-payload/${ASSET_NAME}"
-          FLAGS=(--title "$TAG_NAME" --generate-notes)
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            FLAGS+=(--prerelease)
-          fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$ASSET" --clobber
+            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" --clobber
             gh release edit "$TAG_NAME" --title "$TAG_NAME"
           else
-            gh release create "$TAG_NAME" "$ASSET" "${FLAGS[@]}"
+            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" "${FLAGS[@]}"
           fi
 
-      - name: Update AltStore / SideStore source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ needs.build.outputs.tag }}
-          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
-          IPA_SIZE: ${{ needs.build.outputs.ipa_size }}
-        run: |
-          set -euo pipefail
           IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
-
           gh release view "$TAG_NAME" --json body -q .body > "$RUNNER_TEMP/ios-release-notes.txt" || true
           RELEASE_DATE="$(gh release view "$TAG_NAME" --json publishedAt -q .publishedAt 2>/dev/null || true)"
           if [ -z "$RELEASE_DATE" ]; then
             RELEASE_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           fi
 
-          python3 scripts/generate_altstore_source.py \
-            --from-github-releases \
-            --add-release \
-            --repo "$GH_REPO" \
-            --tag "$TAG_NAME" \
-            --ipa-url "$IPA_URL" \
-            --ipa-size "$IPA_SIZE" \
-            --date "$RELEASE_DATE" \
-            --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
-            --output landing/altstore.json
-
-          python3 -m json.tool landing/altstore.json >/dev/null
-          gh release upload "$TAG_NAME" landing/altstore.json --clobber
-
-          if ! git diff --quiet -- landing/altstore.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add landing/altstore.json
-            git commit -m "chore(landing): update altstore.json for ${TAG_NAME}"
-            if git pull --rebase origin main && git push origin main; then
-              echo "Updated landing/altstore.json on main."
-            else
-              git rebase --abort 2>/dev/null || true
-              echo "::warning::无法自动同步 landing/altstore.json 到 main（可能存在变基冲突或受分支保护限制）；已上传至 Release 附件。"
+          git fetch origin main
+          git worktree add -B main "$RUNNER_TEMP/main-wt" origin/main
+          (
+            cd "$RUNNER_TEMP/main-wt"
+            python3 scripts/generate_altstore_source.py \
+              --from-github-releases \
+              --add-release \
+              --repo "$GH_REPO" \
+              --tag "$TAG_NAME" \
+              --ipa-url "$IPA_URL" \
+              --ipa-size "$IPA_SIZE" \
+              --date "$RELEASE_DATE" \
+              --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
+              --output landing/altstore.json
+            python3 -m json.tool landing/altstore.json >/dev/null
+            gh release upload "$TAG_NAME" landing/altstore.json --clobber
+            if ! git diff --quiet -- landing/altstore.json; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add landing/altstore.json
+              git commit -m "chore(landing): update altstore.json for ${TAG_NAME}"
+              if git pull --rebase origin main && git push origin main; then
+                echo "Updated landing/altstore.json on main."
+              else
+                git rebase --abort 2>/dev/null || true
+                echo "::warning::无法自动同步 landing/altstore.json 到 main（可能存在变基冲突或受分支保护限制）；已上传至 Release 附件。"
+              fi
             fi
-          fi
+          )
+          git worktree remove --force "$RUNNER_TEMP/main-wt" || true
