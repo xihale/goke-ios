@@ -290,14 +290,24 @@ public final class AppGroupContainer: Sendable {
     }
 
     /// Atomically writes the shared widget snapshot JSON (stripping soft-deleted tombstones)
-    /// and triggers WidgetKit timeline reload.
+    /// and triggers deduplicated WidgetKit timeline reload via `WidgetReloadCoordinator`.
     public func writeWidgetSnapshot(
         _ snapshot: AppSnapshot,
         settings: AppSettings,
         reloadTimelines: Bool = true
     ) throws {
-        let payload = WidgetSnapshotPayload(snapshot: snapshot.live(), settings: settings)
-        try writeWidgetPayload(payload, reloadTimelines: reloadTimelines)
+        if reloadTimelines {
+            _ = try WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: snapshot,
+                settings: settings,
+                kinds: GokeWidgetKind.allScheduleKinds,
+                source: .userMutation,
+                container: self
+            )
+        } else {
+            let payload = WidgetSnapshotPayload(snapshot: snapshot.live(), settings: settings)
+            try writeWidgetPayload(payload, reloadTimelines: false)
+        }
     }
 
     /// Atomically writes a pre-built `WidgetSnapshotPayload` to `widgetSnapshotURL`.
@@ -395,11 +405,10 @@ public final class AppGroupContainer: Sendable {
         return HotWaterWidgetSnapshot()
     }
 
-    /// Triggers WidgetKit to refresh `HotWaterWidget` immediately (plus all timelines as fallback).
+    /// Triggers WidgetKit to refresh only `HotWaterWidget` without burning budget on schedule widgets.
     public func reloadHotWaterWidget() {
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: HotWaterWidgetSnapshot.widgetKind)
-        WidgetCenter.shared.reloadAllTimelines()
         #endif
     }
 

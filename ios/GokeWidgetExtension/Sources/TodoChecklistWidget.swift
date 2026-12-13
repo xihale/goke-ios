@@ -69,7 +69,21 @@ struct ToggleWidgetTaskIntent: AppIntent {
             fallback: container.readWidgetSnapshot()?.settings ?? .default
         )
         container.markExternalMutation(timestampMillis: nowMillis)
-        try? container.writeWidgetSnapshot(updated, settings: settings, reloadTimelines: true)
+        let affectedKinds = target.courseId != nil
+            ? GokeWidgetKind.courseTaskKinds
+            : GokeWidgetKind.taskKinds
+        _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+            snapshot: updated,
+            settings: settings,
+            kinds: affectedKinds,
+            source: .userMutation,
+            container: container
+        )
+        await LiveActivityReconciler.shared.reconcile(
+            snapshot: updated,
+            allowStartNew: false,
+            container: container
+        )
         return .result()
     }
 }
@@ -82,7 +96,10 @@ struct TodoChecklistWidget: Widget {
     static let kind = "app.goke.widget.todoChecklist"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WidgetSnapshotProvider()) { entry in
+        StaticConfiguration(
+            kind: Self.kind,
+            provider: WidgetSnapshotProvider(scope: [.checklistTasks])
+        ) { entry in
             TodoChecklistWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
                     entry.theme.paper

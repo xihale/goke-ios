@@ -10,7 +10,10 @@ struct TodayOverviewWidget: Widget {
     static let kind = "app.goke.widget.today"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WidgetSnapshotProvider()) { entry in
+        StaticConfiguration(
+            kind: Self.kind,
+            provider: WidgetSnapshotProvider(scope: [.nextUp, .todayAgenda, .intraDayTicks])
+        ) { entry in
             TodayOverviewWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
                     entry.theme.paper

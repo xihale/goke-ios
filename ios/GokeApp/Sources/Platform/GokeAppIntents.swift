@@ -107,7 +107,18 @@ enum GokeIntentRepositoryHelper {
         await repo.flushLaunchCacheNow()
         let updated = await repo.snapshot
         container.markExternalMutation()
-        try? container.writeWidgetSnapshot(updated, settings: settings, reloadTimelines: true)
+        _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+            snapshot: updated,
+            settings: settings,
+            kinds: GokeWidgetKind.allScheduleKinds,
+            source: .userMutation,
+            container: container
+        )
+        await LiveActivityReconciler.shared.reconcile(
+            snapshot: updated,
+            allowStartNew: false,
+            container: container
+        )
         NotificationCenter.default.post(name: .gokeIntentDidMutateData, object: nil)
     }
 }

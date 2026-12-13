@@ -1,64 +1,35 @@
 import Foundation
 import GokeCore
+import GokeShared
 #if canImport(BackgroundTasks)
 import BackgroundTasks
 #endif
 
-/// Schedules periodic 6-hour hot water arrears checks (`BGAppRefreshTask` + foreground resume fallback)
+/// Schedules periodic hot water arrears checks (6h normal, 12h in Low Power Mode)
 /// and creates deduplicated arrears recharge `GokeTask` reminders in `RepositoryActor`.
+/// Background task registration is consolidated in `BackgroundRefreshOrchestrator`.
 public enum HotWaterArrearsScheduler {
     public static let backgroundTaskIdentifier = "app.goke.ios.hotwater.arrears"
     public static let checkIntervalSeconds: TimeInterval = 6 * 60 * 60
+    public static let lowPowerCheckIntervalSeconds: TimeInterval = 12 * 60 * 60
     public static let extraKindKey = HotWaterArrearsTodo.extraKindKey
     public static let extraKindArrears = HotWaterArrearsTodo.extraKindArrears
 
     private static let dedupActor = ArrearsTodoActor()
 
-    /// Registers `app.goke.ios.hotwater.arrears` with `BGTaskScheduler`.
-    /// Call once during app launch alongside other background task registrations.
-    @MainActor
-    public static func registerBackgroundTask(
-        client: HotWaterClient = .shared,
-        repository: RepositoryActor
-    ) {
-        #if canImport(BackgroundTasks) && os(iOS)
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: backgroundTaskIdentifier,
-            using: nil
-        ) { task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            let box = BGTaskBox(task: refreshTask)
-            let work = Task { @MainActor in
-                await client.ensureHydrated()
-                let snap = client.state
-                guard snap.isBound, snap.config.arrearsTodoEnabled else {
-                    scheduleNextRefresh(enabled: false)
-                    return true
-                }
-                scheduleNextRefresh(enabled: true)
-                let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repository)
-                return res.ok || res.errorCode != .networkError
-            }
-            refreshTask.expirationHandler = {
-                work.cancel()
-            }
-            Task {
-                let success = await work.value
-                box.task.setTaskCompleted(success: success)
-            }
-        }
-        #endif
+    /// Returns the Low Power-aware polling interval (6h normal, 12h under Low Power Mode).
+    public static func effectiveIntervalSeconds(
+        isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    ) -> TimeInterval {
+        isLowPowerMode ? lowPowerCheckIntervalSeconds : checkIntervalSeconds
     }
 
-    /// Submits or cancels the next `BGAppRefreshTaskRequest` (earliest begin date +6h).
+    /// Submits or cancels the next `BGAppRefreshTaskRequest` (earliest begin date +6h / +12h in Low Power).
     public static func scheduleNextRefresh(enabled: Bool) {
         #if canImport(BackgroundTasks) && os(iOS)
         if enabled {
             let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
-            request.earliestBeginDate = Date(timeIntervalSinceNow: checkIntervalSeconds)
+            request.earliestBeginDate = Date(timeIntervalSinceNow: effectiveIntervalSeconds())
             try? BGTaskScheduler.shared.submit(request)
         } else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: backgroundTaskIdentifier)
@@ -66,7 +37,7 @@ public enum HotWaterArrearsScheduler {
         #endif
     }
 
-    /// Foreground fallback check: runs when bound, `arrearsTodoEnabled == true`, and `lastCheckAt` is older than 6h.
+    /// Foreground fallback check: runs when bound, `arrearsTodoEnabled == true`, and `lastCheckAt` is older than interval.
     @MainActor
     public static func checkForegroundIfDue(
         client: HotWaterClient = .shared,
@@ -77,7 +48,7 @@ public enum HotWaterArrearsScheduler {
         guard snap.isBound, snap.config.arrearsTodoEnabled else { return }
 
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let intervalMs = Int64(checkIntervalSeconds * 1000)
+        let intervalMs = Int64(effectiveIntervalSeconds() * 1000)
         if snap.lastCheckAt > 0, (nowMs - snap.lastCheckAt) < intervalMs {
             return
         }
@@ -98,12 +69,6 @@ public enum HotWaterArrearsScheduler {
         )
     }
 }
-
-#if canImport(BackgroundTasks) && os(iOS)
-private struct BGTaskBox: @unchecked Sendable {
-    let task: BGAppRefreshTask
-}
-#endif
 
 private actor ArrearsTodoActor {
     func ensureArrearsTodo(

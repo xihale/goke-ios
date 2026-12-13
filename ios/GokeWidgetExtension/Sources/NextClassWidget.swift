@@ -10,7 +10,10 @@ struct NextClassWidget: Widget {
     static let kind = "app.goke.widget.nextClass"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WidgetSnapshotProvider()) { entry in
+        StaticConfiguration(
+            kind: Self.kind,
+            provider: WidgetSnapshotProvider(scope: [.nextUp, .intraDayTicks])
+        ) { entry in
             NextClassWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
                     entry.theme.paper

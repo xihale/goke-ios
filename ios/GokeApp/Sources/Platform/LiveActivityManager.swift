@@ -22,93 +22,74 @@ public enum LiveActivityError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
-/// Manages Goke's current/upcoming class Live Activity (`GokeClassActivityAttributes`).
+/// Manages Goke's day-session class Live Activity (`GokeClassActivityAttributes`),
+/// delegating core ActivityKit reconciliation to `LiveActivityReconciler` + `LiveClassStateMachine`.
 public actor LiveActivityManager {
     public static let shared = LiveActivityManager()
 
     /// Starts a Live Activity when a class is within this lead window before start (default: 45 minutes).
     public let leadWindowMinutes: Int
+    public let policy: LiveClassPolicy
+    private let appGroup: AppGroupContainer
+    private let reconciler: LiveActivityReconciler
 
-    public init(leadWindowMinutes: Int = 45) {
+    public init(
+        leadWindowMinutes: Int = 45,
+        policy: LiveClassPolicy? = nil,
+        appGroup: AppGroupContainer = .shared,
+        reconciler: LiveActivityReconciler = .shared
+    ) {
         self.leadWindowMinutes = leadWindowMinutes
+        self.policy = policy ?? LiveClassPolicy(leadWindowMinutes: leadWindowMinutes)
+        self.appGroup = appGroup
+        self.reconciler = reconciler
     }
 
     /// Returns whether Live Activities are enabled for this app in iOS Settings.
-    public func areActivitiesEnabled() -> Bool {
-        #if canImport(ActivityKit)
-        if #available(iOS 16.2, *) {
-            return ActivityAuthorizationInfo().areActivitiesEnabled
-        }
-        #endif
-        return false
+    public func areActivitiesEnabled() async -> Bool {
+        await reconciler.areActivitiesEnabled()
     }
 
     /// Returns the `courseId` currently displayed in an active Live Activity, if any.
-    public func activeCourseId() -> String? {
-        #if canImport(ActivityKit)
-        if #available(iOS 16.2, *) {
-            return Activity<GokeClassActivityAttributes>.activities.first?.attributes.courseId
-        }
-        #endif
-        return nil
+    public func activeCourseId() async -> String? {
+        await reconciler.activeCourseId()
     }
 
-    /// Reconciles the active Live Activity against the latest `AppSnapshot`.
-    /// Starts or updates an activity when a course is in progress or starts within `leadWindowMinutes`;
-    /// ends stale activities when disabled or when no course is imminent.
+    /// Returns the `sessionDate` (`YYYY-MM-DD`) of the active day-session Live Activity, if any.
+    public func activeSessionDate() async -> String? {
+        await reconciler.activeSessionDate()
+    }
+
+    /// Reconciles the active Live Activity against the latest `AppSnapshot` via `LiveClassStateMachine`.
+    /// Updates existing day-session activities in-place across `upcoming -> inProgress -> breakBetweenClasses -> ended`.
+    /// Pass `allowStartNew: false` when called from background tasks so `Activity.request()` is not attempted.
     public func sync(
         snapshot: AppSnapshot,
         now: LocalDateTime = .now(),
         timeZone: TimeZone = .current,
-        enabled: Bool? = nil
+        enabled: Bool? = nil,
+        allowStartNew: Bool = true
     ) async {
-        #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else {
-            return
-        }
-        let isEnabled = enabled ?? AppSettingsStore.isLiveActivityEnabled()
-        guard isEnabled else {
-            await endAll()
-            return
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            return
-        }
-        guard let nextUp = NextUps.find(snapshot: snapshot, now: now, horizonDays: 1) else {
-            await endAll()
-            return
-        }
-
-        let occ = nextUp.occurrence
-        let secondsUntilStart = now.secondsUntil(occ.start)
-        let isInProgress = occ.start <= now && occ.end > now
-        let isWithinLeadWindow = secondsUntilStart > 0 && secondsUntilStart <= Int64(leadWindowMinutes * 60)
-
-        guard isInProgress || isWithinLeadWindow else {
-            await endAll()
-            return
-        }
-
-        let followingCandidate = NextUps.find(snapshot: snapshot, now: occ.end, horizonDays: 1)?.occurrence
-        let following = followingCandidate?.date == occ.date ? followingCandidate : nil
-        _ = try? await startOrUpdate(
-            occurrence: occ,
-            pendingTaskCount: nextUp.tasks.count,
-            followingOccurrence: following,
+        _ = await reconciler.reconcile(
+            snapshot: snapshot,
             now: now,
-            timeZone: timeZone
+            timeZone: timeZone,
+            policy: policy,
+            enabled: enabled,
+            allowStartNew: allowStartNew,
+            container: appGroup
         )
-        #endif
     }
 
-    /// Explicitly starts or updates a Live Activity for a specific `CourseOccurrence`.
+    /// Explicitly starts or updates a day-session Live Activity for a specific `CourseOccurrence`.
     @discardableResult
     public func startOrUpdate(
         occurrence: CourseOccurrence,
         pendingTaskCount: Int = 0,
         followingOccurrence: CourseOccurrence? = nil,
         now: LocalDateTime = .now(),
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        allowStartNew: Bool = true
     ) async throws -> String {
         #if canImport(ActivityKit)
         guard #available(iOS 16.2, *) else {
@@ -118,64 +99,94 @@ public actor LiveActivityManager {
             throw LiveActivityError.activitiesDisabled
         }
 
-        let startDate = occurrence.start.toDate(in: timeZone)
-        let endDate = occurrence.end.toDate(in: timeZone)
+        await reconciler.clearDismissal(in: appGroup)
+
+        let courseStartDate = occurrence.start.toDate(in: timeZone)
+        let courseEndDate = occurrence.end.toDate(in: timeZone)
+        let effectiveLeadMinutes = occurrence.course.isExam
+            ? policy.examLeadWindowMinutes
+            : policy.leadWindowMinutes
+        let leadStartDate = occurrence.start.addingMinutes(-effectiveLeadMinutes).toDate(in: timeZone)
+
         let phase: ClassActivityPhase
+        let intervalStart: Date
+        let intervalEnd: Date
+        let staleDate: Date?
+        let relevanceScore: Double
+
         if now >= occurrence.end {
             phase = .ended
+            intervalStart = courseStartDate
+            intervalEnd = courseEndDate
+            staleDate = nil
+            relevanceScore = occurrence.course.isExam ? 20.0 : 15.0
         } else if now >= occurrence.start {
             phase = .inProgress
+            intervalStart = courseStartDate
+            intervalEnd = courseEndDate
+            staleDate = courseEndDate
+            relevanceScore = occurrence.course.isExam ? 100.0 : 80.0
         } else {
             phase = .upcoming
+            intervalStart = leadStartDate
+            intervalEnd = courseStartDate
+            staleDate = courseStartDate
+            let isImminent = now.secondsUntil(occurrence.start) <= 15 * 60
+            relevanceScore = occurrence.course.isExam
+                ? (isImminent ? 95.0 : 75.0)
+                : (isImminent ? 70.0 : 50.0)
         }
 
         let periodRangeText = occurrence.startPeriod == occurrence.endPeriod
             ? "第\(occurrence.startPeriod)节"
             : "第\(occurrence.startPeriod)-\(occurrence.endPeriod)节"
+        let nextTimeText: String? = followingOccurrence.map { occ in
+            String(format: "%02d:%02d", occ.start.hour, occ.start.minute)
+        }
 
+        let sessionDate = occurrence.date.description
         let attributes = GokeClassActivityAttributes(
-            courseId: occurrence.course.id,
-            courseName: occurrence.course.name,
-            teacher: occurrence.course.teacher,
-            colorIndex: occurrence.course.colorIndex,
-            periodRangeText: periodRangeText,
-            weekNumber: occurrence.week,
-            isExam: occurrence.course.isExam
+            sessionDate: sessionDate,
+            weekNumber: occurrence.week
         )
         let state = GokeClassActivityState(
             phase: phase,
-            startDate: startDate,
-            endDate: endDate,
-            room: Self.formattedVenue(for: occurrence),
+            courseId: occurrence.course.id,
+            courseName: occurrence.course.name,
+            teacher: occurrence.course.teacher,
+            room: LiveClassStateMachine.formattedVenue(for: occurrence),
+            colorIndex: occurrence.course.colorIndex,
+            periodRangeText: periodRangeText,
+            isExam: occurrence.course.isExam,
+            startDate: intervalStart,
+            endDate: intervalEnd,
+            courseStartDate: courseStartDate,
+            courseEndDate: courseEndDate,
             nextCourseName: followingOccurrence?.course.name,
-            nextCourseRoom: followingOccurrence.map(Self.formattedVenue(for:)),
+            nextCourseRoom: followingOccurrence.map(LiveClassStateMachine.formattedVenue(for:)),
+            nextCourseTimeText: nextTimeText,
             pendingTaskCount: pendingTaskCount
         )
-        let staleDate: Date? = switch phase {
-        case .upcoming:
-            startDate
-        case .inProgress:
-            endDate
-        case .ended:
-            nil
-        }
-        let content = ActivityContent(state: state, staleDate: staleDate)
+        let content = ActivityContent(
+            state: state,
+            staleDate: staleDate,
+            relevanceScore: relevanceScore
+        )
 
         let existing = Activity<GokeClassActivityAttributes>.activities
-        if let match = existing.first(where: {
-            $0.attributes == attributes
-                && $0.content.state.startDate == startDate
-                && $0.content.state.endDate == endDate
-        }) {
-            for other in existing where other.id != match.id {
+        if let dayMatch = existing.first(where: { $0.attributes.sessionDate == sessionDate }) {
+            for other in existing where other.id != dayMatch.id {
                 await other.end(nil, dismissalPolicy: .immediate)
             }
-            await match.update(content)
-            return match.id
+            await dayMatch.update(content)
+            return dayMatch.id
         }
 
         for other in existing {
             await other.end(nil, dismissalPolicy: .immediate)
+        }
+        guard allowStartNew else {
+            throw LiveActivityError.noUpcomingCourse
         }
         let created = try Activity<GokeClassActivityAttributes>.request(
             attributes: attributes,
@@ -188,29 +199,18 @@ public actor LiveActivityManager {
         #endif
     }
 
-    private static func formattedVenue(for occurrence: CourseOccurrence) -> String {
-        let baseRoom = occurrence.room.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isExam = occurrence.course.isExam || ExamTextHelper.isExamRemark(occurrence.course.name)
-        guard isExam else { return baseRoom }
-        if ExamTextHelper.extractExamSeat(from: baseRoom) == nil,
-           let seat = ExamTextHelper.extractExamSeat(from: occurrence.course.note),
-           !seat.isEmpty
-        {
-            return baseRoom.isEmpty ? "座位 \(seat)" : "\(baseRoom) · 座位 \(seat)"
-        }
-        return baseRoom
+    /// Dismisses the active Live Activity and records its dismissal key to prevent background resurrection.
+    public func dismissActive() async {
+        await reconciler.dismissActive(in: appGroup)
     }
 
-    /// Ends all active Goke class Live Activities immediately.
-    public func endAll() async {
-        #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else { return }
-        for activity in Activity<GokeClassActivityAttributes>.activities {
-            var endedState = activity.content.state
-            endedState.phase = .ended
-            let finalContent = ActivityContent(state: endedState, staleDate: nil)
-            await activity.end(finalContent, dismissalPolicy: .immediate)
-        }
-        #endif
+    /// Clears any recorded dismissal suppression key.
+    public func clearDismissal() async {
+        await reconciler.clearDismissal(in: appGroup)
+    }
+
+    /// Ends all active Goke class Live Activities.
+    public func endAll(dismissalPolicy: LiveActivityDismissalMode = .immediate) async {
+        await reconciler.endAll(dismissalPolicy: dismissalPolicy)
     }
 }

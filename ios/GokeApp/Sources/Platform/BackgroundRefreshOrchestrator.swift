@@ -1,0 +1,489 @@
+import Foundation
+import GokeCore
+import GokeShared
+#if canImport(BackgroundTasks)
+import BackgroundTasks
+#endif
+#if canImport(os)
+import os
+#endif
+
+/// Unified `BGTaskScheduler` orchestrator managing:
+/// 1. `app.goke.ios.refresh` (`BGAppRefreshTask`, plus legacy `app.goke.ios.reminders` compatibility) —
+///    class/exam/shift/midnight-aware smart refresh via `BackgroundRefreshPlanner`.
+/// 2. `app.goke.ios.hotwater.arrears` (`BGAppRefreshTask`) — Low Power-aware hot water balance & arrears check.
+/// 3. `app.goke.ios.maintenance` (`BGProcessingTask`) — charging/idle auto-backup, launch cache flush, and calendar sync.
+public actor BackgroundRefreshOrchestrator {
+    public static let refreshTaskIdentifier = "app.goke.ios.refresh"
+    public static let legacyRemindersTaskIdentifier = "app.goke.ios.reminders"
+    public static let hotWaterArrearsTaskIdentifier = HotWaterArrearsScheduler.backgroundTaskIdentifier
+    public static let maintenanceTaskIdentifier = "app.goke.ios.maintenance"
+
+    private static let consecutiveFailuresKey = "goke.bg.consecutiveFailures.v1"
+    private static let lastRefreshAtMillisKey = "goke.bg.lastRefreshAtMillis.v1"
+    private static let lastMaintenanceAtMillisKey = "goke.bg.lastMaintenanceAtMillis.v1"
+    private static let maintenanceMinIntervalSeconds: TimeInterval = 20 * 3600
+
+    private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
+    private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
+    private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
+    private static let calendarExportCoursesKey = "app.goke.ios.calendarSync.exportCourses.v1"
+
+    private let repository: RepositoryActor
+    private let appGroup: AppGroupContainer
+    private let reminderScheduler: ReminderScheduler
+    private let liveActivityManager: LiveActivityManager
+    private let eventKitBridge: EventKitBridge
+    private let errorLog: GokeErrorLog
+    private let policy: BackgroundRefreshPolicy
+
+    #if canImport(os)
+    private let registrationGuard = OSAllocatedUnfairLock(initialState: false)
+    #else
+    private let registrationLock = NSLock()
+    private nonisolated(unsafe) var isRegistered = false
+    #endif
+
+    public init(
+        repository: RepositoryActor,
+        appGroup: AppGroupContainer = .shared,
+        reminderScheduler: ReminderScheduler = .shared,
+        liveActivityManager: LiveActivityManager = .shared,
+        eventKitBridge: EventKitBridge = EventKitBridge(),
+        errorLog: GokeErrorLog = .shared,
+        policy: BackgroundRefreshPolicy = .default
+    ) {
+        self.repository = repository
+        self.appGroup = appGroup
+        self.reminderScheduler = reminderScheduler
+        self.liveActivityManager = liveActivityManager
+        self.eventKitBridge = eventKitBridge
+        self.errorLog = errorLog
+        self.policy = policy
+    }
+
+    // MARK: - Registration (Synchronous at Launch)
+
+    /// Registers all Goke `BGTaskScheduler` handlers once synchronously during app launch (`GokeApp.init()`).
+    public nonisolated func registerTasks() {
+        let shouldRegister: Bool
+        #if canImport(os)
+        shouldRegister = registrationGuard.withLock { registered in
+            if registered { return false }
+            registered = true
+            return true
+        }
+        #else
+        registrationLock.lock()
+        if isRegistered {
+            shouldRegister = false
+        } else {
+            isRegistered = true
+            shouldRegister = true
+        }
+        registrationLock.unlock()
+        #endif
+
+        guard shouldRegister else { return }
+
+        #if canImport(BackgroundTasks) && os(iOS)
+        // Primary smart refresh task (`app.goke.ios.refresh`).
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.refreshTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.dispatchAppRefreshTask(task)
+        }
+
+        // Backward-compatible handler for any in-flight `app.goke.ios.reminders` scheduled before upgrade.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.legacyRemindersTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.dispatchAppRefreshTask(task)
+        }
+
+        // Consolidated hot water arrears check (`app.goke.ios.hotwater.arrears`).
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.hotWaterArrearsTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.dispatchHotWaterArrearsTask(task)
+        }
+
+        // Heavy maintenance processing task (`app.goke.ios.maintenance`).
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.maintenanceTaskIdentifier,
+            using: nil
+        ) { [weak self] task in
+            self?.dispatchMaintenanceTask(task)
+        }
+        #endif
+    }
+
+    // MARK: - Scheduling
+
+    /// Computes and submits the next smart `BGAppRefreshTaskRequest` (`app.goke.ios.refresh`)
+    /// aligned to class/exam/work-study/midnight boundaries with Low Power throttling & exponential backoff.
+    @discardableResult
+    public func scheduleNextRefresh(
+        snapshot: AppSnapshot? = nil,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) async -> BackgroundRefreshPlan {
+        let resolvedSnapshot: AppSnapshot
+        if let snapshot {
+            resolvedSnapshot = snapshot
+        } else {
+            resolvedSnapshot = await repository.snapshot
+        }
+
+        let perf = GokePerformancePolicy.current()
+        let isConstrained = perf.isLowPowerModeEnabled || perf.isThermallyThrottled
+        let failures = consecutiveFailures()
+
+        let plan = BackgroundRefreshPlanner.nextRefreshDate(
+            snapshot: resolvedSnapshot,
+            now: now,
+            timeZone: timeZone,
+            policy: policy,
+            isLowPowerOrThrottled: isConstrained,
+            consecutiveFailures: failures
+        )
+
+        #if canImport(BackgroundTasks) && os(iOS)
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskIdentifier)
+        request.earliestBeginDate = plan.earliestBeginDate
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            await errorLog.record(
+                source: "BackgroundRefreshOrchestrator.scheduleNextRefresh",
+                error: error
+            )
+        }
+        #endif
+
+        return plan
+    }
+
+    /// Schedules the daily charging/idle `BGProcessingTask` (`app.goke.ios.maintenance`)
+    /// if more than 20 hours have elapsed since the last run (or when `force == true`).
+    public func scheduleMaintenanceIfNeeded(
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        force: Bool = false
+    ) async {
+        let lastMillis = appGroup.userDefaults.object(forKey: Self.lastMaintenanceAtMillisKey) as? Int64 ?? 0
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
+        let elapsedSeconds = TimeInterval(max(0, nowMillis - lastMillis)) / 1000.0
+        if !force, lastMillis > 0, elapsedSeconds < Self.maintenanceMinIntervalSeconds {
+            return
+        }
+
+        #if canImport(BackgroundTasks) && os(iOS)
+        let localNow = LocalDateTime.fromDate(now, in: timeZone)
+        let tomorrowThreeAM = localNow.date
+            .addingDays(1)
+            .atTime(LocalTime(hour: 3, minute: 0))
+            .toDate(in: timeZone)
+
+        let request = BGProcessingTaskRequest(identifier: Self.maintenanceTaskIdentifier)
+        request.requiresExternalPower = true
+        request.requiresNetworkConnectivity = false
+        request.earliestBeginDate = tomorrowThreeAM
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            await errorLog.record(
+                source: "BackgroundRefreshOrchestrator.scheduleMaintenance",
+                error: error
+            )
+        }
+        #endif
+    }
+
+    // MARK: - Task Handlers
+
+    /// Executes the smart background refresh pipeline:
+    /// loads fresh snapshot, updates Live Activity in-place (no `Activity.request()`),
+    /// reschedules rolling notifications, syncs widget snapshot with hash dedup + 24h budget guard,
+    /// and schedules the next snapshot-aware wake.
+    public func handleBackgroundRefresh() async -> Bool {
+        do {
+            if Task.isCancelled { return false }
+
+            let loaded = try await repository.load()
+            let live = loaded.live()
+            let settings = appGroup.readAppSettings(fallback: .default)
+
+            if Task.isCancelled { return false }
+            await liveActivityManager.sync(
+                snapshot: live,
+                allowStartNew: false
+            )
+
+            if Task.isCancelled { return false }
+            _ = await reminderScheduler.reschedule(
+                snapshot: live,
+                settings: settings,
+                force: false
+            )
+
+            if Task.isCancelled { return false }
+            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: live,
+                settings: settings,
+                kinds: GokeWidgetKind.allScheduleKinds,
+                source: .background,
+                container: appGroup
+            )
+
+            resetConsecutiveFailures()
+            recordLastRefresh()
+            _ = await scheduleNextRefresh(snapshot: live)
+            return true
+        } catch {
+            incrementConsecutiveFailures()
+            await errorLog.record(
+                source: "BackgroundRefreshOrchestrator.handleBackgroundRefresh",
+                error: error
+            )
+            _ = await scheduleNextRefresh()
+            return false
+        }
+    }
+
+    /// Executes heavy maintenance while charging/idle: daily auto-backup, launch cache flush,
+    /// and optional EventKit course calendar reconciliation.
+    public func handleMaintenance() async -> Bool {
+        do {
+            if Task.isCancelled { return false }
+
+            let loaded = try await repository.load()
+            let live = loaded.live()
+            let settings = appGroup.readAppSettings(fallback: .default)
+
+            if Task.isCancelled { return false }
+            if settings.autoBackup {
+                Self.writeDailyAutoBackupIfNeeded(
+                    snapshot: loaded,
+                    keepCount: settings.autoBackupKeepCount,
+                    backupsDirectory: appGroup.backupsDirectoryURL
+                )
+            }
+
+            if Task.isCancelled { return false }
+            await repository.flushLaunchCacheNow()
+
+            if Task.isCancelled { return false }
+            await reconcileEventKitCoursesIfEnabled(snapshot: loaded, live: live)
+
+            recordLastMaintenance()
+            await scheduleMaintenanceIfNeeded(force: true)
+            return true
+        } catch {
+            await errorLog.record(
+                source: "BackgroundRefreshOrchestrator.handleMaintenance",
+                error: error
+            )
+            return false
+        }
+    }
+
+    // MARK: - Internal Dispatch & Atomic Single-Completion Guard
+
+    #if canImport(BackgroundTasks) && os(iOS)
+    private nonisolated func dispatchAppRefreshTask(_ task: BGTask) {
+        guard let refreshTask = task as? BGAppRefreshTask else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+        let completion = AtomicBGTaskCompletion(task: refreshTask)
+        let work = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.handleBackgroundRefresh()
+        }
+        refreshTask.expirationHandler = {
+            work.cancel()
+            completion.complete(success: false)
+        }
+        Task {
+            let success = await work.value
+            completion.complete(success: success)
+        }
+    }
+
+    private nonisolated func dispatchHotWaterArrearsTask(_ task: BGTask) {
+        guard let refreshTask = task as? BGAppRefreshTask else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+        let completion = AtomicBGTaskCompletion(task: refreshTask)
+        let repo = self.repository
+        let work = Task { @MainActor () -> Bool in
+            if Task.isCancelled { return false }
+            let client = HotWaterClient.shared
+            await client.ensureHydrated()
+            let snap = client.state
+            guard snap.isBound, snap.config.arrearsTodoEnabled else {
+                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
+                return true
+            }
+            HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
+            if Task.isCancelled { return false }
+            let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
+            _ = WidgetReloadCoordinator.shared.reload(.hotWater, source: .background)
+            return res.ok || res.errorCode != .networkError
+        }
+        refreshTask.expirationHandler = {
+            work.cancel()
+            completion.complete(success: false)
+        }
+        Task {
+            let success = await work.value
+            completion.complete(success: success)
+        }
+    }
+
+    private nonisolated func dispatchMaintenanceTask(_ task: BGTask) {
+        guard let processingTask = task as? BGProcessingTask else {
+            task.setTaskCompleted(success: false)
+            return
+        }
+        let completion = AtomicBGTaskCompletion(task: processingTask)
+        let work = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.handleMaintenance()
+        }
+        processingTask.expirationHandler = {
+            work.cancel()
+            completion.complete(success: false)
+        }
+        Task {
+            let success = await work.value
+            completion.complete(success: success)
+        }
+    }
+    #endif
+
+    // MARK: - Helpers
+
+    private func consecutiveFailures() -> Int {
+        max(0, appGroup.userDefaults.integer(forKey: Self.consecutiveFailuresKey))
+    }
+
+    private func incrementConsecutiveFailures() {
+        let next = consecutiveFailures() + 1
+        appGroup.userDefaults.set(next, forKey: Self.consecutiveFailuresKey)
+    }
+
+    private func resetConsecutiveFailures() {
+        appGroup.userDefaults.set(0, forKey: Self.consecutiveFailuresKey)
+    }
+
+    private func recordLastRefresh(now: Date = Date()) {
+        appGroup.userDefaults.set(Int64(now.timeIntervalSince1970 * 1000), forKey: Self.lastRefreshAtMillisKey)
+    }
+
+    private func recordLastMaintenance(now: Date = Date()) {
+        appGroup.userDefaults.set(Int64(now.timeIntervalSince1970 * 1000), forKey: Self.lastMaintenanceAtMillisKey)
+    }
+
+    private func reconcileEventKitCoursesIfEnabled(snapshot: AppSnapshot, live: AppSnapshot) async {
+        let defaults = appGroup.userDefaults
+        let syncEnabled: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
+            defaults.bool(forKey: Self.calendarSyncEnabledKey)
+        } else {
+            !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
+                || defaults.string(forKey: Self.calendarTargetIdKey) != nil
+        }
+        guard syncEnabled else { return }
+
+        let auth = await eventKitBridge.authorizationStatus()
+        guard auth == .fullAccess else { return }
+
+        let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
+        let shouldSync: Bool
+        if exportCoursesEnabled {
+            shouldSync = true
+        } else {
+            let links = await eventKitBridge.loadLinks()
+            shouldSync = links.contains { key, link in
+                link.kind == .course || key.hasPrefix("course:")
+            }
+        }
+        guard shouldSync else { return }
+
+        let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
+        _ = try? await eventKitBridge.exportCourses(
+            snapshot: snapshot,
+            semester: live.currentSemester,
+            toCalendarId: targetId
+        )
+    }
+
+    private static func writeDailyAutoBackupIfNeeded(
+        snapshot: AppSnapshot,
+        keepCount: Int,
+        backupsDirectory: URL
+    ) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: backupsDirectory, withIntermediateDirectories: true)
+
+        let today = LocalDate.today().description
+        let targetURL = backupsDirectory.appendingPathComponent("goke-backup-\(today).json", isDirectory: false)
+        if !fm.fileExists(atPath: targetURL.path) {
+            let bundle = ExportBundle(
+                exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                snapshot: snapshot
+            )
+            if let encoded = try? BackupCodec.encode(bundle, pretty: true),
+               let data = encoded.data(using: .utf8)
+            {
+                try? data.write(to: targetURL, options: .atomic)
+            }
+        }
+
+        let limit = max(1, keepCount)
+        guard let entries = try? fm.contentsOfDirectory(
+            at: backupsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let backups = entries
+            .filter { $0.lastPathComponent.hasPrefix("goke-backup-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        if backups.count > limit {
+            for stale in backups.dropFirst(limit) {
+                try? fm.removeItem(at: stale)
+            }
+        }
+    }
+}
+
+#if canImport(BackgroundTasks) && os(iOS)
+/// Single-completion guard guaranteeing `BGTask.setTaskCompleted(success:)` is invoked
+/// at most once even if `expirationHandler` races with normal async completion.
+private final class AtomicBGTaskCompletion: @unchecked Sendable {
+    private let task: BGTask
+    private let completed = OSAllocatedUnfairLock(initialState: false)
+
+    init(task: BGTask) {
+        self.task = task
+    }
+
+    func complete(success: Bool) {
+        let shouldComplete = completed.withLock { alreadyCompleted -> Bool in
+            if alreadyCompleted { return false }
+            alreadyCompleted = true
+            return true
+        }
+        if shouldComplete {
+            task.setTaskCompleted(success: success)
+        }
+    }
+}
+#endif

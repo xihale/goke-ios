@@ -4,8 +4,10 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
+		<string>app.goke.ios.refresh</string>
 		<string>app.goke.ios.reminders</string>
 		<string>app.goke.ios.hotwater.arrears</string>
+		<string>app.goke.ios.maintenance</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
@@ -53,6 +55,16 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>hqgl.gdut.edu.cn</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Goke 需要使用蓝牙连接宿舍水表，以支持一键开关热水与查询阀门状态。</string>

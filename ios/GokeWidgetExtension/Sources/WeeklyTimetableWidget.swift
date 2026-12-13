@@ -11,7 +11,10 @@ struct WeeklyTimetableWidget: Widget {
     static let kind = "app.goke.widget.weeklyTimetable"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: WidgetSnapshotProvider()) { entry in
+        StaticConfiguration(
+            kind: Self.kind,
+            provider: WidgetSnapshotProvider(scope: [.weekLayout])
+        ) { entry in
             WeeklyTimetableWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
                     entry.theme.paper
