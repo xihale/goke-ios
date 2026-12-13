@@ -126,57 +126,73 @@ private struct TodoChecklistWidgetView: View {
     var body: some View {
         let tasks = entry.checklistTasks
         let isLarge = family == .systemLarge
-        // Medium (141pt): 24 hdr + 6 gap + 4×24 + 3×4 = 138pt <= 141pt.
-        // Large (348pt): up to 10 rows (24 + 8 + 10×24 + 9×6 = 326pt <= 348pt), or 9 rows + overflow footer (319pt).
-        let showOverflowFooter = isLarge && tasks.count > 10
-        let maxRows = isLarge ? (showOverflowFooter ? 9 : 10) : 4
-        let visible = Array(tasks.prefix(maxRows))
-        let hiddenCount = max(0, tasks.count - visible.count)
 
-        VStack(alignment: .leading, spacing: 0) {
-            // Quiet editorial header
-            HStack(alignment: .center, spacing: 6) {
-                Text("待办")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                if !tasks.isEmpty {
-                    Text("\(tasks.count)")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                }
-                Spacer(minLength: 0)
-                WidgetQuickAddButton(theme: theme, isAccented: isAccented)
-            }
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerHeight = max(0, geo.size.height - pad * 2)
+            let headerGap: CGFloat = isLarge ? 8 : 6
+            let rowSpacing: CGFloat = isLarge ? 6 : 4
+            let rowHeight: CGFloat = WidgetMetrics.checkButtonHitSize
+            let listAvailable = max(0, innerHeight - WidgetMetrics.quickAddSize - headerGap)
+            let rawCapacity = max(1, Int(floor((listAvailable + rowSpacing) / (rowHeight + rowSpacing))))
+            let footerHeight: CGFloat = 20
+            let needsOverflowFooter = isLarge && tasks.count > rawCapacity
+            let capacityWithFooter = max(1, Int(floor((max(0, listAvailable - footerHeight) + rowSpacing) / (rowHeight + rowSpacing))))
+            let maxRows = needsOverflowFooter ? capacityWithFooter : rawCapacity
+            let visible = Array(tasks.prefix(maxRows))
+            let hiddenCount = max(0, tasks.count - visible.count)
 
-            Spacer().frame(height: isLarge ? 8 : 6)
-
-            if visible.isEmpty {
-                Spacer(minLength: 0)
-                Text("暂无待办")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 12)
-                Spacer(minLength: 0)
-            } else {
-                VStack(alignment: .leading, spacing: isLarge ? 6 : 4) {
-                    ForEach(visible) { task in
-                        interactiveTaskRow(task)
+            VStack(alignment: .leading, spacing: 0) {
+                // Quiet editorial header
+                HStack(alignment: .center, spacing: 6) {
+                    Text("待办")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if !tasks.isEmpty {
+                        Text("\(tasks.count)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
+                    Spacer(minLength: 0)
+                    WidgetQuickAddButton(theme: theme, isAccented: isAccented)
                 }
-                if showOverflowFooter, hiddenCount > 0 {
-                    Text("+\(hiddenCount) 项未显示")
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
+
+                Spacer().frame(height: headerGap)
+
+                if visible.isEmpty {
+                    Spacer(minLength: 0)
+                    Text("暂无待办")
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 12)
+                    Spacer(minLength: 0)
+                } else {
+                    VStack(alignment: .leading, spacing: rowSpacing) {
+                        ForEach(visible) { task in
+                            interactiveTaskRow(task)
+                        }
+                    }
+                    if needsOverflowFooter, hiddenCount > 0 {
+                        Text("+\(hiddenCount) 项未显示")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .padding(.top, 6)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
+            .padding(pad)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(WidgetMetrics.editorialPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .dynamicTypeSize(.small ... .xLarge)
         .widgetURL(WidgetDeepLink.todo)
     }
 
@@ -199,7 +215,7 @@ private struct TodoChecklistWidgetView: View {
                         .font(.system(size: WidgetMetrics.taskTitleSize, weight: .medium))
                         .foregroundStyle(isAccented ? Color.primary : theme.ink)
                         .lineLimit(1)
-                        .layoutPriority(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 4)
                     if let due = resolvedDue {
                         let hasTime = task.dueHasTime || task.dueBeforeNextClass
@@ -215,6 +231,8 @@ private struct TodoChecklistWidgetView: View {
                                     : (overdue ? theme.error : theme.muted)
                             )
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                             .widgetAccentable(overdue)
                     }
                 }

@@ -52,6 +52,7 @@ struct GokeClassLiveActivity: Widget {
                             .monospacedDigit()
                             .foregroundStyle(brightText)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .environment(\.colorScheme, .dark)
                 }
@@ -69,6 +70,8 @@ struct GokeClassLiveActivity: Widget {
                         Text(Self.countdownCaption(phase: phase, isExam: isExam))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .environment(\.colorScheme, .dark)
                 }
@@ -79,6 +82,7 @@ struct GokeClassLiveActivity: Widget {
                             .font(.system(size: 15.5, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         let subtitle = Self.expandedSubtitle(
                             state: state,
                             phase: phase,
@@ -526,6 +530,7 @@ private struct ClassLiveActivityCompactSmallView: View {
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 GokeClassLiveActivity.countdownText(state: state, phase: phase, isExam: isExam)
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
@@ -534,6 +539,8 @@ private struct ClassLiveActivityCompactSmallView: View {
                     .contentTransition(.numericText(countsDown: true))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
 
             if (phase == .inProgress || phase == .breakBetweenClasses),
@@ -554,6 +561,8 @@ private struct ClassLiveActivityCompactSmallView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dynamicTypeSize(.small ... .xLarge)
     }
 }
 
@@ -588,6 +597,7 @@ private struct ClassLiveActivityLockScreenView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .layoutPriority(1)
 
                 Spacer(minLength: 6)
@@ -600,6 +610,8 @@ private struct ClassLiveActivityLockScreenView: View {
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
             }
 
             // Row 2: bold course title + clean trailing venue
@@ -608,6 +620,7 @@ private struct ClassLiveActivityLockScreenView: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .layoutPriority(1)
 
                 Spacer(minLength: 4)
@@ -686,5 +699,7 @@ private struct ClassLiveActivityLockScreenView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dynamicTypeSize(.small ... .xLarge)
     }
 }

@@ -70,13 +70,17 @@ private struct NextClassWidgetView: View {
                 smallView
             }
         }
+        .dynamicTypeSize(.small ... .xLarge)
         .widgetURL(deepLinkURL)
     }
 
-    // MARK: - Home Screen Small (2×2 Editorial Focus — 141×141 inner canvas)
+    // MARK: - Home Screen Small (2×2 Editorial Focus — adapts 141pt SE to 170pt Pro Max)
 
     private var smallView: some View {
-        Group {
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let isCompact = min(geo.size.width, geo.size.height) < 150
+
             if let nextUp = entry.nextUp {
                 let occ = nextUp.occurrence
                 let pair = theme.courseColor(index: occ.course.colorIndex)
@@ -105,36 +109,39 @@ private struct NextClassWidgetView: View {
                             .frame(width: 7, height: 7)
                             .widgetAccentable()
                         Text(headerMeta)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: isCompact ? 10.5 : 11, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         Spacer(minLength: 0)
                     }
 
-                    Spacer().frame(height: 8)
+                    Spacer().frame(height: isCompact ? 6 : 8)
 
                     // Flush left-aligned course title + venue
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text(displayTitle)
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: isCompact ? 15 : 16, weight: .bold))
                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                             .lineLimit(2)
+                            .minimumScaleFactor(0.85)
 
                         if !venueLine.isEmpty {
                             Text(venueLine)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: isCompact ? 11.5 : 12, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                     }
 
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 4)
 
                     // Bottom countdown: caption stacked ABOVE greedy timerInterval so caption never floats right
                     VStack(alignment: .leading, spacing: 4) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 1.5) {
                             if occ.date == entry.localNow.date {
                                 Text(countdownCaption(inProgress: inProgress, isExam: isExam))
                                     .font(.system(size: 10, weight: .medium))
@@ -142,11 +149,11 @@ private struct NextClassWidgetView: View {
                                     .lineLimit(1)
                             }
                             countdownView(for: occ, inProgress: inProgress)
-                                .font(.system(size: 19, weight: .bold, design: .monospaced))
+                                .font(.system(size: isCompact ? 17 : 19, weight: .bold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(accentInk)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .minimumScaleFactor(0.75)
                                 .widgetAccentable()
                         }
 
@@ -155,19 +162,22 @@ private struct NextClassWidgetView: View {
                         }
                     }
                 }
-                .padding(WidgetMetrics.editorialPadding)
+                .padding(pad)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 emptyHomeView
-                    .padding(WidgetMetrics.editorialPadding)
+                    .padding(pad)
             }
         }
     }
 
-    // MARK: - Home Screen Medium (4×2 Full-Width Unified Flow — 332×141 inner canvas)
+    // MARK: - Home Screen Medium (4×2 Full-Width Unified Flow — adapts 292pt SE to 364pt Pro Max)
 
     private var mediumView: some View {
-        Group {
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerHeight = max(0, geo.size.height - pad * 2)
+
             if let nextUp = entry.nextUp {
                 let occ = nextUp.occurrence
                 let pair = theme.courseColor(index: occ.course.colorIndex)
@@ -179,12 +189,19 @@ private struct NextClassWidgetView: View {
                 let venueLine = isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
-                let following = Array(entry.upcomingCourses(limit: 3).filter { $0.id != occ.id }.prefix(2))
+                let maxFollowing: Int = if innerHeight >= 108 {
+                    2
+                } else if innerHeight >= 86 {
+                    1
+                } else {
+                    0
+                }
+                let following = Array(entry.upcomingCourses(limit: 3).filter { $0.id != occ.id }.prefix(maxFollowing))
                 let dotColor = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor)
                 let accentInk = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    // Two-column hero: left metadata+title, right fixed-width countdown with layoutPriority(1)
+                    // Two-column hero: left flexible metadata+title, right intrinsic countdown with layoutPriority(1)
                     HStack(alignment: .center, spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .center, spacing: 5) {
@@ -197,6 +214,9 @@ private struct NextClassWidgetView: View {
                                     Text(examDisplay.badgeShort)
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .foregroundStyle(isAccented ? Color.primary : theme.tertiary)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .layoutPriority(1)
                                         .widgetAccentable()
                                 }
 
@@ -205,12 +225,14 @@ private struct NextClassWidgetView: View {
                                     .monospacedDigit()
                                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                             }
 
                             Text(displayTitle)
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundStyle(isAccented ? Color.primary : theme.ink)
                                 .lineLimit(following.isEmpty ? 2 : 1)
+                                .minimumScaleFactor(0.85)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -231,7 +253,7 @@ private struct NextClassWidgetView: View {
                                     .lineLimit(1)
                             }
                         }
-                        .frame(width: 84, alignment: .trailing)
+                        .fixedSize(horizontal: true, vertical: false)
                         .layoutPriority(1)
                     }
 
@@ -241,11 +263,11 @@ private struct NextClassWidgetView: View {
                     }
 
                     if !following.isEmpty {
-                        Spacer().frame(height: 8)
+                        Spacer().frame(height: innerHeight < 124 ? 6 : 8)
                         Rectangle()
                             .fill(isAccented ? Color.primary.opacity(0.18) : theme.outlineVariant.opacity(0.6))
                             .frame(height: 0.5)
-                        Spacer().frame(height: 7)
+                        Spacer().frame(height: innerHeight < 124 ? 5 : 7)
 
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(following) { item in
@@ -264,6 +286,7 @@ private struct NextClassWidgetView: View {
                                             .font(.system(size: 12.5, weight: .medium))
                                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
                                             .layoutPriority(1)
                                         if !item.room.isEmpty {
                                             Text(item.room)
@@ -278,6 +301,8 @@ private struct NextClassWidgetView: View {
                                             .monospacedDigit()
                                             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                                             .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .layoutPriority(2)
                                     }
                                 }
                             }
@@ -286,19 +311,22 @@ private struct NextClassWidgetView: View {
 
                     Spacer(minLength: 0)
                 }
-                .padding(WidgetMetrics.editorialPadding)
+                .padding(pad)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 emptyHomeView
-                    .padding(WidgetMetrics.editorialPadding)
+                    .padding(pad)
             }
         }
     }
 
-    // MARK: - Home Screen Large (4×4 Calm Hero + Flat Agenda List — 332×348 inner canvas)
+    // MARK: - Home Screen Large (4×4 Calm Hero + Flat Agenda List — adapts 305pt iPad / 311pt SE to 382pt Pro Max)
 
     private var largeView: some View {
-        Group {
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerHeight = max(0, geo.size.height - pad * 2)
+
             if let nextUp = entry.nextUp {
                 let occ = nextUp.occurrence
                 let pair = theme.courseColor(index: occ.course.colorIndex)
@@ -310,14 +338,21 @@ private struct NextClassWidgetView: View {
                 let venueLine = isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
+                let isOngoing: Bool = {
+                    if case .ongoing = phase { return true }
+                    return false
+                }()
+                let estimatedHeroHeight: CGFloat = 94 + (isOngoing ? 14 : 0) + (nextUp.tasks.isEmpty ? 0 : 28)
+                let listAvailable = max(0, innerHeight - estimatedHeroHeight - 12)
+                let maxUpcoming = max(1, min(4, Int(floor((listAvailable + 10) / 42))))
                 let upcomingStack = Array(
-                    entry.upcomingCourses(limit: 5).filter { $0.id != occ.id }.prefix(4)
+                    entry.upcomingCourses(limit: 5).filter { $0.id != occ.id }.prefix(maxUpcoming)
                 )
                 let dotColor = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor)
                 let accentInk = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    // Concentric tonal hero (r=10 inside 14pt outer padding, edges flush with list below)
+                    // Concentric tonal hero (r=10 inside outer padding, edges flush with list below)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Circle()
@@ -329,6 +364,7 @@ private struct NextClassWidgetView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             Spacer(minLength: 6)
                             countdownView(for: occ, inProgress: inProgress)
                                 .font(.system(size: 14.5, weight: .bold, design: .monospaced))
@@ -336,7 +372,8 @@ private struct NextClassWidgetView: View {
                                 .foregroundStyle(accentInk)
                                 .multilineTextAlignment(.trailing)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+                                .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .layoutPriority(1)
                                 .widgetAccentable()
                         }
@@ -345,6 +382,7 @@ private struct NextClassWidgetView: View {
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                             .lineLimit(2)
+                            .minimumScaleFactor(0.85)
 
                         let metaParts = [
                             WidgetFormat.timeRange(start: occ.start.time, end: occ.end.time),
@@ -356,6 +394,7 @@ private struct NextClassWidgetView: View {
                             .monospacedDigit()
                             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
 
                         if case .ongoing(let progress) = phase {
                             nativeProgressBar(for: occ, progress: progress, tint: dotColor)
@@ -374,6 +413,8 @@ private struct NextClassWidgetView: View {
                                     Text("本课 \(nextUp.tasks.count) 项作业")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(isAccented ? Color.primary : theme.accent)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .layoutPriority(1)
                                         .widgetAccentable()
                                     Text("· \(firstTask.title)")
@@ -406,11 +447,11 @@ private struct NextClassWidgetView: View {
 
                     Spacer(minLength: 0)
                 }
-                .padding(WidgetMetrics.editorialPadding)
+                .padding(pad)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 emptyHomeView
-                    .padding(WidgetMetrics.editorialPadding)
+                    .padding(pad)
             }
         }
     }
@@ -432,10 +473,14 @@ private struct NextClassWidgetView: View {
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     if !isToday {
                         Text(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                 }
                 .frame(width: WidgetMetrics.timeColumnWidth, alignment: .leading)
@@ -451,12 +496,16 @@ private struct NextClassWidgetView: View {
                             Text(examDisplay.badgeShort)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(isAccented ? Color.primary : theme.tertiary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .layoutPriority(1)
                                 .widgetAccentable()
                         }
                         Text(title)
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     if !venue.isEmpty {
                         Text(venue)
@@ -575,21 +624,25 @@ private struct NextClassWidgetView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .layoutPriority(1)
                         Text("·")
                             .font(.system(size: 11))
+                            .fixedSize(horizontal: true, vertical: false)
                             .layoutPriority(1)
                         if isToday {
                             countdownView(for: occ, inProgress: inProgress)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .monospacedDigit()
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 .frame(minWidth: 0)
                         } else {
                             Text(examDisplay?.badgeShort ?? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
                                 .font(.system(size: 11, weight: .medium))
                                 .monospacedDigit()
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                         Spacer(minLength: 0)
                     }
@@ -598,24 +651,28 @@ private struct NextClassWidgetView: View {
                     Text(displayTitle)
                         .font(.system(size: 13.5, weight: .bold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
                     Text(venueLine.isEmpty ? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod) : venueLine)
                         .font(.system(size: 11))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("课表")
                         .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
                         .widgetAccentable()
                     Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "近期无课")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
     }
@@ -664,6 +721,7 @@ private struct NextClassWidgetView: View {
                             .font(.system(size: 9, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .minimumScaleFactor(0.75)
                             .lineLimit(1)
                     }
                     .padding(4)

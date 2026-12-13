@@ -909,12 +909,26 @@ enum WidgetFormat {
 /// Large 360×376 with `.contentMarginsDisabled()`).
 enum WidgetMetrics {
     /// Editorial outer padding for `NextClass`, `TodayOverview`, `TodoChecklist`, and `HotWater`
-    /// (inner canvas: Small 141×141, Medium 332×141, Large 332×348).
+    /// (adapts cleanly from 141pt SE/mini canvases up to 170pt+ Pro Max canvases).
     static let editorialPadding: CGFloat = 14
-    /// Compact grid padding for `WeeklyTimetableWidget`
-    /// (inner canvas: Small 149×147, Medium 340×147, Large 340×354).
+    /// Compact grid padding for `WeeklyTimetableWidget`.
     static let gridPaddingH: CGFloat = 10
     static let gridPaddingV: CGFloat = 11
+
+    /// Returns adaptive editorial padding so narrow 141pt widgets (SE/mini) keep comfortable inner room.
+    static func editorialPadding(for size: CGSize) -> CGFloat {
+        min(size.width, size.height) < 150 ? 11 : editorialPadding
+    }
+
+    /// Returns adaptive horizontal padding for `WeeklyTimetableWidget`.
+    static func gridPaddingH(for size: CGSize) -> CGFloat {
+        size.width < 150 ? 8 : gridPaddingH
+    }
+
+    /// Returns adaptive vertical padding for `WeeklyTimetableWidget`.
+    static func gridPaddingV(for size: CGSize) -> CGFloat {
+        size.height < 150 ? 8 : gridPaddingV
+    }
     /// Concentric inner card radius inside `editorialPadding` of ~22–24pt outer widget radius.
     static let cardRadius: CGFloat = 10
     /// Concentric right-side full-height action tile radius (`HotWaterWidget` Medium).

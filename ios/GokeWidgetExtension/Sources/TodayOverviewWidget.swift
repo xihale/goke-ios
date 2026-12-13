@@ -50,278 +50,315 @@ private struct TodayOverviewWidgetView: View {
                 mediumLayout
             }
         }
+        .dynamicTypeSize(.small ... .xLarge)
         .widgetURL(WidgetDeepLink.today)
     }
 
-    // MARK: - Small (2×2 Quiet Agenda Preview — 141×141 inner canvas)
+    // MARK: - Small (2×2 Quiet Agenda Preview — adapts 141pt SE to 170pt Pro Max)
 
     private var smallLayout: some View {
         let hasCourse = entry.nextUp != nil
         let hasTask = !entry.todayTasks.isEmpty
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // Plain typographic header (week hidden automatically during vacation)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(WidgetFormat.shortDate(entry.localNow.date))
-                    .font(.system(size: 13, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                Text(WidgetFormat.weekdayLabel(entry.localNow.date.dayOfWeek))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                Spacer(minLength: 0)
-                if let week = entry.currentWeekNumber {
-                    Text("第\(week)周")
-                        .font(.system(size: 11, weight: .medium))
+        return GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerWidth = max(0, geo.size.width - pad * 2)
+            let isCompact = innerWidth < 124
+
+            VStack(alignment: .leading, spacing: 0) {
+                // Plain typographic header (week hidden automatically during vacation)
+                HStack(alignment: .firstTextBaseline, spacing: isCompact ? 3 : 4) {
+                    Text(WidgetFormat.shortDate(entry.localNow.date))
+                        .font(.system(size: isCompact ? 12.5 : 13, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(isAccented ? Color.primary : theme.accent)
-                        .widgetAccentable()
-                }
-            }
-
-            Spacer().frame(height: 8)
-
-            if !hasCourse && !hasTask {
-                Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "今日无安排")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 10)
-                Spacer(minLength: 0)
-            } else {
-                // Primary slot: next/ongoing course strip (concentric r=10, zero overflow at 2-line title)
-                if let nextUp = entry.nextUp {
-                    let occ = nextUp.occurrence
-                    let pair = theme.courseColor(index: occ.course.colorIndex)
-                    let inProgress = entry.isInProgress(occ)
-                    let isExam = occ.course.isExam
-                    let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
-                    let venueLine = isExam
-                        ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
-                        : occ.room
-
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor))
-                                .frame(width: 6, height: 6)
-                                .widgetAccentable()
-                            Text(inProgress
-                                ? (isExam ? "考试中" : "上课中")
-                                : (occ.date == entry.localNow.date
-                                    ? WidgetFormat.hhmm(occ.start.time)
-                                    : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground))
-                            Spacer(minLength: 0)
-                        }
-
-                        Text(examDisplay?.title ?? occ.course.name)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                            .lineLimit(2)
-
-                        if !venueLine.isEmpty {
-                            Text(venueLine)
-                                .font(.system(size: 10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                                .lineLimit(1)
-                        }
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    if !isCompact || entry.currentWeekNumber == nil {
+                        Text(WidgetFormat.weekdayLabel(entry.localNow.date.dayOfWeek))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: WidgetMetrics.cardRadius, style: .continuous)
-                            .fill(isAccented ? Color.primary.opacity(0.08) : pair.background.opacity(0.55))
-                    )
-                } else {
-                    Text(entry.hasFinishedAllTodayCourses ? "今日 \(entry.todayCourses.count) 堂课已结束" : "今日无课")
+                    Spacer(minLength: 2)
+                    if let week = entry.currentWeekNumber {
+                        Text("第\(week)周")
+                            .font(.system(size: isCompact ? 10.5 : 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.primary : theme.accent)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                            .widgetAccentable()
+                    }
+                }
+
+                Spacer().frame(height: isCompact ? 6 : 8)
+
+                if !hasCourse && !hasTask {
+                    Spacer(minLength: 0)
+                    Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "今日无安排")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        .padding(.top, 2)
-                }
-
-                Spacer(minLength: 6)
-
-                // Bottom quiet agenda line: top today task or calm count text
-                if let topTask = entry.todayTasks.first {
-                    let overdue = entry.isOverdue(topTask)
-                    let boxColor = isAccented
-                        ? (overdue ? Color.primary : Color.secondary)
-                        : (overdue ? theme.error : (theme.priorityColor(topTask.priority) ?? theme.outline))
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .strokeBorder(boxColor, lineWidth: 1.4)
-                            .frame(width: 12, height: 12)
-                            .widgetAccentable(overdue)
-                        Text(topTask.title)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if entry.todayTasks.count > 1 {
-                            Text("+\(entry.todayTasks.count - 1)")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        }
-                    }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 10)
+                    Spacer(minLength: 0)
                 } else {
-                    Text("今日无待办")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                    // Primary slot: next/ongoing course strip (concentric r=10, zero overflow at 2-line title)
+                    if let nextUp = entry.nextUp {
+                        let occ = nextUp.occurrence
+                        let pair = theme.courseColor(index: occ.course.colorIndex)
+                        let inProgress = entry.isInProgress(occ)
+                        let isExam = occ.course.isExam
+                        let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
+                        let venueLine = isExam
+                            ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
+                            : occ.room
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor))
+                                    .frame(width: 6, height: 6)
+                                    .widgetAccentable()
+                                Text(inProgress
+                                    ? (isExam ? "考试中" : "上课中")
+                                    : (occ.date == entry.localNow.date
+                                        ? WidgetFormat.hhmm(occ.start.time)
+                                        : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+
+                            Text(examDisplay?.title ?? occ.course.name)
+                                .font(.system(size: isCompact ? 13 : 13.5, weight: .semibold))
+                                .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.85)
+
+                            if !venueLine.isEmpty {
+                                Text(venueLine)
+                                    .font(.system(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                        }
+                        .padding(.horizontal, isCompact ? 8 : 9)
+                        .padding(.vertical, isCompact ? 6 : 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: WidgetMetrics.cardRadius, style: .continuous)
+                                .fill(isAccented ? Color.primary.opacity(0.08) : pair.background.opacity(0.55))
+                        )
+                    } else {
+                        Text(entry.hasFinishedAllTodayCourses ? "今日 \(entry.todayCourses.count) 堂课已结束" : "今日无课")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .padding(.top, 2)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    // Bottom quiet agenda line: top today task or calm count text
+                    if let topTask = entry.todayTasks.first {
+                        let overdue = entry.isOverdue(topTask)
+                        let boxColor = isAccented
+                            ? (overdue ? Color.primary : Color.secondary)
+                            : (overdue ? theme.error : (theme.priorityColor(topTask.priority) ?? theme.outline))
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(boxColor, lineWidth: 1.4)
+                                .frame(width: 12, height: 12)
+                                .widgetAccentable(overdue)
+                            Text(topTask.title)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 4)
+                            if entry.todayTasks.count > 1 {
+                                Text("+\(entry.todayTasks.count - 1)")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .layoutPriority(1)
+                            }
+                        }
+                    } else {
+                        Text("今日无待办")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .padding(pad)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(WidgetMetrics.editorialPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Medium (4×2 Full-Width Unified Vertical Timeline — 332×141 inner canvas)
+    // MARK: - Medium (4×2 Full-Width Unified Vertical Timeline — adapts 292pt SE to 364pt Pro Max)
 
     private var mediumLayout: some View {
-        let maxRows = 3
-        let maxScheduleRows = entry.todayTasks.isEmpty ? maxRows : max(1, maxRows - 1)
-        let scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxScheduleRows))
-        let taskAllowance = max(0, maxRows - scheduleSlice.count)
-        let taskSlice = Array(entry.todayTasks.prefix(taskAllowance))
-        let isEmpty = scheduleSlice.isEmpty && taskSlice.isEmpty
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerHeight = max(0, geo.size.height - pad * 2)
+            let headerGap: CGFloat = innerHeight < 124 ? 6 : 8
+            let hasBoth = !entry.remainingTodaySchedule.isEmpty && !entry.todayTasks.isEmpty
+            let dividerCost: CGFloat = hasBoth ? 9 : 0
+            let listAvailable = max(0, innerHeight - WidgetMetrics.quickAddSize - headerGap - dividerCost)
+            let rowUnit: CGFloat = 28 // ~24pt row + 4pt spacing
+            let maxRows = max(2, min(4, Int(floor((listAvailable + 4) / rowUnit))))
+            let maxScheduleRows = entry.todayTasks.isEmpty ? maxRows : max(1, maxRows - 1)
+            let scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxScheduleRows))
+            let taskAllowance = max(0, maxRows - scheduleSlice.count)
+            let taskSlice = Array(entry.todayTasks.prefix(taskAllowance))
+            let isEmpty = scheduleSlice.isEmpty && taskSlice.isEmpty
 
-        return VStack(alignment: .leading, spacing: 0) {
-            unifiedHeader
-            Spacer().frame(height: 8)
+            VStack(alignment: .leading, spacing: 0) {
+                unifiedHeader
+                Spacer().frame(height: headerGap)
 
-            if isEmpty {
-                Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 12)
-                Spacer(minLength: 0)
-            } else {
-                if !scheduleSlice.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(scheduleSlice) { slot in
-                            unifiedScheduleRow(slot)
+                if isEmpty {
+                    Spacer(minLength: 0)
+                    Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 12)
+                    Spacer(minLength: 0)
+                } else {
+                    if !scheduleSlice.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(scheduleSlice) { slot in
+                                unifiedScheduleRow(slot)
+                            }
                         }
                     }
-                }
 
-                if !scheduleSlice.isEmpty && !taskSlice.isEmpty {
-                    Rectangle()
-                        .fill(isAccented ? Color.primary.opacity(0.18) : theme.outlineVariant.opacity(0.6))
-                        .frame(height: 0.5)
-                        .padding(.vertical, 4)
-                }
+                    if !scheduleSlice.isEmpty && !taskSlice.isEmpty {
+                        Rectangle()
+                            .fill(isAccented ? Color.primary.opacity(0.18) : theme.outlineVariant.opacity(0.6))
+                            .frame(height: 0.5)
+                            .padding(.vertical, 4)
+                    }
 
-                if !taskSlice.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(taskSlice) { task in
-                            interactiveTodayTaskRow(task)
+                    if !taskSlice.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(taskSlice) { task in
+                                interactiveTodayTaskRow(task)
+                            }
                         }
                     }
-                }
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
             }
+            .padding(pad)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(WidgetMetrics.editorialPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Large (4×4 Unified Timeline with Quiet Sections — 332×348 inner canvas)
+    // MARK: - Large (4×4 Unified Timeline with Quiet Sections — adapts 305pt iPad / 311pt SE to 382pt Pro Max)
 
     private var largeLayout: some View {
-        let maxTotal = 9
-        var scheduleSlice: [WidgetScheduleSlot]
-        var taskSlice: [GokeTask]
+        GeometryReader { geo in
+            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+            let innerHeight = max(0, geo.size.height - pad * 2)
+            let hasSchedule = !entry.remainingTodaySchedule.isEmpty
+            let hasTasks = !entry.todayTasks.isEmpty
+            let showSectionHeaders = hasSchedule && hasTasks
+            let sectionOverhead: CGFloat = showSectionHeaders ? 42 : 0 // 2 headers + 10pt gap
+            let listAvailable = max(0, innerHeight - WidgetMetrics.quickAddSize - 8 - sectionOverhead)
+            let rawMaxTotal = max(4, min(10, Int(floor((listAvailable + 5) / 29))))
+            let totalAvailable = entry.remainingTodaySchedule.count + entry.todayTasks.count
+            let needsFooter = totalAvailable > rawMaxTotal
+            let maxTotal = needsFooter ? max(3, rawMaxTotal - 1) : rawMaxTotal
 
-        if entry.remainingTodaySchedule.isEmpty {
-            scheduleSlice = []
-            taskSlice = Array(entry.todayTasks.prefix(maxTotal))
-        } else if entry.todayTasks.isEmpty {
-            scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxTotal))
-            taskSlice = []
-        } else {
-            let maxSchedule = min(5, entry.remainingTodaySchedule.count)
-            scheduleSlice = Array(entry.remainingTodaySchedule.prefix(maxSchedule))
-            let remainingSlots = max(3, maxTotal - scheduleSlice.count)
-            taskSlice = Array(entry.todayTasks.prefix(remainingSlots))
-        }
-
-        let showSectionHeaders = !scheduleSlice.isEmpty && !taskSlice.isEmpty
-        let totalAvailable = entry.remainingTodaySchedule.count + entry.todayTasks.count
-        if showSectionHeaders && (scheduleSlice.count + taskSlice.count) >= maxTotal && totalAvailable > maxTotal {
-            if taskSlice.count > 3 {
-                taskSlice.removeLast()
-            } else if scheduleSlice.count > 4 {
-                scheduleSlice.removeLast()
-            }
-        }
-        let hiddenCount = max(0, totalAvailable - (scheduleSlice.count + taskSlice.count))
-        let isEmpty = scheduleSlice.isEmpty && taskSlice.isEmpty
-
-        return VStack(alignment: .leading, spacing: 0) {
-            unifiedHeader
-            Spacer().frame(height: 8)
-
-            if isEmpty {
-                Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 12)
-                Spacer(minLength: 0)
-            } else {
-                if !scheduleSlice.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        if showSectionHeaders {
-                            Text("日程")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        }
-                        ForEach(scheduleSlice) { slot in
-                            unifiedScheduleRow(slot)
-                        }
-                    }
+            let (scheduleSlice, taskSlice): ([WidgetScheduleSlot], [GokeTask]) = {
+                if !hasSchedule {
+                    return ([], Array(entry.todayTasks.prefix(maxTotal)))
                 }
-
-                if showSectionHeaders {
-                    Spacer().frame(height: 10)
+                if !hasTasks {
+                    return (Array(entry.remainingTodaySchedule.prefix(maxTotal)), [])
                 }
+                let maxSchedule = min(max(2, maxTotal / 2 + 1), entry.remainingTodaySchedule.count)
+                let sched = Array(entry.remainingTodaySchedule.prefix(maxSchedule))
+                let remainingSlots = max(1, maxTotal - sched.count)
+                let tasks = Array(entry.todayTasks.prefix(remainingSlots))
+                return (sched, tasks)
+            }()
 
-                if !taskSlice.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if showSectionHeaders {
-                            Text("待办")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        }
-                        ForEach(taskSlice) { task in
-                            interactiveTodayTaskRow(task)
-                        }
-                    }
-                }
+            let hiddenCount = max(0, totalAvailable - (scheduleSlice.count + taskSlice.count))
+            let isEmpty = scheduleSlice.isEmpty && taskSlice.isEmpty
 
-                if hiddenCount > 0 {
-                    Text("+\(hiddenCount) 项未显示")
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
+            VStack(alignment: .leading, spacing: 0) {
+                unifiedHeader
+                Spacer().frame(height: 8)
+
+                if isEmpty {
+                    Spacer(minLength: 0)
+                    Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        .padding(.top, 6)
-                }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.bottom, 12)
+                    Spacer(minLength: 0)
+                } else {
+                    if !scheduleSlice.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if showSectionHeaders {
+                                Text("日程")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            }
+                            ForEach(scheduleSlice) { slot in
+                                unifiedScheduleRow(slot)
+                            }
+                        }
+                    }
 
-                Spacer(minLength: 0)
+                    if showSectionHeaders {
+                        Spacer().frame(height: 10)
+                    }
+
+                    if !taskSlice.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if showSectionHeaders {
+                                Text("待办")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            }
+                            ForEach(taskSlice) { task in
+                                interactiveTodayTaskRow(task)
+                            }
+                        }
+                    }
+
+                    if hiddenCount > 0 {
+                        Text("+\(hiddenCount) 项未显示")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .padding(.top, 6)
+                    }
+
+                    Spacer(minLength: 0)
+                }
             }
+            .padding(pad)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(WidgetMetrics.editorialPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Subcomponents
@@ -333,18 +370,23 @@ private struct TodayOverviewWidgetView: View {
                     .font(.system(size: 15, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Text(WidgetFormat.weekdayLabel(entry.localNow.date.dayOfWeek))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                    .lineLimit(1)
                 if let week = entry.currentWeekNumber {
                     Text("· 第\(week)周")
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(isAccented ? Color.primary : theme.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .widgetAccentable()
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
             if !entry.todayTasks.isEmpty {
                 let overdueCount = entry.todayTasks.filter { entry.isOverdue($0) }.count
                 Text(overdueCount > 0 ? "\(overdueCount) 逾期" : "\(entry.todayTasks.count) 待办")
@@ -355,6 +397,9 @@ private struct TodayOverviewWidgetView: View {
                             ? Color.primary
                             : (overdueCount > 0 ? theme.error : theme.accent)
                     )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
@@ -387,6 +432,8 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(isAccented ? Color.secondary : (isOngoing ? pair.foreground : theme.muted))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .frame(width: WidgetMetrics.timeColumnWidth, alignment: .leading)
 
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -399,12 +446,16 @@ private struct TodayOverviewWidgetView: View {
                             Text(examDisplay.badgeShort)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(isAccented ? Color.primary : theme.tertiary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .layoutPriority(2)
                                 .widgetAccentable()
                         }
                         Text(examDisplay?.title ?? occ.course.name)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .layoutPriority(1)
 
@@ -442,6 +493,8 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(isAccented ? Color.secondary : (isOngoing ? pair.foreground : theme.muted))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .frame(width: WidgetMetrics.timeColumnWidth, alignment: .leading)
 
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -453,6 +506,7 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isAccented ? Color.primary : theme.ink)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .layoutPriority(1)
 
                     Spacer(minLength: 4)
@@ -486,6 +540,8 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(isAccented ? Color.secondary : (isOngoing ? pair.foreground : theme.muted))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .frame(width: WidgetMetrics.timeColumnWidth, alignment: .leading)
 
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -497,6 +553,7 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isAccented ? Color.primary : theme.ink)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .layoutPriority(1)
 
                     Spacer(minLength: 4)
@@ -539,7 +596,7 @@ private struct TodayOverviewWidgetView: View {
                         .font(.system(size: WidgetMetrics.taskTitleSize, weight: .medium))
                         .foregroundStyle(isAccented ? Color.primary : theme.ink)
                         .lineLimit(1)
-                        .layoutPriority(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 4)
                     if let due = resolvedDue {
                         let hasTime = task.dueHasTime || task.dueBeforeNextClass
@@ -555,6 +612,8 @@ private struct TodayOverviewWidgetView: View {
                                     : (overdue ? theme.error : theme.muted)
                             )
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                             .widgetAccentable(overdue)
                     }
                 }

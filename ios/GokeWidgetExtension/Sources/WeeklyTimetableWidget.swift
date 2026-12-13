@@ -46,6 +46,7 @@ private struct WeeklyTimetableWidgetView: View {
                 emptyState
             }
         }
+        .dynamicTypeSize(.small ... .large)
         .widgetURL(WidgetDeepLink.timetable)
     }
 
@@ -60,85 +61,104 @@ private struct WeeklyTimetableWidgetView: View {
         let today = entry.localNow.date
         let isSmall = family == .systemSmall
         let isLarge = family == .systemLarge
-        let colSpacing: CGFloat = isLarge ? 2 : 3
-        let railWidth: CGFloat = 12
 
-        VStack(spacing: 4) {
-            // Ultra-slim 1-line header
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("第\(layout.week)周")
-                    .font(.system(size: isLarge ? 12.5 : 11.5, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                Spacer(minLength: 0)
-                if let rangeText = entry.weekDateRangeText {
-                    Text(rangeText)
-                        .font(.system(size: isSmall ? 9.5 : 10, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                        .lineLimit(1)
-                }
+        GeometryReader { outerGeo in
+            let padH = WidgetMetrics.gridPaddingH(for: outerGeo.size)
+            let padV = WidgetMetrics.gridPaddingV(for: outerGeo.size)
+            let isCompactWidth = outerGeo.size.width < 310
+            let colSpacing: CGFloat = if isLarge {
+                isCompactWidth ? 2 : 2.5
+            } else if isSmall {
+                2.5
+            } else {
+                visibleColumns.count > 5 ? 2 : 3
             }
+            let railWidth: CGFloat = isLarge ? (isCompactWidth ? 11 : 13) : 0
 
-            // Weekday header strip
-            HStack(spacing: colSpacing) {
-                if isLarge {
-                    Color.clear.frame(width: railWidth, height: 1)
+            VStack(spacing: isSmall ? 3 : 4) {
+                // Ultra-slim 1-line header
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("第\(layout.week)周")
+                        .font(.system(size: isLarge ? 12.5 : 11.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    if let rangeText = entry.weekDateRangeText {
+                        Text(rangeText)
+                            .font(.system(size: isSmall ? 9.5 : 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
-                ForEach(visibleColumns) { col in
-                    let isToday = col.date == today
-                    let badgeSize: CGFloat = isLarge ? 16 : 14
-                    VStack(spacing: 1) {
-                        Text(WidgetFormat.weekdayShort(col.dayOfWeek))
-                            .font(.system(size: isSmall ? 9.5 : 10, weight: isToday ? .bold : .medium))
-                            .foregroundStyle(
-                                isToday
-                                    ? (isAccented ? Color.primary : theme.onAccent)
-                                    : (isAccented ? Color.secondary : theme.muted)
-                            )
-                            .frame(width: badgeSize, height: badgeSize)
-                            .background {
-                                if isToday {
-                                    Circle()
-                                        .fill(isAccented ? Color.primary.opacity(0.22) : theme.accent)
-                                        .widgetAccentable()
-                                }
-                            }
-                        if isLarge {
-                            Text("\(col.date.day)")
-                                .font(.system(size: 8.5, weight: isToday ? .semibold : .regular, design: .rounded))
-                                .monospacedDigit()
+
+                // Weekday header strip (identical spacing & rail geometry as grid body)
+                HStack(spacing: colSpacing) {
+                    if isLarge {
+                        Color.clear.frame(width: railWidth, height: 1)
+                    }
+                    ForEach(visibleColumns) { col in
+                        let isToday = col.date == today
+                        let badgeSize: CGFloat = isLarge ? 16 : (isSmall ? 13 : 14)
+                        VStack(spacing: 1) {
+                            Text(WidgetFormat.weekdayShort(col.dayOfWeek))
+                                .font(.system(size: isSmall ? 9 : 10, weight: isToday ? .bold : .medium))
                                 .foregroundStyle(
                                     isToday
-                                        ? (isAccented ? Color.primary : theme.accent)
+                                        ? (isAccented ? Color.primary : theme.onAccent)
                                         : (isAccented ? Color.secondary : theme.muted)
                                 )
+                                .lineLimit(1)
+                                .frame(width: badgeSize, height: badgeSize)
+                                .background {
+                                    if isToday {
+                                        Circle()
+                                            .fill(isAccented ? Color.primary.opacity(0.22) : theme.accent)
+                                            .widgetAccentable()
+                                    }
+                                }
+                            if isLarge {
+                                Text("\(col.date.day)")
+                                    .font(.system(size: 8.5, weight: isToday ? .semibold : .regular, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(
+                                        isToday
+                                            ? (isAccented ? Color.primary : theme.accent)
+                                            : (isAccented ? Color.secondary : theme.muted)
+                                    )
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
                 }
-            }
 
-            // Grid body
-            HStack(spacing: colSpacing) {
-                if isLarge {
-                    periodRail(periods: layout.periods)
-                        .frame(width: railWidth)
+                // Grid body: fills 100% of remaining width & height proportionally
+                HStack(spacing: colSpacing) {
+                    if isLarge {
+                        periodRail(periods: layout.periods)
+                            .frame(width: railWidth)
+                    }
+                    ForEach(visibleColumns) { col in
+                        dayColumnView(
+                            column: col,
+                            isToday: col.date == today,
+                            periodCount: layout.periods.count,
+                            isSmall: isSmall
+                        )
+                    }
                 }
-                ForEach(visibleColumns) { col in
-                    dayColumnView(
-                        column: col,
-                        isToday: col.date == today,
-                        periodCount: layout.periods.count,
-                        isSmall: isSmall
-                    )
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxHeight: .infinity)
+            .padding(.horizontal, padH)
+            .padding(.vertical, padV)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, WidgetMetrics.gridPaddingH)
-        .padding(.vertical, WidgetMetrics.gridPaddingV)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func periodRail(periods: [PeriodTime]) -> some View {
@@ -193,11 +213,16 @@ private struct WeeklyTimetableWidgetView: View {
     @ViewBuilder
     private func minimapBlockView(slot: TimetableSlotFrame, containerSize: CGSize) -> some View {
         let lanes = CGFloat(max(1, slot.laneCount))
-        let width = max(4, (containerSize.width / lanes) - 1.5)
-        let x = (CGFloat(slot.laneIndex) / lanes) * containerSize.width + 0.75
-        let y = min(max(0, CGFloat(slot.normalizedY) * containerSize.height + 0.75), max(0, containerSize.height - 4))
-        let rawHeight = max(6, CGFloat(slot.normalizedHeight) * containerSize.height - 1.5)
-        let height = max(4, min(rawHeight, max(4, containerSize.height - y)))
+        let inset: CGFloat = 0.5
+        let laneWidth = containerSize.width / lanes
+        let x = CGFloat(slot.laneIndex) * laneWidth + inset
+        let maxAvailW = max(2, containerSize.width - x - inset)
+        let width = min(maxAvailW, max(2, laneWidth - inset * 2))
+        let rawY = CGFloat(slot.normalizedY) * containerSize.height + inset
+        let y = min(max(0, rawY), max(0, containerSize.height - 3))
+        let maxAvailH = max(3, containerSize.height - y - inset)
+        let rawHeight = max(4, CGFloat(slot.normalizedHeight) * containerSize.height - inset * 2)
+        let height = min(rawHeight, maxAvailH)
 
         let resolved = resolveSlotPresentation(slot)
         let pair = theme.courseColor(index: resolved.colorIndex)
@@ -230,11 +255,16 @@ private struct WeeklyTimetableWidgetView: View {
     @ViewBuilder
     private func slotBlockView(slot: TimetableSlotFrame, containerSize: CGSize) -> some View {
         let lanes = CGFloat(max(1, slot.laneCount))
-        let width = max(6, (containerSize.width / lanes) - 1.5)
-        let x = (CGFloat(slot.laneIndex) / lanes) * containerSize.width + 0.75
-        let y = min(max(0, CGFloat(slot.normalizedY) * containerSize.height + 0.75), max(0, containerSize.height - 6))
-        let rawHeight = max(10, CGFloat(slot.normalizedHeight) * containerSize.height - 1.5)
-        let height = max(6, min(rawHeight, max(6, containerSize.height - y)))
+        let inset: CGFloat = 0.75
+        let laneWidth = containerSize.width / lanes
+        let x = CGFloat(slot.laneIndex) * laneWidth + inset
+        let maxAvailW = max(4, containerSize.width - x - inset)
+        let width = min(maxAvailW, max(4, laneWidth - inset * 2))
+        let rawY = CGFloat(slot.normalizedY) * containerSize.height + inset
+        let y = min(max(0, rawY), max(0, containerSize.height - 4))
+        let maxAvailH = max(4, containerSize.height - y - inset)
+        let idealHeight = CGFloat(slot.normalizedHeight) * containerSize.height - inset * 2
+        let height = min(max(idealHeight, min(6, maxAvailH)), maxAvailH)
         let corner: CGFloat = family == .systemLarge ? 6 : 5
 
         let resolved = resolveSlotPresentation(slot)
@@ -245,30 +275,32 @@ private struct WeeklyTimetableWidgetView: View {
         let displayTitle = resolved.isExam ? "考 \(resolved.title)" : resolved.title
 
         let isLarge = family == .systemLarge
-        let showText = height >= 13
-        let showRoom = isLarge && !resolved.room.isEmpty && height >= 34
+        let showText = height >= 12 && width >= 18
+        let showRoom = isLarge && !resolved.room.isEmpty && height >= 32 && width >= 28
         let titleLineLimit: Int = if isLarge && !showRoom && height >= 44 {
             3
         } else {
-            height >= 26 ? 2 : 1
+            height >= 24 ? 2 : 1
         }
-        let hPad: CGFloat = slot.laneCount > 1 ? 1.5 : 2.5
-        let vPad: CGFloat = height >= 16 ? 2 : 1.5
-        let blockAlignment: Alignment = height >= 26 ? .topLeading : .leading
+        let titleFontSize: CGFloat = isLarge ? (width < 36 ? 8.5 : 9.5) : (width < 40 ? 7.5 : 8.5)
+        let hPad: CGFloat = (slot.laneCount > 1 || width < 38) ? 1.5 : 2.5
+        let vPad: CGFloat = height >= 16 ? 2 : 1
+        let blockAlignment: Alignment = height >= 24 ? .topLeading : .leading
 
         VStack(alignment: .leading, spacing: 1) {
             if showText {
                 Text(displayTitle)
-                    .font(.system(size: isLarge ? 9.5 : 8.5, weight: .semibold))
+                    .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(inkColor)
                     .lineLimit(titleLineLimit)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.75)
                 if showRoom {
                     Text(resolved.room)
                         .font(.system(size: 8, weight: .regular))
                         .monospacedDigit()
                         .foregroundStyle(inkColor.opacity(0.82))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             }
         }
