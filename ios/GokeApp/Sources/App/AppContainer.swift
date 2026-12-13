@@ -3,9 +3,6 @@ import GokeAdapterLoader
 import GokeCore
 import Observation
 import GokeShared
-#if canImport(BackgroundTasks)
-import BackgroundTasks
-#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -22,7 +19,6 @@ import UserNotifications
 @MainActor
 @Observable
 public final class AppContainer {
-    static let remindersBackgroundTaskIdentifier = "app.goke.ios.reminders"
     private static let examSelfHealVersionKey = "goke_exam_self_heal_v1"
     private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
     private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
@@ -48,6 +44,7 @@ public final class AppContainer {
     @ObservationIgnored let eventKitBridge: EventKitBridge
     @ObservationIgnored let reminderScheduler: ReminderScheduler
     @ObservationIgnored let liveActivityManager: LiveActivityManager
+    @ObservationIgnored let backgroundOrchestrator: BackgroundRefreshOrchestrator
     @ObservationIgnored let intentBridge: GokeIntentBridge
     @ObservationIgnored let errorLog: GokeErrorLog
     @ObservationIgnored let router: AppRouter
@@ -86,7 +83,6 @@ public final class AppContainer {
     @ObservationIgnored private var isBootstrapping: Bool = false
     @ObservationIgnored private var hasEnteredBackground: Bool = false
     @ObservationIgnored private var lastKnownExternalMutationMillis: Int64 = 0
-    @ObservationIgnored private var hasRegisteredBackgroundTasks: Bool = false
     @ObservationIgnored private var isRootViewMounted: Bool = false
     @ObservationIgnored private var pendingQuickSnoozePayload: QuickSnoozePayload?
     @ObservationIgnored private nonisolated(unsafe) var snapshotStreamTask: Task<Void, Never>?
@@ -153,6 +149,14 @@ public final class AppContainer {
 
         let repo = RepositoryActor(store: sqliteStore, launchCacheURL: launchCacheURL)
         self.repository = repo
+        self.backgroundOrchestrator = BackgroundRefreshOrchestrator(
+            repository: repo,
+            appGroup: appGroup,
+            reminderScheduler: reminderScheduler,
+            liveActivityManager: liveActivityManager,
+            eventKitBridge: self.eventKitBridge,
+            errorLog: errorLog
+        )
 
         // Seed Frame-1 Timetable state synchronously from the compact binary-plist cache (~1-3ms).
         if !inMemory,
@@ -460,10 +464,10 @@ public final class AppContainer {
         }
     }
 
-    /// Flushes widget snapshot off `@MainActor`, runs optional daily auto-backup, and schedules background refresh tasks.
+    /// Flushes widget snapshot off `@MainActor` and runs optional daily auto-backup.
+    /// Background `BGTaskScheduler` submission is orchestrated by `backgroundOrchestrator` in `GokeApp`.
     func handleEnterBackground() {
         hasEnteredBackground = true
-        scheduleBackgroundRefresh()
 
         // Never overwrite widget-snapshot.json, launch cache, or today's auto-backup with the partial
         // pre-hydration LaunchTimetableCache (which lacks regular todos, events, and other semesters).
@@ -698,108 +702,17 @@ public final class AppContainer {
         }
     }
 
-    // MARK: - BGTaskScheduler Registration & Execution
+    // MARK: - BGTaskScheduler Submission
 
-    /// Registers `app.goke.ios.reminders` and `app.goke.ios.hotwater.arrears`
-    /// handlers with `BGTaskScheduler` without eagerly instantiating heavy campus clients.
-    /// Call once during app launch (`GokeApp.init()`).
-    func registerBackgroundTasks() {
-        guard !hasRegisteredBackgroundTasks else { return }
-        hasRegisteredBackgroundTasks = true
-
-        #if canImport(BackgroundTasks) && os(iOS)
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.remindersBackgroundTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            self?.dispatchRemindersBackgroundTask(refreshTask)
-        }
-
-        let repo = self.repository
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: HotWaterArrearsScheduler.backgroundTaskIdentifier,
-            using: nil
-        ) { task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            let box = UncheckedBGTaskBox(task: refreshTask)
-            let work = Task { @MainActor in
-                let client = HotWaterClient.shared
-                await client.ensureHydrated()
-                let snap = client.state
-                guard snap.isBound, snap.config.arrearsTodoEnabled else {
-                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
-                    return true
-                }
-                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
-                let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
-                return res.ok || res.errorCode != .networkError
-            }
-            refreshTask.expirationHandler = {
-                work.cancel()
-            }
-            Task {
-                let success = await work.value
-                box.task.setTaskCompleted(success: success)
-            }
-        }
-        #endif
-    }
-
-    /// Submits next `BGAppRefreshTaskRequest` entry for rolling notification refresh.
+    /// Submits next smart refresh and maintenance `BGTaskScheduler` requests via `BackgroundRefreshOrchestrator`.
     func scheduleBackgroundRefresh() {
-        #if canImport(BackgroundTasks) && os(iOS)
-        let reminderRequest = BGAppRefreshTaskRequest(identifier: Self.remindersBackgroundTaskIdentifier)
-        reminderRequest.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 60 * 60)
-        try? BGTaskScheduler.shared.submit(reminderRequest)
-        #endif
-    }
-
-    /// Rebuilds the rolling 60-slot local notification window, widget snapshot, and Live Activity in the background.
-    func performBackgroundReminderRefresh() async -> Bool {
-        settingsStore.reloadFromDisk()
-        guard let loaded = try? await repository.load() else {
-            return false
-        }
-        applySnapshot(loaded)
-        let live = liveSnapshot
-        let currentSettings = settingsStore.settings
-        let group = appGroup
-        await Task.detached(priority: .utility) {
-            try? group.writeWidgetSnapshot(live, settings: currentSettings, reloadTimelines: true)
-        }.value
-        _ = await reminderScheduler.reschedule(snapshot: live, settings: currentSettings, force: true)
-        await liveActivityManager.sync(snapshot: live)
-        return true
-    }
-
-    #if canImport(BackgroundTasks) && os(iOS)
-    private struct UncheckedBGTaskBox: @unchecked Sendable {
-        let task: BGAppRefreshTask
-    }
-
-    private nonisolated func dispatchRemindersBackgroundTask(_ task: BGAppRefreshTask) {
-        let box = UncheckedBGTaskBox(task: task)
-        let work = Task { @MainActor [weak self] in
-            guard let self else { return false }
-            self.scheduleBackgroundRefresh()
-            return await self.performBackgroundReminderRefresh()
-        }
-        task.expirationHandler = {
-            work.cancel()
-        }
+        let snapshotForSchedule = liveSnapshot
+        let orchestrator = backgroundOrchestrator
         Task {
-            let success = await work.value
-            box.task.setTaskCompleted(success: success)
+            await orchestrator.scheduleNextRefresh(snapshot: snapshotForSchedule)
+            await orchestrator.scheduleMaintenanceIfNeeded()
         }
     }
-    #endif
 
     // MARK: - Internal Observers & Auto-Backup
 

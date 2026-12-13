@@ -19,7 +19,7 @@ enum GokeScreenBackground: Sendable {
 
 /// Disciplined SF Symbol tint roles for minimalist native iOS lists (`MeView`, settings, campus tools).
 enum GokeIconTint: Sendable, Equatable {
-    /// Academic features (timetable sync, grades, exams, second classroom): Brand Mint.
+    /// Academic features (timetable sync, grades, exams, second classroom): native iOS system accent.
     case academic
     /// Campus utilities (hot water, library, repair, work-study): calm teal.
     case campusTool
@@ -39,10 +39,10 @@ enum GokeIconTint: Sendable, Equatable {
 }
 
 extension GokeTheme {
-    /// Dynamic foreground ink placed on top of `theme.accent` surfaces:
-    /// crisp white on Light Mint (`#2E776C`) and deep system background ink on Dark Mint (`#7CCDBA`).
+    /// Foreground ink placed on top of `theme.accent` surfaces:
+    /// crisp white on both Light and Dark native iOS system accent tints.
     var onAccentDynamic: Color {
-        Color(light: onAccent, dark: systemBackground)
+        onAccent
     }
 }
 

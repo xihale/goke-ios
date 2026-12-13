@@ -71,24 +71,14 @@ public struct GokeApp: App {
     #endif
 
     @State private var container: AppContainer
-    private let backgroundOrchestrator: BackgroundRefreshOrchestrator
     @Environment(\.scenePhase) private var scenePhase
 
     public init() {
         let appContainer = AppContainer()
-        let orchestrator = BackgroundRefreshOrchestrator(
-            repository: appContainer.repository,
-            appGroup: appContainer.appGroup,
-            reminderScheduler: appContainer.reminderScheduler,
-            liveActivityManager: appContainer.liveActivityManager,
-            eventKitBridge: appContainer.eventKitBridge,
-            errorLog: appContainer.errorLog
-        )
         // Install UNUserNotificationCenter delegate and BGTaskScheduler handlers synchronously during launch
         // so cold-launch notification actions and background wakes are never discarded by iOS.
         appContainer.installNotificationDelegate()
-        orchestrator.registerTasks()
-        self.backgroundOrchestrator = orchestrator
+        appContainer.backgroundOrchestrator.registerTasks()
         _container = State(initialValue: appContainer)
     }
 
@@ -112,8 +102,8 @@ public struct GokeApp: App {
                         snapshot: container.liveSnapshot,
                         enabled: container.settingsStore.liveActivityEnabled
                     )
-                    await backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
-                    await backgroundOrchestrator.scheduleMaintenanceIfNeeded()
+                    await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
+                    await container.backgroundOrchestrator.scheduleMaintenanceIfNeeded()
                     #if canImport(UIKit)
                     if let shortcutType = GokeAppDelegate.consumePendingShortcutType() {
                         _ = container.router.handleShortcutItemType(shortcutType)
@@ -138,7 +128,7 @@ public struct GokeApp: App {
                     case .background:
                         container.handleEnterBackground()
                         let snapshotForSchedule = container.liveSnapshot
-                        let orchestrator = backgroundOrchestrator
+                        let orchestrator = container.backgroundOrchestrator
                         Task {
                             await orchestrator.scheduleNextRefresh(snapshot: snapshotForSchedule)
                             await orchestrator.scheduleMaintenanceIfNeeded()

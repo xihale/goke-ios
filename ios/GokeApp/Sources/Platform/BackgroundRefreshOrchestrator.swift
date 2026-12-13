@@ -268,7 +268,7 @@ public actor BackgroundRefreshOrchestrator {
             if settings.autoBackup {
                 Self.writeDailyAutoBackupIfNeeded(
                     snapshot: loaded,
-                    keepCount: settings.autoBackupKeepCount,
+                    keepCount: settings.backupKeep,
                     backupsDirectory: appGroup.backupsDirectoryURL
                 )
             }
