@@ -1480,20 +1480,6 @@ public struct GradesView: View {
                 sliderCaptchaSheet(challenge: challenge)
             }
         }
-        .sheet(isPresented: $showDiffSheet) {
-            if let plan = pendingPlan, let beforeSnap = pendingDiffBefore {
-                let afterSnap = beforeSnap.applying(plan.changeSet, at: plan.changeSet.createdAt)
-                let report = TimetableDiff.fromChangeSet(before: beforeSnap, changeSet: plan.changeSet)
-                TimetableDiffView(
-                    before: beforeSnap,
-                    after: afterSnap,
-                    report: report,
-                    onConfirm: {
-                        Task { await commitPendingPlan(plan) }
-                    }
-                )
-            }
-        }
     }
 
     private func gradeRowSubtitle(_ grade: JxfwGrade) -> String {
