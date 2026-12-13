@@ -380,4 +380,18 @@ struct CoreModelTests {
         #expect(reDecoded.quickAddConfig.effectivePersistentRemindMinutes == [0, 5])
         #expect(!reDecoded.quickAddConfig.bangPersistent)
     }
+
+    @Test("JSONValue.int64Value safely returns nil for non-finite and out-of-range doubles")
+    func jsonValueInt64Bounds() {
+        #expect(JSONValue.int(42).int64Value == 42)
+        #expect(JSONValue.double(42.0).int64Value == 42)
+        #expect(JSONValue.double(-100.9).int64Value == -100)
+        #expect(JSONValue.double(Double(Int64.min)).int64Value == Int64.min)
+        #expect(JSONValue.double(.nan).int64Value == nil)
+        #expect(JSONValue.double(.infinity).int64Value == nil)
+        #expect(JSONValue.double(-.infinity).int64Value == nil)
+        #expect(JSONValue.double(Double(Int64.max)).int64Value == nil)
+        #expect(JSONValue.double(1e30).int64Value == nil)
+        #expect(JSONValue.double(-1e30).int64Value == nil)
+    }
 }

@@ -96,14 +96,23 @@ public final class AppContainer {
     #endif
 
     #if canImport(UIKit)
-    @MainActor
-    private final class BackgroundTaskToken {
-        var id: UIBackgroundTaskIdentifier = .invalid
+    private final class BackgroundTaskToken: @unchecked Sendable {
+        private let lock = NSLock()
+        private var id: UIBackgroundTaskIdentifier = .invalid
 
+        func set(_ newId: UIBackgroundTaskIdentifier) {
+            lock.lock()
+            id = newId
+            lock.unlock()
+        }
+
+        @MainActor
         func end() {
-            guard id != .invalid else { return }
+            lock.lock()
             let toEnd = id
             id = .invalid
+            lock.unlock()
+            guard toEnd != .invalid else { return }
             UIApplication.shared.endBackgroundTask(toEnd)
         }
     }
@@ -276,7 +285,10 @@ public final class AppContainer {
             GokeFeedback.play(.undo)
             return
         }
-        let prevTasksById = Dictionary(uniqueKeysWithValues: previousLive.tasks.map { ($0.id, $0) })
+        let prevTasksById = Dictionary(
+            previousLive.tasks.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         var newlyCompletedIds = Set<String>()
         var hasUncheckedTask = false
         for task in nextLive.tasks {
@@ -289,7 +301,9 @@ public final class AppContainer {
             }
         }
         if !newlyCompletedIds.isEmpty {
-            if GokeFeedback.isClearingTodayTasks(snapshot: previousLive, completingIds: newlyCompletedIds) {
+            if newlyCompletedIds.count >= 2
+                || GokeFeedback.isClearingTodayTasks(snapshot: previousLive, completingIds: newlyCompletedIds)
+            {
                 GokeFeedback.play(.celebrate)
             } else {
                 GokeFeedback.play(.taskComplete)
@@ -484,11 +498,17 @@ public final class AppContainer {
 
         #if canImport(UIKit)
         let token = BackgroundTaskToken()
-        token.id = UIApplication.shared.beginBackgroundTask(withName: "GokeBackgroundFlush") {
-            Task { @MainActor in
-                token.end()
+        token.set(UIApplication.shared.beginBackgroundTask(withName: "GokeBackgroundFlush") {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    token.end()
+                }
+            } else {
+                Task { @MainActor in
+                    token.end()
+                }
             }
-        }
+        })
         Task.detached(priority: .utility) {
             await repo.flushLaunchCacheNow()
             try? group.writeWidgetSnapshot(currentLiveSnapshot, settings: currentSettings, reloadTimelines: true)

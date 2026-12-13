@@ -1435,9 +1435,6 @@ struct TodoView: View {
         Task {
             let ok = await actions.commit(cs, label: label)
             if ok {
-                if undone.count >= 2 && !clearedToday {
-                    GokeFeedback.play(.celebrate)
-                }
                 exitSelectionMode()
             }
         }

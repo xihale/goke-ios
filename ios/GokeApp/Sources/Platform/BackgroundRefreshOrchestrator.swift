@@ -92,7 +92,11 @@ public actor BackgroundRefreshOrchestrator {
             forTaskWithIdentifier: Self.refreshTaskIdentifier,
             using: nil
         ) { [weak self] task in
-            self?.dispatchAppRefreshTask(task)
+            guard let self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.dispatchAppRefreshTask(task)
         }
 
         // Backward-compatible handler for any in-flight `app.goke.ios.reminders` scheduled before upgrade.
@@ -100,7 +104,11 @@ public actor BackgroundRefreshOrchestrator {
             forTaskWithIdentifier: Self.legacyRemindersTaskIdentifier,
             using: nil
         ) { [weak self] task in
-            self?.dispatchAppRefreshTask(task)
+            guard let self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.dispatchAppRefreshTask(task)
         }
 
         // Consolidated hot water arrears check (`app.goke.ios.hotwater.arrears`).
@@ -108,7 +116,11 @@ public actor BackgroundRefreshOrchestrator {
             forTaskWithIdentifier: Self.hotWaterArrearsTaskIdentifier,
             using: nil
         ) { [weak self] task in
-            self?.dispatchHotWaterArrearsTask(task)
+            guard let self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.dispatchHotWaterArrearsTask(task)
         }
 
         // Heavy maintenance processing task (`app.goke.ios.maintenance`).
@@ -116,7 +128,11 @@ public actor BackgroundRefreshOrchestrator {
             forTaskWithIdentifier: Self.maintenanceTaskIdentifier,
             using: nil
         ) { [weak self] task in
-            self?.dispatchMaintenanceTask(task)
+            guard let self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.dispatchMaintenanceTask(task)
         }
         #endif
     }

@@ -233,7 +233,6 @@ struct CourseDetailView: View {
                         Spacer(minLength: GokeSpacing.xs)
 
                         Button("恢复", role: .destructive) {
-                            GokeHaptics.destructiveConfirm()
                             removeException(ex, courseName: course.name)
                         }
                         .buttonStyle(.bordered)
@@ -1022,6 +1021,7 @@ struct CourseEditView: View {
                     LabeledContent("课前提醒") {
                         Menu {
                             Button {
+                                guard slots.indices.contains(idx) else { return }
                                 slots[idx].suppressReminder = false
                                 slotReminderBinding(at: idx).wrappedValue = []
                             } label: {
@@ -1032,6 +1032,7 @@ struct CourseEditView: View {
                                 }
                             }
                             Button {
+                                guard slots.indices.contains(idx) else { return }
                                 slots[idx].suppressReminder = true
                                 slotReminderBinding(at: idx).wrappedValue = []
                             } label: {
@@ -1045,6 +1046,7 @@ struct CourseEditView: View {
                             ForEach([5, 10, 15, 30, 60], id: \.self) { mins in
                                 let isOn = !isSuppressed && currentReminders.contains(mins)
                                 Button {
+                                    guard slots.indices.contains(idx) else { return }
                                     slots[idx].suppressReminder = false
                                     var next = currentReminders
                                     if isOn {
@@ -1093,6 +1095,7 @@ struct CourseEditView: View {
 
                     if !currentSlot.weeks.isEmpty {
                         Button("清空", role: .destructive) {
+                            guard slots.indices.contains(idx) else { return }
                             slots[idx].weeks = []
                         }
                         .frame(maxWidth: .infinity)
@@ -1225,6 +1228,7 @@ struct CourseEditView: View {
     @ViewBuilder
     private func weekCellButton(week: Int, selected: Bool, slotIndex: Int) -> some View {
         let action = {
+            guard slots.indices.contains(slotIndex) else { return }
             if selected {
                 slots[slotIndex].weeks.remove(week)
             } else {
@@ -2488,7 +2492,9 @@ struct PeriodsEditView: View {
             if !morningIndices.isEmpty {
                 Section("\(semester.name) · 上午（第 1–\(morningIndices.count) 节）") {
                     ForEach(morningIndices, id: \.self) { idx in
-                        periodRow(index: idx, item: periods[idx])
+                        if periods.indices.contains(idx) {
+                            periodRow(index: idx, item: periods[idx])
+                        }
                     }
                 }
             }
@@ -2496,7 +2502,9 @@ struct PeriodsEditView: View {
             if !afternoonIndices.isEmpty {
                 Section("下午（第 5–\(4 + afternoonIndices.count) 节）") {
                     ForEach(afternoonIndices, id: \.self) { idx in
-                        periodRow(index: idx, item: periods[idx])
+                        if periods.indices.contains(idx) {
+                            periodRow(index: idx, item: periods[idx])
+                        }
                     }
                 }
             }
@@ -2504,7 +2512,9 @@ struct PeriodsEditView: View {
             if !eveningIndices.isEmpty {
                 Section("晚上（第 10–\(periods.count) 节）") {
                     ForEach(eveningIndices, id: \.self) { idx in
-                        periodRow(index: idx, item: periods[idx])
+                        if periods.indices.contains(idx) {
+                            periodRow(index: idx, item: periods[idx])
+                        }
                     }
                 }
             }

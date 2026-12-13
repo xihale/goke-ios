@@ -587,7 +587,9 @@ public enum JSONValue: Sendable, Hashable, Codable {
     public var int64Value: Int64? {
         switch self {
         case .int(let v): return v
-        case .double(let d): return Int64(d)
+        case .double(let d):
+            guard d.isFinite && d >= Double(Int64.min) && d < Double(Int64.max) else { return nil }
+            return Int64(d)
         default: return nil
         }
     }

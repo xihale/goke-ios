@@ -418,4 +418,23 @@ struct StorageUndoTests {
         let reopened = try await lazyLowMem.loadSnapshot()
         #expect(reopened.tasks.map(\.id) == ["t-lowmem"])
     }
+
+    @Test("SQLiteStore.clearAll clears records and oplog atomically")
+    func sqliteStoreClearAll() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let task = GokeTask(id: "t-clear", title: "待清空任务", updatedAt: 1000)
+        let op = OpRow(id: "op-clear", createdAt: 1000, description: "add", source: "USER", json: "{}", undoneAt: nil)
+        try await store.write(upserts: [.task(task)], op: op)
+        #expect(try await store.loadRecords().count == 1)
+        #expect(try await store.ops(limit: 10).count == 1)
+
+        try await store.clearAll()
+        #expect(try await store.loadRecords().isEmpty)
+        #expect(try await store.ops(limit: 10).isEmpty)
+
+        // Verify store remains usable (no dangling transaction) after clearAll.
+        let afterTask = GokeTask(id: "t-after", title: "清空后写入", updatedAt: 2000)
+        try await store.write(upserts: [.task(afterTask)])
+        #expect(try await store.loadRecords().map(\.id) == ["t-after"])
+    }
 }

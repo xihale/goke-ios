@@ -1013,6 +1013,7 @@ enum RawDeflateInflater {
         }
 
         func decode(_ reader: inout BitReader) -> Int? {
+            guard maxBits > 0 else { return nil }
             var code = 0
             var first = 0
             var index = 0
@@ -1021,7 +1022,9 @@ enum RawDeflateInflater {
                 code = (code << 1) | bit
                 let count = counts[len]
                 if code - count < first {
-                    return symbols[index + (code - first)]
+                    let symIdx = index + (code - first)
+                    guard symIdx >= 0 && symIdx < symbols.count else { return nil }
+                    return symbols[symIdx]
                 }
                 index += count
                 first = (first + count) << 1

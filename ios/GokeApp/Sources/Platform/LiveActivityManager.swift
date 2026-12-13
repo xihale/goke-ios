@@ -32,6 +32,8 @@ public actor LiveActivityManager {
     public let policy: LiveClassPolicy
     private let appGroup: AppGroupContainer
     private let reconciler: LiveActivityReconciler
+    private var isMutating: Bool = false
+    private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
         leadWindowMinutes: Int = 45,
@@ -70,6 +72,8 @@ public actor LiveActivityManager {
         enabled: Bool? = nil,
         allowStartNew: Bool = true
     ) async {
+        await beginMutation()
+        defer { endMutation() }
         _ = await reconciler.reconcile(
             snapshot: snapshot,
             now: now,
@@ -91,6 +95,8 @@ public actor LiveActivityManager {
         timeZone: TimeZone = .current,
         allowStartNew: Bool = true
     ) async throws -> String {
+        await beginMutation()
+        defer { endMutation() }
         #if canImport(ActivityKit)
         guard #available(iOS 16.2, *) else {
             throw LiveActivityError.unsupportedPlatform
@@ -201,6 +207,8 @@ public actor LiveActivityManager {
 
     /// Dismisses the active Live Activity and records its dismissal key to prevent background resurrection.
     public func dismissActive() async {
+        await beginMutation()
+        defer { endMutation() }
         await reconciler.dismissActive(in: appGroup)
     }
 
@@ -211,6 +219,26 @@ public actor LiveActivityManager {
 
     /// Ends all active Goke class Live Activities.
     public func endAll(dismissalPolicy: LiveActivityDismissalMode = .immediate) async {
+        await beginMutation()
+        defer { endMutation() }
         await reconciler.endAll(dismissalPolicy: dismissalPolicy)
+    }
+
+    private func beginMutation() async {
+        if isMutating {
+            await withCheckedContinuation { continuation in
+                mutationWaiters.append(continuation)
+            }
+        }
+        isMutating = true
+    }
+
+    private func endMutation() {
+        if !mutationWaiters.isEmpty {
+            let next = mutationWaiters.removeFirst()
+            next.resume()
+        } else {
+            isMutating = false
+        }
     }
 }

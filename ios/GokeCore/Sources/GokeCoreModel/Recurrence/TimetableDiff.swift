@@ -329,7 +329,10 @@ public enum TimetableDiff {
 
     /// Converts a sync `ChangeSet` into a structured `TimetableSyncDiffReport` (green added, blue modified, red removed).
     public static func fromChangeSet(before: AppSnapshot, changeSet: ChangeSet) -> TimetableSyncDiffReport {
-        var coursesById: [String: Course] = Dictionary(uniqueKeysWithValues: before.courses.map { ($0.id, $0) })
+        var coursesById: [String: Course] = Dictionary(
+            before.courses.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         var removedCourseIds: Set<String> = []
         for change in changeSet.changes {
             switch change {

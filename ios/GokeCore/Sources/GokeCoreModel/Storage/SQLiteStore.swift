@@ -552,7 +552,15 @@ public actor SQLiteStore {
 
     public func clearAll() throws {
         let db = try openIfNeeded()
-        try Self.execSQL(db, "BEGIN IMMEDIATE TRANSACTION; DELETE FROM records; DELETE FROM oplog; COMMIT;")
+        try Self.execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            try Self.execSQL(db, "DELETE FROM records;")
+            try Self.execSQL(db, "DELETE FROM oplog;")
+            try Self.execSQL(db, "COMMIT;")
+        } catch {
+            _ = try? Self.execSQL(db, "ROLLBACK;")
+            throw error
+        }
     }
 
     public func trimOps(keep: Int = 200) throws {

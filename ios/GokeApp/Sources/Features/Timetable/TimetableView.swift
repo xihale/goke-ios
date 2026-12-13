@@ -177,6 +177,7 @@ private final class WeekLayoutCacheBox {
     ) -> [Int] {
         let low = max(1, selectedWeek - 2)
         let high = min(totalWeeks, selectedWeek + 2)
+        guard low <= high else { return [] }
         if baseKey != key {
             return Array(low...high)
         }
@@ -2947,13 +2948,20 @@ private enum TimetableTextFitter {
     }
 
     static func fitRoom(_ text: String, maxWidth: CGFloat, baseSize: CGFloat) -> FittedRoom {
-        guard !text.isEmpty, maxWidth > 0 else {
+        guard !text.isEmpty, maxWidth.isFinite, maxWidth > 0, baseSize.isFinite, baseSize > 0 else {
+            return FittedRoom(text: glueLeadingSingleChar(text), fontSize: baseSize.isFinite ? baseSize : 11)
+        }
+        let widthRounded = (maxWidth * 2).rounded()
+        let sizeRounded = (baseSize * 2).rounded()
+        guard widthRounded.isFinite, sizeRounded.isFinite,
+              widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
+              sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max) else {
             return FittedRoom(text: glueLeadingSingleChar(text), fontSize: baseSize)
         }
         let key = RoomFitKey(
             text: text,
-            widthBucket: Int((maxWidth * 2).rounded()),
-            fontSizeBucket: Int((baseSize * 2).rounded())
+            widthBucket: Int(widthRounded),
+            fontSizeBucket: Int(sizeRounded)
         )
         if let cached = roomCache[key] {
             return cached
@@ -2985,14 +2993,21 @@ private enum TimetableTextFitter {
     }
 
     static func fitTitle(_ raw: String, maxWidth: CGFloat, baseSize: CGFloat, maxLines: Int) -> FittedTitle {
-        guard !raw.isEmpty, maxWidth > 0 else {
-            return FittedTitle(text: glueLeadingSingleChar(raw), fontSize: baseSize, estimatedLines: 1)
+        guard !raw.isEmpty, maxWidth.isFinite, maxWidth > 0, baseSize.isFinite, baseSize > 0 else {
+            return FittedTitle(text: glueLeadingSingleChar(raw), fontSize: baseSize.isFinite ? baseSize : 11, estimatedLines: 1)
         }
         let safeMaxLines = max(1, maxLines)
+        let widthRounded = (maxWidth * 2).rounded()
+        let sizeRounded = (baseSize * 2).rounded()
+        guard widthRounded.isFinite, sizeRounded.isFinite,
+              widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
+              sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max) else {
+            return FittedTitle(text: glueLeadingSingleChar(raw), fontSize: baseSize, estimatedLines: 1)
+        }
         let key = TitleFitKey(
             text: raw,
-            widthBucket: Int((maxWidth * 2).rounded()),
-            fontSizeBucket: Int((baseSize * 2).rounded()),
+            widthBucket: Int(widthRounded),
+            fontSizeBucket: Int(sizeRounded),
             maxLines: safeMaxLines
         )
         if let cached = titleCache[key] {

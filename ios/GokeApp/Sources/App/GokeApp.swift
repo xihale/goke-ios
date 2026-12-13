@@ -85,13 +85,13 @@ public struct GokeApp: App {
     public var body: some Scene {
         WindowGroup {
             RootTabView()
+                .gokeQuickSnoozeHost()
                 .environment(container)
                 .environment(container.router)
                 .environment(container.actions)
                 .environment(container.settingsStore)
                 .gokeTheme(.native)
                 .gokePerformanceObserver()
-                .gokeQuickSnoozeHost()
                 .preferredColorScheme(container.settingsStore.preferredColorScheme)
                 .onAppear {
                     container.markRootViewMounted()
@@ -154,18 +154,30 @@ public struct GokeApp: App {
                         }
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .gokeIntentDidMutateData)) { _ in
+                .onReceive(
+                    NotificationCenter.default.publisher(for: .gokeIntentDidMutateData)
+                        .receive(on: RunLoop.main)
+                ) { _ in
                     Task {
                         await container.handleExternalDataMutation()
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .gokeIntentDidRequestTab)) { _ in
+                .onReceive(
+                    NotificationCenter.default.publisher(for: .gokeIntentDidRequestTab)
+                        .receive(on: RunLoop.main)
+                ) { _ in
                     container.router.consumePendingIntentTab(from: container.intentBridge)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .gokeFocusFilterDidChange)) { _ in
+                .onReceive(
+                    NotificationCenter.default.publisher(for: .gokeFocusFilterDidChange)
+                        .receive(on: RunLoop.main)
+                ) { _ in
                     container.notifySettingsChanged()
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .gokeDidTriggerShortcutItem)) { notification in
+                .onReceive(
+                    NotificationCenter.default.publisher(for: .gokeDidTriggerShortcutItem)
+                        .receive(on: RunLoop.main)
+                ) { notification in
                     #if canImport(UIKit)
                     _ = GokeAppDelegate.consumePendingShortcutType()
                     #endif

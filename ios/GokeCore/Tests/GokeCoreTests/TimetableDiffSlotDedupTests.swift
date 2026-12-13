@@ -70,4 +70,38 @@ struct TimetableDiffSlotDedupTests {
         #expect(cells.contains { $0.kind == .removed && $0.occ.startPeriod == 1 })
         #expect(cells.contains { $0.kind == .modified && $0.occ.startPeriod == 3 })
     }
+
+    @Test("fromChangeSet tolerates duplicate course IDs in before snapshot without trapping")
+    func fromChangeSetToleratesDuplicateCourseIds() {
+        let sem = makeSemester()
+        let older = Course(
+            id: "dup-c1",
+            semesterId: sem.id,
+            name: "旧名称",
+            room: "A101",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            updatedAt: 1
+        )
+        let newer = Course(
+            id: "dup-c1",
+            semesterId: sem.id,
+            name: "新名称",
+            room: "B202",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            updatedAt: 2
+        )
+        let ex = CourseException(id: "ex-1", courseId: "dup-c1", week: 1, type: .CANCEL, updatedAt: 3)
+        let before = AppSnapshot(semesters: [sem], courses: [older, newer])
+        let changeSet = ChangeSet(id: "cs-dup", changes: [.add(after: .courseException(ex))])
+
+        let report = TimetableDiff.fromChangeSet(before: before, changeSet: changeSet)
+        #expect(report.entries.count == 1)
+        #expect(report.entries.first?.courseName == "新名称")
+    }
 }

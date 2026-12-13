@@ -248,8 +248,7 @@ public struct TimetableDiffView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.muted)
 
-                    ForEach(dayCells.indices, id: \.self) { idx in
-                        let cell = dayCells[idx]
+                    ForEach(Array(dayCells.enumerated()), id: \.offset) { _, cell in
                         let (fg, bg, border): (Color, Color, Color) = {
                             switch cell.kind {
                             case .added: (theme.added, theme.added.opacity(0.12), theme.added.opacity(0.45))

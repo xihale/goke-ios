@@ -48,7 +48,12 @@ private final class TodoAttachmentMemoryCache: @unchecked Sendable {
         if let cgImage = image.cgImage {
             cost = cgImage.bytesPerRow * cgImage.height
         } else {
-            cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+            let rawCost = image.size.width * image.scale * image.size.height * image.scale * 4
+            if rawCost.isFinite && rawCost >= 0 && rawCost < CGFloat(Int.max) {
+                cost = Int(rawCost)
+            } else {
+                cost = 1
+            }
         }
         imageCache.setObject(image, forKey: key as NSString, cost: max(1, cost))
     }
@@ -98,7 +103,12 @@ enum TodoAttachmentStore {
     }()
 
     private static func imageCacheKey(for attachment: Attachment, maxPixelSize: CGFloat) -> String {
-        "\(attachment.file)@\(max(64, Int(maxPixelSize)))"
+        let safePixelSize: Int = if maxPixelSize.isFinite && maxPixelSize >= 0 && maxPixelSize < CGFloat(Int.max) {
+            Int(maxPixelSize)
+        } else {
+            64
+        }
+        return "\(attachment.file)@\(max(64, safePixelSize))"
     }
 
     static func directoryURL() -> URL {

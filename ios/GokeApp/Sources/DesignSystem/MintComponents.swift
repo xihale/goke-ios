@@ -138,12 +138,12 @@ enum GokeHaptics {
         #endif
     }
 
-    /// Emits a medium impact when a long-press drag or reorder session begins,
+    /// Emits a controlled medium impact when a long-press drag or reorder session begins,
     /// and pre-warms the selection generator for subsequent slot snaps.
     static func longPressStarted() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactMedium.impactOccurred()
+        impactMedium.impactOccurred(intensity: 0.65)
         selection.prepare()
         #endif
     }
@@ -161,7 +161,7 @@ enum GokeHaptics {
     static func swipeCommit() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactLight.impactOccurred()
+        impactLight.impactOccurred(intensity: 0.55)
         #endif
     }
 
@@ -193,17 +193,17 @@ enum GokeHaptics {
 enum GokeFeedback {
     /// Semantic feedback events matching Android `FeedbackEvent`.
     enum Event: Sendable, Equatable {
-        /// Single task completion: crisp double-beat haptic + rising two-note marimba chime.
+        /// Single task completion: single crisp light haptic + rising two-note marimba chime.
         case taskComplete
-        /// All today tasks cleared / batch celebration: rising triple haptic + four-note arpeggio.
+        /// All today tasks cleared / batch celebration: native success haptic + four-note arpeggio.
         case celebrate
-        /// Create / save / sync / snooze success: crisp light haptic + soft pop chime.
+        /// Create / save / sync / snooze success: subtle light haptic + soft pop chime.
         case success
         /// Undo / restore: soft selection tick + descending gentle chime.
         case undo
         /// Light confirmation (uncheck, copy): subtle selection tick, silent.
         case softTick
-        /// Destructive action (delete): warning haptic, silent.
+        /// Destructive action (delete): single firm low tap, silent.
         case delete
     }
 
@@ -311,30 +311,17 @@ enum GokeFeedback {
         #if canImport(UIKit)
         switch event {
         case .taskComplete:
-            impactMedium.impactOccurred(intensity: 0.85)
-            impactLight.prepare()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(55))
-                impactLight.impactOccurred(intensity: 0.6)
-            }
+            impactLight.impactOccurred(intensity: 0.65)
         case .celebrate:
-            impactLight.impactOccurred(intensity: 0.6)
-            impactMedium.prepare()
-            notification.prepare()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(60))
-                impactMedium.impactOccurred(intensity: 0.8)
-                try? await Task.sleep(for: .milliseconds(75))
-                notification.notificationOccurred(.success)
-            }
+            notification.notificationOccurred(.success)
         case .success:
-            impactLight.impactOccurred(intensity: 0.7)
+            impactLight.impactOccurred(intensity: 0.5)
         case .undo:
             selection.selectionChanged()
         case .softTick:
             selection.selectionChanged()
         case .delete:
-            notification.notificationOccurred(.warning)
+            impactMedium.impactOccurred(intensity: 0.45)
         }
         #endif
     }

@@ -3,6 +3,9 @@ import GokeCore
 import GokeShared
 import SwiftUI
 import UserNotifications
+#if canImport(Combine)
+import Combine
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -741,7 +744,10 @@ private struct QuickSnoozeHostModifier: ViewModifier {
                     .zIndex(900)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .gokePresentQuickSnooze)) { notification in
+            .onReceive(
+                NotificationCenter.default.publisher(for: .gokePresentQuickSnooze)
+                    .receive(on: RunLoop.main)
+            ) { notification in
                 guard let payload = notification.userInfo?["payload"] as? QuickSnoozePayload else { return }
                 let simplify = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
                 withAnimation(GokeMotion.snappy(reduceMotion: simplify)) {

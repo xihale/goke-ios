@@ -119,7 +119,9 @@ enum GokeIntentRepositoryHelper {
             allowStartNew: false,
             container: container
         )
-        NotificationCenter.default.post(name: .gokeIntentDidMutateData, object: nil)
+        await MainActor.run {
+            NotificationCenter.default.post(name: .gokeIntentDidMutateData, object: nil)
+        }
     }
 }
 

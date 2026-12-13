@@ -266,6 +266,10 @@ struct XlsxImporterTests {
         let storedBlock: [UInt8] = [0x01, 0x03, 0x00, 0xFC, 0xFF, 0x41, 0x42, 0x43]
         let storedOut = try #require(RawDeflateInflater.inflate(storedBlock))
         #expect(String(decoding: storedOut, as: UTF8.self) == "ABC")
+
+        // Malformed dynamic Huffman block with all-zero code-length tree (maxBits == 0) must return nil, not trap
+        let emptyHuffmanDynamicBlock: [UInt8] = [0x05, 0x00, 0x00, 0x00, 0x00, 0x00]
+        #expect(RawDeflateInflater.inflate(emptyHuffmanDynamicBlock) == nil)
     }
 
     @Test("Rejects non-XLSX bytes and warns when weeks exceed semester total")
