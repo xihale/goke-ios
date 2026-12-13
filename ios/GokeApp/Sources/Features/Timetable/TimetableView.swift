@@ -24,6 +24,16 @@ private struct DraggingTaskBlockState: Equatable {
     var rawDeltaY: CGFloat
 }
 
+private struct DraggingCourseBlockState: Equatable {
+    let occurrence: CourseOccurrence
+    let mode: TaskBlockDragMode
+    let originColIndex: Int
+    var targetColIndex: Int
+    var targetDayOfWeek: Int
+    var targetStartPeriod: Int
+    var targetEndPeriod: Int
+}
+
 private struct BoxSelectState: Equatable {
     let startDayIndex: Int
     let startPeriod: Int
@@ -71,6 +81,8 @@ private enum TimetableActiveSheet: Identifiable {
     case previewCourse(CourseOccurrence)
     case emptySlot(EmptySlotDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
+    case quickSlot(QuickSlotDraft)
+    case courseDragConfirm(CourseDragPending)
     case rescheduleConfirm(ReschedulePickDraft)
     case syncDiffDetail
 
@@ -83,6 +95,8 @@ private enum TimetableActiveSheet: Identifiable {
         case .previewCourse(let occ): "preview:\(occ.id)"
         case .emptySlot(let draft): "empty:\(draft.id)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
+        case .quickSlot(let draft): "quick:\(draft.id)"
+        case .courseDragConfirm(let pending): "courseDrag:\(pending.id)"
         case .rescheduleConfirm(let draft): "reschedule:\(draft.id)"
         case .syncDiffDetail: "syncDiffDetail"
         }
@@ -254,6 +268,8 @@ struct TimetableView: View {
     @State private var reschedulePickingCourse: Course?
     @State private var rescheduleSourceWeek: Int = 1
     @State private var rescheduleInitialRoom: String = ""
+    @State private var lastQuickSlotKind: QuickSlotKind = .todo
+    @State private var quickShiftBrush: QuickShiftBrush?
     @State private var pendingSheetAction: PendingTimetableSheetAction?
     @State private var weekCache = WeekLayoutCacheBox()
     @State private var sessionTodoCounts: [CourseOccurrenceKey: Int] = [:]
@@ -519,6 +535,57 @@ struct TimetableView: View {
                 BoxSelectTimedTaskSheet(draft: draft)
                     .gokeSheet(detents: Set([.medium]))
 
+            case .quickSlot(let draft):
+                if let sem = currentSemester {
+                    let recentShift = container.liveSnapshot.courses
+                        .filter { $0.semesterId == sem.id && $0.isShift && !$0.name.isEmpty }
+                        .sorted { $0.updatedAt > $1.updatedAt }
+                        .first
+                    TimetableQuickSlotSheet(
+                        draft: draft,
+                        semester: sem,
+                        initialKind: lastQuickSlotKind,
+                        defaultShiftTitle: settingsStore.settings.shiftPersonName,
+                        recentShift: recentShift,
+                        defaultColorIndex: container.liveSnapshot.courses.count % 8,
+                        onKindChanged: { next in
+                            lastQuickSlotKind = next
+                        },
+                        onOpenFullCourseEditor: { dow, sp, ep, w in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                activeSheet = .emptySlot(EmptySlotDraft(
+                                    week: w,
+                                    dayOfWeek: dow,
+                                    startPeriod: sp,
+                                    endPeriod: ep
+                                ))
+                            }
+                        },
+                        onOpenFullTodoEditor: {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                router.present(.todoEdit(taskId: nil))
+                            }
+                        },
+                        onStartBrush: { brush in
+                            quickShiftBrush = brush
+                            lastQuickSlotKind = .shift
+                        }
+                    )
+                    .gokeSheet(detents: Set([.medium, .large]))
+                }
+
+            case .courseDragConfirm(let pending):
+                CourseDragConfirmSheet(
+                    pending: pending,
+                    onOnlyThisWeek: { item in
+                        commitCourseDragThisWeek(item)
+                    },
+                    onAllWeeks: { item in
+                        commitCourseDragAllWeeks(item)
+                    }
+                )
+                .gokeSheet(detents: Set([.medium]))
+
             case .rescheduleConfirm(let draft):
                 ReschedulePickConfirmSheet(
                     draft: draft,
@@ -743,6 +810,11 @@ struct TimetableView: View {
                     .padding(.horizontal, GokeSpacing.md)
                     .padding(.bottom, GokeSpacing.xs)
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            } else if let brush = quickShiftBrush {
+                quickShiftBrushBanner(brush: brush)
+                    .padding(.horizontal, GokeSpacing.md)
+                    .padding(.bottom, GokeSpacing.xs)
+                    .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
             if let preview = shiftPreview {
@@ -834,19 +906,36 @@ struct TimetableView: View {
                         },
                         onTapEmptySlot: { dayOfWeek, period in
                             let maxPeriod = layout.periods.last?.index ?? 12
-                            activeSheet = .emptySlot(EmptySlotDraft(
-                                week: week,
-                                dayOfWeek: dayOfWeek,
-                                startPeriod: period,
-                                endPeriod: min(period + 1, maxPeriod)
-                            ))
+                            let ep = min(period + 1, maxPeriod)
+                            let date = layout.columns.first(where: { $0.dayOfWeek == dayOfWeek })?.date ?? currentToday
+                            if let brush = quickShiftBrush {
+                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: [dayOfWeek], startPeriod: period, endPeriod: ep)
+                            } else {
+                                activeSheet = .quickSlot(QuickSlotDraft(
+                                    week: week,
+                                    days: [dayOfWeek],
+                                    dates: [date],
+                                    startPeriod: period,
+                                    endPeriod: ep,
+                                    periods: layout.periods,
+                                    fromDrag: false
+                                ))
+                            }
                         },
-                        onBoxSelectCreate: { dates, startTime, endTime in
-                            activeSheet = .boxSelectTodo(BoxSelectTodoDraft(
-                                dates: dates,
-                                startTime: startTime,
-                                endTime: endTime
-                            ))
+                        onBoxSelectCreate: { days, dates, startPeriod, endPeriod in
+                            if let brush = quickShiftBrush {
+                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod, endPeriod: endPeriod)
+                            } else {
+                                activeSheet = .quickSlot(QuickSlotDraft(
+                                    week: week,
+                                    days: days,
+                                    dates: dates,
+                                    startPeriod: startPeriod,
+                                    endPeriod: endPeriod,
+                                    periods: layout.periods,
+                                    fromDrag: true
+                                ))
+                            }
                         },
                         onPickRescheduleSlot: { dayOfWeek, startPeriod, endPeriod in
                             guard let picking = reschedulePickingCourse else { return }
@@ -862,6 +951,20 @@ struct TimetableView: View {
                         },
                         onUpdateTaskBlock: { task, newStart, newMinutes in
                             updateTaskBlock(task, newStart: newStart, newMinutes: newMinutes)
+                        },
+                        onMoveCourse: { occ, targetDow, targetStart, targetEnd in
+                            let pending = CourseDragPending(
+                                occurrence: occ,
+                                targetWeek: week,
+                                targetDayOfWeek: targetDow,
+                                targetStartPeriod: targetStart,
+                                targetEndPeriod: targetEnd
+                            )
+                            if occ.course.weeks.count <= 1 {
+                                commitCourseDragAllWeeks(pending)
+                            } else {
+                                activeSheet = .courseDragConfirm(pending)
+                            }
                         },
                         onGridDragActiveChanged: { isActive in
                             if isGridDragging != isActive {
@@ -892,19 +995,36 @@ struct TimetableView: View {
                         },
                         onTapEmptySlot: { dayOfWeek, period in
                             let maxPeriod = layout.periods.last?.index ?? 12
-                            activeSheet = .emptySlot(EmptySlotDraft(
-                                week: week,
-                                dayOfWeek: dayOfWeek,
-                                startPeriod: period,
-                                endPeriod: min(period + 1, maxPeriod)
-                            ))
+                            let ep = min(period + 1, maxPeriod)
+                            let date = layout.columns.first(where: { $0.dayOfWeek == dayOfWeek })?.date ?? currentToday
+                            if let brush = quickShiftBrush {
+                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: [dayOfWeek], startPeriod: period, endPeriod: ep)
+                            } else {
+                                activeSheet = .quickSlot(QuickSlotDraft(
+                                    week: week,
+                                    days: [dayOfWeek],
+                                    dates: [date],
+                                    startPeriod: period,
+                                    endPeriod: ep,
+                                    periods: layout.periods,
+                                    fromDrag: false
+                                ))
+                            }
                         },
-                        onBoxSelectCreate: { dates, startTime, endTime in
-                            activeSheet = .boxSelectTodo(BoxSelectTodoDraft(
-                                dates: dates,
-                                startTime: startTime,
-                                endTime: endTime
-                            ))
+                        onBoxSelectCreate: { days, dates, startPeriod, endPeriod in
+                            if let brush = quickShiftBrush {
+                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod, endPeriod: endPeriod)
+                            } else {
+                                activeSheet = .quickSlot(QuickSlotDraft(
+                                    week: week,
+                                    days: days,
+                                    dates: dates,
+                                    startPeriod: startPeriod,
+                                    endPeriod: endPeriod,
+                                    periods: layout.periods,
+                                    fromDrag: true
+                                ))
+                            }
                         },
                         onPickRescheduleSlot: { dayOfWeek, startPeriod, endPeriod in
                             guard let picking = reschedulePickingCourse else { return }
@@ -920,6 +1040,20 @@ struct TimetableView: View {
                         },
                         onUpdateTaskBlock: { task, newStart, newMinutes in
                             updateTaskBlock(task, newStart: newStart, newMinutes: newMinutes)
+                        },
+                        onMoveCourse: { occ, targetDow, targetStart, targetEnd in
+                            let pending = CourseDragPending(
+                                occurrence: occ,
+                                targetWeek: week,
+                                targetDayOfWeek: targetDow,
+                                targetStartPeriod: targetStart,
+                                targetEndPeriod: targetEnd
+                            )
+                            if occ.course.weeks.count <= 1 {
+                                commitCourseDragAllWeeks(pending)
+                            } else {
+                                activeSheet = .courseDragConfirm(pending)
+                            }
                         },
                         onGridDragActiveChanged: { isActive in
                             if isGridDragging != isActive {
@@ -1006,6 +1140,33 @@ struct TimetableView: View {
             Button("取消") {
                 withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
                     reschedulePickingCourse = nil
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, GokeSpacing.md)
+        .padding(.vertical, GokeSpacing.xs)
+        .gokeGlassCard(cornerRadius: GokeRadius.lg, tint: theme.accent)
+    }
+
+    private func quickShiftBrushBanner(brush: QuickShiftBrush) -> some View {
+        HStack(spacing: GokeSpacing.sm) {
+            Image(systemName: "paintbrush")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(theme.accent)
+
+            Text("连续排班「\(brush.title)」· 拖动空白格松手即添加")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(theme.ink)
+                .lineLimit(2)
+
+            Spacer(minLength: GokeSpacing.xs)
+
+            Button("完成") {
+                withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
+                    quickShiftBrush = nil
                 }
             }
             .buttonStyle(.bordered)
@@ -1406,6 +1567,134 @@ struct TimetableView: View {
 
     // MARK: - Course & Task Mutations via ActionDispatcher
 
+    private func commitQuickShiftBrush(
+        brush: QuickShiftBrush,
+        semester: Semester,
+        week: Int,
+        days: [Int],
+        startPeriod: Int,
+        endPeriod: Int
+    ) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let maxP = max(1, semester.periods.count)
+        let sp = min(max(1, startPeriod), maxP)
+        let ep = min(max(sp, endPeriod), maxP)
+        let weeks = brush.weekScope.resolveWeeks(currentWeek: week, totalWeeks: semester.totalWeeks)
+        let changes: [Change] = days.map { dow in
+            let course = Course(
+                id: UUID().uuidString.lowercased(),
+                semesterId: semester.id,
+                name: brush.title,
+                room: brush.room,
+                dayOfWeek: min(max(1, dow), 7),
+                startPeriod: sp,
+                endPeriod: ep,
+                weeks: weeks,
+                colorIndex: brush.colorIndex,
+                source: .MANUAL,
+                updatedAt: nowMillis,
+                kind: .SHIFT,
+                userModified: true
+            )
+            return .add(after: .course(course))
+        }
+        let label = changes.count > 1
+            ? "已添加 \(changes.count) 条「\(brush.title)」"
+            : "已添加「\(brush.title)」"
+        let cs = ChangeSet(
+            description: label,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            _ = await actions.commit(cs, label: label)
+        }
+    }
+
+    private func commitCourseDragThisWeek(_ pending: CourseDragPending) {
+        let occ = pending.occurrence
+        let c = occ.course
+        let origW = occ.originalWeek
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let existingEx = container.liveSnapshot.exceptions.first {
+            $0.courseId == c.id && $0.week == origW
+        }
+        let sameAsOriginal = pending.targetWeek == origW
+            && pending.targetDayOfWeek == c.dayOfWeek
+            && pending.targetStartPeriod == c.startPeriod
+            && pending.targetEndPeriod == c.endPeriod
+            && occ.room == c.room
+        if sameAsOriginal {
+            if let existingEx {
+                let cs = ChangeSet(
+                    description: "恢复第 \(origW) 周「\(c.name)」原安排",
+                    source: .MANUAL,
+                    createdAt: nowMillis,
+                    changes: [.remove(before: .courseException(existingEx))]
+                )
+                Task { _ = await actions.commit(cs, label: "已恢复原安排") }
+            }
+            return
+        }
+        let ex = CourseException(
+            id: existingEx?.id ?? UUID().uuidString.lowercased(),
+            courseId: c.id,
+            week: origW,
+            type: .RESCHEDULE,
+            newWeek: pending.targetWeek,
+            newDayOfWeek: pending.targetDayOfWeek,
+            newStartPeriod: pending.targetStartPeriod,
+            newEndPeriod: pending.targetEndPeriod,
+            newRoom: occ.room == c.room ? nil : occ.room,
+            updatedAt: nowMillis
+        )
+        let change: Change = if let existingEx {
+            .modify(before: .courseException(existingEx), after: .courseException(ex))
+        } else {
+            .add(after: .courseException(ex))
+        }
+        let cs = ChangeSet(
+            description: "调课「\(c.name)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [change]
+        )
+        Task {
+            _ = await actions.commit(cs, label: "已调整本周「\(c.name)」")
+        }
+    }
+
+    private func commitCourseDragAllWeeks(_ pending: CourseDragPending) {
+        let occ = pending.occurrence
+        let c = occ.course
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = c
+        updated.dayOfWeek = pending.targetDayOfWeek
+        updated.startPeriod = pending.targetStartPeriod
+        updated.endPeriod = pending.targetEndPeriod
+        if c.weeks.count == 1 && pending.targetWeek != occ.originalWeek {
+            updated.weeks = [pending.targetWeek]
+        }
+        updated.startTime = nil
+        updated.endTime = nil
+        updated.userModified = true
+        updated.updatedAt = nowMillis
+        var changes: [Change] = [.modify(before: .course(c), after: .course(updated))]
+        if let oldEx = container.liveSnapshot.exceptions.first(where: { $0.courseId == c.id && $0.week == occ.originalWeek }) {
+            changes.append(.remove(before: .courseException(oldEx)))
+        }
+        let cs = ChangeSet(
+            description: "调整「\(c.name)」时间",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            _ = await actions.commit(cs, label: "已调整「\(c.name)」")
+        }
+    }
+
     private func cancelSingleWeek(_ occ: CourseOccurrence) {
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let existingEx = container.liveSnapshot.exceptions.first {
@@ -1549,9 +1838,10 @@ private struct TimetableCurrentWeekHost: View {
     let onOpenEvent: (String) -> Void
     let onOpenTask: (String) -> Void
     let onTapEmptySlot: (Int, Int) -> Void
-    let onBoxSelectCreate: ([LocalDate], LocalTime, LocalTime) -> Void
+    let onBoxSelectCreate: ([Int], [LocalDate], Int, Int) -> Void
     let onPickRescheduleSlot: (Int, Int, Int) -> Void
     let onUpdateTaskBlock: (GokeTask, LocalDateTime, Int) -> Void
+    let onMoveCourse: (CourseOccurrence, Int, Int, Int) -> Void
     let onGridDragActiveChanged: (Bool) -> Void
 
     @State private var currentNow: LocalDateTime = Self.minuteQuantizedNow()
@@ -1591,6 +1881,7 @@ private struct TimetableCurrentWeekHost: View {
             onBoxSelectCreate: onBoxSelectCreate,
             onPickRescheduleSlot: onPickRescheduleSlot,
             onUpdateTaskBlock: onUpdateTaskBlock,
+            onMoveCourse: onMoveCourse,
             onGridDragActiveChanged: onGridDragActiveChanged
         )
         .task(id: clockKey) {
@@ -1638,9 +1929,10 @@ private struct TimetableWeekPageView: View {
     let onOpenEvent: (String) -> Void
     let onOpenTask: (String) -> Void
     let onTapEmptySlot: (Int, Int) -> Void
-    let onBoxSelectCreate: ([LocalDate], LocalTime, LocalTime) -> Void
+    let onBoxSelectCreate: ([Int], [LocalDate], Int, Int) -> Void
     let onPickRescheduleSlot: (Int, Int, Int) -> Void
     let onUpdateTaskBlock: (GokeTask, LocalDateTime, Int) -> Void
+    let onMoveCourse: (CourseOccurrence, Int, Int, Int) -> Void
     let onGridDragActiveChanged: (Bool) -> Void
 
     @Environment(\.gokeTheme) private var theme
@@ -1656,10 +1948,13 @@ private struct TimetableWeekPageView: View {
     @State private var isBoxSelectArmed: Bool = false
     @GestureState private var isTaskDragArmed: Bool = false
     @GestureState private var activeTaskDrag: DraggingTaskBlockState? = nil
+    @GestureState private var isCourseDragArmed: Bool = false
+    @GestureState private var activeCourseDrag: DraggingCourseBlockState? = nil
     @State private var activeBoxSelect: BoxSelectState? = nil
     @State private var stackedClusterSlots: [TimetableSlotFrame]?
     @State private var pendingClusterAction: (() -> Void)?
     @State private var suppressNextTaskTapId: String?
+    @State private var suppressNextCourseTapId: String?
 
     private var isBoxSelectSessionActive: Bool {
         isBoxSelectArmed || activeBoxSelect != nil
@@ -1669,8 +1964,12 @@ private struct TimetableWeekPageView: View {
         isTaskDragArmed || activeTaskDrag != nil
     }
 
+    private var isCourseDragSessionActive: Bool {
+        isCourseDragArmed || activeCourseDrag != nil
+    }
+
     private var isAnyGridDragActive: Bool {
-        isBoxSelectSessionActive || isTaskDragSessionActive
+        isBoxSelectSessionActive || isTaskDragSessionActive || isCourseDragSessionActive
     }
 
     private let railWidth: CGFloat = 36
@@ -1697,6 +1996,13 @@ private struct TimetableWeekPageView: View {
                 dayOfWeek: taskDrag.previewStart.date.dayOfWeek,
                 startPeriod: taskDrag.previewStart.time.totalMinutes,
                 endPeriod: taskDrag.previewMinutes
+            )
+        }
+        if let courseDrag = activeCourseDrag {
+            return DragSnapKey(
+                dayOfWeek: courseDrag.targetDayOfWeek,
+                startPeriod: courseDrag.targetStartPeriod,
+                endPeriod: courseDrag.targetEndPeriod
             )
         }
         return nil
@@ -2030,10 +2336,9 @@ private struct TimetableWeekPageView: View {
             let dayOfWeek = columns[minCol].dayOfWeek
             onPickRescheduleSlot(dayOfWeek, minP, maxP)
         } else {
+            let selectedDays = (minCol...maxCol).map { columns[$0].dayOfWeek }
             let selectedDates = (minCol...maxCol).map { columns[$0].date }
-            let startT = layout.periods.first(where: { $0.index == minP })?.start ?? LocalTime(hour: 8, minute: 30)
-            let endT = layout.periods.first(where: { $0.index == maxP })?.end ?? LocalTime(hour: min(23, startT.hour + 1), minute: startT.minute)
-            onBoxSelectCreate(selectedDates, startT, endT)
+            onBoxSelectCreate(selectedDays, selectedDates, minP, maxP)
         }
     }
 
@@ -2199,28 +2504,51 @@ private struct TimetableWeekPageView: View {
                 guard case .taskBlock(let task, _, _) = slot.kind else { return false }
                 return activeTaskDrag?.task.id == task.id
             }()
-            let dragOffsetY: CGFloat = {
-                guard isBeingDraggedTask, let drag = activeTaskDrag else { return 0 }
-                switch drag.mode {
-                case .move:
-                    return min(max(-baseY, drag.rawDeltaY), max(0, totalGridHeight - baseY - height))
-                case .resizeTop:
-                    return min(height - 24, max(-baseY, drag.rawDeltaY))
-                case .resizeBottom:
-                    return 0
+            let isBeingDraggedCourse: Bool = {
+                guard case .course(let occ) = slot.kind else { return false }
+                return activeCourseDrag?.occurrence.id == occ.id
+            }()
+            let isBeingDragged = isBeingDraggedTask || isBeingDraggedCourse
+            let dragOffsetX: CGFloat = {
+                if isBeingDraggedCourse, let drag = activeCourseDrag {
+                    return CGFloat(drag.targetColIndex - drag.originColIndex) * colWidth
                 }
+                return 0
+            }()
+            let dragOffsetY: CGFloat = {
+                if isBeingDraggedTask, let drag = activeTaskDrag {
+                    switch drag.mode {
+                    case .move:
+                        return min(max(-baseY, drag.rawDeltaY), max(0, totalGridHeight - baseY - height))
+                    case .resizeTop:
+                        return min(height - 24, max(-baseY, drag.rawDeltaY))
+                    case .resizeBottom:
+                        return 0
+                    }
+                }
+                if isBeingDraggedCourse, let drag = activeCourseDrag {
+                    let targetBounds = slotVerticalBounds(startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
+                    return (targetBounds.top + 2.0) - baseY
+                }
+                return 0
             }()
             let displayHeight: CGFloat = {
-                guard isBeingDraggedTask, let drag = activeTaskDrag else { return height }
-                switch drag.mode {
-                case .move:
-                    return height
-                case .resizeTop:
-                    let clampedTopDelta = min(height - 24, max(-baseY, drag.rawDeltaY))
-                    return max(24, height - clampedTopDelta)
-                case .resizeBottom:
-                    return max(24, min(totalGridHeight - baseY, height + drag.rawDeltaY))
+                if isBeingDraggedTask, let drag = activeTaskDrag {
+                    switch drag.mode {
+                    case .move:
+                        return height
+                    case .resizeTop:
+                        let clampedTopDelta = min(height - 24, max(-baseY, drag.rawDeltaY))
+                        return max(24, height - clampedTopDelta)
+                    case .resizeBottom:
+                        return max(24, min(totalGridHeight - baseY, height + drag.rawDeltaY))
+                    }
                 }
+                if isBeingDraggedCourse, let drag = activeCourseDrag {
+                    let targetBounds = slotVerticalBounds(startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
+                    return max(24, targetBounds.height - 4.0)
+                }
+                return height
             }()
 
             let openStackedCluster: (() -> Void)? = shouldStack && fullCluster.count > 1
@@ -2232,9 +2560,13 @@ private struct TimetableWeekPageView: View {
                 case .course(let occ):
                     courseSlotCard(
                         occ: occ,
+                        colIndex: colIndex,
+                        colWidth: colWidth,
+                        columns: columns,
                         cardWidth: width,
                         cardTop: baseY,
                         cardHeight: height,
+                        isDragging: isBeingDraggedCourse,
                         stackedOverlapCount: shouldStack ? fullCluster.count : 1,
                         onTapStackedOverride: openStackedCluster
                     )
@@ -2296,10 +2628,15 @@ private struct TimetableWeekPageView: View {
                 }
             }
             .frame(width: width, height: displayHeight, alignment: .topLeading)
-            .offset(x: baseX, y: baseY + dragOffsetY)
-            .scaleEffect(isBeingDraggedTask && activeTaskDrag?.mode == .move ? 1.02 : 1.0)
-            .animation(GokeMotion.interactiveDrag(reduceMotion: simplifyMotion), value: isBeingDraggedTask)
-            .zIndex(isBeingDraggedTask ? 20 : (shouldStack ? 2 : 1))
+            .offset(x: baseX + dragOffsetX, y: baseY + dragOffsetY)
+            .scaleEffect(
+                (isBeingDraggedTask && activeTaskDrag?.mode == .move)
+                    || (isBeingDraggedCourse && activeCourseDrag?.mode == .move)
+                    ? 1.02
+                    : 1.0
+            )
+            .animation(GokeMotion.interactiveDrag(reduceMotion: simplifyMotion), value: isBeingDragged)
+            .zIndex(isBeingDragged ? 20 : (shouldStack ? 2 : 1))
         }
     }
 
@@ -2632,13 +2969,78 @@ private struct TimetableWeekPageView: View {
         }
     }
 
-    // MARK: - CourseBlock Card (Clean Tap Only, Smart Title/Room Fitting, Android 1:1 Parity)
+    private func computeCourseDragState(
+        occ: CourseOccurrence,
+        colIndex: Int,
+        colWidth: CGFloat,
+        columns: [TimetableColumn],
+        baseY: CGFloat,
+        cardHeight: CGFloat,
+        drag: DragGesture.Value
+    ) -> DraggingCourseBlockState {
+        let localStartY = drag.startLocation.y - baseY
+        let canResize = cardHeight >= 48
+        let edgeZone = min(14.0, cardHeight * 0.25)
+        let mode: TaskBlockDragMode
+        if canResize && localStartY <= edgeZone {
+            mode = .resizeTop
+        } else if canResize && localStartY >= cardHeight - edgeZone {
+            mode = .resizeBottom
+        } else {
+            mode = .move
+        }
+
+        let maxP = max(1, layout.periods.last?.index ?? periodCount)
+        let span = max(0, occ.endPeriod - occ.startPeriod)
+        let periodDelta = Int((drag.translation.height / max(1, rowHeight)).rounded())
+
+        let targetColIdx: Int
+        let targetStart: Int
+        let targetEnd: Int
+        switch mode {
+        case .move:
+            let colDelta = Int((drag.translation.width / max(1, colWidth)).rounded())
+            targetColIdx = min(max(0, colIndex + colDelta), max(0, columns.count - 1))
+            let clampedDelta = min(max(1 - occ.startPeriod, periodDelta), maxP - occ.endPeriod)
+            targetStart = occ.startPeriod + clampedDelta
+            targetEnd = occ.endPeriod + clampedDelta
+
+        case .resizeTop:
+            targetColIdx = colIndex
+            let clampedDelta = min(max(1 - occ.startPeriod, periodDelta), span)
+            targetStart = occ.startPeriod + clampedDelta
+            targetEnd = occ.endPeriod
+
+        case .resizeBottom:
+            targetColIdx = colIndex
+            let clampedDelta = min(max(-span, periodDelta), maxP - occ.endPeriod)
+            targetStart = occ.startPeriod
+            targetEnd = occ.endPeriod + clampedDelta
+        }
+
+        let targetDow = columns.indices.contains(targetColIdx) ? columns[targetColIdx].dayOfWeek : occ.date.dayOfWeek
+        return DraggingCourseBlockState(
+            occurrence: occ,
+            mode: mode,
+            originColIndex: colIndex,
+            targetColIndex: targetColIdx,
+            targetDayOfWeek: targetDow,
+            targetStartPeriod: targetStart,
+            targetEndPeriod: targetEnd
+        )
+    }
+
+    // MARK: - CourseBlock Card (Tap + LongPress Drag/Resize, Smart Title/Room Fitting, Android 1:1 Parity)
 
     private func courseSlotCard(
         occ: CourseOccurrence,
+        colIndex: Int,
+        colWidth: CGFloat,
+        columns: [TimetableColumn],
         cardWidth: CGFloat,
         cardTop: CGFloat,
         cardHeight: CGFloat,
+        isDragging: Bool = false,
         stackedOverlapCount: Int = 1,
         onTapStackedOverride: (() -> Void)? = nil
     ) -> some View {
@@ -2703,7 +3105,75 @@ private struct TimetableWeekPageView: View {
             baseSize: isWide ? 10 : 9.5
         )
 
-        return Button {
+        let allowDrag = reschedulePickingCourse == nil && syncDiffPreview == nil && diffKind == nil
+        let dragGesture = LongPressGesture(minimumDuration: 0.28)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("timetableGrid")))
+            .updating($isCourseDragArmed) { value, armed, _ in
+                guard allowDrag else { return }
+                if case .second(true, _) = value {
+                    armed = true
+                }
+            }
+            .updating($activeCourseDrag) { value, state, _ in
+                guard allowDrag, case .second(true, let drag?) = value else { return }
+                state = computeCourseDragState(
+                    occ: occ,
+                    colIndex: colIndex,
+                    colWidth: colWidth,
+                    columns: columns,
+                    baseY: cardTop,
+                    cardHeight: cardHeight,
+                    drag: drag
+                )
+            }
+            .onChanged { value in
+                guard allowDrag, case .second(true, _) = value else { return }
+                if suppressNextCourseTapId != occ.id {
+                    suppressNextCourseTapId = occ.id
+                }
+            }
+            .onEnded { value in
+                guard allowDrag, case .second(true, let drag?) = value else {
+                    if suppressNextCourseTapId == occ.id {
+                        suppressNextCourseTapId = nil
+                    }
+                    return
+                }
+                suppressNextCourseTapId = occ.id
+                let finalState = computeCourseDragState(
+                    occ: occ,
+                    colIndex: colIndex,
+                    colWidth: colWidth,
+                    columns: columns,
+                    baseY: cardTop,
+                    cardHeight: cardHeight,
+                    drag: drag
+                )
+                if finalState.targetDayOfWeek != occ.date.dayOfWeek
+                    || finalState.targetStartPeriod != occ.startPeriod
+                    || finalState.targetEndPeriod != occ.endPeriod
+                {
+                    onMoveCourse(
+                        occ,
+                        finalState.targetDayOfWeek,
+                        finalState.targetStartPeriod,
+                        finalState.targetEndPeriod
+                    )
+                }
+                let draggedId = occ.id
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if suppressNextCourseTapId == draggedId {
+                        suppressNextCourseTapId = nil
+                    }
+                }
+            }
+
+        let cardButton = Button {
+            if suppressNextCourseTapId == occ.id {
+                suppressNextCourseTapId = nil
+                return
+            }
             if let picking = reschedulePickingCourse {
                 let snapped = snappedPickSlot(dayOfWeek: occ.date.dayOfWeek, startPeriod: occ.startPeriod, picking: picking)
                 onPickRescheduleSlot(snapped.dayOfWeek, snapped.startPeriod, snapped.endPeriod)
@@ -2782,9 +3252,18 @@ private struct TimetableWeekPageView: View {
                     pair: pair,
                     phase: phase,
                     cornerRadius: blockCornerRadius,
+                    isDragging: isDragging,
                     diffKind: diffKind,
                     isHighlighted: isHighlighted
                 )
+            }
+            .overlay(alignment: .top) {
+                if isDragging {
+                    Capsule()
+                        .fill(inkColor.opacity(0.5))
+                        .frame(width: 18, height: 3)
+                        .padding(.top, 2)
+                }
             }
             .overlay(alignment: .topTrailing) {
                 if todoCount > 0 {
@@ -2806,6 +3285,9 @@ private struct TimetableWeekPageView: View {
                 occ.room
             ].filter { !$0.isEmpty }.joined(separator: "，")
         )
+
+        return cardButton
+            .simultaneousGesture(dragGesture, isEnabled: allowDrag)
     }
 
     // MARK: - Current Time Line (Android 1.25pt Rounded Hairline, No Heavy Dot)
