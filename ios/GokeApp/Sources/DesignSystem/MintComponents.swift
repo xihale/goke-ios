@@ -647,10 +647,9 @@ struct GokeBrandMark: View {
     }
 
     private func fallbackSymbol(cornerRadius: CGFloat) -> some View {
-        let symbolColor: Color = colorScheme == .dark ? Color(hex: 0x0B2420) : .white
-        return Image(systemName: "calendar")
+        Image(systemName: "calendar")
             .font(.system(size: size * 0.46, weight: .semibold))
-            .foregroundStyle(symbolColor)
+            .foregroundStyle(theme.onAccentDynamic)
             .frame(width: size, height: size)
             .background(
                 theme.accent,

@@ -72,6 +72,7 @@ private enum TimetableActiveSheet: Identifiable {
     case emptySlot(EmptySlotDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
     case rescheduleConfirm(ReschedulePickDraft)
+    case syncDiffDetail
 
     var id: String {
         switch self {
@@ -83,6 +84,7 @@ private enum TimetableActiveSheet: Identifiable {
         case .emptySlot(let draft): "empty:\(draft.id)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
         case .rescheduleConfirm(let draft): "reschedule:\(draft.id)"
+        case .syncDiffDetail: "syncDiffDetail"
         }
     }
 }
@@ -98,6 +100,7 @@ private struct TimetableCacheBaseKey: Equatable, Sendable {
     let semesterId: String?
     let defaultBlockMinutes: Int
     let shiftPreviewToken: String?
+    let syncDiffToken: String?
 }
 
 private struct TimetableCacheKey: Equatable {
@@ -129,6 +132,7 @@ private struct TimetablePagerReloadToken: Equatable {
     let showTeacher: Bool
     let sessionTodoCounts: [CourseOccurrenceKey: Int]
     let reschedulePickingCourseId: String?
+    let highlightedDiffTarget: TimetableDiffHighlightTarget?
 }
 
 @MainActor
@@ -254,6 +258,8 @@ struct TimetableView: View {
     @State private var sessionTodoCounts: [CourseOccurrenceKey: Int] = [:]
     @State private var isGridDragging: Bool = false
     @State private var shiftPreview: ShiftPreviewSession?
+    @State private var syncDiffPreview: TimetableSyncDiffSession?
+    @State private var highlightedDiffTarget: TimetableDiffHighlightTarget?
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
@@ -327,7 +333,7 @@ struct TimetableView: View {
     }
 
     private var effectiveLiveSnapshot: AppSnapshot {
-        shiftPreview?.previewSnapshot ?? container.liveSnapshot
+        syncDiffPreview?.after ?? shiftPreview?.previewSnapshot ?? container.liveSnapshot
     }
 
     private var cacheBaseKey: TimetableCacheBaseKey {
@@ -335,7 +341,8 @@ struct TimetableView: View {
             timetableRevision: container.timetableRevision,
             semesterId: currentSemester?.id,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            shiftPreviewToken: shiftPreview.map { "\($0.selectedPerson)#\($0.plan.changeSet.id)" }
+            shiftPreviewToken: shiftPreview.map { "\($0.selectedPerson)#\($0.plan.changeSet.id)" },
+            syncDiffToken: syncDiffPreview?.id
         )
     }
 
@@ -382,7 +389,7 @@ struct TimetableView: View {
         .gokeRootScreen(background: .plain)
         .navigationTitle(currentSemester != nil ? "第 \(selectedWeek) 周" : "课表")
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(TimetableNavigationSubtitleModifier(subtitle: navigationSubtitleText))
+        .gokeNavigationSubtitle(navigationSubtitleText)
         .toolbarTitleMenu {
             if currentSemester != nil {
                 if !selectedWeekDateRangeText.isEmpty {
@@ -531,6 +538,19 @@ struct TimetableView: View {
                     }
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
+
+            case .syncDiffDetail:
+                if let session = syncDiffPreview {
+                    TimetableDiffView(
+                        before: session.before,
+                        after: session.after,
+                        report: session.report,
+                        onConfirm: {
+                            applySyncDiffPreview(session)
+                        }
+                    )
+                    .gokeSheet(detents: Set([.large]))
+                }
             }
         }
         .task(id: cacheKey) {
@@ -581,6 +601,10 @@ struct TimetableView: View {
                     today = currentToday
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gokeStageTimetableSyncDiff)) { note in
+            guard let session = note.object as? TimetableSyncDiffSession else { return }
+            stageSyncDiffPreview(session)
         }
     }
 
@@ -727,7 +751,33 @@ struct TimetableView: View {
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if !hasSemesterCourses && !dismissedEmptyBanner && shiftPreview == nil {
+            if let diff = syncDiffPreview {
+                let targets = diff.changedTargets(totalWeeks: totalWeeks)
+                SyncDiffStatusStrip(
+                    report: diff.report,
+                    canJump: !targets.isEmpty,
+                    onJumpNext: {
+                        jumpToNextSyncDiff(in: diff, targets: targets)
+                    },
+                    onOpenDetail: {
+                        activeSheet = .syncDiffDetail
+                    },
+                    onApply: {
+                        applySyncDiffPreview(diff)
+                    },
+                    onDiscard: {
+                        withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
+                            syncDiffPreview = nil
+                            highlightedDiffTarget = nil
+                        }
+                    }
+                )
+                .padding(.horizontal, GokeSpacing.md)
+                .padding(.vertical, GokeSpacing.xs)
+                .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+
+            if !hasSemesterCourses && !dismissedEmptyBanner && shiftPreview == nil && syncDiffPreview == nil {
                 emptyTimetableBanner
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -742,7 +792,8 @@ struct TimetableView: View {
                 showWeekend: showWeekend,
                 showTeacher: settingsStore.settings.showTeacher,
                 sessionTodoCounts: sessionTodoCounts,
-                reschedulePickingCourseId: reschedulePickingCourse?.id
+                reschedulePickingCourseId: reschedulePickingCourse?.id,
+                highlightedDiffTarget: highlightedDiffTarget
             )
             GokeHorizontalPager(
                 selection: selectedWeekBinding,
@@ -764,6 +815,8 @@ struct TimetableView: View {
                         showTeacher: settingsStore.settings.showTeacher,
                         sessionTodoCounts: sessionTodoCounts,
                         reschedulePickingCourse: reschedulePickingCourse,
+                        syncDiffPreview: syncDiffPreview,
+                        highlightedDiffTarget: highlightedDiffTarget,
                         onDayChanged: { nextDay in
                             if today != nextDay {
                                 today = nextDay
@@ -825,6 +878,8 @@ struct TimetableView: View {
                         showTeacher: settingsStore.settings.showTeacher,
                         sessionTodoCounts: sessionTodoCounts,
                         reschedulePickingCourse: reschedulePickingCourse,
+                        syncDiffPreview: syncDiffPreview,
+                        highlightedDiffTarget: highlightedDiffTarget,
                         onPreviewCourse: { occ in
                             activeSheet = .previewCourse(occ)
                         },
@@ -1428,6 +1483,46 @@ struct TimetableView: View {
             )
         }
     }
+
+    private func stageSyncDiffPreview(_ session: TimetableSyncDiffSession) {
+        let targets = session.changedTargets(totalWeeks: totalWeeks)
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            syncDiffPreview = session
+            if let first = targets.first {
+                selectedWeekOverride = min(max(1, first.week), totalWeeks)
+                highlightedDiffTarget = first
+            } else if let firstWeek = session.report.affectedWeeks.first {
+                selectedWeekOverride = min(max(1, firstWeek), totalWeeks)
+                highlightedDiffTarget = nil
+            }
+        }
+    }
+
+    private func jumpToNextSyncDiff(
+        in session: TimetableSyncDiffSession,
+        targets: [TimetableDiffHighlightTarget]
+    ) {
+        guard !targets.isEmpty else { return }
+        let idx = session.jumpCursor % targets.count
+        let target = targets[idx]
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            selectedWeekOverride = min(max(1, target.week), totalWeeks)
+            highlightedDiffTarget = target
+            syncDiffPreview?.jumpCursor = (idx + 1) % targets.count
+        }
+    }
+
+    private func applySyncDiffPreview(_ session: TimetableSyncDiffSession) {
+        let cs = session.changeSet
+        let label = "已应用\(session.label)（\(session.report.notificationSummary)）"
+        withAnimation(GokeMotion.dismiss(reduceMotion: simplifyMotion)) {
+            syncDiffPreview = nil
+            highlightedDiffTarget = nil
+        }
+        Task {
+            _ = await actions.commit(cs, label: label)
+        }
+    }
 }
 
 // MARK: - Scoped Current-Week Live Clock Host
@@ -1446,6 +1541,8 @@ private struct TimetableCurrentWeekHost: View {
     let showTeacher: Bool
     let sessionTodoCounts: [CourseOccurrenceKey: Int]
     let reschedulePickingCourse: Course?
+    let syncDiffPreview: TimetableSyncDiffSession?
+    let highlightedDiffTarget: TimetableDiffHighlightTarget?
     let onDayChanged: (LocalDate) -> Void
     let onPreviewCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (String) -> Void
@@ -1484,6 +1581,8 @@ private struct TimetableCurrentWeekHost: View {
             showTeacher: showTeacher,
             sessionTodoCounts: sessionTodoCounts,
             reschedulePickingCourse: reschedulePickingCourse,
+            syncDiffPreview: syncDiffPreview,
+            highlightedDiffTarget: highlightedDiffTarget,
             onPreviewCourse: onPreviewCourse,
             onOpenEvent: onOpenEvent,
             onOpenTask: onOpenTask,
@@ -1532,6 +1631,8 @@ private struct TimetableWeekPageView: View {
     let showTeacher: Bool
     let sessionTodoCounts: [CourseOccurrenceKey: Int]
     let reschedulePickingCourse: Course?
+    let syncDiffPreview: TimetableSyncDiffSession?
+    let highlightedDiffTarget: TimetableDiffHighlightTarget?
     let onPreviewCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (String) -> Void
     let onOpenTask: (String) -> Void
@@ -1573,7 +1674,7 @@ private struct TimetableWeekPageView: View {
 
     private let railWidth: CGFloat = 36
     private let groupGap: CGFloat = CGFloat(TimetableLayout.defaultGroupGap)
-    private let blockCornerRadius: CGFloat = 12
+    private let blockCornerRadius: CGFloat = GokeRadius.control
     private let minLaneWidth: CGFloat = 30
     private let weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"]
 
@@ -1821,28 +1922,28 @@ private struct TimetableWeekPageView: View {
 
             ForEach(columns) { col in
                 let isToday = col.date == today
-                let dayFg = isToday ? theme.onAccentContainer : theme.muted
 
-                VStack(spacing: 1.5) {
+                VStack(spacing: 2) {
                     Text(weekdayLabels[max(0, min(6, col.dayOfWeek - 1))])
-                        .font(.system(size: 12, weight: isToday ? .semibold : .medium))
-                        .foregroundStyle(dayFg)
+                        .font(.system(size: 11.5, weight: isToday ? .semibold : .medium))
+                        .foregroundStyle(isToday ? theme.accent : theme.muted)
 
                     Text("\(col.date.month)/\(col.date.day)")
-                        .font(.system(size: 10, weight: isToday ? .medium : .regular))
+                        .font(.system(size: 10.5, weight: isToday ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(dayFg)
+                        .foregroundStyle(isToday ? theme.onAccentDynamic : theme.muted)
+                        .padding(.horizontal, isToday ? 6 : 0)
+                        .padding(.vertical, isToday ? 1.5 : 0)
+                        .background {
+                            if isToday {
+                                Capsule()
+                                    .fill(theme.accent)
+                            }
+                        }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 44)
                 .padding(.vertical, 2)
-                .background {
-                    if isToday {
-                        RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                            .fill(theme.accentContainer)
-                    }
-                }
-                .padding(2)
             }
         }
         .background { theme.paper }
@@ -2074,11 +2175,7 @@ private struct TimetableWeekPageView: View {
                     }
                 } label: {
                     RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
-                        .fill(peekBg)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
-                                .stroke(Color(.systemBackground).opacity(0.7), lineWidth: 0.5)
-                        }
+                        .fill(peekBg.opacity(depth == 1 ? 0.82 : 0.64))
                         .frame(width: width, height: height)
                 }
                 .buttonStyle(.mintCompact)
@@ -2265,12 +2362,16 @@ private struct TimetableWeekPageView: View {
                         .lineLimit(2)
                 }
             }
-            .padding(.horizontal, 5)
+            .padding(.leading, 8)
+            .padding(.trailing, 5)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
-                CourseProgressBackground(activeBg: pair.background, phase: phase, axis: .vertical)
-                    .clipShape(RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous))
+                TimetableBlockChrome(
+                    pair: pair,
+                    phase: phase,
+                    cornerRadius: blockCornerRadius
+                )
             }
         }
         .buttonStyle(.mintCompact)
@@ -2492,23 +2593,17 @@ private struct TimetableWeekPageView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             }
-            .padding(.horizontal, 5)
+            .padding(.leading, 8)
+            .padding(.trailing, 5)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
-                CourseProgressBackground(activeBg: pair.background, phase: phase, axis: .vertical)
-                    .clipShape(RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous))
-                    .overlay {
-                        if isDragging {
-                            RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
-                                .stroke(theme.accent, lineWidth: 1.5)
-                        }
-                    }
-                    .shadow(
-                        color: (isDragging && !performance.shouldDisableGlassAndBlur) ? Color.black.opacity(0.16) : .clear,
-                        radius: isDragging ? 8 : 0,
-                        y: 4
-                    )
+                TimetableBlockChrome(
+                    pair: pair,
+                    phase: phase,
+                    cornerRadius: blockCornerRadius,
+                    isDragging: isDragging
+                )
             }
             .overlay(alignment: .top) {
                 if isDragging {
@@ -2551,9 +2646,12 @@ private struct TimetableWeekPageView: View {
         let inkColor = CourseProgressStyle.foreground(activeFg: pair.foreground, phase: phase, theme: theme)
         let span = max(1, occ.endPeriod - occ.startPeriod + 1)
         let isWide = cardWidth >= 62
-        let hPad: CGFloat = isWide ? 6 : 4.5
+        let leadingPad: CGFloat = isWide ? 8.5 : 7.5
+        let trailingPad: CGFloat = isWide ? 5.5 : 4
         let vPad: CGFloat = (span == 1 && occ.course.isExam) ? 4 : 5
-        let availableTextWidth = max(24, cardWidth - hPad * 2)
+        let availableTextWidth = max(24, cardWidth - leadingPad - trailingPad)
+        let diffKind = syncDiffPreview?.diffKind(for: occ, week: layout.week)
+        let isHighlighted = highlightedDiffTarget?.matches(occurrence: occ, week: layout.week) == true
         let todoCount = sessionTodoCounts[CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)] ?? 0
         let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
         let examSeat = occ.course.isExam ? JxfwSyncMapper.extractExamSeat(from: occ.course.note).map { "\($0)号" } : nil
@@ -2636,9 +2734,10 @@ private struct TimetableWeekPageView: View {
                 }
 
                     Text(fittedTitle.text)
-                        .font(.system(size: fittedTitle.fontSize, weight: .bold))
+                        .font(.system(size: fittedTitle.fontSize, weight: .semibold))
                         .tracking(0)
                         .foregroundStyle(inkColor)
+                        .strikethrough(diffKind == .removed, color: theme.removed)
                         .lineLimit(titleMaxLines)
                         .minimumScaleFactor(0.84)
                         .multilineTextAlignment(.leading)
@@ -2646,7 +2745,7 @@ private struct TimetableWeekPageView: View {
 
                 if !fittedRoom.text.isEmpty {
                     Text(fittedRoom.text)
-                        .font(.system(size: fittedRoom.fontSize, weight: examDisplay != nil ? .medium : .regular))
+                        .font(.system(size: fittedRoom.fontSize, weight: .medium))
                         .tracking(0)
                         .foregroundStyle(inkColor.opacity(0.85))
                         .lineLimit(roomMaxLines)
@@ -2673,18 +2772,18 @@ private struct TimetableWeekPageView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, hPad)
+            .padding(.leading, leadingPad)
+            .padding(.trailing, trailingPad)
             .padding(.vertical, vPad)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
-                CourseProgressBackground(activeBg: pair.background, phase: phase, axis: .vertical)
-                    .clipShape(RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous))
-                    .overlay {
-                        if stackedOverlapCount > 1 {
-                            RoundedRectangle(cornerRadius: blockCornerRadius, style: .continuous)
-                                .stroke(Color(.systemBackground).opacity(0.6), lineWidth: 0.5)
-                        }
-                    }
+                TimetableBlockChrome(
+                    pair: pair,
+                    phase: phase,
+                    cornerRadius: blockCornerRadius,
+                    diffKind: diffKind,
+                    isHighlighted: isHighlighted
+                )
             }
             .overlay(alignment: .topTrailing) {
                 if todoCount > 0 {
@@ -2752,11 +2851,16 @@ private struct TimetableWeekPageView: View {
             )
             let barWidth = max(4.0, CGFloat(span.endX - span.startX))
 
-            Capsule()
-                .fill(theme.accent.opacity(0.52))
-                .frame(width: barWidth, height: 1.25)
-                .offset(x: CGFloat(span.startX), y: yPos - 0.625)
-                .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                Circle()
+                    .fill(theme.accent)
+                    .frame(width: 5, height: 5)
+                Capsule()
+                    .fill(theme.accent.opacity(0.75))
+                    .frame(width: max(4, barWidth - 4), height: 1.5)
+            }
+            .offset(x: CGFloat(span.startX) - 2.5, y: yPos - 2.5)
+            .allowsHitTesting(false)
         }
     }
 }
@@ -2979,18 +3083,6 @@ private enum TimetableTextFitter {
 }
 
 // MARK: - Course Quick-Preview Sheet (Android CourseSheet 1:1 Parity)
-
-private struct TimetableNavigationSubtitleModifier: ViewModifier {
-    let subtitle: String
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *), !subtitle.isEmpty {
-            content.navigationSubtitle(subtitle)
-        } else {
-            content
-        }
-    }
-}
 
 private struct CourseQuickPreviewSheet: View {
     let occurrence: CourseOccurrence

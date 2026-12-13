@@ -17,7 +17,54 @@ enum GokeScreenBackground: Sendable {
     case plain
 }
 
+/// Disciplined SF Symbol tint roles for minimalist native iOS lists (`MeView`, settings, campus tools).
+enum GokeIconTint: Sendable, Equatable {
+    /// Academic features (timetable sync, grades, exams, second classroom): Brand Mint.
+    case academic
+    /// Campus utilities (hot water, library, repair, work-study): calm teal.
+    case campusTool
+    /// Settings, data management, and about rows: neutral secondary ink.
+    case neutral
+    /// Urgent alerts, errors, or arrears: system red.
+    case alert
+
+    func color(in theme: GokeTheme) -> Color {
+        switch self {
+        case .academic: theme.accent
+        case .campusTool: .teal
+        case .neutral: .secondary
+        case .alert: theme.error
+        }
+    }
+}
+
+extension GokeTheme {
+    /// Dynamic foreground ink placed on top of `theme.accent` surfaces:
+    /// crisp white on Light Mint (`#2E776C`) and deep system background ink on Dark Mint (`#7CCDBA`).
+    var onAccentDynamic: Color {
+        Color(light: onAccent, dark: systemBackground)
+    }
+}
+
 extension View {
+    /// Native navigation bar subtitle on iOS 26+; clean no-op on iOS 17–25.
+    @ViewBuilder
+    func gokeNavigationSubtitle(_ subtitle: String) -> some View {
+        if !subtitle.isEmpty {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                self.navigationSubtitle(subtitle)
+            } else {
+                self
+            }
+            #else
+            self
+            #endif
+        } else {
+            self
+        }
+    }
+
     /// Standard sheet chrome: drag indicator, detents, system background (Liquid Glass on iOS 26).
     func gokeSheet(
         detents: Set<PresentationDetent> = [.large],

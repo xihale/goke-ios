@@ -89,21 +89,6 @@ enum GokeTaskToggle {
 
 // MARK: - Native List Helpers & Shared Controls
 
-extension View {
-    @ViewBuilder
-    func gokeNavigationSubtitle(_ subtitle: String) -> some View {
-        if !subtitle.isEmpty {
-            if #available(iOS 26.0, *) {
-                self.navigationSubtitle(subtitle)
-            } else {
-                self
-            }
-        } else {
-            self
-        }
-    }
-}
-
 /// Reminders-style circular completion control (44pt hit target, 24pt glyph).
 struct GokeReminderCheck: View {
     let isDone: Bool
@@ -181,7 +166,8 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: occ.start.time.description,
                 endTime: occ.end.time.description,
-                barColor: pair.foreground,
+                barColor: pair.barColor,
+                progressPair: pair,
                 title: examDisplay?.title ?? occ.course.name,
                 subtitle: subtitle,
                 phase: phase,
@@ -209,7 +195,8 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: timeLabel,
                 endTime: endLabel,
-                barColor: pair.foreground,
+                barColor: pair.barColor,
+                progressPair: pair,
                 title: examDisplay?.title ?? event.title,
                 subtitle: TodayFormatters.smartFoldRoom(event.location),
                 phase: phase,
@@ -224,7 +211,7 @@ struct GokeAgendaRow: View {
         case .task(let task, let due, let hasTime):
             let listColor: Color? = task.listId
                 .flatMap { listColors[$0] }
-                .map { theme.courseColor(index: $0).foreground }
+                .map { theme.courseColor(index: $0).barColor }
             GokeTaskRow(
                 task: task,
                 subtitle: hasTime ? due.time.description : nil,
@@ -262,7 +249,8 @@ struct GokeAgendaRow: View {
             GokeAgendaRowShell(
                 time: start.time.description,
                 endTime: end > start ? end.time.description : nil,
-                barColor: pair.foreground,
+                barColor: pair.barColor,
+                progressPair: pair,
                 title: examDisplay?.title ?? task.title,
                 subtitle: location,
                 phase: phase,
@@ -287,6 +275,7 @@ struct GokeAgendaRowShell: View {
     let time: String
     let endTime: String?
     let barColor: Color
+    var progressPair: CourseColorPair? = nil
     let title: String
     let subtitle: String
     let phase: TimePhase
@@ -346,6 +335,14 @@ struct GokeAgendaRowShell: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background {
+                if case .ongoing(let progress) = phase, let progressPair {
+                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                        .fill(progressPair.horizontalProgressWipeGradient(progress: progress))
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -2)
+                }
+            }
             .contentShape(Rectangle())
         }
         .foregroundStyle(.primary)
@@ -371,7 +368,7 @@ struct GokeTaskRow: View {
             ? (listColor ?? Color.accentColor)
             : (theme.priorityColor(task.priority) ?? listColor ?? Color.secondary)
 
-        HStack(spacing: 2) {
+        HStack(alignment: .center, spacing: 8) {
             GokeReminderCheck(
                 isDone: task.done,
                 tint: tint,
@@ -379,7 +376,6 @@ struct GokeTaskRow: View {
                 simplifyMotion: simplify,
                 onToggle: onToggle
             )
-            .padding(.leading, -10)
 
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -415,6 +411,7 @@ struct GokeTaskRow: View {
             }
             .buttonStyle(.plain)
         }
+        .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 16))
         .animation(GokeMotion.press(reduceMotion: simplify), value: task.done)
     }
 }
@@ -1275,7 +1272,7 @@ struct TodayView: View {
 
     private func summaryRow(data: TodayDisplaySnapshot) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(data.summaryText)
                     .font(.title3.weight(.semibold))
                     .monospacedDigit()
@@ -1312,7 +1309,7 @@ struct TodayView: View {
                 )
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .contain)
     }
 
@@ -1328,20 +1325,30 @@ struct TodayView: View {
         private var complete: Bool { clamped >= 1.0 }
 
         var body: some View {
-            Gauge(value: clamped) {
-                EmptyView()
-            } currentValueLabel: {
+            let strokeColor: Color = complete ? Color.green : Color.accentColor
+            ZStack {
+                Circle()
+                    .stroke(Color.secondary.opacity(0.18), lineWidth: 3.5)
+
+                Circle()
+                    .trim(from: 0, to: clamped)
+                    .stroke(
+                        strokeColor,
+                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+
                 Text("\(done)/\(total)")
-                    .font(.caption2.weight(.medium))
+                    .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(complete ? Color.green : Color.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 4)
                     .contentTransition(simplifyMotion ? .identity : .numericText())
             }
-            .gaugeStyle(.accessoryCircularCapacity)
-            .tint(complete ? Color.green : Color.accentColor)
-            .scaleEffect(isPulsing ? 0.86 : 0.76)
+            .frame(width: 44, height: 44)
+            .scaleEffect(isPulsing ? 1.08 : 1.0)
             .animation(
                 simplifyMotion ? nil : .spring(response: 0.32, dampingFraction: 0.52),
                 value: isPulsing
@@ -1350,7 +1357,6 @@ struct TodayView: View {
                 simplifyMotion ? nil : GokeMotion.standard(reduceMotion: false),
                 value: clamped
             )
-            .frame(width: 44, height: 44)
             .accessibilityLabel("今日待办进度 \(done) / \(total)")
             .onChange(of: complete) { oldComplete, newComplete in
                 guard !oldComplete && newComplete && !simplifyMotion else { return }
@@ -1375,7 +1381,7 @@ struct TodayView: View {
                 task: task,
                 subtitle: overdueSub,
                 subtitleColor: .red,
-                listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
+                listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
                 onToggle: { toggleTask(task, done: !task.done, now: data.now) },
                 onOpen: { router.present(.todoEdit(taskId: task.id)) }
             )
@@ -1490,7 +1496,7 @@ struct TodayView: View {
                     GokeTaskRow(
                         task: task,
                         subtitle: nil,
-                        listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).foreground },
+                        listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
                         onToggle: { toggleTask(task, done: !task.done, now: data.now) },
                         onOpen: { router.present(.todoEdit(taskId: task.id)) }
                     )

@@ -1634,7 +1634,8 @@ enum TodoDateFormatter {
 
 // MARK: - TodoTaskRow
 
-/// Reminders-style row: circle button · title (+ `!` priority marks) · optional note · one caption line.
+/// Reminders-style row: circle button · title (+ `!` priority marks) · optional note ·
+/// quiet metadata caption + at most one botanical course/list capsule & inline subtask progress badge.
 private struct TodoTaskRow: View {
     let task: GokeTask
     let effectiveDue: LocalDateTime?
@@ -1651,32 +1652,55 @@ private struct TodoTaskRow: View {
     let onToggleExpandSubtasks: (() -> Void)?
 
     @Environment(\.gokeTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gokePerformance) private var performance
 
     private var ringColor: Color {
-        list.map { theme.courseColor(index: $0.colorIndex).foreground } ?? Color.accentColor
+        if let list {
+            return theme.courseColor(index: list.colorIndex).barColor
+        }
+        return theme.priorityColor(task.priority) ?? Color.accentColor
+    }
+
+    /// Quiet botanical category pill: at most one per row (course takes precedence over list).
+    private var categoryBadge: (label: String, pair: CourseColorPair)? {
+        if let course {
+            let label = task.courseWeek.map { "\(course.name) · 第\($0)周" } ?? course.name
+            return (label, theme.courseColor(index: course.colorIndex))
+        }
+        if let list {
+            return (list.name, theme.courseColor(index: list.colorIndex))
+        }
+        return nil
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button(action: onToggleComplete) {
-                if isSelecting {
+        let simplify = reduceMotion || performance.shouldSimplifyMotion
+
+        HStack(alignment: .center, spacing: 8) {
+            if isSelecting {
+                Button(action: onToggleComplete) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                } else {
-                    Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(task.done ? Color.secondary : ringColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(checkAccessibilityLabel)
+                .accessibilityValue(isSelected ? "已选中" : "未选中")
+            } else {
+                GokeReminderCheck(
+                    isDone: task.done,
+                    tint: task.done ? Color.secondary : ringColor,
+                    label: checkAccessibilityLabel,
+                    simplifyMotion: simplify,
+                    onToggle: onToggleComplete
+                )
             }
-            .font(.title2)
-            .imageScale(.large)
-            .buttonStyle(.borderless)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-            .accessibilityLabel(checkAccessibilityLabel)
-            .accessibilityValue(isSelecting ? (isSelected ? "已选中" : "未选中") : (task.done ? "已完成" : "未完成"))
 
             Button(action: onOpenDetail) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     titleText
                     if !task.note.isEmpty {
                         Text(task.note)
@@ -1684,14 +1708,44 @@ private struct TodoTaskRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if let caption {
-                        caption
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                    if caption != nil || categoryBadge != nil || subtaskProgress != nil {
+                        HStack(alignment: .center, spacing: 6) {
+                            if let caption {
+                                caption
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            if let badge = categoryBadge {
+                                Text(badge.label)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(task.done ? Color.secondary : badge.pair.foreground)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        task.done ? theme.tertiaryFill : badge.pair.background,
+                                        in: Capsule()
+                                    )
+                            }
+                            if let subtaskProgress {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "checklist")
+                                        .font(.caption2)
+                                    Text("\(subtaskProgress.done)/\(subtaskProgress.total)")
+                                        .font(.caption2.weight(.medium))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(theme.tertiaryFill, in: Capsule())
+                            }
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1709,6 +1763,8 @@ private struct TodoTaskRow: View {
                 .accessibilityLabel(isSubtasksExpanded ? "收起子任务" : "展开子任务")
             }
         }
+        .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 16))
+        .animation(GokeMotion.press(reduceMotion: simplify), value: task.done)
     }
 
     private var checkAccessibilityLabel: String {
@@ -1733,9 +1789,10 @@ private struct TodoTaskRow: View {
         return result
             .font(.body)
             .foregroundStyle(task.done ? Color.secondary : Color.primary)
+            .strikethrough(task.done, color: .secondary)
     }
 
-    /// Plain secondary caption: due · repeat · subtasks · attachments · block time · course/list · tag.
+    /// Plain secondary caption: due · repeat · attachments · block time · tag.
     private var caption: Text? {
         var parts: [Text] = []
         if task.dropped { parts.append(Text("已放弃")) }
@@ -1755,20 +1812,12 @@ private struct TodoTaskRow: View {
             parts.append(dueText)
         }
         if task.`repeat` != nil { parts.append(Text("\(Image(systemName: "repeat"))")) }
-        if let subtaskProgress {
-            parts.append(Text("\(Image(systemName: "checklist")) \(subtaskProgress.done)/\(subtaskProgress.total)").monospacedDigit())
-        }
         if !task.attachments.isEmpty {
             let symbol = task.attachments.contains(where: \.isImage) ? "photo" : "paperclip"
             parts.append(Text("\(Image(systemName: symbol)) \(task.attachments.count)").monospacedDigit())
         }
         if let blockStart = task.blockStart {
             parts.append(Text("\(Image(systemName: "clock")) \(TodoDateFormatter.hhmm(blockStart.time))").monospacedDigit())
-        }
-        if let course {
-            parts.append(Text(task.courseWeek.map { "\(course.name) · 第\($0)周" } ?? course.name))
-        } else if let list {
-            parts.append(Text(list.name))
         }
         if let firstTag = task.tags.first { parts.append(Text("@\(firstTag)")) }
 

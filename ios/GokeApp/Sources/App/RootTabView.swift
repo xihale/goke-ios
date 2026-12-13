@@ -69,7 +69,7 @@ struct RootTabView: View {
         )
     }
 
-    private func tabHost<Root: View>(
+    private func tabNavigationHost<Root: View>(
         _ tab: GokeTab,
         @ViewBuilder root: @escaping () -> Root
     ) -> some View {
@@ -80,10 +80,48 @@ struct RootTabView: View {
             isToastActive: router.selectedTab == tab && !tabsCoveredBySheet,
             root: root
         )
-        .tabItem {
-            Label(tab.title, systemImage: tab.systemImage)
+    }
+
+    private func legacyTabHost<Root: View>(
+        _ tab: GokeTab,
+        @ViewBuilder root: @escaping () -> Root
+    ) -> some View {
+        tabNavigationHost(tab, root: root)
+            .tabItem {
+                Label(tab.title, systemImage: tab.systemImage)
+            }
+            .tag(tab)
+    }
+
+    @ViewBuilder
+    private var rootTabView: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: tabSelectionBinding) {
+                Tab(GokeTab.today.title, systemImage: GokeTab.today.systemImage, value: GokeTab.today) {
+                    tabNavigationHost(.today) { screens.makeTodayView() }
+                }
+                Tab(GokeTab.timetable.title, systemImage: GokeTab.timetable.systemImage, value: GokeTab.timetable) {
+                    tabNavigationHost(.timetable) { screens.makeTimetableView() }
+                }
+                Tab(GokeTab.calendar.title, systemImage: GokeTab.calendar.systemImage, value: GokeTab.calendar) {
+                    tabNavigationHost(.calendar) { screens.makeCalendarView() }
+                }
+                Tab(GokeTab.todo.title, systemImage: GokeTab.todo.systemImage, value: GokeTab.todo) {
+                    tabNavigationHost(.todo) { screens.makeTodoView() }
+                }
+                Tab(GokeTab.me.title, systemImage: GokeTab.me.systemImage, value: GokeTab.me) {
+                    tabNavigationHost(.me) { screens.makeMeView() }
+                }
+            }
+        } else {
+            TabView(selection: tabSelectionBinding) {
+                legacyTabHost(.today) { screens.makeTodayView() }
+                legacyTabHost(.timetable) { screens.makeTimetableView() }
+                legacyTabHost(.calendar) { screens.makeCalendarView() }
+                legacyTabHost(.todo) { screens.makeTodoView() }
+                legacyTabHost(.me) { screens.makeMeView() }
+            }
         }
-        .tag(tab)
     }
 
     /// Every modal sheet gets the toast host. `.quickAdd` uses the compact keyboard-docked
@@ -111,16 +149,11 @@ struct RootTabView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // Native TabView: system tab bar (Liquid Glass on iOS 26, standard material before).
-            // The tab bar is never repainted; only the accent tint is applied.
-            TabView(selection: tabSelectionBinding) {
-                tabHost(.today) { screens.makeTodayView() }
-                tabHost(.timetable) { screens.makeTimetableView() }
-                tabHost(.calendar) { screens.makeCalendarView() }
-                tabHost(.todo) { screens.makeTodoView() }
-                tabHost(.me) { screens.makeMeView() }
-            }
-            .gokeAdaptiveTabBarMinimize()
+            // Native TabView: iOS 18+ `Tab` builder (Liquid Glass on iOS 26 with scroll-down
+            // minimization) and clean `.tabItem` fallback on iOS 17.
+            // The tab bar is never repainted; only the root accent tint is applied.
+            rootTabView
+                .gokeAdaptiveTabBarMinimize()
             .sheet(item: router.sheetBinding, onDismiss: {
                 if let draft = pendingQuickAddHandoffDraft {
                     pendingQuickAddHandoffDraft = nil
