@@ -83,8 +83,10 @@ private struct TodayOverviewWidgetView: View {
 
             if !hasCourse && !hasTask {
                 Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "今日无安排")
+                let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .today
+                Text(EmptyPoetry.pick(kind: kind, tier: .short, date: entry.localNow.date, multiline: true))
                     .font(.system(size: 13, weight: .medium))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 10)
@@ -139,9 +141,11 @@ private struct TodayOverviewWidgetView: View {
                             .fill(isAccented ? Color.primary.opacity(0.08) : pair.background.opacity(0.55))
                     )
                 } else {
-                    Text(entry.hasFinishedAllTodayCourses ? "今日 \(entry.todayCourses.count) 堂课已结束" : "今日无课")
-                        .font(.system(size: 13, weight: .medium))
+                    let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
+                    Text(EmptyPoetry.pick(kind: kind, tier: .short, date: entry.localNow.date, multiline: false))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                        .lineLimit(1)
                         .padding(.top, 2)
                 }
 
@@ -171,9 +175,10 @@ private struct TodayOverviewWidgetView: View {
                         }
                     }
                 } else {
-                    Text("今日无待办")
+                    Text(EmptyPoetry.pick(kind: .todoToday, tier: .short, date: entry.localNow.date, multiline: false))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                        .lineLimit(1)
                 }
             }
         }
@@ -197,8 +202,10 @@ private struct TodayOverviewWidgetView: View {
 
             if isEmpty {
                 Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
+                let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .today
+                Text(EmptyPoetry.pick(kind: kind, tier: .medium, date: entry.localNow.date, multiline: true))
                     .font(.system(size: 13.5, weight: .medium))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 12)
@@ -272,8 +279,10 @@ private struct TodayOverviewWidgetView: View {
 
             if isEmpty {
                 Spacer(minLength: 0)
-                Text(entry.hasFinishedAllTodayCourses ? "今日安排已全部完成" : "今日无安排")
+                let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .today
+                Text(EmptyPoetry.pick(kind: kind, tier: .wide, date: entry.localNow.date, multiline: true))
                     .font(.system(size: 14, weight: .medium))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 12)

@@ -1523,7 +1523,10 @@ struct TodayView: View {
 
     private func emptyDayView(data: TodayDisplaySnapshot) -> some View {
         ContentUnavailableView {
-            Label(data.isToday ? "今天没有安排" : "这一天没有安排", systemImage: "sun.max.fill")
+            Label(
+                EmptyPoetry.pick(kind: data.isToday ? .today : .day, tier: .wide, date: data.date, multiline: true),
+                systemImage: "sun.max.fill"
+            )
         } description: {
             if #unavailable(iOS 26.0), !data.headerSubtitle.isEmpty {
                 Text(data.headerSubtitle)

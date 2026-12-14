@@ -538,10 +538,21 @@ private struct NextClassWidgetView: View {
         return inProgress ? "距下课" : "距上课"
     }
 
+    private var homeEmptyTier: EmptyPoetry.WidthTier {
+        switch family {
+        case .systemSmall: return .short
+        case .systemMedium: return .medium
+        default: return .wide
+        }
+    }
+
     private var emptyHomeView: some View {
-        Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "今日无课")
-            .font(.system(size: 14, weight: .medium))
+        let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
+        Text(EmptyPoetry.pick(kind: kind, tier: homeEmptyTier, date: entry.localNow.date, multiline: true))
+            .font(.system(size: family == .systemSmall ? 13 : 14, weight: .medium))
+            .multilineTextAlignment(.center)
             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
@@ -611,9 +622,11 @@ private struct NextClassWidgetView: View {
                     Text("课表")
                         .font(.system(size: 11, weight: .semibold))
                         .widgetAccentable()
-                    Text(entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "近期无课")
+                    let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
+                    Text(EmptyPoetry.pick(kind: kind, tier: .short, date: entry.localNow.date, multiline: false))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -668,9 +681,12 @@ private struct NextClassWidgetView: View {
                     }
                     .padding(4)
                 } else {
-                    Text("无课")
-                        .font(.system(size: 11, weight: .semibold))
+                    let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
+                    Text(EmptyPoetry.pick(kind: kind, tier: .micro, date: entry.localNow.date, multiline: false))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
             .frame(width: d, height: d)
@@ -697,8 +713,9 @@ private struct NextClassWidgetView: View {
                 let roomPart = venue.isEmpty ? "" : " · \(venue)"
                 Label("\(prefix) \(displayTitle)\(roomPart)", systemImage: isExam ? "pencil.and.ruler.fill" : "book.closed.fill")
             } else {
+                let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
                 Label(
-                    entry.hasFinishedAllTodayCourses ? "今日课程已结束" : "近期无课",
+                    EmptyPoetry.pick(kind: kind, tier: .short, date: entry.localNow.date, multiline: false),
                     systemImage: entry.hasFinishedAllTodayCourses ? "checkmark.circle" : "calendar"
                 )
             }

@@ -153,8 +153,15 @@ private struct TodoChecklistWidgetView: View {
 
             if visible.isEmpty {
                 Spacer(minLength: 0)
-                Text("暂无待办")
+                let tier: EmptyPoetry.WidthTier =
+                    switch family {
+                    case .systemSmall: .short
+                    case .systemMedium: .medium
+                    default: .wide
+                    }
+                Text(EmptyPoetry.pick(kind: .todoToday, tier: tier, date: entry.localNow.date, multiline: true))
                     .font(.system(size: 13, weight: .medium))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(isAccented ? Color.secondary : theme.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 12)

@@ -1185,7 +1185,10 @@ struct TodoView: View {
             }
         } else {
             ContentUnavailableView {
-                Label("暂无待办", systemImage: "checklist")
+                Label(
+                    EmptyPoetry.pick(kind: .todoAll, tier: .wide, multiline: true),
+                    systemImage: "checklist"
+                )
             } actions: {
                 Button("快速添加") { router.presentQuickAdd(defaultListId: activeListIdForQuickAdd) }
                     .buttonStyle(.borderedProminent)

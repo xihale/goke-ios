@@ -631,7 +631,10 @@ struct CalendarView: View {
         Section {
             if items.isEmpty {
                 ContentUnavailableView {
-                    Label("这一天没有安排", systemImage: "tray")
+                    Label(
+                        EmptyPoetry.pick(kind: date == LocalDateTime.now().date ? .today : .day, tier: .wide, date: date, multiline: true),
+                        systemImage: "tray"
+                    )
                 } actions: {
                     Button("添加待办") {
                         router.presentQuickAdd(anchorDate: date)
@@ -1109,7 +1112,10 @@ private struct CalendarDayPreviewSheet: View {
         NavigationStack {
             Group {
                 if entries.isEmpty {
-                    ContentUnavailableView("这一天没有安排", systemImage: "tray")
+                    ContentUnavailableView(
+                        EmptyPoetry.pick(kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
+                        systemImage: "tray"
+                    )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
