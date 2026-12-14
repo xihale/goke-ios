@@ -13,15 +13,10 @@ import WidgetKit
 @available(iOS 16.2, *)
 struct GokeClassLiveActivity: Widget {
     var body: some WidgetConfiguration {
-        if #available(iOS 18.0, *) {
-            baseConfiguration
-                .supplementalActivityFamilies([.small])
-        } else {
-            baseConfiguration
-        }
+        Self.makeConfiguration()
     }
 
-    private var baseConfiguration: ActivityConfiguration<GokeClassActivityAttributes> {
+    static func makeConfiguration() -> ActivityConfiguration<GokeClassActivityAttributes> {
         ActivityConfiguration(for: GokeClassActivityAttributes.self) { context in
             ClassLiveActivityLockScreenHost(
                 attributes: context.attributes,
@@ -43,65 +38,94 @@ struct GokeClassLiveActivity: Widget {
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(brightTint)
-                            .frame(width: 7, height: 7)
-                        Text(Self.expandedLeadingLabel(state: state, phase: phase, isExam: isExam))
-                            .font(.system(size: 11, weight: .semibold))
-                            .monospacedDigit()
+                    HStack(spacing: 5) {
+                        if phase == .breakBetweenClasses {
+                            Image(systemName: "cup.and.saucer.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(brightTint)
+                        } else if isExam {
+                            Image(systemName: "graduationcap.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(brightTint)
+                        } else {
+                            Circle()
+                                .fill(brightTint)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(Self.expandedPhaseBadgeLabel(phase, isExam: isExam))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(brightText)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
+                    .padding(.leading, 6)
                     .environment(\.colorScheme, .dark)
+                    .dynamicTypeSize(.small ... .xLarge)
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Self.countdownText(state: state, phase: phase, isExam: isExam)
-                            .font(.system(size: 15, weight: .bold, design: .monospaced))
-                            .foregroundStyle(brightText)
+                    let trailingMeta = Self.expandedTrailingMeta(state: state, phase: phase)
+                    if !trailingMeta.isEmpty {
+                        Text(trailingMeta)
+                            .font(.system(size: 12, weight: .medium))
                             .monospacedDigit()
-                            .contentTransition(.numericText(countsDown: true))
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(Self.countdownCaption(phase: phase, isExam: isExam))
-                            .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .environment(\.colorScheme, .dark)
-                }
-
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(phase == .breakBetweenClasses ? "下节：\(state.courseName)" : state.courseName)
-                            .font(.system(size: 15.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                        let subtitle = Self.expandedSubtitle(
-                            state: state,
-                            phase: phase,
-                            venueText: venueText
-                        )
-                        if !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                            .padding(.trailing, 6)
+                            .environment(\.colorScheme, .dark)
+                            .dynamicTypeSize(.small ... .xLarge)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.colorScheme, .dark)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(phase == .breakBetweenClasses ? "下节：\(state.courseName)" : state.courseName)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                let subtitle = Self.expandedSubtitle(
+                                    state: state,
+                                    phase: phase,
+                                    venueText: venueText
+                                )
+                                if !subtitle.isEmpty {
+                                    Text(subtitle)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            VStack(alignment: .trailing, spacing: 1) {
+                                let usesWideSlot = Self.countdownUsesWideSlot(state: state, phase: phase)
+                                Self.countdownText(state: state, phase: phase, isExam: isExam)
+                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(brightText)
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText(countsDown: true))
+                                    .multilineTextAlignment(.trailing)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(
+                                        minWidth: usesWideSlot ? 78 : 58,
+                                        maxWidth: usesWideSlot ? 96 : 72,
+                                        alignment: .trailing
+                                    )
+                                Text(Self.countdownCaption(phase: phase, isExam: isExam))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .layoutPriority(1)
+                        }
+
                         if (phase == .inProgress || phase == .breakBetweenClasses),
                            let interval = activeInterval
                         {
@@ -153,7 +177,10 @@ struct GokeClassLiveActivity: Widget {
                             )
                         }
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 4)
                     .environment(\.colorScheme, .dark)
+                    .dynamicTypeSize(.small ... .xLarge)
                 }
             } compactLeading: {
                 HStack(spacing: 4.5) {
@@ -329,6 +356,50 @@ struct GokeClassLiveActivity: Widget {
         }
     }
 
+    static func expandedPhaseBadgeLabel(_ phase: ClassActivityPhase, isExam: Bool = false) -> String {
+        switch phase {
+        case .upcoming:
+            isExam ? "即将开考" : "即将上课"
+        case .inProgress:
+            isExam ? "考试中" : "上课中"
+        case .breakBetweenClasses:
+            "课间休息"
+        case .ended:
+            isExam ? "已交卷" : "已下课"
+        }
+    }
+
+    static func expandedTrailingMeta(
+        state: GokeClassActivityState,
+        phase: ClassActivityPhase
+    ) -> String {
+        if phase == .breakBetweenClasses {
+            return (state.nextCourseTimeText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return state.periodRangeText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func countdownUsesWideSlot(
+        state: GokeClassActivityState,
+        phase: ClassActivityPhase,
+        now: Date = Date.now
+    ) -> Bool {
+        switch phase {
+        case .upcoming, .breakBetweenClasses:
+            if state.courseStartDate > now {
+                return state.courseStartDate.timeIntervalSince(now) >= 3600
+            }
+            return true
+        case .inProgress:
+            if state.courseEndDate > now {
+                return state.courseEndDate.timeIntervalSince(now) >= 3600
+            }
+            return false
+        case .ended:
+            return false
+        }
+    }
+
     static func expandedLeadingLabel(
         state: GokeClassActivityState,
         phase: ClassActivityPhase,
@@ -457,6 +528,14 @@ struct GokeClassLiveActivity: Widget {
         case .ended:
             Text(isExam ? "已结束" : "已下课")
         }
+    }
+}
+
+@available(iOS 18.0, *)
+struct GokeClassLiveActivitySupplemental: Widget {
+    var body: some WidgetConfiguration {
+        GokeClassLiveActivity.makeConfiguration()
+            .supplementalActivityFamilies([.small])
     }
 }
 
