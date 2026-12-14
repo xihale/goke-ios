@@ -706,33 +706,28 @@ struct MeView: View {
                     existingPhysicalScore
                 }
 
-                let erkeHours: String? = if needsErkeDecode {
+                var erkeHours: String? = existingErkeHours
+                if needsErkeDecode {
+                    erkeHours = nil
                     if let data = erkeData,
                        let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data),
                        let overview = decoded.overview {
-                        let formatted = overview.totalPeriods.rounded() == overview.totalPeriods
+                        erkeHours = overview.totalPeriods.rounded() == overview.totalPeriods
                             ? String(format: "%.0f 学时", overview.totalPeriods)
                             : String(format: "%.1f 学时", overview.totalPeriods)
-                        formatted
-                    } else {
-                        nil
                     }
-                } else {
-                    existingErkeHours
                 }
 
-                let repairCount: Int = if needsRepairDecode {
+                var repairCount: Int = existingRepairCount
+                if needsRepairDecode {
+                    repairCount = 0
                     if let stateData = repairStateData,
                        let decodedState = try? MintJSON.makeDecoder().decode(RepairState.self, from: stateData) {
                         let localIds: Set<String> = repairPrefsData
                             .flatMap { try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: $0) }?
                             .locallyCompletedOrderIds ?? []
-                        decodedState.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: localIds) }.count
-                    } else {
-                        0
+                        repairCount = decodedState.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: localIds) }.count
                     }
-                } else {
-                    existingRepairCount
                 }
 
                 return (gpa, score, erkeHours, repairCount)

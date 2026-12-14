@@ -13,11 +13,11 @@ import os
 ///    class/exam/shift/midnight-aware smart refresh via `BackgroundRefreshPlanner`.
 /// 2. `app.goke.ios.hotwater.arrears` (`BGAppRefreshTask`) — Low Power-aware hot water balance & arrears check.
 /// 3. `app.goke.ios.maintenance` (`BGProcessingTask`) — charging/idle auto-backup, launch cache flush, and calendar sync.
-public actor BackgroundRefreshOrchestrator {
-    public static let refreshTaskIdentifier = "app.goke.ios.refresh"
-    public static let legacyRemindersTaskIdentifier = "app.goke.ios.reminders"
-    public static let hotWaterArrearsTaskIdentifier = HotWaterArrearsScheduler.backgroundTaskIdentifier
-    public static let maintenanceTaskIdentifier = "app.goke.ios.maintenance"
+actor BackgroundRefreshOrchestrator {
+    static let refreshTaskIdentifier = "app.goke.ios.refresh"
+    static let legacyRemindersTaskIdentifier = "app.goke.ios.reminders"
+    static let hotWaterArrearsTaskIdentifier = HotWaterArrearsScheduler.backgroundTaskIdentifier
+    static let maintenanceTaskIdentifier = "app.goke.ios.maintenance"
 
     private static let consecutiveFailuresKey = "goke.bg.consecutiveFailures.v1"
     private static let lastRefreshAtMillisKey = "goke.bg.lastRefreshAtMillis.v1"
@@ -44,7 +44,7 @@ public actor BackgroundRefreshOrchestrator {
     private nonisolated(unsafe) var isRegistered = false
     #endif
 
-    public init(
+    init(
         repository: RepositoryActor,
         appGroup: AppGroupContainer = .shared,
         reminderScheduler: ReminderScheduler = .shared,
@@ -65,7 +65,7 @@ public actor BackgroundRefreshOrchestrator {
     // MARK: - Registration (Synchronous at Launch)
 
     /// Registers all Goke `BGTaskScheduler` handlers once synchronously during app launch (`GokeApp.init()`).
-    public nonisolated func registerTasks() {
+    nonisolated func registerTasks() {
         let shouldRegister: Bool
         #if canImport(os)
         shouldRegister = registrationGuard.withLock { registered in
@@ -142,7 +142,7 @@ public actor BackgroundRefreshOrchestrator {
     /// Computes and submits the next smart `BGAppRefreshTaskRequest` (`app.goke.ios.refresh`)
     /// aligned to class/exam/work-study/midnight boundaries with Low Power throttling & exponential backoff.
     @discardableResult
-    public func scheduleNextRefresh(
+    func scheduleNextRefresh(
         snapshot: AppSnapshot? = nil,
         now: Date = Date(),
         timeZone: TimeZone = .current
@@ -185,7 +185,7 @@ public actor BackgroundRefreshOrchestrator {
 
     /// Schedules the daily charging/idle `BGProcessingTask` (`app.goke.ios.maintenance`)
     /// if more than 20 hours have elapsed since the last run (or when `force == true`).
-    public func scheduleMaintenanceIfNeeded(
+    func scheduleMaintenanceIfNeeded(
         now: Date = Date(),
         timeZone: TimeZone = .current,
         force: Bool = false
@@ -225,7 +225,7 @@ public actor BackgroundRefreshOrchestrator {
     /// loads fresh snapshot, updates Live Activity in-place (no `Activity.request()`),
     /// reschedules rolling notifications, syncs widget snapshot with hash dedup + 24h budget guard,
     /// and schedules the next snapshot-aware wake.
-    public func handleBackgroundRefresh() async -> Bool {
+    func handleBackgroundRefresh() async -> Bool {
         do {
             if Task.isCancelled { return false }
 
@@ -272,7 +272,7 @@ public actor BackgroundRefreshOrchestrator {
 
     /// Executes heavy maintenance while charging/idle: daily auto-backup, launch cache flush,
     /// and optional EventKit course calendar reconciliation.
-    public func handleMaintenance() async -> Bool {
+    func handleMaintenance() async -> Bool {
         do {
             if Task.isCancelled { return false }
 
