@@ -29,7 +29,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.release_gate.outputs.run }}
+    steps:
+      - name: Check if iOS release tag already triggers iOS Release workflow
+        id: release_gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAGS=$(git ls-remote --tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/ios-v*' \
+              | awk -v sha="$GITHUB_SHA" '$1 == sha { sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' \
+              | sort -u \
+              | tr '\n' ' ' \
+              | sed 's/[[:space:]]*$//')
+            if [ -n "$TAGS" ]; then
+              echo "iOS release tag(s) pointing at HEAD ($TAGS); skipping duplicate iOS CI run (covered by iOS Release workflow)."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   ios:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 25
     # ADAPTERS_SSH_KEY 存放在 release 环境
