@@ -188,14 +188,14 @@ jobs:
           codesign --force --sign - \
             --entitlements GokeApp/Resources/GokeApp.entitlements \
             "$RUNNER_TEMP/Payload/GokeApp.app"
-          (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/app.goke.ios.ipa" Payload)
 
       - name: Upload unsigned .ipa artifact
         if: github.event_name == 'workflow_dispatch' && inputs.archive
         uses: actions/upload-artifact@v7
         with:
           name: goke-ios-unsigned-ipa
-          path: Goke-unsigned.ipa
+          path: app.goke.ios.ipa
           retention-days: 7
 
       - name: Upload xcodebuild logs on failure

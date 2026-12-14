@@ -152,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           VER="${TAG_NAME#ios-}"
-          ASSET_NAME="goke-${VER}-ios-unsigned.ipa"
+          ASSET_NAME="app.goke.ios.ipa"
           mkdir -p release-payload
           if [ ! -f "Goke-unsigned.ipa" ]; then
             echo "::error::缺少构建产物: Goke-unsigned.ipa"
