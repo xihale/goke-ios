@@ -25,7 +25,7 @@ struct HotWaterWidgetEntry: TimelineEntry, Sendable {
                 lastCheckAt: Int64(date.timeIntervalSince1970 * 1000),
                 lastActionAt: 0
             ),
-            theme: .native,
+            theme: GokeTheme.forPreset(.mint),
             darkMode: .SYSTEM,
             isPlaceholder: true
         )
@@ -155,7 +155,6 @@ private struct HotWaterWidgetView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(isAccented ? Color.primary : (hw.isBound ? theme.ink : theme.muted))
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
     }
@@ -175,17 +174,59 @@ private struct HotWaterWidgetView: View {
                 smallLayout
             }
         }
-        .dynamicTypeSize(.small ... .xLarge)
         // Whole-card tap always opens the Hot Water view safely (prevents accidental BLE valve toggles).
         .widgetURL(Self.openURL)
     }
 
-    // MARK: - Small (adapts 141pt SE to 170pt Pro Max — unified hierarchy with Medium)
+    // MARK: - Small (141×141 inner canvas — unified hierarchy with Medium)
 
     private var smallLayout: some View {
-        GeometryReader { geo in
-            let pad = WidgetMetrics.editorialPadding(for: geo.size)
+        VStack(alignment: .leading, spacing: 0) {
+            topDormHeader
 
+            Spacer(minLength: 0)
+
+            if hw.isBound {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: "¥%.2f", hw.balanceYuan))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isAccented ? Color.primary : (isLowBalance ? theme.error : theme.ink))
+                        .minimumScaleFactor(0.75)
+                        .lineLimit(1)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isAccented ? Color.primary : statusTint)
+                            .frame(width: 6, height: 6)
+                            .widgetAccentable()
+                        Text(shortStatusWord)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(statusLabelColor)
+                            .lineLimit(1)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("未绑定水表")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                    Text("轻点绑定")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(WidgetMetrics.editorialPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: - Medium (332×141 inner canvas — full-height concentric right action tile)
+
+    private var mediumLayout: some View {
+        HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 0) {
                 topDormHeader
 
@@ -194,10 +235,10 @@ private struct HotWaterWidgetView: View {
                 if hw.isBound {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(String(format: "¥%.2f", hw.balanceYuan))
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(isAccented ? Color.primary : (isLowBalance ? theme.error : theme.ink))
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.75)
                             .lineLimit(1)
 
                         HStack(spacing: 5) {
@@ -209,16 +250,14 @@ private struct HotWaterWidgetView: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(statusLabelColor)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.85)
                         }
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("未绑定水表")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(isAccented ? Color.primary : theme.ink)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
                         Text("轻点绑定")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(isAccented ? Color.secondary : theme.muted)
@@ -226,98 +265,41 @@ private struct HotWaterWidgetView: View {
                     }
                 }
             }
-            .padding(pad)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
 
-    // MARK: - Medium (adapts 292pt SE to 364pt Pro Max — proportional concentric right action tile)
-
-    private var mediumLayout: some View {
-        GeometryReader { geo in
-            let pad = WidgetMetrics.editorialPadding(for: geo.size)
-            let innerWidth = max(0, geo.size.width - pad * 2)
-            let actionWidth = min(116, max(80, innerWidth * 0.30))
-
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    topDormHeader
-
-                    Spacer(minLength: 0)
-
-                    if hw.isBound {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(String(format: "¥%.2f", hw.balanceYuan))
-                                .font(.system(size: 28, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.primary : (isLowBalance ? theme.error : theme.ink))
-                                .minimumScaleFactor(0.7)
-                                .lineLimit(1)
-
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(isAccented ? Color.primary : statusTint)
-                                    .frame(width: 6, height: 6)
-                                    .widgetAccentable()
-                                Text(shortStatusWord)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(statusLabelColor)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                            }
-                        }
+            // Full-height concentric right action tile (r=12) — the ONLY surface triggering `action=toggle`.
+            Link(destination: hw.isBound ? Self.toggleURL : Self.openURL) {
+                VStack(spacing: 6) {
+                    Image(systemName: isOpen ? "stop.fill" : "drop.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                    Text(hw.isBound ? (isOpen ? "关阀" : "放水") : "去绑定")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(
+                    isAccented
+                        ? Color.primary
+                        : (isOpen ? theme.onError : theme.onAccentContainer)
+                )
+                .frame(width: 96)
+                .frame(maxHeight: .infinity)
+                .background {
+                    if isAccented {
+                        RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
+                            .fill(Color.primary.opacity(0.1))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1)
+                            )
                     } else {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("未绑定水表")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(isAccented ? Color.primary : theme.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Text("轻点绑定")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                                .lineLimit(1)
-                        }
+                        RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
+                            .fill(isOpen ? theme.error : theme.accentContainer)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-                // Full-height concentric right action tile (r=12) — the ONLY surface triggering `action=toggle`.
-                Link(destination: hw.isBound ? Self.toggleURL : Self.openURL) {
-                    VStack(spacing: 6) {
-                        Image(systemName: isOpen ? "stop.fill" : "drop.fill")
-                            .font(.system(size: 24, weight: .semibold))
-                        Text(hw.isBound ? (isOpen ? "关阀" : "放水") : "去绑定")
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .foregroundStyle(
-                        isAccented
-                            ? Color.primary
-                            : (isOpen ? theme.onError : theme.onAccentContainer)
-                    )
-                    .frame(width: actionWidth)
-                    .frame(maxHeight: .infinity)
-                    .background {
-                        if isAccented {
-                            RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
-                                .fill(Color.primary.opacity(0.1))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1)
-                                )
-                        } else {
-                            RoundedRectangle(cornerRadius: WidgetMetrics.tileRadius, style: .continuous)
-                                .fill(isOpen ? theme.error : theme.accentContainer)
-                        }
-                    }
-                    .widgetAccentable()
-                }
+                .widgetAccentable()
             }
-            .padding(pad)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .padding(WidgetMetrics.editorialPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Lock Screen Accessories
@@ -338,13 +320,9 @@ private struct HotWaterWidgetView: View {
                 } else {
                     Text("热水")
                         .font(.system(size: 10, weight: .semibold))
-                        .minimumScaleFactor(0.75)
-                        .lineLimit(1)
                 }
             }
-            .padding(4)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var accessoryRectangularLayout: some View {
@@ -355,7 +333,6 @@ private struct HotWaterWidgetView: View {
                 Text(hw.dormLabel.isEmpty ? "智慧热水" : hw.dormLabel)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
             .widgetAccentable()
 
@@ -365,7 +342,6 @@ private struct HotWaterWidgetView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             } else {
                 Text("未绑定水表")
                     .font(.system(size: 11))
@@ -373,6 +349,6 @@ private struct HotWaterWidgetView: View {
                     .lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

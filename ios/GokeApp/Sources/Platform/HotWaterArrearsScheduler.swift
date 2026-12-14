@@ -9,7 +9,16 @@ import BackgroundTasks
 /// and creates deduplicated arrears recharge `GokeTask` reminders in `RepositoryActor`.
 /// Background task registration is consolidated in `BackgroundRefreshOrchestrator`.
 public enum HotWaterArrearsScheduler {
-    public static let backgroundTaskIdentifier = "app.goke.ios.hotwater.arrears"
+    public static let backgroundTaskIdentifier: String = {
+        let fallback = "app.goke.ios.hotwater.arrears"
+        guard let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] else {
+            return fallback
+        }
+        if permitted.contains(fallback) {
+            return fallback
+        }
+        return permitted.first(where: { $0.hasSuffix(".hotwater.arrears") }) ?? fallback
+    }()
     public static let checkIntervalSeconds: TimeInterval = 6 * 60 * 60
     public static let lowPowerCheckIntervalSeconds: TimeInterval = 12 * 60 * 60
     public static let extraKindKey = HotWaterArrearsTodo.extraKindKey

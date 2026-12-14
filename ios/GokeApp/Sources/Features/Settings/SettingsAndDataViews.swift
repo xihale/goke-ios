@@ -2514,6 +2514,8 @@ public struct ReliabilityView: View {
     @State private var eventKitAuth: EventKitAuthorizationState = .notDetermined
     @State private var liveActivitiesEnabled: Bool = false
     @State private var activeLiveCourseId: String?
+    @State private var bgRefreshUnavailableReason: String?
+    @State private var bgRefreshSubmitDenied: Bool = false
     @State private var plannedReminderCount: Int = 0
     @State private var widgetSnapshotMillis: Int64?
     @State private var showDiagnosticSheet: Bool = false
@@ -2568,7 +2570,8 @@ public struct ReliabilityView: View {
     }
 
     private var summarySection: some View {
-        let healthy = reminderAuth.isAuthorized && container.isBootstrapped && container.bootstrapError == nil
+        let bgRefreshHealthy = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
+        let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && container.bootstrapError == nil
         return Section {
             HStack(spacing: 14) {
                 Image(systemName: healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
@@ -2676,6 +2679,42 @@ public struct ReliabilityView: View {
                     SettingsUIHelpers.openAppSettings()
                 }
             }
+
+            let bgOk = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
+            let bgDetail: String = if let reason = bgRefreshUnavailableReason {
+                reason
+            } else if bgRefreshSubmitDenied {
+                "系统拒绝提交后台任务（请检查后台刷新、低电量模式或自签权限）"
+            } else {
+                "已开启 · 支持课前提醒续期与小组件校准"
+            }
+            let bgStatusText: String = if bgRefreshUnavailableReason != nil {
+                "未开启"
+            } else if bgRefreshSubmitDenied {
+                "未授权"
+            } else {
+                "正常"
+            }
+            diagnosticRow(
+                title: "后台 App 刷新",
+                detail: bgDetail,
+                statusText: bgStatusText,
+                status: bgOk ? .ok : .warning,
+                actionTitle: bgOk ? "重新提交" : "去设置"
+            ) {
+                if bgOk {
+                    container.scheduleBackgroundRefresh()
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        await runDiagnostics()
+                        actions.showToast(
+                            message: bgRefreshSubmitDenied ? "系统拒绝提交后台任务" : "已重新提交后台刷新"
+                        )
+                    }
+                } else {
+                    SettingsUIHelpers.openAppSettings()
+                }
+            }
         }
     }
 
@@ -2720,17 +2759,6 @@ public struct ReliabilityView: View {
                     status: container.bootstrapError == nil ? .ok : .error,
                     actionTitle: nil
                 ) {}
-
-                diagnosticRow(
-                    title: "后台刷新",
-                    detail: "已启用提醒续期",
-                    statusText: "已注册",
-                    status: .ok,
-                    actionTitle: "重新提交"
-                ) {
-                    container.scheduleBackgroundRefresh()
-                    actions.showToast(message: "已重新提交后台刷新")
-                }
             }
         }
     }
@@ -2941,6 +2969,21 @@ public struct ReliabilityView: View {
         eventKitAuth = await container.eventKitBridge.authorizationStatus()
         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+        #if canImport(UIKit)
+        switch UIApplication.shared.backgroundRefreshStatus {
+        case .available:
+            bgRefreshUnavailableReason = nil
+        case .denied:
+            bgRefreshUnavailableReason = "已关闭，请在「设置 → 通用 → 后台 App 刷新」中为 Goke 开启"
+        case .restricted:
+            bgRefreshUnavailableReason = "受低电量模式或系统策略限制"
+        @unknown default:
+            bgRefreshUnavailableReason = "状态未知，请在系统设置中检查"
+        }
+        #else
+        bgRefreshUnavailableReason = nil
+        #endif
+        bgRefreshSubmitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         plannedReminderCount = container.reminderScheduler.planReminders(
             snapshot: container.snapshot,
             settings: settingsStore.settings

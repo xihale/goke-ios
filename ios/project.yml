@@ -103,6 +103,9 @@ targets:
           - "$(inherited)"
           - "@executable_path/Frameworks"
           - "@executable_path/../../Frameworks"
+      configs:
+        Release:
+          SWIFT_REFLECTION_METADATA_LEVEL: all
     dependencies:
       - package: GokeCore
         product: GokeCoreModel

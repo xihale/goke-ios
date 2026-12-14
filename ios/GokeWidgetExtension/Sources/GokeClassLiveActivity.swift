@@ -531,14 +531,6 @@ struct GokeClassLiveActivity: Widget {
     }
 }
 
-@available(iOS 18.0, *)
-struct GokeClassLiveActivitySupplemental: Widget {
-    var body: some WidgetConfiguration {
-        GokeClassLiveActivity.makeConfiguration()
-            .supplementalActivityFamilies([.small])
-    }
-}
-
 // MARK: - Lock Screen / StandBy / Watch / CarPlay Host
 
 @available(iOS 16.2, *)

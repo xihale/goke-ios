@@ -14,10 +14,31 @@ import os
 /// 2. `app.goke.ios.hotwater.arrears` (`BGAppRefreshTask`) — Low Power-aware hot water balance & arrears check.
 /// 3. `app.goke.ios.maintenance` (`BGProcessingTask`) — charging/idle auto-backup, launch cache flush, and calendar sync.
 actor BackgroundRefreshOrchestrator {
-    static let refreshTaskIdentifier = "app.goke.ios.refresh"
-    static let legacyRemindersTaskIdentifier = "app.goke.ios.reminders"
+    static let refreshTaskIdentifier = resolvePermittedIdentifier(
+        suffix: ".refresh",
+        fallback: "app.goke.ios.refresh"
+    )
+    static let legacyRemindersTaskIdentifier = resolvePermittedIdentifier(
+        suffix: ".reminders",
+        fallback: "app.goke.ios.reminders"
+    )
     static let hotWaterArrearsTaskIdentifier = HotWaterArrearsScheduler.backgroundTaskIdentifier
-    static let maintenanceTaskIdentifier = "app.goke.ios.maintenance"
+    static let maintenanceTaskIdentifier = resolvePermittedIdentifier(
+        suffix: ".maintenance",
+        fallback: "app.goke.ios.maintenance"
+    )
+
+    /// Reads the runtime `BGTaskSchedulerPermittedIdentifiers` from `Info.plist` so sideload
+    /// re-signers (AltStore / SideStore / xtool) that rewrite bundle-ID prefixes still match.
+    private static func resolvePermittedIdentifier(suffix: String, fallback: String) -> String {
+        guard let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] else {
+            return fallback
+        }
+        if permitted.contains(fallback) {
+            return fallback
+        }
+        return permitted.first(where: { $0.hasSuffix(suffix) }) ?? fallback
+    }
 
     private static let consecutiveFailuresKey = "goke.bg.consecutiveFailures.v1"
     private static let lastRefreshAtMillisKey = "goke.bg.lastRefreshAtMillis.v1"
@@ -43,6 +64,13 @@ actor BackgroundRefreshOrchestrator {
     private let registrationLock = NSLock()
     private nonisolated(unsafe) var isRegistered = false
     #endif
+
+    private var lastSubmitDenied: Bool = false
+
+    /// Whether the most recent `BGTaskScheduler.submit` was rejected with `.notPermitted` / `.unavailable`.
+    var isLastSubmissionDenied: Bool {
+        lastSubmitDenied
+    }
 
     init(
         repository: RepositoryActor,
@@ -172,6 +200,13 @@ actor BackgroundRefreshOrchestrator {
         request.earliestBeginDate = plan.earliestBeginDate
         do {
             try BGTaskScheduler.shared.submit(request)
+            lastSubmitDenied = false
+        } catch let bgError as BGTaskScheduler.Error
+            where bgError.code == .unavailable || bgError.code == .notPermitted
+        {
+            lastSubmitDenied = true
+            // Expected when Background App Refresh is disabled, Low Power Mode is active,
+            // or the app is sideloaded without matching BGTask entitlements.
         } catch {
             await errorLog.record(
                 source: "BackgroundRefreshOrchestrator.scheduleNextRefresh",
@@ -210,6 +245,13 @@ actor BackgroundRefreshOrchestrator {
         request.earliestBeginDate = tomorrowThreeAM
         do {
             try BGTaskScheduler.shared.submit(request)
+            lastSubmitDenied = false
+        } catch let bgError as BGTaskScheduler.Error
+            where bgError.code == .unavailable || bgError.code == .notPermitted
+        {
+            lastSubmitDenied = true
+            // Expected when Background App Refresh is disabled, Low Power Mode is active,
+            // or the app is sideloaded without matching BGTask entitlements.
         } catch {
             await errorLog.record(
                 source: "BackgroundRefreshOrchestrator.scheduleMaintenance",
