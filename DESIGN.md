@@ -112,8 +112,9 @@ spacing:
 | **层级区分** | Android 以 MD3 Expressive 分段色调列表卡（`ExpressiveGroup`：`surfaceContainerLow` + `2dp` 间距，无分隔线与阴影）组织设置与待办项，iOS 沿用原生 `List`/`Form` 分组；仅固定占用时间的课程与日程使用柔和色块（Android 默认莫奈同色系 `MONET_TONAL`，iOS / Web 使用 8 组植物课表色），一眼区分「时间块」与「可勾选项」。 |
 | **一屏一事** | 5 个常驻核心入口（**今日 / 课表 / 日历 / 待办 / 我的**，默认落于 **课表**）职责单一，不跨页重复堆叠「下一件事」大卡。 |
 | **信息密度** | 同一统计单屏只报一次数；自明控件下零教程长句；属性用中点连接或左右对齐，不堆砌「标签：值」；多机房超 2 处自动折叠（如 `实4-401 等 8 处`）。 |
+| **选择与连续维度** | 全面移除椭圆胶囊堆砌与 20 按钮周次矩阵，按交互语义选用最自然、自由度最高的原语：① **按住滑选浮层（`HoldDragMenu` / `HoldDragValueTrigger`）**——工具栏高频档位（如优先级）按下即就地浮出无边框菜单，手指不离屏滑至目标项触发轻刻度触觉、抬手即选，兼顾轻点展开；② **极简无框横排筛选条（`InlineTabStrip` / `InlineTabItem`）**——横向筛选/分类仅以主色字重与 2dp 细底线区分，无胶囊底块；③ **无框扁平勾选行（`FlatOptionRow` / `FlatOptionGroup`）**——底栏展开与表单列表仅选中项右侧给细勾；④ **连续空间时间轴（`WeekScrubberBar` / `WeekRangeTrack`）**——周次单选走横向滚动条，多选走点/线可调端点时间轴（默认「本周 → 学期末」，可展开至第 1 周，下方平实回显）；选项预设贴合真实场景（如排班走「仅本周 / 到月底 / 自定义」）。 |
 | **时间窗与完成态** | 课表主网格仅渲染 `≤ 3h` 专注块，超长柔性窗（如取件时段）收折为列顶胶囊；已完成待办/已取包裹退灰并加删除线，已下课课程淡化背景。 |
-| **触觉与动效** | **点击不振动**：触觉仅用于长按、拖动吸附、滑动提交、滚轮刻度与危险确认；全端响应系统「减少动画 / 降低透明度」降级。 |
+| **触觉与动效** | **点击不振动**：触觉仅用于长按、拖动吸附（跨越菜单行或整周刻度）、滑动提交与危险确认；空间位移（`Spatial`）与色彩透明度（`Effects`，临界阻尼无过冲）分离驱动，连续动画只在 draw/layer 阶段读取以零掉帧；全端响应系统「减少动画 / 降低透明度」降级。 |
 | **空状态与反馈** | 空状态仅保留「图标 + ≤ 8 字短标题 + 至多 2 个动作」；数据变更统一经撤销链提交并提供 Toast 撤销，外部同步不得污染本地撤销链。 |
 
 ---
@@ -144,11 +145,13 @@ spacing:
   - 单栏最大宽 `680dp`、4dp 基准网格；二级页统一用 `MintScreen`（`64dp` 顶栏，右侧至多 2 个 `48dp` 热区图标），底部抽屉统一用 `MintBottomSheet`。
   - 底栏为 `FloatingNavBar`（`68dp` 高、`maxWidth = 460dp`、`12dp` 外边距，`NavClearance = 92dp`，一级长列表底留白 `NavListInset = 176dp`；底色浅 `surfaceContainer` / 深 `surfaceContainerHigh`，滑块浅 `surfaceContainerHighest` / 深 `lerp(bar, onSurface, 0.16f)`）。
   - 列表与设置项采用 `ExpressiveGroup` + `ExpressiveGroupItem`（`surfaceContainerLow` 填充、`2dp` 组内间距、`expressiveItemShape(index, count)`：单项 `24dp`、首项 `24/24/4/4dp`、中项 `4dp`、末项 `4/4/24/24dp`，零分隔线、零阴影）。
-- **轻盈深度与动效**：仅 `FloatingNavBar` 与 `MintFab` 带 `3dp` 轻阴影，其余卡片（`MintCard`、`ExpressiveHeroCard`）、抽屉与输入框一律零阴影，靠 Tonal Surface 分层；仅固定栏交界处允许 `0.5dp` `outlineVariant` 细线。`GokeTheme` 采用 `MotionScheme.standard()`，`MintTheme.spec()` / `press()` 在 `LocalReduceMotion` 开启时退化为 `snap()`。
+- **轻盈深度与动效**：仅 `FloatingNavBar` 与 `MintFab` 带 `3dp` 轻阴影，其余卡片（`MintCard`、`ExpressiveHeroCard`）、抽屉与输入框一律零阴影，靠 Tonal Surface 分层；仅固定栏交界处允许 `0.5dp` `outlineVariant` 细线。`GokeTheme` 采用 `MotionScheme.standard()`，区分空间与视觉弹簧：`MintTheme.spec()` / `press()` 用于布局展开、滑块跟随与箭头旋转，`effects()` / `fastEffects()` 用于严格无过冲的色彩/透明度过渡，`expressivePop()` / `tuckExit()` 用于浮层/浮标/勾选的轻弹入场与利落收起；所有令牌在 `LocalReduceMotion` 开启时退化为 `snap()`。连续跟手位移一律在 `Canvas` / `drawBehind` / `graphicsLayer` 阶段读取；底栏多面板切换统一用外层 `AnimatedVisibility` + 内层 `AnimatedContent(SizeTransform)` 原地形变，避免输入法上方双高度跳动。
 - **无水波纹与按压反馈**：全局 `LocalIndication` 替换为 `FocusRingIndication`（仅键盘/无障碍 `2dp` 焦点环，取自当前莫奈 `scheme.primary`）。所有可点元素必须走 `mintClickable` / `mintPressable`（`mintPressScale` 在 draw 阶段缩放：大行 `0.98x`、紧凑控件 `0.96x`，阻尼 `1f` / 刚度 `1400f`，空闲零协程）。
 - **核心原语（`ui/components/`）**：
   - `Kit.kt`：`MintScreen`、`MintCard`、`ExpressiveGroup`、`ExpressiveGroupItem`、`expressiveItemShape`、`ExpressiveHeroCard`（`28dp` 圆角色调主卡，默认 `primaryContainer` 并提供 `LocalOnPrimaryContainer`）、`TonalIconBadge`（`36dp` 槽 / `12dp` 圆角 / `18dp` 图标）、`LocalInExpressiveGroup`、`SectionLabel`、`Tag`、`MintCheck`（`4dp` 微圆角方框区分于全圆状态胶囊）、`SwitchRow`、`NavRow`、`FloatingNavBar`、`MintFab`、`EmptyState`、`ConflictCard`、`ComingSoonScreen`。
-  - `FormKit.kt`：`MintBottomSheet`、`MintDialog`、`TonalField`（`12dp` 无描边微底托，用于结构化表单）、`FieldText`（透明无框，用于正文编辑首行）、`SegmentedPill`、`ChipChoice`、`ValueRow`、`FormSection`。
+  - `FormKit.kt`：`MintBottomSheet`、`MintDialog`、`TonalField`（`12dp` 无描边微底托，用于结构化表单）、`FieldText`（透明无框，用于正文编辑首行）、`SegmentedPill`、`ValueRow`、`FormSection`（已彻底移除 `ChipPill`/`ChipChoice`）。
+  - `SelectionKit.kt`：`HoldDragMenu` / `HoldDragValueTrigger`（常驻非聚焦浮层 + 锚点展开/收起 + 液态滑动高亮胶囊与远端橡皮筋阻尼，110ms 按住/纵向手势状态机兼顾横向滚动与轻点展开，越行轻刻度触觉）、`InlineTabStrip` / `InlineTabItem`（无底块主色字重 + `drawBehind` 连续滑动 2dp 细底线 + 选中项自动居中滚动）、`FlatOptionGroup`（无框扁平排版选项组）。
+  - `WeekTrack.kt`：`WeekRangeTrack`（多周点/线可调端点时间轴，展开/收起第 1 周时端点与刻度平滑滑移，拖拽端点带磁吸刻度、光环与浮标回显，垂直热区 `≥ 48dp`）、`WeekScrubberBar`（单周磁吸横向滚动条、边缘橡皮筋回弹、跟手浮出周次胶囊与本周回跳）、`FlatOptionRow`（48dp 无框扁平排版勾选行，选中微淡底晕 + 零排版抖动弹出细勾）。
   - `Rows.kt`：`TaskRow`（经 `LocalInExpressiveGroup` 自适应内边距，承载于 `ExpressiveGroupItem` 或色调 `Surface` 内，与左侧 `≥ 48dp` 弹性时间槽同轴对齐）、`AgendaRow`、`ParcelCodeHeadline`（行内不撑高至 48dp，热区交由行尾 `ParcelCodeCopyButton`）。
 - **排版与图标**：系统默认无衬线，`MintTypography` 全字阶 `letterSpacing = 0sp`；图标使用 `material-icons-core` + `GokeIcons.kt`（Rounded 变体，方向性图标须用 `AutoMirrored`，尺寸 `24 / 20 / 16dp`）。
 
@@ -217,7 +220,7 @@ spacing:
 - **禁硬编码颜色与文案**：Android 业务代码禁止 `Color(0xFF...)`（仅限 `Theme.kt`）与硬编码中文（须入 `values/strings.xml`），所有业务表面与强调色必须读取 `MaterialTheme.colorScheme` 以确保莫奈动态取色一致；iOS 业务代码禁止 `Color(hex:)`（仅限 `GokeTheme.swift` 与品牌图标），不引入固定薄荷色或自定义宣纸底。
 - **禁裸 `.clickable` 与点击振动**：Android 业务代码禁止裸 `.clickable`（须用 `mintClickable` / `mintPressable`）；全端禁止在普通点击中触发振动。
 - **禁固定写死文本宽度**：Android Compose 中 `Column`/`Row`/`Text` 禁止 `.width(N.dp)` 或 `.requiredWidth(N.dp)`（`N ≥ 16`），小组件 XML 含 `<TextView>` 的槽位禁止固定 `layout_width="Ndp"`，须用 `widthIn(min = ...)` / `wrap_content + minWidth`；受限单行 `Text(maxLines = 1)` 必须声明 `overflow`。
-- **禁视觉堆砌**：允许 Android 使用 MD3 Expressive 分段色调列表卡（`ExpressiveGroup`：`surfaceContainerLow` + `2dp` 间距），但严禁卡中卡（嵌套卡片）、任意描边套盒、行间分隔线、描边/底边线输入框、同屏重复报数、课表 `> 3h` 通天色柱与底层规则语法直出首屏。
+- **禁视觉堆砌**：允许 Android 使用 MD3 Expressive 分段色调列表卡（`ExpressiveGroup`：`surfaceContainerLow` + `2dp` 间距），但严禁卡中卡（嵌套卡片）、任意描边套盒、行间分隔线、描边/底边线输入框、散浮在画布上的粗大椭圆胶囊堆砌、多周 20 按钮网格矩阵、同屏重复报数、课表 `> 3h` 通天色柱与底层规则语法直出首屏。
 - **禁跨端错位**：禁止在 iOS 强行复刻 Material FAB / 莫奈色盘 / 宣纸底，或在 Android 绕开 `MintScreen` / `MintBottomSheet` 另起炉灶。
 
 ### 改动验收命令
