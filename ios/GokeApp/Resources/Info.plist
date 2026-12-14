@@ -39,9 +39,9 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>12040</string>
+	<string>12050</string>
 	<key>GokeDisplayVersion</key>
-	<string>0.0.1-beta.4</string>
+	<string>0.0.1-beta.5</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>sidestore</string>
