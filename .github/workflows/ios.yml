@@ -13,11 +13,13 @@ on:
     paths:
       - ios/**
       - scripts/sync_ios_version.py
+      - scripts/restore_git_mtime.py
       - .github/workflows/ios.yml
   pull_request:
     paths:
       - ios/**
       - scripts/sync_ios_version.py
+      - scripts/restore_git_mtime.py
       - .github/workflows/ios.yml
 
 permissions:
@@ -56,7 +58,68 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
-  ios:
+  swift-tests:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    # ADAPTERS_SSH_KEY 存放在 release 环境
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check private adapters secret
+        id: adapters_secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout private adapters (optional)
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: xihale/goke-adapters
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+          fetch-depth: 0
+
+      - name: Restore git mtime for incremental SwiftPM cache
+        run: |
+          python3 scripts/restore_git_mtime.py --repo . ios
+          if [ -d adapters/.git ]; then
+            python3 scripts/restore_git_mtime.py --repo adapters ios
+          fi
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/GokeCore/.build
+            ios/GokeAdapterLoader/.build
+            adapters/ios/GokeAdapters/.build
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Run SwiftPM tests
+        run: |
+          set -euo pipefail
+          (cd ios/GokeCore && swift test --parallel)
+          if [ -f adapters/ios/GokeAdapters/Package.swift ]; then
+            (cd adapters/ios/GokeAdapters && swift test --parallel)
+          else
+            echo "No private adapters/ios/GokeAdapters present; skipping private adapter tests."
+          fi
+          (cd ios/GokeAdapterLoader && swift test --parallel)
+
+  xcode-build:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
@@ -90,28 +153,14 @@ jobs:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          fetch-depth: 0
 
-      - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ios/GokeCore/.build
-            ios/GokeAdapterLoader/.build
-            adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Run SwiftPM tests
+      - name: Restore git mtime for incremental DerivedData cache
         run: |
-          set -euo pipefail
-          (cd ios/GokeCore && swift test --parallel)
-          if [ -f adapters/ios/GokeAdapters/Package.swift ]; then
-            (cd adapters/ios/GokeAdapters && swift test --parallel)
-          else
-            echo "No private adapters/ios/GokeAdapters present; skipping private adapter tests."
+          python3 scripts/restore_git_mtime.py --repo . ios
+          if [ -d adapters/.git ]; then
+            python3 scripts/restore_git_mtime.py --repo adapters ios
           fi
-          (cd ios/GokeAdapterLoader && swift test --parallel)
 
       - name: Cache Homebrew downloads
         uses: actions/cache@v4
@@ -124,18 +173,20 @@ jobs:
 
       - name: Sync iOS version & generate Xcode project
         run: |
-          python3 scripts/sync_ios_version.py --write
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.archive }}" = "true" ]; then
+            python3 scripts/sync_ios_version.py --write
+          fi
           (cd ios && xcodegen generate)
 
-      - name: Cache Xcode DerivedData (Debug)
+      - name: Cache Xcode DerivedData (Debug arm64)
         uses: actions/cache@v4
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Debug
-          key: ${{ runner.os }}-dd-debug-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          key: ${{ runner.os }}-dd-debug-arm64-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
           restore-keys: |
-            ${{ runner.os }}-dd-debug-
+            ${{ runner.os }}-dd-debug-arm64-
 
-      - name: Run iOS Simulator Debug build
+      - name: Run iOS Simulator Debug build (arm64 only)
         run: |
           set -euo pipefail
           LOG_FILE="$RUNNER_TEMP/xcodebuild-debug.log"
@@ -146,6 +197,8 @@ jobs:
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/Goke-Debug" \
             -jobs "$(sysctl -n hw.ncpu)" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" > "$LOG_FILE" 2>&1; then

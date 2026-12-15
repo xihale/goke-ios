@@ -1,6 +1,7 @@
 name: iOS Release
 
 # 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后打包未签名 IPA 并发布到 GitHub Release。
+# swift-tests 与 archive 并行执行，publish 在 ubuntu-latest 上汇总发布并更新 AltStore 源。
 on:
   push:
     tags: ['ios-v*']
@@ -19,9 +20,66 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  swift-tests:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 20
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || '' }}
+          fetch-depth: 0
+
+      - name: Check private adapters secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -z "$ADAPTERS_SSH_KEY" ]; then
+            echo "::error::缺少 ADAPTERS_SSH_KEY Secret，拒绝在缺失私有适配器的情况下构建发布包"
+            exit 1
+          fi
+
+      - name: Checkout private adapters
+        uses: actions/checkout@v7
+        with:
+          repository: xihale/goke-adapters
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+          fetch-depth: 0
+
+      - name: Verify private adapters mounted
+        run: |
+          if [ ! -f adapters/ios/GokeAdapters/Package.swift ]; then
+            echo "::error::adapters/ios/GokeAdapters/Package.swift 缺失，私有适配器仓库检出异常"
+            exit 1
+          fi
+
+      - name: Restore git mtime for incremental SwiftPM cache
+        run: |
+          python3 scripts/restore_git_mtime.py --repo . ios
+          python3 scripts/restore_git_mtime.py --repo adapters ios
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/GokeCore/.build
+            ios/GokeAdapterLoader/.build
+            adapters/ios/GokeAdapters/.build
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
+
+      - name: Run SwiftPM tests
+        run: |
+          set -euo pipefail
+          (cd ios/GokeCore && swift test --parallel)
+          (cd adapters/ios/GokeAdapters && swift test --parallel)
+          (cd ios/GokeAdapterLoader && swift test --parallel)
+
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 25
     environment: release
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -48,6 +106,7 @@ jobs:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
+          fetch-depth: 0
 
       - name: Verify private adapters mounted
         run: |
@@ -56,23 +115,10 @@ jobs:
             exit 1
           fi
 
-      - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ios/GokeCore/.build
-            ios/GokeAdapterLoader/.build
-            adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Run SwiftPM tests
+      - name: Restore git mtime for incremental DerivedData cache
         run: |
-          set -euo pipefail
-          (cd ios/GokeCore && swift test --parallel)
-          (cd adapters/ios/GokeAdapters && swift test --parallel)
-          (cd ios/GokeAdapterLoader && swift test --parallel)
+          python3 scripts/restore_git_mtime.py --repo . ios
+          python3 scripts/restore_git_mtime.py --repo adapters ios
 
       - name: Cache Homebrew downloads
         uses: actions/cache@v4
@@ -135,6 +181,13 @@ jobs:
             "$RUNNER_TEMP/Payload/GokeApp.app"
           (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
+      - name: Upload unsigned .ipa for publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-release-ipa
+          path: Goke-unsigned.ipa
+          retention-days: 1
+
       - name: Upload xcodebuild logs on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -143,6 +196,23 @@ jobs:
           path: ${{ runner.temp }}/xcodebuild-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  publish:
+    needs: [swift-tests, archive]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || '' }}
+          fetch-depth: 0
+
+      - name: Download unsigned .ipa
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-release-ipa
+          path: .
 
       - name: Publish GitHub Release & update AltStore source
         env:
