@@ -3274,7 +3274,7 @@ public struct AboutView: View {
     }
 
     private var licenseAndAckSection: some View {
-        Section("开源与协议") {
+        Section("协议与致谢") {
             Button {
                 activeSheet = .license
             } label: {
@@ -3285,7 +3285,7 @@ public struct AboutView: View {
                         disclosureChevron
                     }
                 } label: {
-                    aboutRowLabel("开源协议", systemImage: "doc.text")
+                    aboutRowLabel("许可协议", systemImage: "doc.text")
                 }
             }
             .tint(.primary)
@@ -3627,7 +3627,7 @@ public struct AboutView: View {
     }
 
     private static let gokeLicenseText = """
-    Goke Strict Noncommercial Share-Alike License 2.0 (Goke-NC-SA-2.0)
+    Goke Noncommercial Share-Alike License 2.0 (Goke-NC-SA-2.0)
     Adapted from PolyForm Noncommercial License 1.0.0
 
     Copyright (c) 2025-2026 xihale (https://github.com/xihale/goke)
@@ -3635,13 +3635,10 @@ public struct AboutView: View {
 
     Notice on Adaptation:
     This license is adapted from the PolyForm Noncommercial License 1.0.0
-    (https://polyformproject.org/licenses/noncommercial/1.0.0), substantially
-    strengthened with an absolute prohibition on all commercial activities, an
-    irrevocable refusal of any commercial licensing, a licensor noncommercial and
-    no-monetization pledge, a strict ban on donations, tips, and sponsorships in the
-    project's name, and Share-Alike and Source-Availability obligations. Because this
-    document modifies and adds terms beyond the standard PolyForm text, it is not an
-    unmodified PolyForm license and is not an OSI-approved Open Source license.
+    (https://polyformproject.org/licenses/noncommercial/1.0.0), adding Share-Alike
+    and Corresponding Source Availability terms for derivative works and network
+    services. Because this document modifies the standard PolyForm text, it is not
+    an unmodified PolyForm license and is not an OSI-approved Open Source license.
 
     ================================================================================
 
@@ -3659,21 +3656,21 @@ public struct AboutView: View {
 
     The licensor grants you an additional copyright license to distribute copies
     of the software and to make the software accessible to others over a computer
-    network, strictly for a permitted purpose, provided that you comply with all
-    conditions of Sections 4, 5, and 6.
+    network, for a permitted purpose, provided that you comply with all conditions
+    of Sections 4, 5, and 6.
 
-    4. Changes, Derivative Suites, and Share-Alike Source Availability
+    4. Changes, Derivative Works, and Share-Alike Source Availability
 
     The licensor grants you an additional copyright license to make changes and
-    new works based on the software—including derivative suites, forks, modified
-    builds, plugins, wrappers, companion tools, and bundled distributions—strictly
-    for a permitted purpose, and conditioned upon all of the following:
+    new works based on the software—including forks, modified builds, plugins,
+    wrappers, companion tools, and bundled distributions—for a permitted purpose,
+    conditioned upon all of the following:
 
       a) Share-Alike: Any modified version, new work, or derivative suite that you
          distribute or make publicly accessible (including over a network) must be
-         licensed as a whole under this exact same License (Goke-NC-SA-2.0). You
-         may not add commercial permissions or remove, weaken, or bypass any
-         noncommercial or source-availability restriction.
+         licensed as a whole under this same License (Goke-NC-SA-2.0). You may not
+         add commercial permissions or remove, weaken, or bypass any noncommercial
+         or source-availability restriction.
 
       b) Corresponding Source Availability: If you distribute any binary, build,
          package, container image, or derivative suite, or make any modified or
@@ -3686,34 +3683,33 @@ public struct AboutView: View {
          clearly state in modified files and documentation that you changed the
          software and the date of your changes.
 
-    5. Strict Prohibition of Commercial Activities (Software and Derivative Suites)
+    5. Noncommercial Use Restriction
 
-    No license is granted under these terms for any commercial activity using
-    either the software itself or any modified version, fork, plugin, bundle,
-    service, or derivative suite based on the software. Without limitation, the
-    following activities are strictly prohibited unless you obtain a separate
-    written commercial license signed by the licensor:
+    No license is granted under these terms for commercial activity using either
+    the software itself or any modified version, fork, plugin, bundle, service, or
+    derivative suite based on the software. Unless you obtain separate written
+    permission from the licensor, the following are not permitted:
 
       a) Commercial Distribution and Bundling: Selling, charging fees for,
          monetizing downloads of, offering paid app-store or package listings for,
-         selling pre-installed hardware/images containing, or bundling the
+         selling pre-installed hardware or images containing, or bundling the
          software or any derivative suite with any commercial product or service.
 
-      b) Commercial Consulting and Paid Services: Providing paid consulting, paid
-         deployment, paid installation, paid customization, paid integration, paid
-         technical support, or paid training services based on or centered around
-         the software or any derivative suite.
+      b) Commercial Services: Providing paid consulting, paid deployment, paid
+         installation, paid customization, paid integration, paid technical
+         support, or paid training services centered around the software or any
+         derivative suite.
 
-      c) Advertising and Monetization: Injecting, displaying, or operating any
-         advertisements, ad networks, sponsored placements, affiliate or referral
-         links, paywalls, paid memberships, paid feature unlocks, or user-data /
-         traffic monetization in or alongside the software, its clients, servers,
-         web interfaces, landing pages, distribution channels, or any derivative
-         suite.
+      c) Advertising and Monetization: Injecting, displaying, or operating
+         advertisements, ad networks, sponsored placements, affiliate links,
+         paywalls, paid memberships, paid feature unlocks, or user-data / traffic
+         monetization in or alongside the software, its clients, servers, web
+         interfaces, or any derivative suite.
 
       d) Commercial Hosting and Business Operations: Operating the software or any
          derivative suite as a paid or commercial SaaS/hosted service, or using it
-         for commercial enterprise operations or revenue-generating activities.
+         within or on behalf of any for-profit business or revenue-generating
+         activities.
 
     6. Notices
 
@@ -3727,7 +3723,7 @@ public struct AboutView: View {
 
     The licensor grants you a patent license to the software, covering patent
     claims the licensor can license, or becomes able to license, that you would
-    infringe by using the software, strictly for a permitted purpose.
+    infringe by using the software, for a permitted purpose.
 
     If you make any written claim that the software infringes or contributes to
     infringement of any patent, your patent license for the software granted under
@@ -3742,9 +3738,9 @@ public struct AboutView: View {
 
     9. Violations
 
-    Any intentional commercial activity prohibited by Section 5, or any intentional
-    breach of Section 4 (Share-Alike and Source Availability), terminates all your
-    licenses immediately and permanently without notice.
+    Any intentional violation of Section 4 (Share-Alike and Source Availability)
+    or Section 5 (Noncommercial Use Restriction) terminates your licenses under
+    these terms immediately.
 
     For any other first-time inadvertent violation, the first time you are notified
     in writing that you have violated any of these terms, or done anything with
@@ -3765,20 +3761,21 @@ public struct AboutView: View {
     "Licensor" means xihale and the respective copyright holders offering these
     terms.
 
-    "Software" means the Goke (工课) software—including its Android client, core
-    modules, scripting engine, sync server, embedded web client, landing page, and
-    documentation—made available by the licensor under these terms.
+    "Software" means the publicly released source code, binaries, web interfaces,
+    landing pages, and documentation of Goke (工课) made available by the licensor
+    under these terms (excluding separate private third-party protocol adapters
+    withheld from public source release to prevent protocol abuse).
 
     "Derivative Suites" means any modified version, fork, repackaged build,
     plugin, extension, companion app, wrapper service, container bundle, or
     combined software suite based on, incorporating, or derived from any
     copyrightable portion of the software.
 
-    "Permitted Purpose" means strictly noncommercial personal use, personal study,
-    private entertainment, hobbyist use, academic or public-interest research,
-    experimentation, and testing for public knowledge, or strictly noncommercial
-    use by noncommercial educational or charitable organizations without any direct
-    or indirect financial gain, monetary compensation, or commercial advantage.
+    "Permitted Purpose" means noncommercial personal use, personal study, private
+    entertainment, hobbyist use, academic or public-interest research,
+    experimentation, and testing for public knowledge, or noncommercial use by
+    noncommercial educational or charitable organizations without direct or
+    indirect commercial advantage.
 
     "Commercial Activity" means any activity intended for or directed toward
     commercial advantage, monetary compensation, advertising revenue, paid service
@@ -3803,24 +3800,17 @@ public struct AboutView: View {
 
     12. 中文说明（非正式参考译文，如有歧义以英文正文为准）
 
-    本协议为《Goke 严格非商业共享协议 2.0》（Goke-NC-SA-2.0），基于 PolyForm
-    Noncommercial License 1.0.0 修订并强化绝对非商业禁止、不接受商业授权/打赏赞助与传染性开源（Share-Alike）条款：
+    本协议为《Goke 非商业共享协议 2.0》（Goke-NC-SA-2.0），基于 PolyForm
+    Noncommercial License 1.0.0 修订，补充了衍生作品同协议共享与源码公开要求：
 
-    1. 仅限非商业用途：仅允许用于个人学习、日常自用、兴趣研究、非营利学术实验等
-       无任何直接或间接商业利益的用途。
-    2. 严禁本体及衍生套件的一切商业活动：无论是本软件本体，还是基于本软件制作的
-       衍生版本、二次打包应用、插件、封装服务或配套套件，均禁止用于任何商业活动，
-       包括但不限于：
-       - 付费分发、应用商店收费上架、商业捆绑或预装；
-       - 商业咨询、付费部署、付费定制开发、付费运维支持或付费培训；
-       - 广告投放、广告植入、商业推广、导流返佣、付费墙、打赏赞助或用户数据变现；
-       - 商业 SaaS 托管或企业商业运营。
-    3. 衍生作品须同协议开源（Share-Alike）：基于本软件修改、二次开发、制作衍生套件
-       或向外部用户提供网络服务时，即使是非商业用途，也必须继续完整采用本协议
-       （Goke-NC-SA-2.0）发布，并向所有接收方与网络用户免费公开全部对应的源代码、
-       保留原作者版权与声明。
-    4. 违约与免责：故意违反商业禁止或同协议开源义务的，授权立即终止；其余首次非
-       故意违约在收到书面通知后 32 日内完全纠正并消除影响的，许可方可恢复。本软件
-       按“现状”提供，不承担任何明示或默示担保及赔偿责任。
+    1. 非商业用途：允许用于个人日常使用、学习研究、兴趣探索及非营利学术/公益场景。
+    2. 商业限制：未经著作权人书面许可，不得将本软件及其衍生版本用于商业分发、付费
+       服务、广告变现、商业 SaaS 托管或营利性机构业务。
+    3. 衍生同协议共享（Share-Alike）：基于本软件的修改、衍生版本或对外提供的网络
+       服务，须继续沿用本协议（Goke-NC-SA-2.0）发布，向接收方与网络用户公开对应
+       的源代码，并保留原作者版权声明。
+    4. 违约与免责：故意违反非商业条款或同协议共享义务的，授权立即终止；其余首次
+       非故意违约在收到书面通知后 32 日内纠正的，许可可继续有效。本软件按“现状”
+       提供，不承担任何明示或默示担保及赔偿责任。
     """
 }

@@ -242,7 +242,7 @@ def build_source_manifest(versions: list[dict[str, Any]]) -> dict[str, Any]:
                 "localizedDescription": (
                     "Goke（工课）是专为广东工业大学设计的离线课表与日程应用，"
                     "支持教务课表同步、空教室查询、考试成绩、待办事项、桌面小组件与多端同步。"
-                    "无广告、不接受捐款，极端非商业许可（Goke-NC-SA-2.0）。"
+                    "轻量原生、无广告、数据存本机，采用非商业半开源协议（Goke-NC-SA-2.0）。"
                 ),
                 "iconURL": CANONICAL_ICON_URL,
                 "tintColor": TINT_COLOR,

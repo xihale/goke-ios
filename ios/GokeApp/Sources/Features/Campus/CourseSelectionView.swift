@@ -139,9 +139,9 @@ public struct CourseSelectionView: View {
         Group {
             if !container.jxfwClient.isSupported && window == nil && !isLoading {
                 ContentUnavailableView(
-                    "开源构建未包含教务适配器",
+                    "半开源构建未包含教务适配器",
                     systemImage: "graduationcap",
-                    description: Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                    description: Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !hasCredentials && window == nil && !isLoading {

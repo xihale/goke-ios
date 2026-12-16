@@ -327,7 +327,7 @@ struct WorkStudyView: View {
             .padding(.vertical, 4)
         } footer: {
             if !container.workStudyClient.isSupported {
-                Text("当前为开源构建，仅提供本地排班工时统计；工时报送需私有校园适配器。")
+                Text("当前为半开源构建，仅提供本地排班工时统计；工时报送需私有校园适配器。")
             }
         }
     }

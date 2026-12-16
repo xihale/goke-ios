@@ -217,7 +217,7 @@ public struct RepairView: View {
     private var unsupportedBannerSection: some View {
         Section {
             Label {
-                Text("当前开源构建未包含校园报修私有协议适配器，仅支持界面预览；请使用官方安装包。")
+                Text("当前半开源构建未包含校园报修私有协议适配器，仅支持界面预览；请使用官方安装包。")
                     .font(.subheadline)
                     .foregroundStyle(theme.ink)
             } icon: {

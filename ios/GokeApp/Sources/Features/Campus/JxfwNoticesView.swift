@@ -260,7 +260,7 @@ public struct JxfwNoticesView: View {
         VStack(spacing: 0) {
             if !store.isSupported {
                 Label(
-                    "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
+                    "当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.footnote)

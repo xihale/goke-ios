@@ -201,7 +201,7 @@ public struct ErkeView: View {
     private var unsupportedBannerSection: some View {
         Section {
             Label {
-                Text("当前开源构建未包含第二课堂私有协议适配器，仅支持界面预览；请使用官方安装包。")
+                Text("当前半开源构建未包含第二课堂私有协议适配器，仅支持界面预览；请使用官方安装包。")
                     .font(.subheadline)
                     .foregroundStyle(theme.ink)
             } icon: {
@@ -501,7 +501,7 @@ public struct ErkeView: View {
             } else {
                 emptyStateSection(
                     title: "暂无广场活动",
-                    subtitle: isSupported ? "下拉刷新或登录账号后浏览近期可报名的第二课堂活动。" : "当前开源构建未包含适配器。"
+                    subtitle: isSupported ? "下拉刷新或登录账号后浏览近期可报名的第二课堂活动。" : "当前半开源构建未包含适配器。"
                 )
             }
         } else {

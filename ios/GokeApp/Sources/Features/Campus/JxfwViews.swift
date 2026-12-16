@@ -110,7 +110,7 @@ enum CampusHelpers {
             "统一认证触发了图形验证码",
             "统一认证需要短信二次验证",
             "教务会话已过期",
-            "当前开源构建",
+            "当前半开源构建",
             "需连接校园网",
             "连接校园网方可使用",
             "体测会话已过期",
@@ -188,7 +188,7 @@ public struct JxfwImportView: View {
             if !container.jxfwClient.isSupported {
                 Section {
                     Label {
-                        Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {
@@ -917,14 +917,14 @@ public struct GradesView: View {
             if grades.isEmpty && !isLoading && errorMessage == nil {
                 ContentUnavailableView {
                     Label(
-                        container.jxfwClient.isSupported ? "暂无成绩" : "开源构建未包含教务适配器",
+                        container.jxfwClient.isSupported ? "暂无成绩" : "半开源构建未包含教务适配器",
                         systemImage: "chart.bar.doc.horizontal"
                     )
                 } description: {
                     Text(
                         container.jxfwClient.isSupported
                             ? (hasSavedCredentials ? "下拉或点击下方按钮获取最新成绩" : "登录教务后获取")
-                            : "当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
+                            : "当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
                     )
                 } actions: {
                     if container.jxfwClient.isSupported {
@@ -940,7 +940,7 @@ public struct GradesView: View {
                     if !container.jxfwClient.isSupported {
                         Section {
                             Label {
-                                Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                                Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
                                     .font(.subheadline)
                                     .foregroundStyle(theme.ink)
                             } icon: {
@@ -1824,7 +1824,7 @@ public struct PhysicalTestView: View {
             if !container.tzcsClient.isSupported {
                 Section {
                     Label {
-                        Text("当前开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前半开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {
@@ -2483,7 +2483,7 @@ public struct EmptyClassroomsView: View {
             if !container.jwcwxClient.isSupported {
                 Section {
                     Label {
-                        Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {

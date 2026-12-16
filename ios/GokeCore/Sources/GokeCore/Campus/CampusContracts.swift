@@ -5,7 +5,7 @@ import GokeCoreModel
 
 /// Shared localized message when open-source builds invoke unavailable private campus adapters.
 public enum CampusAdapterErrorMessages {
-    public static let unsupported = "开源构建未包含校园私有协议适配器"
+    public static let unsupported = "半开源构建未包含校园私有协议适配器"
 }
 
 /// Categorized errors for academic portal (`Jxfw` / `Jwcwx` / notices) adapters.

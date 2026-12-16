@@ -284,9 +284,9 @@ public struct JxfwEvaluationView: View {
 
     private var unsupportedContent: some View {
         ContentUnavailableView {
-            Label("开源构建未包含教务适配器", systemImage: "exclamationmark.triangle")
+            Label("半开源构建未包含教务适配器", systemImage: "exclamationmark.triangle")
         } description: {
-            Text("当前开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+            Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
