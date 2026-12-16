@@ -546,6 +546,7 @@ private struct NextClassWidgetView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyHomeView: some View {
         let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
         Text(EmptyPoetry.pick(kind: kind, tier: homeEmptyTier, date: entry.localNow.date, multiline: true))
