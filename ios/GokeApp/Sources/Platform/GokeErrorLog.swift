@@ -10,6 +10,7 @@ public struct GokeErrorEntry: Sendable, Codable, Hashable, Identifiable {
     public let detail: String
     public let isFatal: Bool
     public let acknowledged: Bool
+    public let uploadedCode: String
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -18,7 +19,8 @@ public struct GokeErrorEntry: Sendable, Codable, Hashable, Identifiable {
         summary: String,
         detail: String = "",
         isFatal: Bool = false,
-        acknowledged: Bool = false
+        acknowledged: Bool = false,
+        uploadedCode: String = ""
     ) {
         self.id = id
         self.timestampMillis = timestampMillis
@@ -27,6 +29,23 @@ public struct GokeErrorEntry: Sendable, Codable, Hashable, Identifiable {
         self.detail = detail
         self.isFatal = isFatal
         self.acknowledged = acknowledged
+        self.uploadedCode = uploadedCode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timestampMillis, source, summary, detail, isFatal, acknowledged, uploadedCode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.timestampMillis = try c.decode(Int64.self, forKey: .timestampMillis)
+        self.source = try c.decode(String.self, forKey: .source)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        self.isFatal = try c.decodeIfPresent(Bool.self, forKey: .isFatal) ?? false
+        self.acknowledged = try c.decodeIfPresent(Bool.self, forKey: .acknowledged) ?? false
+        self.uploadedCode = try c.decodeIfPresent(String.self, forKey: .uploadedCode) ?? ""
     }
 
     public func withAcknowledged(_ acknowledged: Bool) -> GokeErrorEntry {
@@ -37,7 +56,21 @@ public struct GokeErrorEntry: Sendable, Codable, Hashable, Identifiable {
             summary: summary,
             detail: detail,
             isFatal: isFatal,
-            acknowledged: acknowledged
+            acknowledged: acknowledged,
+            uploadedCode: uploadedCode
+        )
+    }
+
+    public func withUploadedCode(_ code: String) -> GokeErrorEntry {
+        GokeErrorEntry(
+            id: id,
+            timestampMillis: timestampMillis,
+            source: source,
+            summary: summary,
+            detail: detail,
+            isFatal: isFatal,
+            acknowledged: acknowledged,
+            uploadedCode: code
         )
     }
 
@@ -163,6 +196,19 @@ public actor GokeErrorLog {
         ensureLoaded()
         guard let current = entriesCache, current.contains(where: { !$0.acknowledged }) else { return }
         let updated = current.map { $0.acknowledged ? $0 : $0.withAcknowledged(true) }
+        entriesCache = updated
+        persist(updated)
+    }
+
+    /// Persists the server-assigned lookup code (e.g. `GK-XXXX-XXXX`) on a previously recorded entry.
+    public func markUploaded(id: String, code: String) {
+        let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanCode.isEmpty else { return }
+        ensureLoaded()
+        guard let current = entriesCache, current.contains(where: { $0.id == id }) else { return }
+        let updated = current.map { entry in
+            entry.id == id ? entry.withUploadedCode(cleanCode) : entry
+        }
         entriesCache = updated
         persist(updated)
     }

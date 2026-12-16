@@ -34,6 +34,7 @@ public struct ErkeError: Error, Sendable, Hashable, LocalizedError {
 /// Personal overview and accumulated periods (`/api/student/dashboard/index`).
 public struct ErkeOverview: Sendable, Hashable, Codable {
     public var studentName: String
+    public var campusId: Int?
     public var entryYear: Int?
     public var status: String
     public var collegeName: String
@@ -46,6 +47,7 @@ public struct ErkeOverview: Sendable, Hashable, Codable {
 
     public init(
         studentName: String = "",
+        campusId: Int? = nil,
         entryYear: Int? = nil,
         status: String = "",
         collegeName: String = "",
@@ -57,6 +59,7 @@ public struct ErkeOverview: Sendable, Hashable, Codable {
         canUseLabour: Bool = false
     ) {
         self.studentName = studentName
+        self.campusId = campusId
         self.entryYear = entryYear
         self.status = status
         self.collegeName = collegeName
@@ -147,6 +150,7 @@ public struct ErkeActivity: Sendable, Hashable, Codable, Identifiable {
     public var id: Int64
     public var name: String
     public var host: String
+    public var campusId: Int?
     public var topGroupId: Int
     public var groupId: Int
     public var groupName: String
@@ -173,6 +177,7 @@ public struct ErkeActivity: Sendable, Hashable, Codable, Identifiable {
         id: Int64,
         name: String,
         host: String = "",
+        campusId: Int? = nil,
         topGroupId: Int = 0,
         groupId: Int = 0,
         groupName: String = "",
@@ -198,6 +203,7 @@ public struct ErkeActivity: Sendable, Hashable, Codable, Identifiable {
         self.id = id
         self.name = name
         self.host = host
+        self.campusId = campusId
         self.topGroupId = topGroupId
         self.groupId = groupId
         self.groupName = groupName
@@ -345,5 +351,77 @@ public struct ErkeState: Sendable, Hashable, Codable {
         self.phase = phase
         self.message = message
         self.lastSyncAt = lastSyncAt
+    }
+}
+
+/// Visual emphasis state for a Second Classroom activity card.
+public enum ErkeActivityVisualState: Sendable, Hashable {
+    case ongoing
+    case upcoming
+    case ended
+
+    public static func resolve(for activity: ErkeActivity) -> ErkeActivityVisualState {
+        let actStatus = activity.activityStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let appStatus = activity.applyStatus.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if actStatus == "ongoing" || actStatus == "in_progress" || actStatus == "active" || actStatus.contains("进行中") {
+            return .ongoing
+        }
+        if actStatus == "ended" || actStatus == "finished" || actStatus == "closed" || actStatus.contains("已结束") {
+            return .ended
+        }
+        if appStatus == "ongoing" || appStatus == "in_progress" || appStatus == "active" || appStatus.contains("报名中") {
+            return .ongoing
+        }
+        if actStatus == "not_started" || actStatus == "waiting" || actStatus.contains("未开始") {
+            return .upcoming
+        }
+        if appStatus == "ended" || appStatus == "finished" || appStatus == "closed" || appStatus.contains("已结束") || appStatus.contains("截止") {
+            return .ended
+        }
+        return .upcoming
+    }
+}
+
+/// Pure campus filtering helpers for the Second Classroom activity square.
+public enum ErkeCampusFilter: Sendable {
+    public static let knownCampusIds: [Int] = [1, 2, 3, 4, 5]
+
+    public static func buildCampusFilterIds(
+        userCampusId: Int?,
+        activities: [ErkeActivity] = []
+    ) -> [Int?] {
+        var result: [Int?] = []
+        if let userCampusId {
+            result.append(userCampusId)
+        }
+        result.append(nil)
+        for id in knownCampusIds where !result.contains(id) {
+            result.append(id)
+        }
+        for activity in activities {
+            guard let id = activity.campusId, !result.contains(id) else { continue }
+            result.append(id)
+        }
+        return result
+    }
+
+    public static func filterActivities(
+        _ activities: [ErkeActivity],
+        campusId: Int?
+    ) -> [ErkeActivity] {
+        guard let campusId else { return activities }
+        return activities.filter { $0.campusId == campusId }
+    }
+
+    public static func label(for campusId: Int?) -> String {
+        switch campusId {
+        case nil: "全部校区"
+        case 1: "大学城"
+        case 2: "东风路"
+        case 3: "番禺"
+        case 4: "龙洞"
+        case 5: "揭阳"
+        case let other?: "校区 \(other)"
+        }
     }
 }

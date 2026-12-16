@@ -2790,6 +2790,11 @@ public struct ReliabilityView: View {
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(theme.error)
                                 }
+                                if !entry.uploadedCode.isEmpty {
+                                    Text(entry.uploadedCode)
+                                        .font(.caption2.monospaced().weight(.semibold))
+                                        .foregroundStyle(theme.accent)
+                                }
                                 Spacer(minLength: 4)
                                 Text(entry.formattedDateTime)
                                     .font(.caption2)
@@ -3046,6 +3051,9 @@ public struct AboutView: View {
 
     @State private var activeSheet: AboutActiveSheet?
     @State private var errorLogs: [GokeErrorEntry] = []
+    @State private var uploadingErrorIds: Set<String> = []
+    @State private var failedUploadErrorIds: Set<String> = []
+    @State private var copiedErrorCodeId: String?
     @State private var showClearErrorLogsConfirm: Bool = false
     @State private var updateManager = AppUpdateManager.shared
     @State private var copiedLicenseText: Bool = false
@@ -3058,6 +3066,7 @@ public struct AboutView: View {
                 brandHeaderSection
                 updateCheckerSection
                 communityAndDiagnosticsSection
+                diagnosticsAndTelemetrySection
                 licenseAndAckSection
             }
         }
@@ -3251,6 +3260,30 @@ public struct AboutView: View {
                 }
             }
             .tint(.primary)
+        }
+    }
+
+    private var diagnosticsAndTelemetrySection: some View {
+        Section {
+            Toggle(
+                isOn: Binding(
+                    get: { settingsStore.settings.telemetryEnabled },
+                    set: { enabled in
+                        settingsStore.update {
+                            $0.telemetryEnabled = enabled
+                            $0.telemetryNoticeSeen = true
+                        }
+                        if enabled {
+                            Task {
+                                await container.maybePingTelemetryDaily()
+                            }
+                        }
+                    }
+                )
+            ) {
+                aboutRowLabel("每日匿名活跃统计", systemImage: "chart.bar.xaxis")
+            }
+            .tint(theme.accent)
 
             Button {
                 Task {
@@ -3266,10 +3299,14 @@ public struct AboutView: View {
                         disclosureChevron
                     }
                 } label: {
-                    aboutRowLabel("异常日志", systemImage: "doc.text.magnifyingglass")
+                    aboutRowLabel("异常记录", systemImage: "doc.text.magnifyingglass")
                 }
             }
             .tint(.primary)
+        } header: {
+            Text("诊断与统计")
+        } footer: {
+            Text("每天前台最多发送一次版本、渠道与系统计数，不含设备 ID 与个人数据；异常堆栈仅在你主动点击「一键匿名上报」时上传。")
         }
     }
 
@@ -3350,7 +3387,7 @@ public struct AboutView: View {
                         .listRowSeparator(.hidden)
                 } else {
                     ForEach(errorLogs) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(entry.source)
                                     .font(.caption.weight(.semibold))
@@ -3370,8 +3407,87 @@ public struct AboutView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(4)
                             }
+
+                            if !entry.uploadedCode.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("排查识别码（已匿名上报）")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    HStack {
+                                        Text(entry.uploadedCode)
+                                            .font(.subheadline.monospaced().weight(.semibold))
+                                            .foregroundStyle(theme.accent)
+                                            .textSelection(.enabled)
+                                        Spacer()
+                                        Button {
+                                            #if canImport(UIKit)
+                                            UIPasteboard.general.string = entry.uploadedCode
+                                            #endif
+                                            copiedErrorCodeId = entry.id
+                                            actions.showToast(message: "已复制排查识别码")
+                                        } label: {
+                                            Label(
+                                                copiedErrorCodeId == entry.id ? "已复制" : "复制识别码",
+                                                systemImage: copiedErrorCodeId == entry.id ? "checkmark" : "doc.on.doc"
+                                            )
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .buttonBorderShape(.capsule)
+                                        .controlSize(.small)
+                                    }
+                                }
+                                .padding(.top, 2)
+                            } else {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        uploadingErrorIds.insert(entry.id)
+                                        failedUploadErrorIds.remove(entry.id)
+                                        Task {
+                                            let result = await container.uploadErrorEntry(entry)
+                                            uploadingErrorIds.remove(entry.id)
+                                            switch result {
+                                            case .success(let code):
+                                                errorLogs = await container.errorLog.entries()
+                                                actions.showToast(message: "已匿名上报，识别码：\(code)")
+                                            case .failed:
+                                                failedUploadErrorIds.insert(entry.id)
+                                            }
+                                        }
+                                    } label: {
+                                        if uploadingErrorIds.contains(entry.id) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Label("一键匿名上报", systemImage: "icloud.and.arrow.up")
+                                        }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .disabled(uploadingErrorIds.contains(entry.id))
+
+                                    Button {
+                                        #if canImport(UIKit)
+                                        UIPasteboard.general.string = entry.detail.isEmpty ? entry.summary : entry.detail
+                                        #endif
+                                        actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                                    } label: {
+                                        Label("复制堆栈", systemImage: "doc.on.doc")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                }
+                                .padding(.top, 2)
+
+                                if failedUploadErrorIds.contains(entry.id) {
+                                    Text("上报失败，请检查网络后重试，或直接复制堆栈发给开发者")
+                                        .font(.caption2)
+                                        .foregroundStyle(theme.error)
+                                }
+                            }
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 4)
                     }
                 }
             }

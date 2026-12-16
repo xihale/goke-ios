@@ -518,7 +518,8 @@ public protocol ErkeAdapter: Sendable {
         page: Int,
         query: String,
         status: String,
-        sortType: Int?
+        sortType: Int?,
+        pageSize: Int?
     ) async throws -> ErkeActivityPage
     func fetchActivityDetail(activityId: Int64) async throws -> ErkeActivityDetail
     func applyActivity(activityId: Int64) async throws -> String
@@ -535,13 +536,15 @@ public extension ErkeAdapter {
         page: Int = 1,
         query: String = "",
         status: String = "",
-        sortType: Int? = nil
+        sortType: Int? = nil,
+        pageSize: Int? = nil
     ) async throws -> ErkeActivityPage {
         try await fetchSquareActivities(
             page: page,
             query: query,
             status: status,
-            sortType: sortType
+            sortType: sortType,
+            pageSize: pageSize
         )
     }
 }

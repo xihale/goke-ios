@@ -62,6 +62,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var workStudyHourlyWage: Double
     public var workStudyJobId: String
     public var workStudyOnePeriodOneHour: Bool
+    public var telemetryEnabled: Bool
+    public var telemetryNoticeSeen: Bool
+    public var lastTelemetryPingDay: String
 
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
     public static let defaultWorkStudyHourlyWage: Double = 23.7
@@ -136,7 +139,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
         shiftPersonName: String = "",
         workStudyHourlyWage: Double = AppSettings.defaultWorkStudyHourlyWage,
         workStudyJobId: String = "",
-        workStudyOnePeriodOneHour: Bool = false
+        workStudyOnePeriodOneHour: Bool = false,
+        telemetryEnabled: Bool = true,
+        telemetryNoticeSeen: Bool = false,
+        lastTelemetryPingDay: String = ""
     ) {
         self.themeSource = themeSource
         self.preset = preset
@@ -187,6 +193,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.workStudyHourlyWage = workStudyHourlyWage
         self.workStudyJobId = workStudyJobId
         self.workStudyOnePeriodOneHour = workStudyOnePeriodOneHour
+        self.telemetryEnabled = telemetryEnabled
+        self.telemetryNoticeSeen = telemetryNoticeSeen
+        self.lastTelemetryPingDay = lastTelemetryPingDay
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -199,6 +208,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes, dismissedUpdateVersion
         case quickRemindKeyword, quickRemindMinutesList, quickRemindPersistentMinutesList, quickRemindBangPersistent
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
+        case telemetryEnabled, telemetryNoticeSeen, lastTelemetryPingDay
     }
 
     public init(from decoder: Decoder) throws {
@@ -254,6 +264,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.workStudyHourlyWage = try c.decodeIfPresent(Double.self, forKey: .workStudyHourlyWage) ?? defaults.workStudyHourlyWage
         self.workStudyJobId = try c.decodeIfPresent(String.self, forKey: .workStudyJobId) ?? defaults.workStudyJobId
         self.workStudyOnePeriodOneHour = try c.decodeIfPresent(Bool.self, forKey: .workStudyOnePeriodOneHour) ?? defaults.workStudyOnePeriodOneHour
+        self.telemetryEnabled = try c.decodeIfPresent(Bool.self, forKey: .telemetryEnabled) ?? defaults.telemetryEnabled
+        self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
+        self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
     }
 
     public static let `default` = AppSettings()

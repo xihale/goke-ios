@@ -46,10 +46,18 @@ public struct ErkeView: View {
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
 
+    private static let squarePageSize = 45
+    private static let squareMinVisibleItems = 10
+    private static let squareMaxAutoPages = 4
+
     @State private var segment: Segment = .overview
     @State private var state: ErkeState = ErkeState()
     @State private var squarePage: ErkeActivityPage = ErkeActivityPage()
     @State private var squareStatusFilter: SquareStatusFilter = .all
+    @State private var selectedCampusId: Int? = nil
+    @State private var campusFilterTouched: Bool = false
+    @State private var squareLoadTask: Task<Void, Never>? = nil
+    @State private var squareRequestToken: Int = 0
     @State private var searchText: String = ""
     @State private var isLoadingSquare: Bool = false
     @State private var isLoadingMoreMy: Bool = false
@@ -117,7 +125,7 @@ public struct ErkeView: View {
         )
         .onSubmit(of: .search) {
             if segment == .square {
-                Task { await loadSquare(page: 1, append: false) }
+                triggerSquareLoad(reset: true)
             }
         }
         .toolbar {
@@ -180,18 +188,30 @@ public struct ErkeView: View {
         } message: {
             Text("将移除已保存的第二课堂登录令牌与本地学时缓存。")
         }
+        .onChange(of: state.overview?.campusId) { _, nextCampusId in
+            if !campusFilterTouched, let nextCampusId, selectedCampusId != nextCampusId {
+                selectedCampusId = nextCampusId
+            }
+        }
         .onChange(of: segment) { _, next in
             if next == .square && squarePage.items.isEmpty && isSupported && isAuthenticatedSession {
-                Task { await loadSquare(page: 1, append: false) }
+                triggerSquareLoad(reset: true)
             }
         }
         .onChange(of: squareStatusFilter) { _, _ in
             if segment == .square && isSupported && isAuthenticatedSession {
-                Task { await loadSquare(page: 1, append: false) }
+                triggerSquareLoad(reset: true)
             }
+        }
+        .onDisappear {
+            squareLoadTask?.cancel()
+            squareLoadTask = nil
         }
         .task {
             loadCachedState()
+            if !campusFilterTouched, let cachedCampus = state.overview?.campusId {
+                selectedCampusId = cachedCampus
+            }
             await bootstrapSessionIfPossible()
         }
     }
@@ -477,6 +497,17 @@ public struct ErkeView: View {
 
     // MARK: - Square Segment
 
+    private var campusFilterOptions: [Int?] {
+        ErkeCampusFilter.buildCampusFilterIds(
+            userCampusId: state.overview?.campusId,
+            activities: squarePage.items
+        )
+    }
+
+    private var filteredSquareItems: [ErkeActivity] {
+        ErkeCampusFilter.filterActivities(squarePage.items, campusId: selectedCampusId)
+    }
+
     @ViewBuilder
     private var squareContent: some View {
         Section {
@@ -486,10 +517,34 @@ public struct ErkeView: View {
                 }
             }
             .pickerStyle(.segmented)
+
+            Picker(
+                "活动校区",
+                selection: Binding(
+                    get: { selectedCampusId },
+                    set: { newCampusId in
+                        campusFilterTouched = true
+                        selectedCampusId = newCampusId
+                        if segment == .square && isSupported && isAuthenticatedSession {
+                            let matched = ErkeCampusFilter.filterActivities(squarePage.items, campusId: newCampusId).count
+                            if squarePage.items.isEmpty {
+                                triggerSquareLoad(reset: true, targetCampusId: newCampusId)
+                            } else if newCampusId != nil && matched < Self.squareMinVisibleItems && squarePage.hasMore {
+                                triggerSquareLoad(reset: false, targetCampusId: newCampusId)
+                            }
+                        }
+                    }
+                )
+            ) {
+                ForEach(campusFilterOptions, id: \.self) { campusId in
+                    Text(ErkeCampusFilter.label(for: campusId)).tag(campusId)
+                }
+            }
+            .pickerStyle(.menu)
         }
 
-        if squarePage.items.isEmpty {
-            if isLoadingSquare {
+        if filteredSquareItems.isEmpty {
+            if isLoadingSquare || isLoadingMoreSquare {
                 Section {
                     HStack {
                         Spacer()
@@ -500,24 +555,48 @@ public struct ErkeView: View {
                 }
             } else {
                 emptyStateSection(
-                    title: "暂无广场活动",
-                    subtitle: isSupported ? "下拉刷新或登录账号后浏览近期可报名的第二课堂活动。" : "当前半开源构建未包含适配器。"
+                    title: selectedCampusId == nil ? "暂无广场活动" : "当前校区暂无匹配活动",
+                    subtitle: isSupported
+                        ? (selectedCampusId == nil
+                            ? "下拉刷新或登录账号后浏览近期可报名的第二课堂活动。"
+                            : "可尝试切换到「全部校区」或加载更多页面。")
+                        : "当前半开源构建未包含适配器。"
                 )
+
+                if selectedCampusId != nil && squarePage.hasMore {
+                    Section {
+                        Button {
+                            triggerSquareLoad(reset: false)
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("继续加载更多")
+                                    .foregroundStyle(theme.accent)
+                                Spacer()
+                            }
+                        }
+                    }
+                }
             }
         } else {
-            Section("活动广场（\(squarePage.total > 0 ? squarePage.total : squarePage.items.count)）") {
-                ForEach(squarePage.items) { activity in
+            let countLabel = selectedCampusId == nil
+                ? (squarePage.total > 0 ? squarePage.total : filteredSquareItems.count)
+                : filteredSquareItems.count
+            Section("活动广场（\(countLabel)）") {
+                ForEach(filteredSquareItems) { activity in
+                    let isOngoing = ErkeActivityVisualState.resolve(for: activity) == .ongoing
                     Button {
                         selectedActivity = activity
                     } label: {
                         activityRow(activity)
                     }
                     .tint(.primary)
+                    .listRowBackground(isOngoing ? theme.accent.opacity(0.08) : nil)
                 }
 
                 if squarePage.hasMore {
                     Button {
-                        Task { await loadSquare(page: squarePage.currentPage + 1, append: true) }
+                        triggerSquareLoad(reset: false)
                     } label: {
                         HStack {
                             Spacer()
@@ -537,11 +616,13 @@ public struct ErkeView: View {
     }
 
     private func activityRow(_ activity: ErkeActivity) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let visualState = ErkeActivityVisualState.resolve(for: activity)
+        let isEnded = visualState == .ended
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: GokeSpacing.sm) {
                 Text(activity.name)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isEnded ? .secondary : .primary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 statusBadge(for: activity)
@@ -552,7 +633,7 @@ public struct ErkeView: View {
                     Text("\(Self.formatPeriods(activity.periods)) 学时")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(isEnded ? .secondary : theme.accent)
                 }
                 if !activity.groupName.isEmpty {
                     Text(activity.groupName)
@@ -704,7 +785,7 @@ public struct ErkeView: View {
         }
 
         if segment == .square {
-            await loadSquare(page: 1, append: false)
+            await loadSquare(reset: true)
         } else {
             await refreshDashboardAndMyActivities()
         }
@@ -774,47 +855,91 @@ public struct ErkeView: View {
         }
     }
 
-    private func loadSquare(page: Int, append: Bool) async {
+    private func triggerSquareLoad(reset: Bool, targetCampusId: Int? = nil) {
+        let effectiveCampus = targetCampusId ?? selectedCampusId
+        if reset {
+            squareLoadTask?.cancel()
+        } else if isLoadingSquare || isLoadingMoreSquare {
+            return
+        }
+        squareLoadTask = Task {
+            await loadSquare(reset: reset, targetCampusId: effectiveCampus)
+        }
+    }
+
+    private func loadSquare(reset: Bool, targetCampusId: Int? = nil) async {
         guard isSupported else { return }
-        if append {
-            guard !isLoadingMoreSquare else { return }
-            isLoadingMoreSquare = true
-        } else {
+        if !reset && (isLoadingSquare || isLoadingMoreSquare) { return }
+
+        let effectiveCampus = targetCampusId ?? selectedCampusId
+        let token = squareRequestToken + 1
+        squareRequestToken = token
+
+        if reset {
             isLoadingSquare = true
+        } else {
+            isLoadingMoreSquare = true
         }
         defer {
-            isLoadingSquare = false
-            isLoadingMoreSquare = false
+            if squareRequestToken == token {
+                isLoadingSquare = false
+                isLoadingMoreSquare = false
+            }
         }
         errorMessage = nil
-        do {
-            let fetched = try await container.erkeClient.fetchSquareActivities(
-                page: page,
-                query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
-                status: squareStatusFilter.rawValue,
-                sortType: nil
-            )
-            if append {
-                var seen = Set(squarePage.items.map(\.id))
-                let merged = squarePage.items + fetched.items.filter { seen.insert($0.id).inserted }
+
+        var nextPage = reset ? 1 : squarePage.currentPage + 1
+        var accumulated = reset ? [] : squarePage.items
+        let initialMatched = ErkeCampusFilter.filterActivities(accumulated, campusId: effectiveCampus).count
+        var fetchedPages = 0
+
+        while !Task.isCancelled {
+            do {
+                let fetched = try await container.erkeClient.fetchSquareActivities(
+                    page: nextPage,
+                    query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    status: squareStatusFilter.rawValue,
+                    sortType: nil,
+                    pageSize: Self.squarePageSize
+                )
+                guard !Task.isCancelled, squareRequestToken == token else { return }
+
+                var seen = Set(accumulated.map(\.id))
+                let merged = accumulated + fetched.items.filter { seen.insert($0.id).inserted }
+                accumulated = merged
                 squarePage = ErkeActivityPage(
                     items: merged,
                     currentPage: fetched.currentPage,
                     lastPage: fetched.lastPage,
                     total: fetched.total
                 )
-            } else {
-                squarePage = fetched
+                fetchedPages += 1
+
+                let matchedCount = ErkeCampusFilter.filterActivities(accumulated, campusId: effectiveCampus).count
+                let needMore =
+                    effectiveCampus != nil
+                        && fetched.hasMore
+                        && fetchedPages < Self.squareMaxAutoPages
+                        && (reset ? matchedCount < Self.squareMinVisibleItems : matchedCount <= initialMatched)
+                if needMore {
+                    nextPage = fetched.currentPage + 1
+                } else {
+                    break
+                }
+            } catch let err as ErkeError where err.kind == .session || err.kind == .credentials {
+                if await trySilentRelogin() {
+                    continue
+                } else {
+                    errorMessage = err.localizedDescription
+                    showLoginSheet = true
+                    break
+                }
+            } catch is CancellationError {
+                break
+            } catch {
+                errorMessage = error.localizedDescription
+                break
             }
-        } catch let err as ErkeError where err.kind == .session || err.kind == .credentials {
-            if await trySilentRelogin() {
-                await loadSquare(page: page, append: append)
-            } else {
-                errorMessage = err.localizedDescription
-                showLoginSheet = true
-            }
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 
@@ -840,6 +965,8 @@ public struct ErkeView: View {
         isAuthenticatedSession = false
         state = ErkeState()
         squarePage = ErkeActivityPage()
+        selectedCampusId = nil
+        campusFilterTouched = false
         errorMessage = nil
         container.appGroup.userDefaults.removeObject(forKey: ErkeStorageKeys.stateCache)
         NotificationCenter.default.post(name: .gokeCampusErkeCacheDidChange, object: nil)

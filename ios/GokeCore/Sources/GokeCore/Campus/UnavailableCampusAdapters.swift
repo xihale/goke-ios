@@ -417,7 +417,8 @@ public struct UnavailableErkeAdapter: ErkeAdapter, Sendable {
         page: Int,
         query: String,
         status: String,
-        sortType: Int?
+        sortType: Int?,
+        pageSize: Int?
     ) async throws -> ErkeActivityPage {
         throw unsupported()
     }

@@ -71,6 +71,7 @@ public struct GokeApp: App {
     #endif
 
     @State private var container: AppContainer
+    @State private var showTelemetryNotice: Bool = false
     @State private var bgRefreshAlertReason: BackgroundRefreshAlertReason?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -132,7 +133,11 @@ public struct GokeApp: App {
                     )
                     await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
                     await container.backgroundOrchestrator.scheduleMaintenanceIfNeeded()
-                    await evaluateBackgroundRefreshPromptIfNeeded()
+                    if !container.settingsStore.settings.telemetryNoticeSeen {
+                        showTelemetryNotice = true
+                    } else {
+                        await evaluateBackgroundRefreshPromptIfNeeded()
+                    }
                     #if canImport(UIKit)
                     if let shortcutType = GokeAppDelegate.consumePendingShortcutType() {
                         _ = container.router.handleShortcutItemType(shortcutType)
@@ -141,6 +146,31 @@ public struct GokeApp: App {
                 }
                 .onOpenURL { url in
                     container.handleOpenURL(url)
+                }
+                .alert("匿名活跃统计说明", isPresented: $showTelemetryNotice) {
+                    Button("知道了，保持开启") {
+                        container.settingsStore.update {
+                            $0.telemetryEnabled = true
+                            $0.telemetryNoticeSeen = true
+                        }
+                        Task {
+                            await container.maybePingTelemetryDaily()
+                            await evaluateBackgroundRefreshPromptIfNeeded()
+                        }
+                    }
+                    Button("关闭统计", role: .cancel) {
+                        container.settingsStore.update {
+                            $0.telemetryEnabled = false
+                            $0.telemetryNoticeSeen = true
+                        }
+                        Task {
+                            await evaluateBackgroundRefreshPromptIfNeeded()
+                        }
+                    }
+                } message: {
+                    Text(
+                        "为了解各版本与系统的使用分布，工课默认开启「每日匿名活跃统计」：\n\n• 每天前台最多发送 1 次极简计数（仅含平台、渠道、版本号与系统版本）。\n• 不采集设备 ID、IP 不落盘，不包含课表、待办等任何个人数据，无第三方统计 SDK。\n• 异常报错堆栈仅在你主动点击「一键匿名上报」时才会上传并生成排查识别码。\n\n你现在就可以选择关闭，后续也可随时在「我的 → 关于」中调整。"
+                    )
                 }
                 .alert(
                     bgRefreshAlertReason?.title ?? "",

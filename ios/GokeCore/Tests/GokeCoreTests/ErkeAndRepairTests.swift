@@ -14,7 +14,7 @@ struct ErkeAndRepairTests {
         #expect(lastPage.hasMore == false)
 
         let state = ErkeState(
-            overview: ErkeOverview(studentName: "张三", entryYear: 2023, totalPeriods: 18.5, activitiesCount: 6),
+            overview: ErkeOverview(studentName: "张三", campusId: 1, entryYear: 2023, totalPeriods: 18.5, activitiesCount: 6),
             modules: [ErkeModuleProgress(id: 1, name: "思想成长", minPeriods: 8.0, earnedPeriods: 6.0)],
             myActivities: [activity],
             phase: .idle
@@ -22,6 +22,35 @@ struct ErkeAndRepairTests {
         let data = try JSONEncoder().encode(state)
         let decoded = try JSONDecoder().decode(ErkeState.self, from: data)
         #expect(decoded == state)
+        #expect(decoded.overview?.campusId == 1)
+    }
+
+    @Test("ErkeCampusFilter places user campus first, followed by all and remaining campuses")
+    func erkeCampusFilterOrderingAndFiltering() {
+        let activities = [
+            ErkeActivity(id: 1, name: "大学城活动", campusId: 1),
+            ErkeActivity(id: 2, name: "龙洞活动", campusId: 4),
+            ErkeActivity(id: 3, name: "未知校区活动", campusId: 9),
+        ]
+        let ids = ErkeCampusFilter.buildCampusFilterIds(userCampusId: 4, activities: activities)
+        #expect(ids == [4, nil, 1, 2, 3, 5, 9])
+
+        let noUserIds = ErkeCampusFilter.buildCampusFilterIds(userCampusId: nil, activities: [])
+        #expect(noUserIds == [nil, 1, 2, 3, 4, 5])
+
+        let filtered = ErkeCampusFilter.filterActivities(activities, campusId: 4)
+        #expect(filtered.map(\.id) == [2])
+        #expect(ErkeCampusFilter.filterActivities(activities, campusId: nil).count == 3)
+        #expect(ErkeCampusFilter.label(for: 1) == "大学城")
+        #expect(ErkeCampusFilter.label(for: nil) == "全部校区")
+    }
+
+    @Test("ErkeActivityVisualState classifies ongoing, upcoming, and ended activities")
+    func erkeActivityVisualStateClassification() {
+        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 1, name: "A", activityStatus: "ongoing")) == .ongoing)
+        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 2, name: "B", activityStatus: "ended")) == .ended)
+        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 3, name: "C", applyStatus: "报名中", activityStatus: "未开始")) == .ongoing)
+        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 4, name: "D", activityStatus: "not_started")) == .upcoming)
     }
 
     @Test("RepairOrder 14-day auto-complete and local completion rules")

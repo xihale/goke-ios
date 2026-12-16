@@ -47,6 +47,7 @@ public final class AppContainer {
     @ObservationIgnored let backgroundOrchestrator: BackgroundRefreshOrchestrator
     @ObservationIgnored let intentBridge: GokeIntentBridge
     @ObservationIgnored let errorLog: GokeErrorLog
+    @ObservationIgnored let telemetryClient: TelemetryClient
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher
 
@@ -146,6 +147,7 @@ public final class AppContainer {
         self.liveActivityManager = liveActivityManager
         self.intentBridge = intentBridge
         self.errorLog = errorLog
+        self.telemetryClient = TelemetryClient(environment: Self.makeTelemetryEnvironment())
         self.router = router
 
         // Zero synchronous SQLite WAL open, CREATE TABLE, or directory-creation I/O on @MainActor:
@@ -428,6 +430,7 @@ public final class AppContainer {
             self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
+            await self.maybePingTelemetryDaily()
         }
     }
 
@@ -475,6 +478,7 @@ public final class AppContainer {
             self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
+            await self.maybePingTelemetryDaily()
         }
     }
 
@@ -590,6 +594,75 @@ public final class AppContainer {
     func clearErrorLog() async {
         await errorLog.clear()
         await refreshErrorLog()
+    }
+
+    // MARK: - Anonymous Telemetry & One-Tap Error Upload
+
+    func maybePingTelemetryDaily() async {
+        guard !isInMemory else { return }
+        let st = settingsStore.settings
+        guard st.telemetryEnabled, st.telemetryNoticeSeen else { return }
+        if let pingedDay = await telemetryClient.maybePingDaily(
+            telemetryEnabled: st.telemetryEnabled,
+            telemetryNoticeSeen: st.telemetryNoticeSeen,
+            lastPingDay: st.lastTelemetryPingDay
+        ) {
+            settingsStore.update { $0.lastTelemetryPingDay = pingedDay }
+        }
+    }
+
+    func uploadErrorEntry(_ entry: GokeErrorEntry, note: String = "") async -> ErrorUploadResult {
+        let report = TelemetryErrorReport(
+            source: entry.source,
+            summary: entry.summary,
+            detail: entry.detail.isEmpty ? entry.summary : entry.detail,
+            fatal: entry.isFatal,
+            note: note
+        )
+        let result = await telemetryClient.uploadErrorReport(report)
+        if case .success(let code) = result {
+            await errorLog.markUploaded(id: entry.id, code: code)
+            await refreshErrorLog()
+        }
+        return result
+    }
+
+    private static func makeTelemetryEnvironment() -> TelemetryEnvironment {
+        let channel: String = {
+            if let configured = Bundle.main.infoDictionary?["GokeTelemetryChannel"] as? String {
+                let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !trimmed.isEmpty { return trimmed }
+            }
+            #if !DEBUG
+            if let receiptURL = Bundle.main.appStoreReceiptURL {
+                if receiptURL.lastPathComponent == "sandboxReceipt" {
+                    return "testflight"
+                }
+                if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil,
+                   FileManager.default.fileExists(atPath: receiptURL.path)
+                {
+                    return "appstore"
+                }
+            }
+            #endif
+            return "direct"
+        }()
+
+        #if canImport(UIKit)
+        let osVersion = "iOS \(UIDevice.current.systemVersion)"
+        let deviceModel = UIDevice.current.model
+        #else
+        let osVersion = "iOS"
+        let deviceModel = ""
+        #endif
+
+        return TelemetryEnvironment(
+            platform: "ios",
+            channel: channel,
+            version: GokeAppVersion.displayVersion,
+            os: osVersion,
+            deviceModel: deviceModel
+        )
     }
 
     /// Handles incoming `goke://` deep links or imported file URLs.
