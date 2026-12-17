@@ -24,6 +24,10 @@ keystore.properties
 scripts/server/
 scripts/xbuild.sh
 
+# Python bytecode
+__pycache__/
+*.py[cod]
+
 # Private reverse-engineered campus/hardware adapters (half-open-source)
 adapters/
 

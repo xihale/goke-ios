@@ -1549,6 +1549,46 @@ public struct GradesView: View {
                     }
                 }
                 .listRowBackground(theme.surface)
+
+                if let breakdown = grade.breakdown {
+                    let components = breakdown.activeComponents
+                    if !components.isEmpty {
+                        Section("成绩构成") {
+                            ForEach(components, id: \.label) { component in
+                                LabeledContent {
+                                    Text(component.score ?? "—")
+                                        .monospacedDigit()
+                                } label: {
+                                    if let weight = component.weight, !weight.isEmpty, weight != "0" {
+                                        Text("\(component.label)（\(weight)%）")
+                                            .monospacedDigit()
+                                    } else {
+                                        Text(component.label)
+                                    }
+                                }
+                            }
+                        }
+                        .listRowBackground(theme.surface)
+                    }
+
+                    if breakdown.hasMetadata {
+                        Section("录入信息") {
+                            if let recordedBy = breakdown.recordedBy?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !recordedBy.isEmpty
+                            {
+                                LabeledContent("录入教师", value: recordedBy)
+                            }
+                            if let recordedAt = breakdown.recordedAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !recordedAt.isEmpty
+                            {
+                                LabeledContent("录入时间") {
+                                    Text(recordedAt).monospacedDigit()
+                                }
+                            }
+                        }
+                        .listRowBackground(theme.surface)
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)

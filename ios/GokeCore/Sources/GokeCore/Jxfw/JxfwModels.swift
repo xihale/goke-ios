@@ -217,6 +217,126 @@ public struct JxfwExam: Sendable, Hashable, Codable {
 }
 
 /// Course grade row (`rows` element from `xskccjxx!getDataList.action`).
+/// 课程成绩分项构成与录入元数据（平时 / 实验 / 期中 / 期末 + 录入时间 / 教师）。
+public struct JxfwGradeBreakdown: Sendable, Hashable, Codable {
+    /// 单项成绩条目（用于 UI 展示过滤后的有效分项）。
+    public struct Component: Sendable, Hashable {
+        public var label: String
+        public var score: String?
+        public var weight: String?
+
+        public init(label: String, score: String? = nil, weight: String? = nil) {
+            self.label = label
+            self.score = score
+            self.weight = weight
+        }
+    }
+
+    public var usualScore: String?
+    public var usualWeight: String?
+    public var labScore: String?
+    public var labWeight: String?
+    public var midtermScore: String?
+    public var midtermWeight: String?
+    public var finalScore: String?
+    public var finalWeight: String?
+    public var recordedAt: String?
+    public var recordedBy: String?
+
+    public init(
+        usualScore: String? = nil,
+        usualWeight: String? = nil,
+        labScore: String? = nil,
+        labWeight: String? = nil,
+        midtermScore: String? = nil,
+        midtermWeight: String? = nil,
+        finalScore: String? = nil,
+        finalWeight: String? = nil,
+        recordedAt: String? = nil,
+        recordedBy: String? = nil
+    ) {
+        self.usualScore = usualScore
+        self.usualWeight = usualWeight
+        self.labScore = labScore
+        self.labWeight = labWeight
+        self.midtermScore = midtermScore
+        self.midtermWeight = midtermWeight
+        self.finalScore = finalScore
+        self.finalWeight = finalWeight
+        self.recordedAt = recordedAt
+        self.recordedBy = recordedBy
+    }
+
+    /// 某分项仅当 `score` 非空，或 `weight` 非空且不为 `"0"` 时视为有效（注意 `score="0", weight="10"` 是真实 0 分，必须展示）。
+    public static func isActiveComponent(score: String?, weight: String?) -> Bool {
+        let trimmedScore = score?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedScore.isEmpty { return true }
+        let trimmedWeight = weight?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedWeight.isEmpty else { return false }
+        if trimmedWeight == "0" { return false }
+        if let numeric = Double(trimmedWeight), numeric == 0.0 { return false }
+        return true
+    }
+
+    /// 按「平时 → 实验 → 期中 → 期末」顺序返回所有有效分项。
+    public var activeComponents: [Component] {
+        let candidates: [(String, String?, String?)] = [
+            ("平时", usualScore, usualWeight),
+            ("实验", labScore, labWeight),
+            ("期中", midtermScore, midtermWeight),
+            ("期末", finalScore, finalWeight),
+        ]
+        return candidates.compactMap { label, rawScore, rawWeight in
+            guard Self.isActiveComponent(score: rawScore, weight: rawWeight) else { return nil }
+            let cleanScore = rawScore?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanWeight = rawWeight?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Component(
+                label: label,
+                score: (cleanScore?.isEmpty == false) ? cleanScore : nil,
+                weight: (cleanWeight?.isEmpty == false) ? cleanWeight : nil
+            )
+        }
+    }
+
+    /// 是否包含录入时间或录入教师信息。
+    public var hasMetadata: Bool {
+        let time = recordedAt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let teacher = recordedBy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !time.isEmpty || !teacher.isEmpty
+    }
+
+    /// 是否存在任一可展示的有效分项或录入信息。
+    public var hasContent: Bool {
+        !activeComponents.isEmpty || hasMetadata
+    }
+}
+
+/// 查卷成绩明细行（纯领域模型，用于与主成绩列表做免教评解锁与分项合并）。
+public struct JxfwGradeReviewItem: Sendable, Hashable {
+    public var term: String
+    public var code: String
+    public var name: String
+    public var examType: String
+    public var score: String
+    public var breakdown: JxfwGradeBreakdown?
+
+    public init(
+        term: String,
+        code: String = "",
+        name: String,
+        examType: String = "",
+        score: String = "",
+        breakdown: JxfwGradeBreakdown? = nil
+    ) {
+        self.term = term
+        self.code = code
+        self.name = name
+        self.examType = examType
+        self.score = score
+        self.breakdown = breakdown
+    }
+}
+
 public struct JxfwGrade: Sendable, Hashable, Codable {
     public var term: String
     public var code: String
@@ -230,6 +350,8 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
     public var status: String
     /// 教务标记为「未评教」（`wpj=1`）：成绩被服务端隐藏，评教后才会返回。
     public var unevaluated: Bool = false
+    /// 分项成绩构成与录入元数据（平时/实验/期中/期末，可选）。
+    public var breakdown: JxfwGradeBreakdown? = nil
 
     public init(
         term: String,
@@ -242,7 +364,8 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         studyMode: String = "",
         examType: String = "",
         status: String = "",
-        unevaluated: Bool = false
+        unevaluated: Bool = false,
+        breakdown: JxfwGradeBreakdown? = nil
     ) {
         self.term = term
         self.code = code
@@ -255,10 +378,11 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         self.examType = examType
         self.status = status
         self.unevaluated = unevaluated
+        self.breakdown = breakdown
     }
 
     private enum CodingKeys: String, CodingKey {
-        case term, code, name, credit, score, gpa, category, studyMode, examType, status, unevaluated
+        case term, code, name, credit, score, gpa, category, studyMode, examType, status, unevaluated, breakdown
     }
 
     public init(from decoder: Decoder) throws {
@@ -273,8 +397,9 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
         self.studyMode = try c.decodeIfPresent(String.self, forKey: .studyMode) ?? ""
         self.examType = try c.decodeIfPresent(String.self, forKey: .examType) ?? ""
         self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
-        // 旧缓存（无 `unevaluated` 键）必须仍能解码，故用 decodeIfPresent 兜底 false。
+        // 旧缓存（无 `unevaluated` / `breakdown` 键）必须仍能解码，故用 decodeIfPresent 兜底。
         self.unevaluated = try c.decodeIfPresent(Bool.self, forKey: .unevaluated) ?? false
+        self.breakdown = try c.decodeIfPresent(JxfwGradeBreakdown.self, forKey: .breakdown)
     }
 
     public var filterKey: String { "\(term)|\(code)|\(name)" }
@@ -388,6 +513,28 @@ public enum JxfwParse {
         case "01": return "\(year)-\(year + 1) 第一学期"
         case "02": return "\(year)-\(year + 1) 第二学期"
         default: return termCode
+        }
+    }
+
+    /// 按广工 5.0 绩点口径由总评成绩推导绩点（用于未评教行补齐总分后的本地绩点推导）。
+    ///
+    /// - 数值解析成功：`< 60.0 -> 0.0`；`>= 60.0 -> round(clamp((v - 50) / 10, 0, 5) * 100) / 100`。
+    /// - 文本五级制兜底：`优秀 -> 4.5`、`良好 -> 3.5`、`中等 -> 2.5`、`及格 -> 1.5`、`不及格 -> 0.0`，其余 `nil`。
+    public static func deriveGpaFromScore(_ raw: String) -> Double? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let v = Double(trimmed), v.isFinite {
+            if v < 60.0 { return 0.0 }
+            let clamped = min(max((v - 50.0) / 10.0, 0.0), 5.0)
+            return (clamped * 100.0).rounded() / 100.0
+        }
+        switch trimmed {
+        case "优秀": return 4.5
+        case "良好": return 3.5
+        case "中等": return 2.5
+        case "及格": return 1.5
+        case "不及格": return 0.0
+        default: return nil
         }
     }
 
