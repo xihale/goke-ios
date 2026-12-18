@@ -470,6 +470,7 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
     public var remindMinutesList: [Int]
     public var recurrence: Recurrence?
     public var kind: EventKind
+    public var important: Bool
     public var source: Source
     public var updatedAt: Int64
     public var deletedAt: Int64?
@@ -481,6 +482,10 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
 
     public var isExam: Bool {
         kind == .EXAM
+    }
+
+    public var isImportant: Bool {
+        isExam || important
     }
 
     public init(
@@ -500,7 +505,8 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
         updatedAt: Int64 = 0,
         deletedAt: Int64? = nil,
         userId: String? = nil,
-        remindMinutesList: [Int] = []
+        remindMinutesList: [Int] = [],
+        important: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -515,6 +521,7 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
         self.remindMinutesList = Reminders.normalize(remindMinutesList)
         self.recurrence = recurrence
         self.kind = kind
+        self.important = important
         self.source = source
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
@@ -530,7 +537,7 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, start, end, allDay, location, note, colorIndex, category
-        case remindMinutes, remindMinutesList, recurrence, kind, source, updatedAt, deletedAt, userId
+        case remindMinutes, remindMinutesList, recurrence, kind, important, source, updatedAt, deletedAt, userId
     }
 
     public init(from decoder: Decoder) throws {
@@ -553,6 +560,7 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
         }
         self.recurrence = try c.decodeIfPresent(Recurrence.self, forKey: .recurrence)
         self.kind = try c.decodeIfPresent(EventKind.self, forKey: .kind) ?? .NORMAL
+        self.important = try c.decodeIfPresent(Bool.self, forKey: .important) ?? false
         self.source = try c.decodeIfPresent(Source.self, forKey: .source) ?? .MANUAL
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
@@ -574,6 +582,9 @@ public struct Event: Sendable, Hashable, Codable, Identifiable {
         try c.encode(remindMinutesList, forKey: .remindMinutesList)
         try c.encode(recurrence, forKey: .recurrence)
         try c.encode(kind, forKey: .kind)
+        if important {
+            try c.encode(important, forKey: .important)
+        }
         try c.encode(source, forKey: .source)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deletedAt, forKey: .deletedAt)
@@ -664,6 +675,7 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
     public var remindMinutes: Int?
     public var remindMinutesList: [Int]
     public var remindPersistent: Bool
+    public var important: Bool
     public var courseId: String?
     public var dueBeforeNextClass: Bool
     public var blockStart: LocalDateTime?
@@ -695,6 +707,14 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
         extra["kind"] == EventKind.EXAM.rawValue
             || id.hasPrefix("jxfw-exam/")
             || id.hasPrefix("jxfw-course-exam/")
+    }
+
+    public var isShow: Bool {
+        extra["kind"] == "SHOW"
+    }
+
+    public var isImportant: Bool {
+        isExam || important || extra["important"] == "true"
     }
 
     /// Returns a copy with updated course linkage and optional single-session week pin (`extra["courseWeek"]`).
@@ -745,7 +765,8 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
         updatedAt: Int64 = 0,
         deletedAt: Int64? = nil,
         userId: String? = nil,
-        remindMinutesList: [Int] = []
+        remindMinutesList: [Int] = [],
+        important: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -765,6 +786,7 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
         self.remindMinutes = remindMinutes
         self.remindMinutesList = Reminders.normalize(remindMinutesList)
         self.remindPersistent = remindPersistent
+        self.important = important
         self.courseId = courseId
         self.dueBeforeNextClass = dueBeforeNextClass
         self.blockStart = blockStart
@@ -788,6 +810,7 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, title, note, listId, tags, priority, startDate, due, dueHasTime, estimateMinutes
         case done, doneAt, dropped, parentId, `repeat`, remindMinutes, remindMinutesList, remindPersistent
+        case important
         case courseId, dueBeforeNextClass, blockStart, blockMinutes, sortOrder, source
         case extra, attachments, updatedAt, deletedAt, userId
     }
@@ -817,6 +840,7 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
             self.remindMinutesList = Reminders.normalize(primary: decodedRemindMinutes, list: [])
         }
         self.remindPersistent = try c.decodeIfPresent(Bool.self, forKey: .remindPersistent) ?? false
+        self.important = try c.decodeIfPresent(Bool.self, forKey: .important) ?? false
         self.courseId = try c.decodeIfPresent(String.self, forKey: .courseId)
         self.dueBeforeNextClass = try c.decodeIfPresent(Bool.self, forKey: .dueBeforeNextClass) ?? false
         self.blockStart = try c.decodeIfPresent(LocalDateTime.self, forKey: .blockStart)
@@ -850,6 +874,9 @@ public struct GokeTask: Sendable, Hashable, Codable, Identifiable {
         try c.encode(remindMinutes, forKey: .remindMinutes)
         try c.encode(remindMinutesList, forKey: .remindMinutesList)
         try c.encode(remindPersistent, forKey: .remindPersistent)
+        if important {
+            try c.encode(important, forKey: .important)
+        }
         try c.encode(courseId, forKey: .courseId)
         try c.encode(dueBeforeNextClass, forKey: .dueBeforeNextClass)
         try c.encode(blockStart, forKey: .blockStart)

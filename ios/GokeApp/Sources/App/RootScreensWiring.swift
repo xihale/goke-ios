@@ -112,6 +112,8 @@ struct GokeRouteDestinationView: View {
             WorkStudyView()
         case .repair:
             RepairView()
+        case .showSms:
+            ShowSmsView()
         case .calendarSync:
             CalendarSyncView()
         case .dataManagement:

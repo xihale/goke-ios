@@ -60,6 +60,7 @@ enum GokeRoute: Hashable, Sendable {
     case hotWaterBills
     case workStudy
     case repair
+    case showSms
     case calendarSync
     case dataManagement
     case importFile(url: URL? = nil)
@@ -475,6 +476,10 @@ public final class AppRouter {
 
         case "repair", "hqgl":
             setRoutes([.repair], in: .me)
+            return true
+
+        case "show", "showsms", "show-sms":
+            setRoutes([.showSms], in: .me)
             return true
 
         case "classrooms", "jwcwx":

@@ -491,8 +491,12 @@ actor ReminderScheduler {
             for occ in occurrences {
                 let isExam = occ.event.isExam
                 let isShift = occ.event.kind == .SHIFT
+                let isImportant = occ.event.important
                 let isHighPriority = isExam || isShift
-                let enabled = (isHighPriority && settings.remindExam) || (isShift && settings.remindCourse) || settings.remindEvent
+                let enabled = (isExam && settings.remindExam)
+                    || (isShift && (settings.remindExam || settings.remindCourse))
+                    || (isImportant && (settings.remindEvent || settings.remindExam))
+                    || settings.remindEvent
                 guard enabled else { continue }
 
                 let rawLeads = occ.event.effectiveRemindMinutes
@@ -519,7 +523,8 @@ actor ReminderScheduler {
                     } else {
                         leadText = lead == 0 ? "日程即将开始" : "\(Self.formatLeadTime(lead))后开始"
                     }
-                    let urgent = isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes
+                    let urgent = isImportant
+                        || (isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes)
                     let idSegment = isExam ? "exam.event" : (isShift ? "shift.event" : "event")
                     candidates.append(
                         PlannedReminder(
@@ -539,19 +544,29 @@ actor ReminderScheduler {
             }
         }
 
-        // 3. Task due & scheduled block reminders (multi-offset + exam tasks)
-        if settings.remindTask || settings.remindExam {
+        // 3. Task due & scheduled block reminders (multi-offset + exam/show/important tasks)
+        if settings.remindTask || settings.remindExam || settings.remindEvent {
             let sem = live.currentSemester
             let horizonCutoff = endDate.atTime(.endOfDay)
             for task in TaskLogic.topLevel(live.tasks) where !task.done && !task.dropped {
                 let isExam = task.isExam
-                let enabled = (isExam && settings.remindExam) || settings.remindTask
+                let isShow = task.isShow
+                let isImportant = task.isImportant
+                let enabled = (isExam && settings.remindExam)
+                    || (isShow && (settings.remindEvent || settings.remindExam))
+                    || (isImportant && (settings.remindTask || settings.remindEvent || settings.remindExam))
+                    || settings.remindTask
                 guard enabled else { continue }
 
                 let rawLeads = task.effectiveRemindMinutes
-                let defaultLeads: [Int] = isExam
-                    ? settings.effectiveExamRemindMinutes
-                    : (task.remindPersistent ? [0] : [])
+                let defaultLeads: [Int]
+                if isExam {
+                    defaultLeads = settings.effectiveExamRemindMinutes
+                } else if isShow {
+                    defaultLeads = ShowParser.defaultRemindMinutes
+                } else {
+                    defaultLeads = task.remindPersistent ? [0] : []
+                }
                 let leads = rawLeads.isEmpty ? defaultLeads : rawLeads
                 guard !leads.isEmpty else { continue }
 
@@ -562,14 +577,24 @@ actor ReminderScheduler {
                     exceptions: live.exceptions,
                     now: now
                 )
+                let showLocPart: String = {
+                    let loc = task.extra["location"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return loc.isEmpty ? "" : " · \(loc)"
+                }()
 
                 for lead in leads where lead >= 0 {
                     let urgent = task.remindPersistent
                         || task.priority >= 3
+                        || task.important
+                        || task.extra["important"] == "true"
                         || (isExam && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes)
                     let cat: ReminderCategory = isExam ? .exam : .task
 
-                    if let due = effDue, (task.dueHasTime || task.dueBeforeNextClass) {
+                    // Show tasks anchor all reminders to show start (`blockStart`); skip redundant `due` (+2h) reminders.
+                    if !(isShow && task.blockStart != nil),
+                       let due = effDue,
+                       (task.dueHasTime || task.dueBeforeNextClass)
+                    {
                         let fireAt = due.addingMinutes(-lead)
                         if fireAt > now && fireAt <= horizonCutoff {
                             let body = lead == 0
@@ -595,9 +620,18 @@ actor ReminderScheduler {
                     if let blockStart = task.blockStart {
                         let fireAt = blockStart.addingMinutes(-lead)
                         if fireAt > now && fireAt <= horizonCutoff {
-                            let body = lead == 0
-                                ? (isExam ? "考试即将开始" : "计划的时间块开始了")
-                                : (isExam ? "\(Self.formatLeadTime(lead))后开始考试" : "\(Self.formatLeadTime(lead))后进入计划时间块")
+                            let body: String
+                            let subtitle: String
+                            if isExam {
+                                body = lead == 0 ? "考试即将开始" : "\(Self.formatLeadTime(lead))后开始考试"
+                                subtitle = "考试 · \(blockStart.time.description)"
+                            } else if isShow {
+                                body = (lead == 0 ? "演出即将开演" : "\(Self.formatLeadTime(lead))后开演") + showLocPart
+                                subtitle = "演出 · \(blockStart.time.description)\(showLocPart)"
+                            } else {
+                                body = lead == 0 ? "计划的时间块开始了" : "\(Self.formatLeadTime(lead))后进入计划时间块"
+                                subtitle = "时间块 \(blockStart.time.description)"
+                            }
                             candidates.append(
                                 PlannedReminder(
                                     identifier: "\(Self.managedPrefix)\(isExam ? "exam.task" : "task").block.\(task.id).\(lead)",
@@ -606,7 +640,7 @@ actor ReminderScheduler {
                                     fireAt: fireAt,
                                     targetAt: blockStart,
                                     title: task.title,
-                                    subtitle: isExam ? "考试 · \(blockStart.time.description)" : "时间块 \(blockStart.time.description)",
+                                    subtitle: subtitle,
                                     body: body,
                                     timeSensitive: urgent,
                                     deepLink: "goke://task?id=\(task.id)"
@@ -626,11 +660,11 @@ actor ReminderScheduler {
         if sorted.count <= budget {
             return sorted
         }
-        // Prioritize exam reminders over ordinary reminders when hitting iOS's 60-slot cap.
-        let examItems = sorted.filter { $0.category == .exam }
-        let remaining = max(0, budget - examItems.count)
-        let otherItems = sorted.filter { $0.category != .exam }.prefix(remaining)
-        return (Array(examItems.prefix(budget)) + otherItems).sorted { lhs, rhs in
+        // Prioritize exam and time-sensitive important reminders over ordinary reminders when hitting iOS's 60-slot cap.
+        let priorityItems = sorted.filter { $0.category == .exam || $0.timeSensitive }
+        let remaining = max(0, budget - priorityItems.count)
+        let otherItems = sorted.filter { $0.category != .exam && !$0.timeSensitive }.prefix(remaining)
+        return (Array(priorityItems.prefix(budget)) + otherItems).sorted { lhs, rhs in
             if lhs.fireAt != rhs.fireAt { return lhs.fireAt < rhs.fireAt }
             return lhs.identifier < rhs.identifier
         }

@@ -443,6 +443,12 @@ struct MeView: View {
                 tint: toolTint,
                 route: .workStudy
             )
+            navRow(
+                "演出短信识别",
+                systemImage: "ticket",
+                tint: toolTint,
+                route: .showSms
+            )
         }
     }
 
@@ -976,6 +982,16 @@ private enum MeSettingsSearchCatalog {
             keywords: ["勤工俭学", "勤工助学", "工时", "排班", "薪酬", "xsgl", "workstudy"],
             systemImage: "briefcase",
             route: .workStudy,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "showSms",
+            title: "演出短信识别",
+            section: "校园工具",
+            subtitle: "识别开演提醒并建日程",
+            keywords: ["演出", "短信", "秀动", "大麦", "猫眼", "票星球", "摩天轮", "纷玩岛", "演唱会", "音乐节", "livehouse", "show"],
+            systemImage: "ticket",
+            route: .showSms,
             isTopLevel: true
         ),
         MeSettingsSearchItem(
