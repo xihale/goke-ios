@@ -229,16 +229,32 @@ struct JxfwTests {
         #expect(termOnly.weightedGpa == nil)
     }
 
-    @Test("JxfwSyncMapper isolates single-week exam remarks without flagging multi-week courses and self-heals legacy DB")
-    func examCourseAutoClassification() throws {
-        #expect(JxfwSyncMapper.isExamRemark("期中考试"))
-        #expect(JxfwSyncMapper.isExamRemark("随堂小测"))
-        #expect(JxfwSyncMapper.isExamRemark("Midterm"))
-        #expect(!JxfwSyncMapper.isExamRemark("第七章 软件测试"))
-        #expect(!JxfwSyncMapper.isExamRemark("期中考试复习"))
-        #expect(!JxfwSyncMapper.isExamRemark("期末考试答疑"))
-
+    @Test("JxfwSyncMapper keeps remark-annotated lessons as normal courses and cleans up legacy remark-exam records")
+    func examRemarkDoesNotAutoClassifyAndCleansLegacyRemarkExams() throws {
         let sem = Semester(id: "sem-ex", name: "Term", week1Monday: LocalDate(year: 2026, month: 8, day: 31))
+        let legacyRemarkExam = Course(
+            id: JxfwSyncMapper.remarkExamCourseId(
+                term: "202601",
+                week: 16,
+                day: 4,
+                periods: [3, 4],
+                name: "数字逻辑"
+            ),
+            semesterId: sem.id,
+            name: "期末考试：数字逻辑",
+            room: "教1-201",
+            dayOfWeek: 4,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: [16],
+            colorIndex: JxfwSyncMapper.examColorIndex,
+            note: "期末考试",
+            source: .IMPORT,
+            kind: .EXAM,
+            remindPersistent: true
+        )
+        let initial = AppSnapshot(semesters: [sem], courses: [legacyRemarkExam])
+
         let lessons = [
             JxfwLesson(
                 kcmc: "数字逻辑",
@@ -253,25 +269,23 @@ struct JxfwTests {
             16: [JxfwInstance(kcmc: "数字逻辑", jcdm2: "03,04", xq: "4", jxcdmc: "教1-201", sknrjj: "期末考试")],
         ]
         let plan = JxfwSyncMapper.fullImport(
-            snapshot: AppSnapshot(semesters: [sem]),
+            snapshot: initial,
             semester: sem,
             term: "202601",
             lessons: lessons,
             weekInstances: weekInstances,
             now: 100
         )
-        let snap = AppSnapshot(semesters: [sem]).applying(plan.changeSet, at: 100)
+        let snap = initial.applying(plan.changeSet, at: 100)
 
         let logicRegular = try #require(snap.live().courses.first(where: { $0.id.hasPrefix(JxfwSyncMapper.coursePrefix) && $0.name == "数字逻辑" }))
         #expect(logicRegular.kind == .NORMAL)
         #expect(!logicRegular.isExam)
-        #expect(logicRegular.weeks == Set(1...15))
+        #expect(logicRegular.weeks == Set(1...16))
+        #expect(logicRegular.note.contains("第16周：期末考试"))
 
-        let logicExam = try #require(snap.live().courses.first(where: { $0.id.hasPrefix(JxfwSyncMapper.remarkExamCoursePrefix) }))
-        #expect(logicExam.kind == .EXAM)
-        #expect(logicExam.isExam)
-        #expect(logicExam.weeks == [16])
-        #expect(logicExam.name == "期末考试：数字逻辑")
+        // Legacy jxfw-remark-exam/ record must be cleaned up on sync.
+        #expect(!snap.live().courses.contains(where: { $0.id.hasPrefix(JxfwSyncMapper.remarkExamCoursePrefix) }))
 
         let se = try #require(snap.live().courses.first(where: { $0.name == "软件工程" }))
         #expect(se.kind == .NORMAL)

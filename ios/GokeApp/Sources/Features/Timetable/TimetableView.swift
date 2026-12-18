@@ -79,6 +79,7 @@ private enum TimetableActiveSheet: Identifiable {
     case importShift
     case createSemester
     case previewCourse(CourseOccurrence)
+    case singleCourseEdit(courseId: String, focusWeek: Int)
     case emptySlot(EmptySlotDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
     case quickSlot(QuickSlotDraft)
@@ -93,6 +94,7 @@ private enum TimetableActiveSheet: Identifiable {
         case .importShift: "importShift"
         case .createSemester: "createSemester"
         case .previewCourse(let occ): "preview:\(occ.id)"
+        case .singleCourseEdit(let courseId, let focusWeek): "singleCourseEdit:\(courseId):\(focusWeek)"
         case .emptySlot(let draft): "empty:\(draft.id)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
         case .quickSlot(let draft): "quick:\(draft.id)"
@@ -105,6 +107,7 @@ private enum TimetableActiveSheet: Identifiable {
 
 private enum PendingTimetableSheetAction {
     case openTask(String)
+    case openSingleCourseEdit(courseId: String, focusWeek: Int)
     case openCourseEdit(String)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
@@ -493,8 +496,8 @@ struct TimetableView: View {
                 CourseQuickPreviewSheet(
                     occurrence: occ,
                     semester: currentSemester,
-                    onEditCourse: { courseId in
-                        pendingSheetAction = .openCourseEdit(courseId)
+                    onEditCourse: { courseId, focusWeek in
+                        pendingSheetAction = .openSingleCourseEdit(courseId: courseId, focusWeek: focusWeek)
                         activeSheet = nil
                     },
                     onCancelWeek: { targetOcc in
@@ -519,6 +522,17 @@ struct TimetableView: View {
                     }
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
+
+            case .singleCourseEdit(let courseId, let focusWeek):
+                SingleCourseEditView(
+                    courseId: courseId,
+                    focusWeek: focusWeek,
+                    onManageAllSlots: { id in
+                        pendingSheetAction = .openCourseEdit(id)
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: Set([.large]))
 
             case .emptySlot(let draft):
                 CourseEditView(
@@ -752,6 +766,8 @@ struct TimetableView: View {
         switch action {
         case .openTask(let taskId):
             router.present(.todoEdit(taskId: taskId))
+        case .openSingleCourseEdit(let courseId, let focusWeek):
+            activeSheet = .singleCourseEdit(courseId: courseId, focusWeek: focusWeek)
         case .openCourseEdit(let courseId):
             router.push(.courseEdit(courseId: courseId))
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
@@ -3584,7 +3600,7 @@ private enum TimetableTextFitter {
 private struct CourseQuickPreviewSheet: View {
     let occurrence: CourseOccurrence
     let semester: Semester?
-    let onEditCourse: (String) -> Void
+    let onEditCourse: (String, Int) -> Void
     let onCancelWeek: (CourseOccurrence) -> Void
     let onStartReschedule: (CourseOccurrence) -> Void
     let onRestoreOriginal: (CourseOccurrence) -> Void
@@ -3921,7 +3937,7 @@ private struct CourseQuickPreviewSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("编辑") {
-                    onEditCourse(currentCourse.id)
+                    onEditCourse(currentCourse.id, occurrence.originalWeek)
                 }
                 .fontWeight(.semibold)
             }

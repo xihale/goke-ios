@@ -87,19 +87,6 @@ public enum JxfwSyncMapper {
         let room: String
     }
 
-    private struct WeekSlotKey: Hashable {
-        let week: Int
-        let slot: Slot
-    }
-
-    private struct CourseExamSpec {
-        var week: Int
-        var slot: Slot
-        var teacher: String
-        var room: String
-        var remark: String
-    }
-
     private struct OfficialExamEntry {
         let raw: JxfwExam
         var course: Course
@@ -154,18 +141,6 @@ public enum JxfwSyncMapper {
         name: String
     ) -> String {
         "\(remarkExamCoursePrefix)\(term)/\(week)/\(day)/\(periodKey(periods))/\(name)"
-    }
-
-    private static func examLabelFromRemark(_ remark: String) -> String {
-        if remark.contains("期中") && remark.contains("测") && !remark.contains("考") { return "期中测验" }
-        if remark.contains("期中") { return "期中考试" }
-        if remark.contains("期末") && remark.contains("测") && !remark.contains("考") { return "期末测验" }
-        if remark.contains("期末") { return "期末考试" }
-        if remark.contains("随堂") && remark.contains("考") { return "随堂考试" }
-        if remark.contains("随堂") { return "随堂测验" }
-        if remark.contains("补考") { return "补考" }
-        if remark.contains("机考") || remark.contains("机试") || remark.contains("上机") { return "上机考试" }
-        return "考试"
     }
 
     private static func shortenExamBadge(_ badgeFull: String) -> String {
@@ -270,25 +245,6 @@ public enum JxfwSyncMapper {
 
     public static func isSameCourseForExam(_ examName: String, _ courseName: String) -> Bool {
         ExamTextHelper.isSameCourseForExam(examName, courseName)
-    }
-
-    /// Returns true if a course remark represents an exam/quiz arrangement while filtering out
-    /// review/Q&A/cancellation notices and software testing topics.
-    public static func isExamRemark(_ remark: String) -> Bool {
-        ExamTextHelper.isExamRemark(remark)
-    }
-
-    /// Classifies a course as `EventKind.EXAM` if its name or any note line matches exam keywords.
-    public static func shouldClassifyCourseAsExam(name: String, note: String) -> Bool {
-        if isExamRemark(name) { return true }
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedNote.isEmpty else { return false }
-        return trimmedNote
-            .components(separatedBy: .newlines)
-            .contains { line in
-                let content = CourseNotes.stripWeekPrefix(line)
-                return !content.isEmpty && isExamRemark(content)
-            }
     }
 
     public static func extractExamSeat(from note: String) -> String? {
@@ -442,9 +398,6 @@ public enum JxfwSyncMapper {
         var orderedKeys: [AssignmentKey] = []
         var weeksByKey: [AssignmentKey: Set<Int>] = [:]
         var remarksByKey: [AssignmentKey: [Int: String]] = [:]
-        var orderedExamKeys: [WeekSlotKey] = []
-        var courseExams: [WeekSlotKey: CourseExamSpec] = [:]
-        var coveredWeekSlots: Set<WeekSlotKey> = []
 
         for lesson in lessons {
             guard let day = JxfwParse.dayOfWeek(lesson.xq) else { continue }
@@ -456,8 +409,6 @@ public enum JxfwSyncMapper {
             let baseRemark = lesson.remark
 
             for w in JxfwParse.weeks(lesson.zcs).sorted() {
-                let wsKey = WeekSlotKey(week: w, slot: slot)
-                coveredWeekSlots.insert(wsKey)
                 let resolved = resolvedByWeek[w]?[slot]
                 let teacher = (resolved?.0.isEmpty == false) ? resolved!.0 : baseTeacher
                 let room = (resolved?.1.isEmpty == false) ? resolved!.1 : baseRoom
@@ -471,19 +422,6 @@ public enum JxfwSyncMapper {
                     kcbh: lesson.kcbh
                 ) {
                     backfillExamFromSlot(&officialExamEntries[officialIdx], slot: slot, teacher: teacher, room: room)
-                    continue
-                }
-
-                if isExamRemark(remark) {
-                    if var prev = courseExams[wsKey] {
-                        prev.teacher = mergeParts(prev.teacher, teacher, separator: "、")
-                        prev.room = mergeParts(prev.room, room, separator: ",")
-                        prev.remark = mergeParts(prev.remark, remark, separator: " · ")
-                        courseExams[wsKey] = prev
-                    } else {
-                        orderedExamKeys.append(wsKey)
-                        courseExams[wsKey] = CourseExamSpec(week: w, slot: slot, teacher: teacher, room: room, remark: remark)
-                    }
                     continue
                 }
 
@@ -501,24 +439,6 @@ public enum JxfwSyncMapper {
                         perWeek[w] = remark
                     }
                     remarksByKey[key] = perWeek
-                }
-            }
-        }
-
-        // Also promote weekly-only exam remark rows not present in full-semester `lessons`.
-        for w in resolvedByWeek.keys.sorted() {
-            guard let bySlot = resolvedByWeek[w] else { continue }
-            for (slot, detail) in bySlot {
-                let wsKey = WeekSlotKey(week: w, slot: slot)
-                guard !coveredWeekSlots.contains(wsKey) else { continue }
-                if matchOfficialExamIndex(entries: officialExamEntries, cal: cal, week: w, slot: slot) != nil {
-                    continue
-                }
-                if isExamRemark(detail.2) {
-                    if courseExams[wsKey] == nil {
-                        orderedExamKeys.append(wsKey)
-                    }
-                    courseExams[wsKey] = CourseExamSpec(week: w, slot: slot, teacher: detail.0, room: detail.1, remark: detail.2)
                 }
             }
         }
@@ -560,10 +480,9 @@ public enum JxfwSyncMapper {
             }
             let template = existing ?? liveImportedByName[key.slot.name]
             let importedNote = formatCourseRemarks(weeks: weeks, remarksByWeek: remarksByKey[key] ?? [:])
-            let cleanTemplateNote = stripStaleExamRemarkLines(template?.note ?? "")
-            let effectiveNote = importedNote.isEmpty ? cleanTemplateNote : importedNote
-            // Regular jxfw-course/ records are NEVER marked as .EXAM across the semester;
-            // exams live exclusively in single-week jxfw-exam-course/ and jxfw-remark-exam/ courses.
+            let effectiveNote = importedNote.isEmpty ? (template?.note ?? "") : importedNote
+            // Regular jxfw-course/ records are never auto-classified as .EXAM from remarks;
+            // official exams live in single-week jxfw-exam-course/ courses.
             let want = Course(
                 id: id,
                 semesterId: semester.id,
@@ -592,8 +511,7 @@ public enum JxfwSyncMapper {
                 merged.startPeriod = want.startPeriod
                 merged.endPeriod = want.endPeriod
                 merged.weeks = want.weeks
-                let cleanedExistingNote = stripStaleExamRemarkLines(existing.note)
-                merged.note = mergeCourseNote(existingNote: cleanedExistingNote, importedNote: importedNote)
+                merged.note = mergeCourseNote(existingNote: existing.note, importedNote: importedNote)
                 // Self-heal regular imported courses previously misclassified as .EXAM by older builds.
                 if existing.kind == .EXAM {
                     merged.kind = .NORMAL
@@ -633,14 +551,7 @@ public enum JxfwSyncMapper {
             )
         }
 
-        let remarkExamCourses: [Course] = orderedExamKeys.compactMap { wsKey in
-            guard let spec = courseExams[wsKey] else { return nil }
-            let date = cal.dateOf(week: spec.week, dayOfWeek: spec.slot.day)
-            if hasOfficialExamMatch(exams: exams, date: date, courseName: spec.slot.name) {
-                return nil
-            }
-            return remarkExamCourse(term: term, semester: effectiveSem, spec: spec)
-        }
+        // Clean up legacy remark-derived exam courses (`jxfw-remark-exam/`) and tasks (`jxfw-course-exam/`).
         changes.append(
             contentsOf: syncExamCourses(
                 snapshot: snapshot,
@@ -648,7 +559,7 @@ public enum JxfwSyncMapper {
                 scopePrefix: remarkExamCoursePrefix,
                 legacyTaskPrefix: courseExamPrefix,
                 legacyCoursePrefix: nil,
-                wantCourses: remarkExamCourses
+                wantCourses: []
             )
         )
 
@@ -661,7 +572,7 @@ public enum JxfwSyncMapper {
                 changes: changes
             ),
             courseCount: orderedKeys.count,
-            examCount: (exams?.count ?? 0) + remarkExamCourses.count
+            examCount: exams?.count ?? 0
         )
     }
 
@@ -807,48 +718,6 @@ public enum JxfwSyncMapper {
         {
             entry.course.teacher = teacher
         }
-    }
-
-    private static func hasOfficialExamMatch(
-        exams: [JxfwExam]?,
-        date: LocalDate,
-        courseName: String
-    ) -> Bool {
-        guard let exams, !exams.isEmpty else { return false }
-        let dateStr = date.description
-        return exams.contains { ex in
-            ex.ksrq.trimmingCharacters(in: .whitespacesAndNewlines) == dateStr
-                && isSameCourseForExam(ex.kcmc, courseName)
-        }
-    }
-
-    private static func remarkExamCourse(
-        term: String,
-        semester: Semester,
-        spec: CourseExamSpec
-    ) -> Course {
-        Course(
-            id: remarkExamCourseId(
-                term: term,
-                week: spec.week,
-                day: spec.slot.day,
-                periods: spec.slot.periods,
-                name: spec.slot.name
-            ),
-            semesterId: semester.id,
-            name: "\(examLabelFromRemark(spec.remark))：\(spec.slot.name)",
-            teacher: spec.teacher,
-            room: spec.room,
-            dayOfWeek: spec.slot.day,
-            startPeriod: spec.slot.periods.first ?? 1,
-            endPeriod: spec.slot.periods.last ?? 1,
-            weeks: [spec.week],
-            colorIndex: examColorIndex,
-            note: spec.remark,
-            source: .IMPORT,
-            kind: .EXAM,
-            remindPersistent: true
-        )
     }
 
     /// Returns `true` if any academic-owned field differs between `before` and `after`
@@ -1077,7 +946,6 @@ public enum JxfwSyncMapper {
             var fixed = badCourse
             fixed.kind = .NORMAL
             fixed.remindPersistent = false
-            fixed.note = stripStaleExamRemarkLines(badCourse.note)
             if fixed != badCourse {
                 changes.append(.modify(before: .course(badCourse), after: .course(fixed)))
             }
@@ -1226,8 +1094,6 @@ public enum JxfwSyncMapper {
         var actualRooms: [Slot: [String]] = [:]
         var actualTeachers: [Slot: [String]] = [:]
         var actualRemarks: [Slot: [String]] = [:]
-        var examSpecOrder: [Slot] = []
-        var examSpecs: [Slot: CourseExamSpec] = [:]
         var officialExamSlots: Set<Slot> = []
 
         for inst in instances {
@@ -1252,35 +1118,21 @@ public enum JxfwSyncMapper {
                 continue
             }
             let remark = inst.remark
-            if isExamRemark(remark) {
-                let teacher = cleanTeacher(inst.teaxms)
-                let room = parseRoomsOrdered(inst.jxcdmc).joined(separator: ",")
-                if var prev = examSpecs[slot] {
-                    prev.teacher = mergeParts(prev.teacher, teacher, separator: "、")
-                    prev.room = mergeParts(prev.room, room, separator: ",")
-                    prev.remark = mergeParts(prev.remark, remark, separator: " · ")
-                    examSpecs[slot] = prev
-                } else {
-                    examSpecOrder.append(slot)
-                    examSpecs[slot] = CourseExamSpec(week: week, slot: slot, teacher: teacher, room: room, remark: remark)
-                }
-            } else {
-                if actualRooms[slot] == nil {
-                    actualOrder.append(slot)
-                    actualRooms[slot] = []
-                    actualTeachers[slot] = []
-                    actualRemarks[slot] = []
-                }
-                appendUnique(parseRoomsOrdered(inst.jxcdmc), to: &actualRooms[slot]!)
-                appendUnique(cleanTeachers(inst.teaxms), to: &actualTeachers[slot]!)
-                if !remark.isEmpty {
-                    appendUnique([remark], to: &actualRemarks[slot]!)
-                }
+            if actualRooms[slot] == nil {
+                actualOrder.append(slot)
+                actualRooms[slot] = []
+                actualTeachers[slot] = []
+                actualRemarks[slot] = []
+            }
+            appendUnique(parseRoomsOrdered(inst.jxcdmc), to: &actualRooms[slot]!)
+            appendUnique(cleanTeachers(inst.teaxms), to: &actualTeachers[slot]!)
+            if !remark.isEmpty {
+                appendUnique([remark], to: &actualRemarks[slot]!)
             }
         }
 
         // Safety valve: never cancel the entire week if jxfw returns an empty weekly response.
-        if actualRooms.isEmpty && examSpecs.isEmpty && officialExamSlots.isEmpty && !predicted.isEmpty {
+        if actualRooms.isEmpty && officialExamSlots.isEmpty && !predicted.isEmpty {
             return JxfwPlan(
                 changeSet: ChangeSet(
                     id: idGenerator(),
@@ -1303,9 +1155,9 @@ public enum JxfwSyncMapper {
             wantExceptions[ex.id] = ex
         }
 
-        // Cancel regular sessions replaced by official in-class exams or weekly exam remarks.
+        // Cancel regular sessions replaced by official in-class exams.
         var examCancelledSlots: Set<Slot> = []
-        for slot in examSpecOrder + Array(officialExamSlots) {
+        for slot in officialExamSlots {
             guard let course = predicted[slot], !course.userModified else { continue }
             let id = exceptionId(courseId: course.id, week: week)
             putException(CourseException(id: id, courseId: course.id, week: week, type: .CANCEL))
@@ -1500,14 +1352,7 @@ public enum JxfwSyncMapper {
                 )
             )
         }
-        let weekRemarkExams: [Course] = examSpecOrder.compactMap { slot in
-            guard let spec = examSpecs[slot] else { return nil }
-            let date = cal.dateOf(week: spec.week, dayOfWeek: spec.slot.day)
-            if hasOfficialExamMatch(exams: exams, date: date, courseName: spec.slot.name) {
-                return nil
-            }
-            return remarkExamCourse(term: term, semester: semester, spec: spec)
-        }
+        // Clean up legacy weekly remark-derived exam records (`jxfw-remark-exam/<term>/<week>/`).
         changes.append(
             contentsOf: syncExamCourses(
                 snapshot: snapshot,
@@ -1515,7 +1360,7 @@ public enum JxfwSyncMapper {
                 scopePrefix: "\(remarkExamCoursePrefix)\(term)/\(week)/",
                 legacyTaskPrefix: "\(courseExamPrefix)\(term)/\(week)/",
                 legacyCoursePrefix: nil,
-                wantCourses: weekRemarkExams
+                wantCourses: []
             )
         )
 
@@ -1528,7 +1373,7 @@ public enum JxfwSyncMapper {
                 changes: changes
             ),
             courseCount: actualRooms.count,
-            examCount: (exams?.count ?? 0) + weekRemarkExams.count,
+            examCount: exams?.count ?? 0,
             exceptionCount: wantExceptions.count,
             extraCount: extra
         )
@@ -1604,26 +1449,6 @@ public enum JxfwSyncMapper {
             let ws = weeksByRemark[remark] ?? []
             return "第\(WeekSets.format(ws))周：\(remark)"
         }.joined(separator: "\n")
-    }
-
-    private static func stripStaleExamRemarkLines(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        let kept = trimmed
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { line in
-                guard !line.isEmpty else { return false }
-                let ns = line as NSString
-                let range = NSRange(location: 0, length: ns.length)
-                let isWeekRemark = weekRemarkLineRegex.firstMatch(in: line, range: range) != nil
-                if isWeekRemark {
-                    let content = CourseNotes.stripWeekPrefix(line)
-                    return !isExamRemark(content)
-                }
-                return !isExamRemark(line)
-            }
-        return kept.joined(separator: "\n")
     }
 
     private static func mergeWeeklyCourseNote(

@@ -30,6 +30,7 @@ struct CourseDetailView: View {
     @State private var isAllNotesExpanded: Bool = false
     @State private var showDeleteConfirm: Bool = false
     @State private var showExceptionSheet: Bool = false
+    @State private var showSingleEditSheet: Bool = false
 
     init(courseId: String) {
         self.courseId = courseId
@@ -86,7 +87,11 @@ struct CourseDetailView: View {
             if let course {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("编辑") {
-                        router.push(.courseEdit(courseId: course.id))
+                        if defaultFocusWeek(for: course) != nil {
+                            showSingleEditSheet = true
+                        } else {
+                            router.push(.courseEdit(courseId: course.id))
+                        }
                     }
                 }
             }
@@ -114,6 +119,28 @@ struct CourseDetailView: View {
                 .gokeSheet(detents: Set([.medium, .large]))
             }
         }
+        .sheet(isPresented: $showSingleEditSheet) {
+            if let course, let focusWeek = defaultFocusWeek(for: course) {
+                SingleCourseEditView(
+                    courseId: course.id,
+                    focusWeek: focusWeek,
+                    onManageAllSlots: { id in
+                        router.push(.courseEdit(courseId: id))
+                    }
+                )
+                .gokeSheet(detents: Set([.large]))
+            }
+        }
+    }
+
+    private func defaultFocusWeek(for course: Course) -> Int? {
+        if let sem = semester {
+            let currentWeek = SemesterCalendar(semester: sem).currentWeek(today: .today())
+            if course.weeks.contains(currentWeek) {
+                return currentWeek
+            }
+        }
+        return course.weeks.min()
     }
 
     private func detailList(course: Course) -> some View {
