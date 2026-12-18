@@ -178,8 +178,8 @@ public struct AppUpdateInfo: Sendable, Equatable, Hashable, Codable {
 
 /// Pure-Swift iOS release selector and sideload URL builder backed by GitHub Releases.
 public enum UpdateChecker: Sendable {
-    public static let githubReleasesAPIURLString = "https://api.github.com/repos/xihale/goke/releases?per_page=20"
-    public static let githubReleasesPageURLString = "https://github.com/xihale/goke/releases"
+    public static let githubReleasesAPIURLString = "https://api.github.com/repos/xihale/goke-ios/releases?per_page=20"
+    public static let githubReleasesPageURLString = "https://github.com/xihale/goke-ios/releases"
     public static let defaultSourceJSONURL = "https://goke.xeed.ink/altstore.json"
     public static var defaultSideStoreSourceJSONURL: String { defaultSourceJSONURL }
     public static let iosTagPrefix = "ios-v"

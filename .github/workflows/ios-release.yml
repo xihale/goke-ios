@@ -260,24 +260,25 @@ jobs:
               --from-github-releases \
               --add-release \
               --repo "$GH_REPO" \
+              --extra-repo "xihale/goke" \
               --tag "$TAG_NAME" \
               --ipa-url "$IPA_URL" \
               --ipa-size "$IPA_SIZE" \
               --date "$RELEASE_DATE" \
               --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
-              --output landing/altstore.json
-            python3 -m json.tool landing/altstore.json >/dev/null
-            gh release upload "$TAG_NAME" landing/altstore.json --clobber
-            if ! git diff --quiet -- landing/altstore.json; then
+              --output altstore.json
+            python3 -m json.tool altstore.json >/dev/null
+            gh release upload "$TAG_NAME" altstore.json --clobber
+            if ! git diff --quiet -- altstore.json; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add landing/altstore.json
-              git commit -m "chore(landing): update altstore.json for ${TAG_NAME}"
+              git add altstore.json
+              git commit -m "chore(altstore): update altstore.json for ${TAG_NAME}"
               if git pull --rebase origin main && git push origin main; then
-                echo "Updated landing/altstore.json on main."
+                echo "Updated altstore.json on main."
               else
                 git rebase --abort 2>/dev/null || true
-                echo "::warning::无法自动同步 landing/altstore.json 到 main（可能存在变基冲突或受分支保护限制）；已上传至 Release 附件。"
+                echo "::warning::无法自动同步 altstore.json 到 main（可能存在变基冲突或受分支保护限制）；已上传至 Release 附件。"
               fi
             fi
           )

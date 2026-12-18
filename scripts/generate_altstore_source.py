@@ -41,14 +41,14 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from sync_ios_version import parse_version_string  # noqa: E402
 
-DEFAULT_REPO = "xihale/goke"
-DEFAULT_OUTPUT = REPO_ROOT / "landing" / "altstore.json"
+DEFAULT_REPO = "xihale/goke-ios"
+DEFAULT_OUTPUT = REPO_ROOT / "altstore.json"
 INFO_PLIST_PATH = REPO_ROOT / "ios" / "GokeApp" / "Resources" / "Info.plist"
 ENTITLEMENTS_PATH = REPO_ROOT / "ios" / "GokeApp" / "Resources" / "GokeApp.entitlements"
 
 CANONICAL_WEBSITE = "https://goke.xeed.ink/"
 CANONICAL_ICON_URL = (
-    "https://raw.githubusercontent.com/xihale/goke/main/ios/GokeApp/Resources/AppIcon.png"
+    "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png"
 )
 TINT_COLOR = "#2E776C"
 MIN_OS_VERSION = "17.0"
@@ -272,6 +272,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help=f"GitHub repository in owner/name format (default: {DEFAULT_REPO})",
     )
     parser.add_argument(
+        "--extra-repo",
+        action="append",
+        default=[],
+        help="Additional legacy GitHub repository (owner/name) to merge ios-v* releases from.",
+    )
+    parser.add_argument(
         "--from-github-releases",
         action="store_true",
         help="Fetch ios-v* releases with .ipa assets from GitHub Releases API.",
@@ -310,6 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     versions: list[dict[str, Any]] = []
 
     if args.from_github_releases:
+        for extra in args.extra_repo:
+            if extra and extra != args.repo:
+                versions.extend(fetch_github_ios_releases(extra))
         versions.extend(fetch_github_ios_releases(args.repo))
     else:
         versions.extend(load_existing_versions(args.output))
