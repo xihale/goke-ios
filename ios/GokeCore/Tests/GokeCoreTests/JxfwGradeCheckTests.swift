@@ -1,0 +1,181 @@
+import Foundation
+import Testing
+@testable import GokeCore
+@testable import GokeCoreModel
+
+@Suite("Post-Exam Automatic Grade Check")
+struct JxfwGradeCheckTests {
+    private let sem = Semester(
+        id: "sem-1",
+        name: "2026-2027 第一学期",
+        week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+        totalWeeks: 18,
+        updatedAt: 1
+    )
+
+    private func examEvent(
+        id: String,
+        title: String,
+        start: LocalDateTime,
+        end: LocalDateTime
+    ) -> Event {
+        Event(
+            id: id,
+            title: title,
+            start: start,
+            end: end,
+            kind: .EXAM,
+            updatedAt: 1
+        )
+    }
+
+    @Test("Non-exam courses with grades do not suppress pending exam check")
+    func nonExamCoursesWithGradesDoNotSuppressPendingExamCheck() {
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 20), time: LocalTime(hour: 10, minute: 0))
+        let snap = AppSnapshot(
+            semesters: [sem],
+            events: [
+                examEvent(
+                    id: "jxfw-exam/202601/1001",
+                    title: "考试：数据结构",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                ),
+            ]
+        )
+        // 已有 3 门无统一考试课程的成绩（总数 3 > 考试数 1），但「数据结构」仍未出分
+        let grades = [
+            JxfwGrade(term: "202601", code: "C1", name: "体育(1)", credit: 1.0, score: "88", gpa: 3.8),
+            JxfwGrade(term: "202601", code: "C2", name: "数据结构实验", credit: 1.5, score: "优秀", gpa: 4.5),
+            JxfwGrade(term: "202601", code: "C3", name: "音乐鉴赏", credit: 1.5, score: "92", gpa: 4.2),
+        ]
+
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(snapshot: snap, now: now, grades: grades)
+        #expect(pending.count == 1)
+        #expect(pending[0].title == "数据结构")
+    }
+
+    @Test("Respects 7-day delay and 90-day cutoff")
+    func respectsSevenDayDelayAndNinetyDayCutoff() {
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 20), time: LocalTime(hour: 10, minute: 0))
+        let snap = AppSnapshot(
+            semesters: [sem],
+            events: [
+                // 结束不足 7 天（6 天前）-> 不触发
+                examEvent(
+                    id: "jxfw-exam/202601/2001",
+                    title: "考试：操作系统",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 11, minute: 0))
+                ),
+                // 恰好满 7 天 -> 触发
+                examEvent(
+                    id: "jxfw-exam/202601/2002",
+                    title: "考试：计算机网络",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 8, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 10, minute: 0))
+                ),
+                // 超过 90 天止损 -> 不触发
+                examEvent(
+                    id: "jxfw-exam/202601/2003",
+                    title: "考试：过旧考试",
+                    start: LocalDateTime(date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 8, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 10, minute: 0))
+                ),
+            ]
+        )
+
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(snapshot: snap, now: now, grades: [])
+        #expect(pending.map(\.title) == ["计算机网络"])
+    }
+
+    @Test("Deferred exams and already graded exams return empty")
+    func deferredExamsAndAlreadyGradedExamsReturnEmpty() {
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 25), time: LocalTime(hour: 10, minute: 0))
+        let snap = AppSnapshot(
+            semesters: [sem],
+            events: [
+                examEvent(
+                    id: "jxfw-exam/202601/3001",
+                    title: "考试：数据结构",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                ),
+                examEvent(
+                    id: "jxfw-exam/202601/3002",
+                    title: "考试：复变函数",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 11, minute: 0))
+                ),
+            ]
+        )
+        let grades = [
+            JxfwGrade(term: "202601", code: "CS1", name: "数据结构", credit: 3.0, score: "91", gpa: 4.1),
+            // 复变函数在成绩中标为缓考 -> ExamSchedule 自动归入 deferred 而非 finished
+            JxfwGrade(term: "202601", code: "MA2", name: "复变函数", credit: 2.0, score: "0", gpa: 0.0, status: "缓考"),
+        ]
+
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(snapshot: snap, now: now, grades: grades)
+        #expect(pending.isEmpty)
+    }
+
+    @Test("Unevaluated blank grade still counts as pending")
+    func unevaluatedBlankGradeStillCountsAsPending() {
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 25), time: LocalTime(hour: 10, minute: 0))
+        let snap = AppSnapshot(
+            semesters: [sem],
+            events: [
+                examEvent(
+                    id: "jxfw-exam/202601/4001",
+                    title: "考试：西方哲学导论",
+                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                ),
+            ]
+        )
+        let grades = [
+            JxfwGrade(term: "202601", code: "TMP5799", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true),
+        ]
+
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(snapshot: snap, now: now, grades: grades)
+        #expect(pending.count == 1)
+    }
+
+    @Test("diffNewlyReleasedGrades handles baseline, new, unlocked, and no change")
+    func diffNewlyReleasedGradesHandlesBaselineNewUnlockedAndNoChange() {
+        let g1 = JxfwGrade(term: "202601", code: "A", name: "高等数学", credit: 4.0, score: "88", gpa: 3.8)
+        let g2Hidden = JxfwGrade(term: "202601", code: "B", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true)
+        var g2Unlocked = g2Hidden
+        g2Unlocked.score = "91"
+        g2Unlocked.gpa = 4.1
+        g2Unlocked.unevaluated = false
+        let g3New = JxfwGrade(term: "202601", code: "C", name: "数据结构", credit: 3.0, score: "94", gpa: 4.4)
+
+        // 首次无基线 -> 不通知
+        #expect(JxfwGradeCheck.diffNewlyReleasedGrades(before: [], after: [g1, g3New], hadBaseline: false).isEmpty)
+
+        // 无变化 -> 不通知
+        #expect(JxfwGradeCheck.diffNewlyReleasedGrades(before: [g1], after: [g1], hadBaseline: true).isEmpty)
+
+        // 新增出分 + 从未评教解锁 -> 均识别为新出分
+        let diff = JxfwGradeCheck.diffNewlyReleasedGrades(
+            before: [g1, g2Hidden],
+            after: [g1, g2Unlocked, g3New],
+            hadBaseline: true
+        )
+        #expect(diff == [g2Unlocked, g3New])
+    }
+
+    @Test("AppSettings decodes autoGradeCheckEnabled with backward-compatible default true")
+    func appSettingsBackwardCompatibleDecoding() throws {
+        let legacyJSON = #"{"preset":"mint","remindExam":true}"#
+        let decoded = try MintJSON.makeDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.autoGradeCheckEnabled == true)
+
+        var disabled = AppSettings.default
+        disabled.autoGradeCheckEnabled = false
+        let encoded = try MintJSON.makeEncoder().encode(disabled)
+        let roundTripped = try MintJSON.makeDecoder().decode(AppSettings.self, from: encoded)
+        #expect(roundTripped.autoGradeCheckEnabled == false)
+    }
+}

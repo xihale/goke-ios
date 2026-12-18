@@ -1,4 +1,5 @@
 import Foundation
+import GokeAdapterLoader
 import GokeCore
 import GokeShared
 #if canImport(BackgroundTasks)
@@ -55,6 +56,8 @@ actor BackgroundRefreshOrchestrator {
     private let reminderScheduler: ReminderScheduler
     private let liveActivityManager: LiveActivityManager
     private let eventKitBridge: EventKitBridge
+    private let gradeCheckScheduler: JxfwGradeCheckScheduler
+    private let jxfwClientProvider: @Sendable () -> any JxfwAdapterClient
     private let errorLog: GokeErrorLog
     private let policy: BackgroundRefreshPolicy
 
@@ -78,6 +81,10 @@ actor BackgroundRefreshOrchestrator {
         reminderScheduler: ReminderScheduler = .shared,
         liveActivityManager: LiveActivityManager = .shared,
         eventKitBridge: EventKitBridge = EventKitBridge(),
+        gradeCheckScheduler: JxfwGradeCheckScheduler = .shared,
+        jxfwClientProvider: @escaping @Sendable () -> any JxfwAdapterClient = {
+            CampusAdapterLoader.makeFactory().makeJxfwClient()
+        },
         errorLog: GokeErrorLog = .shared,
         policy: BackgroundRefreshPolicy = .default
     ) {
@@ -86,6 +93,8 @@ actor BackgroundRefreshOrchestrator {
         self.reminderScheduler = reminderScheduler
         self.liveActivityManager = liveActivityManager
         self.eventKitBridge = eventKitBridge
+        self.gradeCheckScheduler = gradeCheckScheduler
+        self.jxfwClientProvider = jxfwClientProvider
         self.errorLog = errorLog
         self.policy = policy
     }
@@ -297,6 +306,14 @@ actor BackgroundRefreshOrchestrator {
                 container: appGroup
             )
 
+            if !Task.isCancelled && settings.autoGradeCheckEnabled {
+                _ = await gradeCheckScheduler.checkIfDue(
+                    snapshot: live,
+                    settings: settings,
+                    jxfwClient: jxfwClientProvider()
+                )
+            }
+
             resetConsecutiveFailures()
             recordLastRefresh()
             _ = await scheduleNextRefresh(snapshot: live)
@@ -310,6 +327,22 @@ actor BackgroundRefreshOrchestrator {
             _ = await scheduleNextRefresh()
             return false
         }
+    }
+
+    /// Opportunistic foreground scene-active post-exam grade check.
+    /// Zero-network when disabled, throttled (< 12h), unauthenticated, or when no finished exam is pending grades.
+    @discardableResult
+    func checkGradesOpportunisticallyIfDue(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        jxfwClient: (any JxfwAdapterClient)? = nil
+    ) async -> JxfwGradeCheckOutcome {
+        guard settings.autoGradeCheckEnabled else { return .skippedDisabled }
+        return await gradeCheckScheduler.checkIfDue(
+            snapshot: snapshot,
+            settings: settings,
+            jxfwClient: jxfwClient ?? jxfwClientProvider()
+        )
     }
 
     /// Executes heavy maintenance while charging/idle: daily auto-backup, launch cache flush,

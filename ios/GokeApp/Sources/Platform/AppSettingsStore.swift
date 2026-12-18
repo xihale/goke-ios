@@ -11,6 +11,9 @@ import GokeShared
 public final class AppSettingsStore {
     nonisolated static let storageKey = "app.goke.ios.settings.v1"
     public nonisolated static let liveActivityEnabledKey = "app.goke.ios.liveActivityEnabled.v1"
+    public nonisolated static let gradeCheckLastCheckAtKey = "app.goke.ios.jxfw.gradeCheckLastAt.v1"
+    public nonisolated static let gradeCheckKnownKeysKey = "app.goke.ios.jxfw.gradeCheckKnownKeys.v1"
+    public nonisolated static let gradeCheckHasBaselineKey = "app.goke.ios.jxfw.gradeCheckHasBaseline.v1"
 
     /// Whether Goke automatically starts and updates class Live Activities on Dynamic Island & Lock Screen.
     /// Defaults to `true`. Disabling immediately ends any active Live Activities.
@@ -107,6 +110,59 @@ public final class AppSettingsStore {
         in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
     ) -> Bool {
         defaults.object(forKey: liveActivityEnabledKey) as? Bool ?? true
+    }
+
+    // MARK: - Post-Exam Automatic Grade Check Persistence
+
+    /// Last timestamp (epoch milliseconds) when automatic post-exam grade check completed.
+    public nonisolated static func gradeCheckLastCheckAtMillis(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Int64? {
+        defaults.object(forKey: gradeCheckLastCheckAtKey) as? Int64
+    }
+
+    public nonisolated static func setGradeCheckLastCheckAtMillis(
+        _ millis: Int64,
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.set(millis, forKey: gradeCheckLastCheckAtKey)
+    }
+
+    /// Known effective `JxfwGrade.filterKey`s already observed by automatic grade check.
+    public nonisolated static func gradeCheckKnownEffectiveKeys(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Set<String> {
+        Set(defaults.stringArray(forKey: gradeCheckKnownKeysKey) ?? [])
+    }
+
+    public nonisolated static func setGradeCheckKnownEffectiveKeys(
+        _ keys: Set<String>,
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.set(Array(keys).sorted(), forKey: gradeCheckKnownKeysKey)
+    }
+
+    /// Whether automatic grade check has recorded an initial baseline (prevents first-run alert spam).
+    public nonisolated static func gradeCheckHasBaseline(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Bool {
+        defaults.bool(forKey: gradeCheckHasBaselineKey)
+    }
+
+    public nonisolated static func setGradeCheckHasBaseline(
+        _ hasBaseline: Bool,
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.set(hasBaseline, forKey: gradeCheckHasBaselineKey)
+    }
+
+    /// Clears grade-check baseline and throttle timestamps (e.g. after logging out of academic portal).
+    public nonisolated static func clearGradeCheckState(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.removeObject(forKey: gradeCheckLastCheckAtKey)
+        defaults.removeObject(forKey: gradeCheckKnownKeysKey)
+        defaults.removeObject(forKey: gradeCheckHasBaselineKey)
     }
 
     private func persist(_ value: AppSettings) {

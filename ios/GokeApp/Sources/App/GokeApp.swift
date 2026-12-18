@@ -133,6 +133,11 @@ public struct GokeApp: App {
                     )
                     await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
                     await container.backgroundOrchestrator.scheduleMaintenanceIfNeeded()
+                    await container.backgroundOrchestrator.checkGradesOpportunisticallyIfDue(
+                        snapshot: container.liveSnapshot,
+                        settings: container.settingsStore.settings,
+                        jxfwClient: container.jxfwClient
+                    )
                     if !container.settingsStore.settings.telemetryNoticeSeen {
                         showTelemetryNotice = true
                     } else {
@@ -208,6 +213,11 @@ public struct GokeApp: App {
                         #endif
                         Task {
                             await container.handleForegroundRefresh()
+                            await container.backgroundOrchestrator.checkGradesOpportunisticallyIfDue(
+                                snapshot: container.liveSnapshot,
+                                settings: container.settingsStore.settings,
+                                jxfwClient: container.jxfwClient
+                            )
                         }
                     case .background:
                         container.handleEnterBackground()

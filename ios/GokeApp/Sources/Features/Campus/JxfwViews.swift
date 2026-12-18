@@ -405,6 +405,22 @@ public struct JxfwImportView: View {
             }
 
             Toggle("同时同步考试", isOn: $includeExams)
+
+            Toggle(isOn: Binding(
+                get: { container.settingsStore.settings.autoGradeCheckEnabled },
+                set: { enabled in
+                    container.settingsStore.update { $0.autoGradeCheckEnabled = enabled }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("考后自动查成绩")
+                        .font(.body)
+                        .foregroundStyle(theme.ink)
+                    Text("考试结束 7 天后每日检测未出分科目并提醒")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            }
         } header: {
             Text("同步配置")
         } footer: {
@@ -565,6 +581,7 @@ public struct JxfwImportView: View {
         try? await container.keychain.delete(.jxfwAccount)
         try? await container.keychain.delete(.jxfwPassword)
         await container.jxfwClient.resetSession()
+        AppSettingsStore.clearGradeCheckState(in: container.appGroup.userDefaults)
         hasSavedCredentials = false
         savedPassword = ""
         password = ""
@@ -791,6 +808,7 @@ public struct GradesView: View {
     @State private var inspectedGrade: IdentifiableGrade?
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
+    @State private var finishedExamsExpanded: Bool = false
 
     /// 统一认证滑块验证码挑战；`showCaptchaSheet` 挂在登录面板上，`showRootCaptchaSheet` 挂在成绩页根上。
     @State private var captchaChallenge: JxfwSliderChallenge?
@@ -912,6 +930,27 @@ public struct GradesView: View {
         searchScoped(termScopedExcludedGrades.filter { !preTransferKeys.contains($0.filterKey) })
     }
 
+    private var finishedExams: [ExamEntry] {
+        ExamSchedule.build(
+            snapshot: container.liveSnapshot,
+            now: LocalDateTime.now(),
+            grades: grades
+        ).finished
+    }
+
+    private var pendingGradeExamKeys: Set<String> {
+        guard hasSavedCredentials, container.settingsStore.settings.autoGradeCheckEnabled else {
+            return []
+        }
+        return Set(
+            JxfwGradeCheck.pendingExamsForGradeCheck(
+                snapshot: container.liveSnapshot,
+                now: LocalDateTime.now(),
+                grades: grades
+            ).map(\.key)
+        )
+    }
+
     public var body: some View {
         Group {
             if grades.isEmpty && !isLoading && errorMessage == nil {
@@ -999,6 +1038,7 @@ public struct GradesView: View {
                         gpaSummarySection
                         gradesListSection
                         excludedGradesSections
+                        finishedExamsSection
                     } else if isLoading {
                         Section {
                             HStack(spacing: GokeSpacing.md) {
@@ -1301,6 +1341,64 @@ public struct GradesView: View {
                     }
                 }
                 .listRowBackground(theme.surface)
+            }
+        }
+    }
+
+    /// 已考完考试折叠列表；对正在自动查分（考完满 7 天且尚未出分）的科目展示静默小铃铛提示。
+    @ViewBuilder
+    private var finishedExamsSection: some View {
+        let items = finishedExams
+        if !items.isEmpty {
+            let checkingKeys = pendingGradeExamKeys
+            Section {
+                DisclosureGroup(isExpanded: $finishedExamsExpanded) {
+                    ForEach(items) { exam in
+                        finishedExamRow(exam, isCheckingGrade: checkingKeys.contains(exam.key))
+                    }
+                } label: {
+                    Text("已考完（\(items.count)）")
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.ink)
+                }
+            }
+            .listRowBackground(theme.surface)
+        }
+    }
+
+    private func finishedExamRow(_ exam: ExamEntry, isCheckingGrade: Bool) -> some View {
+        let dateText = String(
+            format: "%02d-%02d %02d:%02d",
+            exam.start.date.month,
+            exam.start.date.day,
+            exam.start.time.hour,
+            exam.start.time.minute
+        )
+        let subtitle = exam.room.isEmpty ? dateText : "\(dateText) · \(exam.room)"
+        return HStack(alignment: .center, spacing: GokeSpacing.md) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(exam.title)
+                    .font(.body)
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(2)
+                Text(subtitle)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: GokeSpacing.sm)
+            HStack(spacing: 4) {
+                if isCheckingGrade {
+                    Image(systemName: "bell.badge")
+                        .font(.caption)
+                        .foregroundStyle(theme.accent)
+                        .accessibilityLabel("自动查分中")
+                }
+                Text("已考完")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
             }
         }
     }
@@ -1631,6 +1729,11 @@ public struct GradesView: View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         defaults.set(now, forKey: CampusStorageKeys.gradesUpdatedAt)
         lastUpdatedMillis = now
+        let effectiveKeys = AppSettingsStore.gradeCheckKnownEffectiveKeys(in: defaults).union(
+            list.filter(JxfwGradeCheck.isEffectiveGrade).map(\.filterKey)
+        )
+        AppSettingsStore.setGradeCheckHasBaseline(true, in: defaults)
+        AppSettingsStore.setGradeCheckKnownEffectiveKeys(effectiveKeys, in: defaults)
     }
 
     private func loadSavedCredentials() async {

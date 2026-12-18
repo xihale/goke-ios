@@ -65,6 +65,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var telemetryEnabled: Bool
     public var telemetryNoticeSeen: Bool
     public var lastTelemetryPingDay: String
+    public var autoGradeCheckEnabled: Bool
 
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
     public static let defaultWorkStudyHourlyWage: Double = 23.7
@@ -142,7 +143,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         workStudyOnePeriodOneHour: Bool = false,
         telemetryEnabled: Bool = true,
         telemetryNoticeSeen: Bool = false,
-        lastTelemetryPingDay: String = ""
+        lastTelemetryPingDay: String = "",
+        autoGradeCheckEnabled: Bool = true
     ) {
         self.themeSource = themeSource
         self.preset = preset
@@ -196,6 +198,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryEnabled = telemetryEnabled
         self.telemetryNoticeSeen = telemetryNoticeSeen
         self.lastTelemetryPingDay = lastTelemetryPingDay
+        self.autoGradeCheckEnabled = autoGradeCheckEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -209,6 +212,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case quickRemindKeyword, quickRemindMinutesList, quickRemindPersistentMinutesList, quickRemindBangPersistent
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
         case telemetryEnabled, telemetryNoticeSeen, lastTelemetryPingDay
+        case autoGradeCheckEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -267,6 +271,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryEnabled = try c.decodeIfPresent(Bool.self, forKey: .telemetryEnabled) ?? defaults.telemetryEnabled
         self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
         self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
+        self.autoGradeCheckEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoGradeCheckEnabled) ?? defaults.autoGradeCheckEnabled
     }
 
     public static let `default` = AppSettings()
