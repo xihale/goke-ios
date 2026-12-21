@@ -61,7 +61,7 @@ jobs:
   swift-tests:
     needs: gate
     if: needs.gate.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     # ADAPTERS_SSH_KEY 存放在 release 环境
     environment: release
