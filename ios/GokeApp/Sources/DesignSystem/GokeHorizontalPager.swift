@@ -20,9 +20,10 @@ struct GokeHorizontalPager<PageContent: View, ReloadToken: Equatable>: View {
     let pageContent: @MainActor (Int) -> PageContent
 
     @State private var windowAnchor: Int
+    @State private var recenterTask: Task<Void, Never>?
 
-    private static var windowHalfSpan: Int { 24 }
-    private static var recenterThreshold: Int { 12 }
+    private static var windowHalfSpan: Int { 12 }
+    private static var recenterThreshold: Int { 6 }
 
     init(
         selection: Binding<Int>,
@@ -72,6 +73,8 @@ struct GokeHorizontalPager<PageContent: View, ReloadToken: Equatable>: View {
         .scrollDisabled(!isScrollEnabled)
         .onChange(of: selection) { _, newValue in
             guard bounds == nil else { return }
+            recenterTask?.cancel()
+            recenterTask = nil
             let distance = abs(newValue - windowAnchor)
             if distance >= Self.windowHalfSpan {
                 // Programmatic jump outside the current window: snap anchor immediately.
@@ -83,9 +86,9 @@ struct GokeHorizontalPager<PageContent: View, ReloadToken: Equatable>: View {
             } else if distance >= Self.recenterThreshold {
                 // User swiped near the edge of the rolling window: silently recenter after settle.
                 let target = newValue
-                Task { @MainActor in
+                recenterTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(350))
-                    guard selection == target else { return }
+                    guard !Task.isCancelled, selection == target else { return }
                     var tx = Transaction()
                     tx.animation = nil
                     withTransaction(tx) {
@@ -93,6 +96,10 @@ struct GokeHorizontalPager<PageContent: View, ReloadToken: Equatable>: View {
                     }
                 }
             }
+        }
+        .onDisappear {
+            recenterTask?.cancel()
+            recenterTask = nil
         }
     }
 

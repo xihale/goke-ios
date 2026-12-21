@@ -515,7 +515,12 @@ public final class AppContainer {
         })
         Task.detached(priority: .utility) {
             await repo.flushLaunchCacheNow()
-            try? group.writeWidgetSnapshot(currentLiveSnapshot, settings: currentSettings, reloadTimelines: true)
+            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: currentLiveSnapshot,
+                settings: currentSettings,
+                source: .background,
+                container: group
+            )
             await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
                 reloadTimelines: true,
                 source: .background
@@ -532,7 +537,12 @@ public final class AppContainer {
         #else
         Task.detached(priority: .utility) {
             await repo.flushLaunchCacheNow()
-            try? group.writeWidgetSnapshot(currentLiveSnapshot, settings: currentSettings, reloadTimelines: true)
+            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: currentLiveSnapshot,
+                settings: currentSettings,
+                source: .background,
+                container: group
+            )
             await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
                 reloadTimelines: true,
                 source: .background

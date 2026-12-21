@@ -563,15 +563,10 @@ public struct HotWaterView: View {
                 : Date())
 
         return LabeledContent {
-            // Narrow TimelineView scope: only the 5-character elapsed timer text redraws each second.
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let elapsed = max(0, Int(context.date.timeIntervalSince(startDate)))
-                let mins = elapsed / 60
-                let secs = elapsed % 60
-                Text(String(format: "%02d:%02d", mins, secs))
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(theme.accent)
-            }
+            // Native OS-driven timer avoids waking SwiftUI body evaluation every second.
+            Text(startDate, style: .timer)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(theme.accent)
         } label: {
             Label("本次放水时长", systemImage: "timer")
                 .foregroundStyle(theme.accent)
