@@ -23,7 +23,23 @@ public final class HotWaterStore: Sendable {
     private static let keyValveOpenedAt = "app.goke.ios.hotwater.valveOpenedAt.v1"
     private static let keyLastActionAt = "app.goke.ios.hotwater.lastActionAt.v1"
     private static let keyShowerRecords = "app.goke.ios.hotwater.showerRecords.v1"
+    public static let staleValveOpenTimeoutMs: Int64 = 2 * 60 * 60 * 1000
     private static let maxShowerRecords = 100
+    private static let coderLock = NSLock()
+    nonisolated(unsafe) private static let jsonEncoder = MintJSON.makeEncoder(pretty: false)
+    nonisolated(unsafe) private static let jsonDecoder = MintJSON.makeDecoder()
+
+    private static func encodeJSON<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? jsonEncoder.encode(value)
+    }
+
+    private static func decodeJSON<T: Decodable>(_ type: T.Type, from data: Data) -> T? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? jsonDecoder.decode(type, from: data)
+    }
 
     private let keychain: KeychainStore
     private let appGroup: AppGroupContainer
@@ -62,7 +78,7 @@ public final class HotWaterStore: Sendable {
 
     public func readConfig() -> HotWaterConfig {
         guard let data = appGroup.userDefaults.data(forKey: Self.keyConfig),
-              let decoded = try? JSONDecoder().decode(HotWaterConfig.self, from: data)
+              let decoded = Self.decodeJSON(HotWaterConfig.self, from: data)
         else {
             return HotWaterConfig()
         }
@@ -70,7 +86,7 @@ public final class HotWaterStore: Sendable {
     }
 
     public func writeConfig(_ config: HotWaterConfig) {
-        if let data = try? JSONEncoder().encode(config) {
+        if let data = Self.encodeJSON(config) {
             appGroup.userDefaults.set(data, forKey: Self.keyConfig)
         }
     }
@@ -128,7 +144,7 @@ public final class HotWaterStore: Sendable {
 
     public func readShowerRecords() -> [HotWaterShowerRecord] {
         guard let data = appGroup.userDefaults.data(forKey: Self.keyShowerRecords),
-              let decoded = try? JSONDecoder().decode([HotWaterShowerRecord].self, from: data)
+              let decoded = Self.decodeJSON([HotWaterShowerRecord].self, from: data)
         else {
             return []
         }
@@ -138,20 +154,30 @@ public final class HotWaterStore: Sendable {
     public func appendShowerRecord(_ record: HotWaterShowerRecord) {
         let existing = readShowerRecords().filter { $0.startTime != record.startTime }
         let updated = Array(([record] + existing).prefix(Self.maxShowerRecords))
-        if let data = try? JSONEncoder().encode(updated) {
+        if let data = Self.encodeJSON(updated) {
             appGroup.userDefaults.set(data, forKey: Self.keyShowerRecords)
         }
     }
 
-    public func syncWidgetSnapshot(from state: HotWaterState) {
-        appGroup.writeHotWaterWidgetSnapshot(HotWaterWidgetSnapshot(from: state), reloadTimelines: true)
+    public func syncWidgetSnapshot(
+        from state: HotWaterState,
+        source: WidgetReloadSource = .userMutation
+    ) {
+        _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
+            HotWaterWidgetSnapshot(from: state),
+            source: source,
+            container: appGroup
+        )
     }
 
     /// Lightweight widget-snapshot synchronization directly from Keychain + persisted config/cache,
     /// without instantiating `HotWaterClient` or `CoreBluetooth`. Ensures `HotWaterWidget` always sees
     /// `isBound = true` on app launch, foreground, background, and manual snapshot refresh even if the
     /// user bound Hot Water before `hotwater-widget.json` existed or never reopened `HotWaterView`.
-    public func syncWidgetSnapshotFromPersistence(reloadTimelines: Bool = true) async {
+    public func syncWidgetSnapshotFromPersistence(
+        reloadTimelines: Bool = true,
+        source: WidgetReloadSource = .userMutation
+    ) async {
         let bound = await userId() != nil
         guard bound else {
             let existing = appGroup.readHotWaterWidgetSnapshot()
@@ -161,7 +187,15 @@ public final class HotWaterStore: Sendable {
             return
         }
         let cfg = readConfig()
-        let phase: HotWaterPhase = readValveOpen() ? .valveOpen : .idle
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        var valveOpen = readValveOpen()
+        var openedAt = readValveOpenedAt()
+        if valveOpen && openedAt > 0 && (nowMs - openedAt) >= Self.staleValveOpenTimeoutMs {
+            writeValveOpen(false, openedAt: 0)
+            valveOpen = false
+            openedAt = 0
+        }
+        let phase: HotWaterPhase = valveOpen ? .valveOpen : .idle
         let snapshot = HotWaterWidgetSnapshot(
             isBound: true,
             dormLabel: cfg.dormLabel,
@@ -169,9 +203,17 @@ public final class HotWaterStore: Sendable {
             isArrearage: readIsArrearage(),
             phase: phase,
             lastCheckAt: readLastCheckAt(),
-            lastActionAt: max(readLastActionAt(), readValveOpenedAt())
+            lastActionAt: max(readLastActionAt(), openedAt)
         )
-        appGroup.writeHotWaterWidgetSnapshot(snapshot, reloadTimelines: reloadTimelines)
+        if reloadTimelines {
+            _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
+                snapshot,
+                source: source,
+                container: appGroup
+            )
+        } else {
+            appGroup.writeHotWaterWidgetSnapshot(snapshot, reloadTimelines: false)
+        }
     }
 
     public func clearAll() async {
@@ -205,6 +247,7 @@ public final class HotWaterClient {
     public static let shared = HotWaterClient()
 
     public private(set) var state: HotWaterState = HotWaterState()
+    public private(set) var valveOpenedAt: Int64 = 0
 
     public let backend: any HotWaterAdapterBackend
     public let store: HotWaterStore
@@ -232,22 +275,28 @@ public final class HotWaterClient {
     /// Idempotently loads persisted credentials, meter metadata, balance, and valve state.
     public func ensureHydrated() async {
         if hydrated {
-            if state.isBound {
-                store.syncWidgetSnapshot(from: state)
-            }
             return
         }
         let userId = await store.userId()
         let config = store.readConfig()
         let bound = userId != nil
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        var persistedOpen = bound && store.readValveOpen()
+        var persistedOpenedAt = persistedOpen ? store.readValveOpenedAt() : 0
+        if persistedOpen && persistedOpenedAt > 0 && (nowMs - persistedOpenedAt) >= HotWaterStore.staleValveOpenTimeoutMs {
+            store.writeValveOpen(false, openedAt: 0)
+            persistedOpen = false
+            persistedOpenedAt = 0
+        }
         let phase: HotWaterPhase
         if !bound {
             phase = .unbound
-        } else if store.readValveOpen() {
+        } else if persistedOpen {
             phase = .valveOpen
         } else {
             phase = .idle
         }
+        valveOpenedAt = persistedOpenedAt
         state = HotWaterState(
             isBound: bound,
             userIdMasked: userId.map(Self.maskUserId) ?? "",
@@ -259,6 +308,21 @@ public final class HotWaterClient {
             lastCheckAt: store.readLastCheckAt()
         )
         hydrated = true
+        store.syncWidgetSnapshot(from: state)
+    }
+
+    /// Resets a locally stuck `.valveOpen` state back to `.idle` without issuing a BLE command.
+    public func resetValveState() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        store.writeValveOpen(false, openedAt: 0)
+        store.writeLastActionAt(nowMs)
+        valveOpenedAt = 0
+        if state.phase == .valveOpen {
+            state.phase = .idle
+        }
+        state.lastActionAt = nowMs
+        state.errorCode = .none
+        state.errorDetail = ""
         store.syncWidgetSnapshot(from: state)
     }
 
@@ -407,6 +471,7 @@ public final class HotWaterClient {
         state.userIdMasked = Self.maskUserId(userId)
         state.config = nextCfg
         state.phase = .idle
+        valveOpenedAt = 0
         state.errorCode = .none
         state.errorDetail = ""
         hydrated = true
@@ -417,6 +482,7 @@ public final class HotWaterClient {
 
     public func unbind() async {
         await store.clearAll()
+        valveOpenedAt = 0
         state = HotWaterState()
         hydrated = true
         HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
@@ -511,11 +577,15 @@ public final class HotWaterClient {
                 }
             }
             if let probedOpen {
-                let openedAt = probedOpen ? (store.readValveOpenedAt() > 0 ? store.readValveOpenedAt() : nowMs) : 0
+                let openedAt = probedOpen ? (valveOpenedAt > 0 ? valveOpenedAt : (store.readValveOpenedAt() > 0 ? store.readValveOpenedAt() : nowMs)) : 0
                 store.writeValveOpen(probedOpen, openedAt: openedAt)
+                valveOpenedAt = openedAt
             }
         }
         let valveOpen = probedOpen ?? store.readValveOpen()
+        if !valveOpen {
+            valveOpenedAt = 0
+        }
 
         state.config = cfg
         state.phase = valveOpen ? .valveOpen : .idle
@@ -643,8 +713,10 @@ public final class HotWaterClient {
         let actionAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         if result.ok, result.phase == .valveOpen {
             store.writeValveOpen(true, openedAt: actionAtMs)
+            valveOpenedAt = actionAtMs
         } else if result.ok, result.phase == .idle {
             store.writeValveOpen(false, openedAt: 0)
+            valveOpenedAt = 0
         }
 
         if !result.ok, result.errorCode == .insufficientBalance {

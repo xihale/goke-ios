@@ -47,6 +47,24 @@ private struct CalendarGridData: Equatable, Sendable {
         }
     }
 
+    func agendaItems(
+        for date: LocalDate,
+        liveSnapshot: AppSnapshot,
+        defaultBlockMinutes: Int
+    ) -> [AgendaItem] {
+        if let cached = agendaByDate[date] {
+            return cached
+        }
+        if let first = cells.first?.date, let last = cells.last?.date, date >= first && date <= last {
+            return []
+        }
+        return AgendaEngine.forDay(
+            snapshot: liveSnapshot,
+            date: date,
+            defaultBlockMinutes: defaultBlockMinutes
+        )
+    }
+
     static func build(
         mode: CalendarDisplayMode,
         anchorDate: LocalDate,
@@ -240,6 +258,8 @@ struct CalendarView: View {
     @State private var pageAnchorBase: LocalDate = .today()
     @State private var pageOffset: Int = 0
     @State private var minuteBucket: Int64 = Int64(Date().timeIntervalSince1970 / 60)
+    @State private var cachedNow: LocalDateTime = .now()
+    @State private var cachedListColors: [String: Int] = [:]
     @State private var today: LocalDate = .today()
     @State private var gridCache = CalendarGridCacheBox()
     @State private var activeSheet: CalendarActiveSheet?
@@ -316,13 +336,13 @@ struct CalendarView: View {
         let _ = minuteBucket
         let live = container.liveSnapshot
         let grid = resolvedGrid(for: pageOffset)
-        let now = LocalDateTime.now()
-        let dayItems = grid.agendaByDate[selectedDate] ?? AgendaEngine.forDay(
-            snapshot: live,
-            date: selectedDate,
+        let now = cachedNow
+        let dayItems = grid.agendaItems(
+            for: selectedDate,
+            liveSnapshot: live,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes
         )
-        let listColors = Dictionary(uniqueKeysWithValues: live.lists.map { ($0.id, $0.colorIndex) })
+        let listColors = cachedListColors
 
         VStack(spacing: 0) {
             calendarGridCard(activeGrid: grid)
@@ -347,20 +367,27 @@ struct CalendarView: View {
         .gokeNavigationSubtitle(mode == .month ? "月视图" : "周视图")
         .toolbarTitleMenu { calendarTitleMenu() }
         .toolbar { calendarToolbar() }
+        .task(id: container.snapshotRevision) {
+            cachedListColors = Dictionary(uniqueKeysWithValues: container.liveSnapshot.lists.map { ($0.id, $0.colorIndex) })
+        }
         .task(id: gridWindowKey) {
             recomputeGridWindow()
         }
         .task(id: isMinuteTickerActive) {
             guard isMinuteTickerActive else { return }
-            let nowDate = LocalDate.today()
-            if today != nowDate {
-                today = nowDate
+            let nowDateTime = LocalDateTime.now()
+            cachedNow = nowDateTime
+            if today != nowDateTime.date {
+                today = nowDateTime.date
             }
             let currentBucket = Int64(Date().timeIntervalSince1970 / 60)
             if minuteBucket != currentBucket {
                 minuteBucket = currentBucket
             }
             await runMinuteTicker()
+        }
+        .onChange(of: minuteBucket) { _, _ in
+            cachedNow = LocalDateTime.now()
         }
         .onAppear {
             consumeRequestedDateIfNeeded()
@@ -413,9 +440,9 @@ struct CalendarView: View {
                 .gokeSheet(detents: [.medium, .large])
 
             case .dayPreview(let wrapper):
-                let entries = grid.agendaByDate[wrapper.date] ?? AgendaEngine.forDay(
-                    snapshot: live,
-                    date: wrapper.date,
+                let entries = grid.agendaItems(
+                    for: wrapper.date,
+                    liveSnapshot: live,
                     defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes
                 )
                 CalendarDayPreviewSheet(
@@ -632,7 +659,7 @@ struct CalendarView: View {
             if items.isEmpty {
                 ContentUnavailableView {
                     Label(
-                        EmptyPoetry.pick(kind: date == LocalDateTime.now().date ? .today : .day, tier: .wide, date: date, multiline: true),
+                        EmptyPoetry.pick(kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
                         systemImage: "tray"
                     )
                 } actions: {

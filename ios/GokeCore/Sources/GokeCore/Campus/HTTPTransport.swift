@@ -212,35 +212,65 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
         let session = request.followRedirects ? redirectSession : noRedirectSession
         let fallbackURL = request.url
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let task = session.dataTask(with: urlRequest) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
+        final class TaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var task: URLSessionDataTask?
+            private var cancelled = false
+
+            func store(_ task: URLSessionDataTask) {
+                lock.lock()
+                let shouldCancel = cancelled
+                self.task = task
+                lock.unlock()
+                if shouldCancel {
+                    task.cancel()
                 }
-                guard let http = response as? HTTPURLResponse else {
-                    continuation.resume(
-                        throwing: URLError(.badServerResponse)
-                    )
-                    return
-                }
-                var headers: [HTTPHeader] = []
-                for (rawKey, rawVal) in http.allHeaderFields {
-                    let key = String(describing: rawKey)
-                    let value = String(describing: rawVal)
-                    headers.append(HTTPHeader(name: key, value: value))
-                }
-                let finalURL = http.url ?? fallbackURL
-                continuation.resume(
-                    returning: HTTPResponse(
-                        statusCode: http.statusCode,
-                        url: finalURL,
-                        headers: headers,
-                        body: data ?? Data()
-                    )
-                )
             }
-            task.resume()
+
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let current = task
+                lock.unlock()
+                current?.cancel()
+            }
+        }
+
+        let box = TaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: urlRequest) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    guard let http = response as? HTTPURLResponse else {
+                        continuation.resume(
+                            throwing: URLError(.badServerResponse)
+                        )
+                        return
+                    }
+                    var headers: [HTTPHeader] = []
+                    for (rawKey, rawVal) in http.allHeaderFields {
+                        let key = String(describing: rawKey)
+                        let value = String(describing: rawVal)
+                        headers.append(HTTPHeader(name: key, value: value))
+                    }
+                    let finalURL = http.url ?? fallbackURL
+                    continuation.resume(
+                        returning: HTTPResponse(
+                            statusCode: http.statusCode,
+                            url: finalURL,
+                            headers: headers,
+                            body: data ?? Data()
+                        )
+                    )
+                }
+                box.store(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }

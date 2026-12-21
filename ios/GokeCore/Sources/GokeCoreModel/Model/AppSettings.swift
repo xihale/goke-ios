@@ -62,6 +62,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var workStudyHourlyWage: Double
     public var workStudyJobId: String
     public var workStudyOnePeriodOneHour: Bool
+    public var workStudyBalanceEnabled: Bool
+    public var workStudyWeeklyCapHours: Double
+    public var workStudyMonthlyCapHours: Double
+    public var workStudyCarryoverJson: String
     public var telemetryEnabled: Bool
     public var telemetryNoticeSeen: Bool
     public var lastTelemetryPingDay: String
@@ -102,7 +106,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public init(
         themeSource: ThemeSource = .PRESET,
         preset: String = "mint",
-        seedColorARGB: UInt32 = 0xFF2E776C,
+        seedColorARGB: UInt32 = 0xFF2B6CB0,
         darkMode: DarkMode = .SYSTEM,
         showTeacher: Bool = true,
         defaultBlockMinutes: Int = 30,
@@ -141,6 +145,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
         workStudyHourlyWage: Double = AppSettings.defaultWorkStudyHourlyWage,
         workStudyJobId: String = "",
         workStudyOnePeriodOneHour: Bool = false,
+        workStudyBalanceEnabled: Bool = true,
+        workStudyWeeklyCapHours: Double = 8,
+        workStudyMonthlyCapHours: Double = 32,
+        workStudyCarryoverJson: String = "",
         telemetryEnabled: Bool = true,
         telemetryNoticeSeen: Bool = false,
         lastTelemetryPingDay: String = "",
@@ -195,6 +203,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.workStudyHourlyWage = workStudyHourlyWage
         self.workStudyJobId = workStudyJobId
         self.workStudyOnePeriodOneHour = workStudyOnePeriodOneHour
+        self.workStudyBalanceEnabled = workStudyBalanceEnabled
+        self.workStudyWeeklyCapHours = workStudyWeeklyCapHours
+        self.workStudyMonthlyCapHours = workStudyMonthlyCapHours
+        self.workStudyCarryoverJson = workStudyCarryoverJson
         self.telemetryEnabled = telemetryEnabled
         self.telemetryNoticeSeen = telemetryNoticeSeen
         self.lastTelemetryPingDay = lastTelemetryPingDay
@@ -211,6 +223,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes, dismissedUpdateVersion
         case quickRemindKeyword, quickRemindMinutesList, quickRemindPersistentMinutesList, quickRemindBangPersistent
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
+        case workStudyBalanceEnabled, workStudyWeeklyCapHours, workStudyMonthlyCapHours, workStudyCarryoverJson
         case telemetryEnabled, telemetryNoticeSeen, lastTelemetryPingDay
         case autoGradeCheckEnabled
     }
@@ -268,6 +281,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.workStudyHourlyWage = try c.decodeIfPresent(Double.self, forKey: .workStudyHourlyWage) ?? defaults.workStudyHourlyWage
         self.workStudyJobId = try c.decodeIfPresent(String.self, forKey: .workStudyJobId) ?? defaults.workStudyJobId
         self.workStudyOnePeriodOneHour = try c.decodeIfPresent(Bool.self, forKey: .workStudyOnePeriodOneHour) ?? defaults.workStudyOnePeriodOneHour
+        self.workStudyBalanceEnabled = try c.decodeIfPresent(Bool.self, forKey: .workStudyBalanceEnabled) ?? defaults.workStudyBalanceEnabled
+        self.workStudyWeeklyCapHours = try c.decodeIfPresent(Double.self, forKey: .workStudyWeeklyCapHours) ?? defaults.workStudyWeeklyCapHours
+        self.workStudyMonthlyCapHours = try c.decodeIfPresent(Double.self, forKey: .workStudyMonthlyCapHours) ?? defaults.workStudyMonthlyCapHours
+        self.workStudyCarryoverJson = try c.decodeIfPresent(String.self, forKey: .workStudyCarryoverJson) ?? defaults.workStudyCarryoverJson
         self.telemetryEnabled = try c.decodeIfPresent(Bool.self, forKey: .telemetryEnabled) ?? defaults.telemetryEnabled
         self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
         self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay

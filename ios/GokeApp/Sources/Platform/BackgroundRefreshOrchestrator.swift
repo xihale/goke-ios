@@ -424,7 +424,12 @@ actor BackgroundRefreshOrchestrator {
             HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
             if Task.isCancelled { return false }
             let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
-            _ = WidgetReloadCoordinator.shared.reload(.hotWater, source: .background)
+            if res.ok {
+                _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
+                    HotWaterWidgetSnapshot(from: client.state),
+                    source: .background
+                )
+            }
             return res.ok || res.errorCode != .networkError
         }
         refreshTask.expirationHandler = {

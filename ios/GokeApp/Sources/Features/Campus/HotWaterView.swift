@@ -58,6 +58,7 @@ public struct HotWaterView: View {
     @State private var showUnbindConfirm: Bool = false
     @State private var showNotifyDeniedAlert: Bool = false
     @State private var didAutoToggle: Bool = false
+    @State private var didAutoProbe: Bool = false
     @State private var dismissedErrorKey: String?
     @State private var bleAuthStatus: HotWaterBleAuthStatus = .notDetermined
     @FocusState private var focusedField: BindField?
@@ -183,6 +184,17 @@ public struct HotWaterView: View {
                         message: res.phase == .valveOpen ? "已开启热水阀门" : "已关闭热水阀门"
                     )
                 }
+            } else if client.state.isBound
+                && client.state.phase == .valveOpen
+                && bleAuthStatus == .allowedAlways
+                && !didAutoProbe
+                && !isWorking
+            {
+                didAutoProbe = true
+                _ = await client.refreshStatusAndCheckArrears(
+                    probeBle: true,
+                    repository: container.repository
+                )
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -515,6 +527,18 @@ public struct HotWaterView: View {
                         : (state.phase == .valveOpen ? theme.error : theme.accent)
                 )
                 .disabled(isWorking || isBalanceBlockedForOpening)
+
+                if state.phase == .valveOpen && !isWorking {
+                    Button {
+                        client.resetValveState()
+                        actions.showToast(message: "已重置水表状态为待机")
+                    } label: {
+                        Text("已在别处关水？重置状态")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .tint(theme.muted)
+                }
             } footer: {
                 if isBalanceBlockedForOpening {
                     Text(
@@ -530,7 +554,7 @@ public struct HotWaterView: View {
     }
 
     private var liveValveTimerBar: some View {
-        let openedAtMs = client.store.readValveOpenedAt()
+        let openedAtMs = client.valveOpenedAt
         let startDate =
             openedAtMs > 0
             ? Date(timeIntervalSince1970: TimeInterval(openedAtMs) / 1000.0)

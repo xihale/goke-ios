@@ -95,6 +95,21 @@ public final class WidgetReloadCoordinator: Sendable {
 
     // MARK: - Deduplicated Snapshot Sync
 
+    private static let generatedAtZeroToken = Data(#""generatedAtMillis":0"#.utf8)
+
+    private static func replacingGeneratedAtMillis(in data: Data, millis: Int64) -> Data {
+        guard let range = data.range(of: generatedAtZeroToken) else {
+            return data
+        }
+        var output = Data()
+        output.reserveCapacity(data.count + 16)
+        output.append(data[..<range.lowerBound])
+        output.append(contentsOf: #""generatedAtMillis":"#.utf8)
+        output.append(contentsOf: String(millis).utf8)
+        output.append(data[range.upperBound...])
+        return output
+    }
+
     /// Writes `widget-snapshot.json` and reloads `kinds` only when content hash changed (or file is missing).
     /// Returns `true` if a disk write was performed, `false` if skipped as unchanged.
     @discardableResult
@@ -108,7 +123,16 @@ public final class WidgetReloadCoordinator: Sendable {
         now: Date = Date()
     ) throws -> Bool {
         let live = snapshot.live()
-        let hash = Self.contentHash(snapshot: live, settings: settings)
+        let normalized = WidgetSnapshotPayload(
+            schemaVersion: WidgetSnapshotPayload.currentSchemaVersion,
+            generatedAtMillis: 0,
+            snapshot: live,
+            settings: settings
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let normalizedData = try encoder.encode(normalized)
+        let hash = Self.fnv1a64(normalizedData)
         let hashString = String(hash)
         let fileExists = FileManager.default.fileExists(atPath: container.widgetSnapshotURL.path)
 
@@ -122,12 +146,9 @@ public final class WidgetReloadCoordinator: Sendable {
             return false
         }
 
-        let payload = WidgetSnapshotPayload(
-            generatedAtMillis: Int64(now.timeIntervalSince1970 * 1000),
-            snapshot: live,
-            settings: settings
-        )
-        try container.writeWidgetPayload(payload, reloadTimelines: false)
+        let millis = Int64(now.timeIntervalSince1970 * 1000)
+        let outputData = Self.replacingGeneratedAtMillis(in: normalizedData, millis: millis)
+        try container.writeWidgetPayloadData(outputData, reloadTimelines: false)
 
         lock.withLock {
             container.userDefaults.set(hashString, forKey: Self.snapshotHashKey)

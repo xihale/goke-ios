@@ -1239,6 +1239,7 @@ public struct CourseSelectionView: View {
             case .credentials: return "学号或密码错误：\(err.message)"
             case .captcha: return "统一认证触发了图形验证码，请先在浏览器完成一次登录后重试。"
             case .sms: return "统一认证需要短信二次验证，请先在校园网或浏览器完成认证。"
+            case .blocked: return "当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试"
             case .session: return "教务会话已过期，请重新登录。"
             case .network: return "网络连接失败（请检查校园网或 VPN）：\(err.message)"
             case .unsupported: return err.message.isEmpty ? CampusAdapterErrorMessages.unsupported : err.message

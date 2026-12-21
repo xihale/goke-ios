@@ -323,6 +323,18 @@ public final class AppGroupContainer: Sendable {
         }
     }
 
+    /// Atomically writes pre-encoded widget snapshot JSON bytes to `widgetSnapshotURL`.
+    public func writeWidgetPayloadData(
+        _ data: Data,
+        reloadTimelines: Bool = true
+    ) throws {
+        ensureDirectoryOnce(rootURL)
+        try data.write(to: cachedWidgetSnapshotURL, options: .atomic)
+        if reloadTimelines {
+            reloadAllWidgets()
+        }
+    }
+
     /// Reads the latest shared widget snapshot JSON if present and decodable.
     public func readWidgetSnapshot() -> WidgetSnapshotPayload? {
         guard let data = try? Data(contentsOf: cachedWidgetSnapshotURL) else {
@@ -333,11 +345,11 @@ public final class AppGroupContainer: Sendable {
 
     /// Reads the latest persisted `AppSettings` directly from the shared App Group `UserDefaults`
     /// so widgets and AppIntents immediately see theme/display changes even before `widget-snapshot.json` flushes.
-    public func readAppSettings(fallback: AppSettings = .default) -> AppSettings {
+    public func readAppSettings(fallback: @autoclosure () -> AppSettings = .default) -> AppSettings {
         guard let data = cachedUserDefaults.data(forKey: Self.settingsStorageKey),
               let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
         else {
-            return fallback
+            return fallback()
         }
         return decoded
     }

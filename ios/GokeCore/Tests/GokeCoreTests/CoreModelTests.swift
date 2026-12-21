@@ -216,10 +216,14 @@ struct CoreModelTests {
 
         let settings = AppSettings.default
         #expect(settings.preset == "mint")
-        #expect(settings.seedColorARGB == 0xFF2E776C)
+        #expect(settings.seedColorARGB == 0xFF2B6CB0)
         #expect(settings.showTeacher == true)
         #expect(settings.hapticFeedback == true)
         #expect(settings.soundFeedback == true)
+        #expect(settings.workStudyBalanceEnabled == true)
+        #expect(settings.workStudyWeeklyCapHours == 8)
+        #expect(settings.workStudyMonthlyCapHours == 32)
+        #expect(settings.workStudyCarryoverJson == "")
         #expect(settings.pendingUpdateVersion == "")
         #expect(settings.pendingUpdateUrl == "")
         #expect(settings.pendingUpdateNotes == "")
@@ -238,6 +242,10 @@ struct CoreModelTests {
         #expect(decodedLegacy.pendingUpdateVersion == "")
         #expect(decodedLegacy.pendingUpdateUrl == "")
         #expect(decodedLegacy.pendingUpdateNotes == "")
+        #expect(decodedLegacy.workStudyBalanceEnabled == true)
+        #expect(decodedLegacy.workStudyWeeklyCapHours == 8)
+        #expect(decodedLegacy.workStudyMonthlyCapHours == 32)
+        #expect(decodedLegacy.workStudyCarryoverJson == "")
     }
 
     @Test("Reminders normalization and backward-compatible remindMinutesList + Course.kind Codable")

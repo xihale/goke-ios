@@ -446,14 +446,17 @@ struct TodoView: View {
         .toolbar {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
-                    let undoneIds = Set(visibleTopTasks.filter { !$0.done }.map(\.id))
-                    let selectableIds = undoneIds.isEmpty ? Set(visibleTopTasks.map(\.id)) : undoneIds
-                    let allSelected = !selectableIds.isEmpty && selectableIds.isSubset(of: selectedIds)
+                    let hasUndone = visibleTopTasks.contains { !$0.done }
+                    let allSelected = !visibleTopTasks.isEmpty && visibleTopTasks.allSatisfy {
+                        (hasUndone && $0.done) || selectedIds.contains($0.id)
+                    }
                     Button(allSelected ? "取消全选" : "全选") {
-                        if allSelected {
-                            selectedIds.subtract(selectableIds)
-                        } else {
-                            selectedIds.formUnion(selectableIds)
+                        for task in visibleTopTasks where !hasUndone || !task.done {
+                            if allSelected {
+                                selectedIds.remove(task.id)
+                            } else {
+                                selectedIds.insert(task.id)
+                            }
                         }
                     }
                 }

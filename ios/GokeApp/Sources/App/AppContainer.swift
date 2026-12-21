@@ -516,7 +516,10 @@ public final class AppContainer {
         Task.detached(priority: .utility) {
             await repo.flushLaunchCacheNow()
             try? group.writeWidgetSnapshot(currentLiveSnapshot, settings: currentSettings, reloadTimelines: true)
-            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
+                reloadTimelines: true,
+                source: .background
+            )
             if currentSettings.autoBackup {
                 Self.writeDailyAutoBackupIfNeeded(
                     snapshot: currentFullSnapshot,
@@ -530,7 +533,10 @@ public final class AppContainer {
         Task.detached(priority: .utility) {
             await repo.flushLaunchCacheNow()
             try? group.writeWidgetSnapshot(currentLiveSnapshot, settings: currentSettings, reloadTimelines: true)
-            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
+                reloadTimelines: true,
+                source: .background
+            )
             if currentSettings.autoBackup {
                 Self.writeDailyAutoBackupIfNeeded(
                     snapshot: currentFullSnapshot,
@@ -984,13 +990,23 @@ public final class AppContainer {
     func repairCredentials() async -> (account: String?, password: String?) {
         let repairAccount = ((try? await keychain.get(Self.repairAccountKey)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let jxfwAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let account = (repairAccount?.isEmpty == false) ? repairAccount : ((jxfwAccount?.isEmpty == false) ? jxfwAccount : nil)
+        let account: String?
+        if let repairAccount, !repairAccount.isEmpty {
+            account = repairAccount
+        } else {
+            let jxfwAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            account = (jxfwAccount?.isEmpty == false) ? jxfwAccount : nil
+        }
 
         let repairPassword = (try? await keychain.get(Self.repairPasswordKey)) ?? nil
-        let jxfwPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
-        let password = (repairPassword?.isEmpty == false) ? repairPassword : ((jxfwPassword?.isEmpty == false) ? jxfwPassword : nil)
+        let password: String?
+        if let repairPassword, !repairPassword.isEmpty {
+            password = repairPassword
+        } else {
+            let jxfwPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
+            password = (jxfwPassword?.isEmpty == false) ? jxfwPassword : nil
+        }
         return (account, password)
     }
 
@@ -1020,16 +1036,17 @@ public final class AppContainer {
 
         let today = LocalDate.today().description
         let targetURL = backupsDirectory.appendingPathComponent("goke-backup-\(today).json", isDirectory: false)
-        if !fm.fileExists(atPath: targetURL.path) {
-            let bundle = ExportBundle(
-                exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
-                snapshot: snapshot
-            )
-            if let encoded = try? BackupCodec.encode(bundle, pretty: true),
-               let data = encoded.data(using: .utf8)
-            {
-                try? data.write(to: targetURL, options: .atomic)
-            }
+        guard !fm.fileExists(atPath: targetURL.path) else {
+            return
+        }
+        let bundle = ExportBundle(
+            exportedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            snapshot: snapshot
+        )
+        if let encoded = try? BackupCodec.encode(bundle, pretty: false),
+           let data = encoded.data(using: .utf8)
+        {
+            try? data.write(to: targetURL, options: .atomic)
         }
 
         let limit = max(1, keepCount)

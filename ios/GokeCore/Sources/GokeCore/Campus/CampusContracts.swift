@@ -15,6 +15,8 @@ public enum JxfwErrorKind: String, Sendable, Hashable, Codable {
     case captcha
     case sms
     case session
+    /// 当前网络/IP 触发学校安全防护或风控拦截（非客户端故障）
+    case blocked
     case protocolError
     case unsupported
     case other

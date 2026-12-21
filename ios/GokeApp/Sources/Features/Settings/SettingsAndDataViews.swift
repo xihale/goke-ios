@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
+#if canImport(os)
+import os
+#endif
 
 // MARK: - Shared native sub-screen primitives
 
@@ -958,9 +961,17 @@ public struct ReminderSettingsView: View {
                         }
                         await container.liveActivityManager.sync(snapshot: container.snapshot)
                         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
-                        actions.showToast(
-                            message: activeLiveCourseId != nil ? "已启动或更新课堂实时活动" : "未来 45 分钟内暂无课程"
-                        )
+                        if let errorMessage = await LiveActivityReconciler.shared.lastError {
+                            #if canImport(os)
+                            Logger(subsystem: "app.goke.ios", category: "LiveActivity")
+                                .error("Manual Live Activity check failed: \(errorMessage, privacy: .public)")
+                            #endif
+                            actions.showToast(message: "实时活动启动失败：\(errorMessage)")
+                        } else {
+                            actions.showToast(
+                                message: activeLiveCourseId != nil ? "已启动或更新课堂实时活动" : "未来 45 分钟内暂无课程"
+                            )
+                        }
                     }
                 }
 

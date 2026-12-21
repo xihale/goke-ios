@@ -7,7 +7,7 @@ import UIKit
 // MARK: - Color Hex & Dynamic Light/Dark Helpers
 
 public extension Color {
-    /// Creates a color from a 24-bit RGB hex value (e.g. `0x2E776C`).
+    /// Creates a color from a 24-bit RGB hex value (e.g. `0x2B6CB0`).
     init(hex: UInt32, opacity: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0
         let g = Double((hex >> 8) & 0xFF) / 255.0
@@ -229,7 +229,10 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
 
 // MARK: - Theme Presets
 
-/// The 6 botanical theme presets matching Android `Preset` in `Theme.kt`.
+/// Legacy theme preset keys retained for source/storage compatibility.
+/// The former mint brand preset is retired and maps to the default blue fallback
+/// (`#2B6CB0` light / `#8FB8EE` dark, matching Android `DefaultBlueSeed`).
+/// On iOS, `GokeTheme.native` always uses authentic system colors.
 public enum GokeThemePreset: String, CaseIterable, Identifiable, Sendable, Hashable, Codable {
     case mint
     case peach
@@ -242,7 +245,7 @@ public enum GokeThemePreset: String, CaseIterable, Identifiable, Sendable, Hasha
 
     public var displayName: String {
         switch self {
-        case .mint: "薄荷"
+        case .mint: "默认蓝"
         case .peach: "蜜桃"
         case .lavender: "薰衣草"
         case .sky: "天空"
@@ -253,7 +256,7 @@ public enum GokeThemePreset: String, CaseIterable, Identifiable, Sendable, Hasha
 
     public var seedHex: UInt32 {
         switch self {
-        case .mint: 0x2E776C
+        case .mint: 0x2B6CB0
         case .peach: 0xE8836B
         case .lavender: 0x7A6CC4
         case .sky: 0x4A90D9
@@ -553,7 +556,7 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
         courseColors: CourseColorPair.botanical
     )
 
-    /// Source-compatible alias of `native` (the former default brand theme).
+    /// Retired mint alias — resolves to `native` (system-native blue accent; Android fallback `#2B6CB0` / `#8FB8EE`).
     public static var mint: GokeTheme { native }
 
     /// Source-compatible: every preset resolves to the native theme.

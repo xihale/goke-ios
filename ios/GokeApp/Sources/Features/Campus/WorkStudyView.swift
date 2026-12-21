@@ -81,6 +81,7 @@ struct WorkStudyView: View {
 
     @State private var selectedMonth: YearMonth = .current()
     @State private var remoteResult: WorkStudyTimesheetResult?
+    @State private var cachedJobName: String = ""
     @State private var isLoadingRemote = false
     @State private var isOffline = false
     @State private var hasSavedCasCredentials = true
@@ -92,6 +93,14 @@ struct WorkStudyView: View {
         settingsStore.settings
     }
 
+    private var balancePolicy: WorkStudyPolicy {
+        WorkStudyPolicy(
+            weeklyCapHours: settings.workStudyWeeklyCapHours,
+            monthlyCapHours: settings.workStudyMonthlyCapHours,
+            enabled: settings.workStudyBalanceEnabled
+        )
+    }
+
     private var effectiveHourlyWage: Double {
         if let remoteWage = remoteResult?.brief?.hourlyWage, remoteWage > 0 {
             return remoteWage
@@ -99,19 +108,10 @@ struct WorkStudyView: View {
         return settings.workStudyHourlyWage
     }
 
-    private var monthSummary: WorkStudyMonthSummary {
-        WorkStudyLogic.summarizeMonth(
-            snapshot: container.liveSnapshot,
-            month: selectedMonth,
-            hourlyWage: effectiveHourlyWage,
-            onePeriodOneHour: settings.workStudyOnePeriodOneHour
-        )
-    }
-
     private var effectiveJobName: String {
         let fromRemote = remoteResult?.jobName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !fromRemote.isEmpty { return fromRemote }
-        return WorkStudyPreferencesCache.cachedJobName(defaults: container.appGroup.userDefaults)
+        return cachedJobName
     }
 
     private var isCurrentMonth: Bool {
@@ -119,10 +119,37 @@ struct WorkStudyView: View {
     }
 
     var body: some View {
-        List {
+        let snapshot = container.liveSnapshot
+        let wage = effectiveHourlyWage
+        let summary = WorkStudyLogic.summarizeMonth(
+            snapshot: snapshot,
+            month: selectedMonth,
+            hourlyWage: wage,
+            onePeriodOneHour: settings.workStudyOnePeriodOneHour
+        )
+        let carryovers = WorkStudyBalancePlanner.decodeCarryovers(settings.workStudyCarryoverJson)
+        let policy = balancePolicy
+        let carryIn = WorkStudyBalancePlanner.resolveCarryIn(
+            snapshot: snapshot,
+            targetMonth: selectedMonth,
+            recordedCarryovers: carryovers,
+            hourlyWage: wage,
+            onePeriodOneHour: settings.workStudyOnePeriodOneHour,
+            policy: policy
+        )
+        let balancePlan = WorkStudyBalancePlanner.planMonth(
+            snapshot: snapshot,
+            summary: summary,
+            remoteItems: remoteResult?.items ?? [],
+            carryIn: carryIn,
+            policy: policy,
+            onePeriodOneHour: settings.workStudyOnePeriodOneHour
+        )
+
+        return List {
             monthHeaderSection
-            heroSummarySection
-            shiftsListSection
+            heroSummarySection(summary: summary, balancePlan: balancePlan)
+            shiftsListSection(summary: summary)
         }
         .listStyle(.insetGrouped)
         .gokeDetailScreen(title: "勤工俭学")
@@ -159,6 +186,9 @@ struct WorkStudyView: View {
                         result: updated,
                         defaults: container.appGroup.userDefaults
                     )
+                    if !updated.jobName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        cachedJobName = updated.jobName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
                 }
             )
             .gokeSheet(detents: [.medium, .large])
@@ -190,6 +220,7 @@ struct WorkStudyView: View {
             }
         }
         .task(id: selectedMonth) {
+            cachedJobName = WorkStudyPreferencesCache.cachedJobName(defaults: container.appGroup.userDefaults)
             let cached = WorkStudyPreferencesCache.cachedMonth(
                 selectedMonth.description,
                 defaults: container.appGroup.userDefaults
@@ -262,8 +293,10 @@ struct WorkStudyView: View {
 
     // MARK: - Calm Hero Summary Card
 
-    private var heroSummarySection: some View {
-        let summary = monthSummary
+    private func heroSummarySection(
+        summary: WorkStudyMonthSummary,
+        balancePlan: WorkStudyBalancePlan
+    ) -> some View {
         let hasLocalData = !summary.shifts.isEmpty
         let workedHours = summary.workedHours
         let workedWage = summary.workedWage
@@ -311,6 +344,10 @@ struct WorkStudyView: View {
                 Divider()
 
                 cloudComparisonRow(summary: summary)
+
+                if balancePlan.policy.enabled && balancePlan.hasBalancedChanges {
+                    balanceSummaryNotes(plan: balancePlan)
+                }
 
                 Button {
                     showPushSheet = true
@@ -417,10 +454,53 @@ struct WorkStudyView: View {
         }
     }
 
+    @ViewBuilder
+    private func balanceSummaryNotes(plan: WorkStudyBalancePlan) -> some View {
+        let shavedCount = plan.adjustments.filter { $0.kind == .shavedInMonth }.count
+        let filledCount = plan.adjustments.filter {
+            $0.kind == .filledFromWeek || $0.kind == .filledFromCarryIn
+        }.count
+        VStack(alignment: .leading, spacing: 4) {
+            if plan.carryInMinutes > 0 {
+                Label(
+                    "含上月结转 +\(formatHours(plan.carryInHours)) h（可报 \(formatHours(plan.totalReportableHours)) h）",
+                    systemImage: "arrow.down.right.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if shavedCount > 0 || filledCount > 0 {
+                Label(
+                    "已按周 \(formatHours(plan.policy.weeklyCapHours)) h / 月 \(formatHours(plan.policy.monthlyCapHours)) h 规划削峰填谷（削出 \(shavedCount) 笔，填补 \(filledCount) 笔）",
+                    systemImage: "slider.horizontal.3"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if plan.carryOutMinutes > 0 {
+                Label(
+                    "超月上限 \(formatHours(plan.carryOutHours)) h，建议结转至 \(plan.carryOutTargetMonth.displayChinese)",
+                    systemImage: "arrow.up.right.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if plan.lockedOverCapWeeks > 0 {
+                Label(
+                    "有 \(plan.lockedOverCapWeeks) 个自然周云端已报工时超过周上限",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+        }
+        .monospacedDigit()
+    }
+
     // MARK: - Unified Shifts List
 
-    private var shiftsListSection: some View {
-        let shifts = monthSummary.shifts
+    private func shiftsListSection(summary: WorkStudyMonthSummary) -> some View {
+        let shifts = summary.shifts
         return Section {
             if shifts.isEmpty {
                 ContentUnavailableView {
@@ -532,6 +612,10 @@ struct WorkStudyView: View {
             if selectedMonth.description == targetMonth {
                 remoteResult = result
                 isOffline = false
+                let trimmedJob = result.jobName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedJob.isEmpty {
+                    cachedJobName = trimmedJob
+                }
             }
         } catch {
             if selectedMonth.description == targetMonth {
@@ -791,6 +875,13 @@ private struct WorkStudySettingsSheet: View {
 
     @State private var wageText: String = ""
     @State private var jobIdText: String = ""
+    @State private var balanceEnabled: Bool = true
+    @State private var weeklyCapHours: Double = WorkStudyPolicy.defaultWeeklyCapHours
+    @State private var monthlyCapHours: Double = WorkStudyPolicy.defaultMonthlyCapHours
+
+    private var carryovers: [WorkStudyCarryoverRecord] {
+        WorkStudyBalancePlanner.decodeCarryovers(settingsStore.settings.workStudyCarryoverJson)
+    }
 
     var body: some View {
         NavigationStack {
@@ -804,6 +895,54 @@ private struct WorkStudySettingsSheet: View {
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
                             .frame(maxWidth: 120)
+                    }
+                }
+
+                Section {
+                    Toggle("启用削峰填谷与结转", isOn: $balanceEnabled)
+                    Stepper(value: $weeklyCapHours, in: 1...40, step: 1) {
+                        HStack {
+                            Text("周工时上限")
+                            Spacer()
+                            Text("\(formatHours(weeklyCapHours)) h")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(!balanceEnabled)
+                    Stepper(value: $monthlyCapHours, in: 1...120, step: 1) {
+                        HStack {
+                            Text("月工时上限")
+                            Spacer()
+                            Text("\(formatHours(monthlyCapHours)) h")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(!balanceEnabled)
+                } header: {
+                    Text("工时上限规划")
+                } footer: {
+                    Text("仅在报送规划层进行削峰填谷与跨月结转，绝不修改本地课表与排班。")
+                }
+
+                if !carryovers.isEmpty {
+                    Section("结转记录") {
+                        ForEach(carryovers) { rec in
+                            HStack {
+                                Text("\(rec.sourceMonth) → \(rec.targetMonth)")
+                                    .font(.subheadline)
+                                    .monospacedDigit()
+                                Spacer()
+                                Text("\(formatHours(rec.hours)) h")
+                                    .font(.subheadline)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Button("清空结转记录", role: .destructive) {
+                            settingsStore.update { $0.workStudyCarryoverJson = "" }
+                        }
                     }
                 }
 
@@ -829,19 +968,28 @@ private struct WorkStudySettingsSheet: View {
                         let parsedWage = Double(wageText.trimmingCharacters(in: .whitespacesAndNewlines))
                         let safeWage = (parsedWage ?? AppSettings.defaultWorkStudyHourlyWage)
                         let cleanJob = jobIdText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let safeWeekly = max(1, weeklyCapHours)
+                        let safeMonthly = max(safeWeekly, monthlyCapHours)
                         settingsStore.update { s in
                             if safeWage > 0 {
                                 s.workStudyHourlyWage = safeWage
                             }
                             s.workStudyJobId = cleanJob
+                            s.workStudyBalanceEnabled = balanceEnabled
+                            s.workStudyWeeklyCapHours = safeWeekly
+                            s.workStudyMonthlyCapHours = safeMonthly
                         }
                         dismiss()
                     }
                 }
             }
             .onAppear {
-                wageText = String(format: "%.1f", settingsStore.settings.workStudyHourlyWage)
-                jobIdText = settingsStore.settings.workStudyJobId
+                let s = settingsStore.settings
+                wageText = String(format: "%.1f", s.workStudyHourlyWage)
+                jobIdText = s.workStudyJobId
+                balanceEnabled = s.workStudyBalanceEnabled
+                weeklyCapHours = max(1, s.workStudyWeeklyCapHours)
+                monthlyCapHours = max(1, s.workStudyMonthlyCapHours)
             }
         }
     }

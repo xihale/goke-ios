@@ -3,6 +3,9 @@ import GokeCoreModel
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
+#if canImport(os)
+import os
+#endif
 
 /// Cross-platform dismissal policy mirroring `ActivityUIDismissalPolicy`.
 public enum LiveActivityDismissalMode: Sendable, Equatable {
@@ -18,6 +21,9 @@ public actor LiveActivityReconciler {
 
     public static let liveActivityEnabledKey = "app.goke.ios.liveActivityEnabled.v1"
     public static let dismissedCourseKeyStorageKey = "app.goke.ios.liveActivity.dismissedCourseKey.v1"
+
+    /// Most recent `Activity.request(...)` error description (`domain (code): localizedDescription`), cleared on each `reconcile`.
+    public private(set) var lastError: String?
 
     public init() {}
 
@@ -104,6 +110,7 @@ public actor LiveActivityReconciler {
         allowStartNew: Bool = true,
         container: AppGroupContainer = .shared
     ) async -> String? {
+        lastError = nil
         #if canImport(ActivityKit)
         guard #available(iOS 16.2, *) else {
             return nil
@@ -173,6 +180,11 @@ public actor LiveActivityReconciler {
             for other in existing where other.id != dayMatch.id {
                 await other.end(nil, dismissalPolicy: .immediate)
             }
+            if dayMatch.content.state == state,
+               dayMatch.content.staleDate == staleDate,
+               dayMatch.content.relevanceScore == resolved.relevanceScore {
+                return dayMatch.id
+            }
             await dayMatch.update(content)
             return dayMatch.id
         }
@@ -186,14 +198,23 @@ public actor LiveActivityReconciler {
             return nil
         }
 
-        if let created = try? Activity<GokeClassActivityAttributes>.request(
-            attributes: attributes,
-            content: content,
-            pushType: nil
-        ) {
+        do {
+            let created = try Activity<GokeClassActivityAttributes>.request(
+                attributes: attributes,
+                content: content,
+                pushType: nil
+            )
             return created.id
+        } catch {
+            let nsError = error as NSError
+            let message = "\(nsError.domain) (\(nsError.code)): \(nsError.localizedDescription)"
+            lastError = message
+            #if canImport(os)
+            Logger(subsystem: "app.goke.ios", category: "LiveActivity")
+                .error("Failed to request Live Activity: \(message, privacy: .public)")
+            #endif
+            return nil
         }
-        return nil
         #else
         return nil
         #endif

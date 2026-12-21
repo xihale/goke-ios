@@ -38,7 +38,6 @@ let package = Package(
                     "-Osize",
                     "-whole-module-optimization",
                     "-lto=llvm-full",
-                    "-Xfrontend", "-disable-reflection-names",
                     "-Xllvm", "-enable-machine-outliner",
                 ], .when(configuration: .release)),
             ],
@@ -49,6 +48,9 @@ let package = Package(
                     "-Xlinker", "-framework", "-Xlinker", "UIKit",
                     "-Xlinker", "-framework", "-Xlinker", "CoreTransferable",
                     "-Xlinker", "-framework", "-Xlinker", "SwiftUI",
+                    "-Xlinker", "-framework", "-Xlinker", "ActivityKit",
+                    "-Xlinker", "-framework", "-Xlinker", "WidgetKit",
+                    "-Xlinker", "-framework", "-Xlinker", "AppIntents",
                     "-Xlinker", "-no_implicit_dylibs",
                 ]),
                 .unsafeFlags([
@@ -86,6 +88,9 @@ let package = Package(
                     "-Xlinker", "-framework", "-Xlinker", "UIKit",
                     "-Xlinker", "-framework", "-Xlinker", "CoreTransferable",
                     "-Xlinker", "-framework", "-Xlinker", "SwiftUI",
+                    "-Xlinker", "-framework", "-Xlinker", "ActivityKit",
+                    "-Xlinker", "-framework", "-Xlinker", "WidgetKit",
+                    "-Xlinker", "-framework", "-Xlinker", "AppIntents",
                     "-Xlinker", "-no_implicit_dylibs",
                 ]),
                 .unsafeFlags([

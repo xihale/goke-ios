@@ -81,6 +81,8 @@ enum CampusHelpers {
                 return "统一认证触发了图形验证码，请先在浏览器完成一次登录后重试。"
             case .sms:
                 return "统一认证需要短信二次验证，请先在校园网或浏览器完成认证。"
+            case .blocked:
+                return "当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试"
             case .session:
                 return "教务会话已过期，请重新登录。"
             case .network:
@@ -99,7 +101,7 @@ enum CampusHelpers {
         switch err.kind {
         case .network, .protocolError, .other:
             return true
-        case .credentials, .captcha, .sms, .session, .unsupported:
+        case .credentials, .captcha, .sms, .blocked, .session, .unsupported:
             return false
         }
     }
@@ -109,6 +111,7 @@ enum CampusHelpers {
             "学号或密码错误",
             "统一认证触发了图形验证码",
             "统一认证需要短信二次验证",
+            "当前网络或 IP 触发了学校安全防护",
             "教务会话已过期",
             "当前半开源构建",
             "需连接校园网",
@@ -2495,13 +2498,12 @@ public struct EmptyClassroomsView: View {
     @State private var selectedCampus: String = ""
     @State private var selectedBuildingCode: String = ""
     @State private var selectedDate: LocalDate = .today()
-    @State private var startPeriod: Int = 1
-    @State private var endPeriod: Int = 4
-    @State private var onlyFreeRooms: Bool = true
+    @State private var selectedPeriods: Set<Int> = []
     @State private var searchQuery: String = ""
 
     @State private var rooms: [ClassroomRoom] = []
     @State private var occupancy: [ClassroomOccupancy] = []
+    @State private var hasLoadedOccupancy: Bool = false
     @State private var loadedBuildingName: String = ""
     @State private var loadedDate: LocalDate = .today()
     @State private var loadGeneration: Int = 0
@@ -2511,6 +2513,13 @@ public struct EmptyClassroomsView: View {
     @State private var isLoadingRooms: Bool = false
     @State private var errorMessage: String?
 
+    @State private var dragAnchorPeriod: Int?
+    @State private var dragSelectMode: Bool = true
+    @State private var dragLastPeriod: Int?
+    @State private var dragStarted: Bool = false
+    @State private var dragAborted: Bool = false
+    @State private var dragPreviewPeriods: Set<Int>?
+
     private struct QueryKey: Equatable {
         let isAuthenticated: Bool
         let buildingCode: String
@@ -2519,34 +2528,20 @@ public struct EmptyClassroomsView: View {
 
     public init() {}
 
-    private var maxPeriod: Int {
-        let semesterMax = (container.liveSnapshot.currentSemester?.periods ?? GdutPeriods.default)
-            .map(\.index)
-            .max() ?? 12
-        return max(12, semesterMax)
-    }
-
-    private var selectedPeriods: Set<Int> {
-        let low = min(startPeriod, endPeriod)
-        let high = max(startPeriod, endPeriod)
-        return Set(low...high)
-    }
-
     private var campuses: [String] {
-        var seen = Set<String>()
-        var out: [String] = []
-        for b in buildings {
-            let name = b.campusName.isEmpty ? "默认校区" : b.campusName
-            if seen.insert(name).inserted {
-                out.append(name)
-            }
-        }
-        return out
+        let sorted = ClassroomPickerLogic.sortedCampuses(buildings)
+        if !sorted.isEmpty { return sorted }
+        return buildings.isEmpty ? [] : ["默认校区"]
     }
 
     private var campusBuildings: [ClassroomBuilding] {
-        guard !selectedCampus.isEmpty else { return buildings }
-        return buildings.filter { ($0.campusName.isEmpty ? "默认校区" : $0.campusName) == selectedCampus }
+        let scoped: [ClassroomBuilding]
+        if selectedCampus.isEmpty {
+            scoped = buildings
+        } else {
+            scoped = buildings.filter { ($0.campusName.isEmpty ? "默认校区" : $0.campusName) == selectedCampus }
+        }
+        return ClassroomPickerLogic.sortBuildings(scoped)
     }
 
     private var selectedBuildingName: String {
@@ -2575,17 +2570,13 @@ public struct EmptyClassroomsView: View {
         return out
     }
 
-    private func isRoomFree(_ room: ClassroomRoom) -> Bool {
-        occupiedPeriods(for: room).isDisjoint(with: selectedPeriods)
-    }
-
     private var filteredRooms: [ClassroomRoom] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return rooms.filter { room in
-            if onlyFreeRooms && !isRoomFree(room) { return false }
+        let matched = rooms.filter { room in
             if !q.isEmpty && !room.name.localizedCaseInsensitiveContains(q) { return false }
             return true
         }
+        return ClassroomPickerLogic.sortRooms(matched)
     }
 
     private struct RoomGroup: Identifiable {
@@ -2739,9 +2730,6 @@ public struct EmptyClassroomsView: View {
                 .gokeSheet(detents: [.medium, .large])
         }
         .task {
-            let defaults = currentDefaultPeriodRange()
-            startPeriod = defaults.lowerBound
-            endPeriod = defaults.upperBound
             await bootstrapClassrooms()
         }
         .task(id: QueryKey(isAuthenticated: isAuthenticated, buildingCode: selectedBuildingCode, date: selectedDate)) {
@@ -2842,11 +2830,31 @@ public struct EmptyClassroomsView: View {
             }
 
             if !campusBuildings.isEmpty {
-                Picker("教学楼", selection: $selectedBuildingCode) {
-                    ForEach(campusBuildings, id: \.code) { building in
-                        Text(building.name).tag(building.code)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GokeSpacing.sm) {
+                        ForEach(campusBuildings, id: \.code) { building in
+                            let isSelected = building.code == selectedBuildingCode
+                            Button {
+                                selectedBuildingCode = building.code
+                            } label: {
+                                Text(building.name)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, GokeSpacing.md)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isSelected ? theme.accentContainer : theme.surfaceHighest,
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
 
             DatePicker(
@@ -2860,37 +2868,8 @@ public struct EmptyClassroomsView: View {
                 displayedComponents: .date
             )
 
-            Picker(
-                "开始节次",
-                selection: Binding(
-                    get: { startPeriod },
-                    set: { newVal in
-                        startPeriod = newVal
-                        if endPeriod < newVal { endPeriod = newVal }
-                    }
-                )
-            ) {
-                ForEach(1...maxPeriod, id: \.self) { p in
-                    Text("第 \(p) 节").tag(p)
-                }
-            }
-
-            Picker(
-                "结束节次",
-                selection: Binding(
-                    get: { endPeriod },
-                    set: { newVal in
-                        endPeriod = newVal
-                        if startPeriod > newVal { startPeriod = newVal }
-                    }
-                )
-            ) {
-                ForEach(1...maxPeriod, id: \.self) { p in
-                    Text("第 \(p) 节").tag(p)
-                }
-            }
-
-            Toggle("仅显示空闲教室", isOn: $onlyFreeRooms)
+            periodSelectorStrip
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
 
             Button {
                 Task { await loadRoomsAndOccupancy() }
@@ -2910,6 +2889,130 @@ public struct EmptyClassroomsView: View {
             .disabled(isLoadingRooms || selectedBuildingCode.isEmpty)
         }
         .listRowBackground(theme.surface)
+    }
+
+    private var periodSelectorStrip: some View {
+        let gap: CGFloat = 2
+        let groupGap: CGFloat = 6
+        let displaySelected = dragPreviewPeriods ?? selectedPeriods
+
+        return GeometryReader { geo in
+            HStack(spacing: 0) {
+                ForEach(1...12, id: \.self) { p in
+                    let isSelected = displaySelected.contains(p)
+                    Text("\(p)")
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? theme.onAccent : theme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+                        .background(
+                            isSelected ? theme.accent : theme.surfaceHighest,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                    if p == 4 || p == 9 {
+                        Spacer().frame(width: groupGap)
+                    } else if p < 12 {
+                        Spacer().frame(width: gap)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        let width = Double(geo.size.width)
+                        guard width > 0 else { return }
+                        if dragAborted { return }
+
+                        if dragAnchorPeriod == nil {
+                            let anchor = ClassroomPickerLogic.periodIndexAtX(
+                                Double(value.startLocation.x),
+                                width: width,
+                                gap: Double(gap),
+                                groupGap: Double(groupGap)
+                            )
+                            let selectMode = !selectedPeriods.contains(anchor)
+                            dragAnchorPeriod = anchor
+                            dragSelectMode = selectMode
+                            dragLastPeriod = anchor
+                            dragStarted = false
+                            dragPreviewPeriods = ClassroomPickerLogic.applyPeriodDrag(
+                                baseSelected: selectedPeriods,
+                                anchorPeriod: anchor,
+                                currentPeriod: anchor,
+                                selectMode: selectMode
+                            )
+                            return
+                        }
+
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if !dragStarted && abs(dy) > 12 && abs(dy) > abs(dx) {
+                            dragAborted = true
+                            dragPreviewPeriods = nil
+                            return
+                        }
+                        if !dragStarted && abs(dx) > 6 {
+                            dragStarted = true
+                        }
+                        guard let anchor = dragAnchorPeriod else { return }
+                        let current = ClassroomPickerLogic.periodIndexAtX(
+                            Double(value.location.x),
+                            width: width,
+                            gap: Double(gap),
+                            groupGap: Double(groupGap)
+                        )
+                        if current != dragLastPeriod {
+                            dragLastPeriod = current
+                            dragStarted = true
+                            GokeFeedback.play(.softTick)
+                            dragPreviewPeriods = ClassroomPickerLogic.applyPeriodDrag(
+                                baseSelected: selectedPeriods,
+                                anchorPeriod: anchor,
+                                currentPeriod: current,
+                                selectMode: dragSelectMode
+                            )
+                        }
+                    }
+                    .onEnded { _ in
+                        if !dragAborted, let preview = dragPreviewPeriods {
+                            selectedPeriods = preview
+                        }
+                        dragAnchorPeriod = nil
+                        dragLastPeriod = nil
+                        dragStarted = false
+                        dragAborted = false
+                        dragPreviewPeriods = nil
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(periodStripAccessibilityLabel(displaySelected))
+        }
+        .frame(height: 28)
+    }
+
+    private func periodStripAccessibilityLabel(_ periods: Set<Int>) -> String {
+        if periods.isEmpty {
+            return "节次筛选：全天，点按或拖动选择节次"
+        }
+        return "节次筛选：第 \(ClassroomPickerLogic.formatPeriodSpans(periods)) 节，点按或拖动调整"
+    }
+
+    private func statusBadgeColors(status: ClassroomStatus, freeRatio: Double) -> (bg: Color, fg: Color) {
+        switch status {
+        case .unknown:
+            return (theme.surfaceHighest, theme.muted)
+        case .fullFree:
+            return (theme.accentContainer, theme.onAccentContainer)
+        case .fullOccupied:
+            return (theme.errorContainer, theme.onErrorContainer)
+        case .partialFree:
+            let clamped = min(1.0, max(0.0, freeRatio))
+            let tintOpacity = 0.08 + clamped * 0.14
+            return (theme.accent.opacity(tintOpacity), clamped >= 0.4 ? theme.onAccentContainer : theme.ink)
+        }
     }
 
     @ViewBuilder
@@ -2946,7 +3049,15 @@ public struct EmptyClassroomsView: View {
                 Section {
                     ForEach(group.rooms, id: \.code) { room in
                         let occupied = occupiedPeriods(for: room)
-                        let free = isRoomFree(room)
+                        let status = ClassroomPickerLogic.roomStatus(
+                            occupiedPeriods: occupied,
+                            hasOccupancyData: hasLoadedOccupancy
+                        )
+                        let ratio = ClassroomPickerLogic.freeRatio(
+                            occupiedPeriods: occupied,
+                            hasOccupancyData: hasLoadedOccupancy
+                        )
+                        let badgeColors = statusBadgeColors(status: status, freeRatio: ratio)
 
                         Button {
                             inspectedRoom = room
@@ -2964,31 +3075,53 @@ public struct EmptyClassroomsView: View {
                                             .foregroundStyle(theme.muted)
                                     }
                                     Spacer()
-                                    Text(free ? "空闲" : "有占用")
+                                    Text(status.badgeLabel)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(free ? theme.success : theme.muted)
+                                        .foregroundStyle(badgeColors.fg)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(badgeColors.bg, in: Capsule())
                                 }
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 3) {
-                                        ForEach(1...maxPeriod, id: \.self) { p in
+                                    HStack(spacing: 0) {
+                                        ForEach(1...12, id: \.self) { p in
                                             let isOcc = occupied.contains(p)
                                             let isTargeted = selectedPeriods.contains(p)
+                                            let fillColor: Color = {
+                                                guard hasLoadedOccupancy else {
+                                                    return theme.surfaceHighest
+                                                }
+                                                return isOcc
+                                                    ? theme.outline.opacity(0.35)
+                                                    : theme.accent.opacity(isTargeted ? 0.85 : 0.3)
+                                            }()
+                                            let borderColor: Color =
+                                                (hasLoadedOccupancy && isOcc) ? theme.error : theme.accent
+
                                             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                .fill(
-                                                    isOcc
-                                                        ? theme.outline.opacity(0.35)
-                                                        : theme.accent.opacity(isTargeted ? 0.85 : 0.3)
-                                                )
+                                                .fill(fillColor)
                                                 .frame(height: 8)
+                                                .overlay {
+                                                    if isTargeted {
+                                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                                            .strokeBorder(borderColor, lineWidth: 1)
+                                                    }
+                                                }
+
+                                            if p == 4 || p == 9 {
+                                                Spacer().frame(width: 6)
+                                            } else if p < 12 {
+                                                Spacer().frame(width: 2)
+                                            }
                                         }
                                     }
                                     HStack {
-                                        Text("第1节")
+                                        Text("1–4")
                                         Spacer()
-                                        Text("第\(maxPeriod / 2)节")
+                                        Text("5–9")
                                         Spacer()
-                                        Text("第\(maxPeriod)节")
+                                        Text("10–12")
                                     }
                                     .font(.system(size: 10))
                                     .monospacedDigit()
@@ -3005,7 +3138,7 @@ public struct EmptyClassroomsView: View {
                 } header: {
                     Text("\(group.title) · \(loadedDate.description)（\(group.rooms.count)）")
                 } footer: {
-                    Text("绿色表示空闲（深绿为所选时段），灰色表示已占用")
+                    Text("绿色/主题色表示空闲，灰色表示已占用；所选节次以描边标示（占用为红色）")
                 }
                 .listRowBackground(theme.surface)
             }
@@ -3076,11 +3209,14 @@ public struct EmptyClassroomsView: View {
     }
 
     private func periodBarAccessibilityLabel(occupied: Set<Int>) -> String {
-        let occupiedSorted = occupied.filter { $0 >= 1 && $0 <= maxPeriod }.sorted()
-        if occupiedSorted.isEmpty {
-            return "全天 1 至 \(maxPeriod) 节全部空闲"
+        if !hasLoadedOccupancy {
+            return "暂未获取占用数据"
         }
-        let freeSorted = (1...maxPeriod).filter { !occupied.contains($0) }
+        let occupiedSorted = occupied.filter { $0 >= 1 && $0 <= 12 }.sorted()
+        if occupiedSorted.isEmpty {
+            return "全天 1 至 12 节全部空闲"
+        }
+        let freeSorted = (1...12).filter { !occupied.contains($0) }
         let occDesc = occupiedSorted.map(String.init).joined(separator: "、")
         if freeSorted.isEmpty {
             return "全天均被占用，占用节次：第 \(occDesc) 节"
@@ -3100,18 +3236,6 @@ public struct EmptyClassroomsView: View {
     }
 
     // MARK: - Networking
-
-    private func currentDefaultPeriodRange() -> ClosedRange<Int> {
-        let upper = maxPeriod
-        let now = LocalDateTime.now().time
-        let periods = container.liveSnapshot.currentSemester?.periods ?? GdutPeriods.default
-        if let current = periods.first(where: { now <= $0.end }) {
-            let start = min(max(1, current.index), upper)
-            let next = min(upper, start + 1)
-            return start...next
-        }
-        return 1...min(4, upper)
-    }
 
     private func bootstrapClassrooms() async {
         if let acc = (try? await container.keychain.get(.jxfwAccount)) ?? nil {
@@ -3237,11 +3361,13 @@ public struct EmptyClassroomsView: View {
             guard gen == loadGeneration else { return }
             rooms = r
             occupancy = o
+            hasLoadedOccupancy = true
             loadedBuildingName = buildingName
             loadedDate = date
             GokeFeedback.play(.success)
         } catch {
             guard gen == loadGeneration else { return }
+            hasLoadedOccupancy = false
             if let err = error as? JxfwError, err.kind == .session {
                 isAuthenticated = false
             }

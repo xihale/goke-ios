@@ -33,9 +33,15 @@ final class JxfwNoticesStore {
 
     @ObservationIgnored private var seenIds: [String] = []
     @ObservationIgnored private var hydrated: Bool = false
+    @ObservationIgnored private var cacheLoaded: Bool = false
     @ObservationIgnored private let client: any JxfwNoticesAdapterClient =
         CampusAdapterLoader.makeFactory().makeJxfwNoticesClient()
     @ObservationIgnored private var hasAuthenticatedInternal: Bool = false
+    @ObservationIgnored private static let cacheFileName = "jxfw-notices-cache.json"
+
+    private static var cacheFileURL: URL {
+        AppGroupContainer.shared.rootURL.appendingPathComponent(cacheFileName, isDirectory: false)
+    }
 
     var isSupported: Bool {
         client.isSupported
@@ -69,15 +75,37 @@ final class JxfwNoticesStore {
         if ud.object(forKey: Keys.internalEnabled) != nil {
             internalEnabled = ud.bool(forKey: Keys.internalEnabled)
         }
-        if let data = ud.data(forKey: Keys.cachedNotices),
-           let decoded = try? JSONDecoder().decode([JxfwNotice].self, from: data)
-        {
-            notices = decoded
-        }
         seenIds = ud.stringArray(forKey: Keys.seenIds) ?? []
         unreadIds = Set(ud.stringArray(forKey: Keys.unreadIds) ?? [])
         let ts = ud.object(forKey: Keys.fetchedAtMs) as? NSNumber
         fetchedAtMs = ts?.int64Value
+    }
+
+    func hydrateAsync() async {
+        hydrate()
+        guard !cacheLoaded else { return }
+        cacheLoaded = true
+        let url = Self.cacheFileURL
+        let decoded = await Task.detached(priority: .utility) { () -> [JxfwNotice]? in
+            let decoder = MintJSON.makeDecoder()
+            if let data = try? Data(contentsOf: url),
+               let list = try? decoder.decode([JxfwNotice].self, from: data)
+            {
+                return list
+            }
+            let ud = AppGroupContainer.shared.userDefaults
+            if let legacy = ud.data(forKey: Keys.cachedNotices),
+               let list = try? decoder.decode([JxfwNotice].self, from: legacy)
+            {
+                try? legacy.write(to: url, options: .atomic)
+                ud.removeObject(forKey: Keys.cachedNotices)
+                return list
+            }
+            return nil
+        }.value
+        if let decoded, notices.isEmpty {
+            notices = decoded
+        }
     }
 
     func setPublicEnabled(_ enabled: Bool) {
@@ -104,7 +132,7 @@ final class JxfwNoticesStore {
 
     @discardableResult
     func refresh(force: Bool = false) async -> Bool {
-        hydrate()
+        await hydrateAsync()
         guard publicEnabled || internalEnabled else { return false }
         guard !isBusy else { return false }
         isBusy = true
@@ -112,59 +140,72 @@ final class JxfwNoticesStore {
         defer { isBusy = false }
 
         let ud = AppGroupContainer.shared.userDefaults
-        var publicList = notices.filter { $0.source == .public }
-        var internalList = notices.filter { $0.source == .internal }
-        var errors: [String] = []
-        var anySuccess = false
+        let initialPublic = notices.filter { $0.source == .public }
+        let initialInternal = notices.filter { $0.source == .internal }
+        let shouldFetchPublic = publicEnabled
+        let shouldFetchInternal = internalEnabled
+        let publicEtag = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicEtag)
+        let publicLastMod = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicLastMod)
 
-        if publicEnabled {
-            let hasCachedPublic = !publicList.isEmpty
-            let etag = (force || !hasCachedPublic) ? nil : ud.string(forKey: Keys.publicEtag)
-            let lastMod = (force || !hasCachedPublic) ? nil : ud.string(forKey: Keys.publicLastMod)
+        async let publicOutcome: (list: [JxfwNotice], ok: Bool, error: String?, etag: String?, lastMod: String?) = {
+            guard shouldFetchPublic else {
+                return ([], false, nil, nil, nil)
+            }
             do {
-                let fetched = try await client.fetchPublicNotices(etag: etag, lastModified: lastMod)
+                let fetched = try await client.fetchPublicNotices(etag: publicEtag, lastModified: publicLastMod)
                 switch fetched {
                 case .notModified:
-                    anySuccess = true
+                    return (initialPublic, true, nil, nil, nil)
                 case .fetched(let list, let respEtag, let respLastMod):
-                    publicList = list
-                    ud.set(respEtag, forKey: Keys.publicEtag)
-                    ud.set(respLastMod, forKey: Keys.publicLastMod)
-                    anySuccess = true
+                    return (list, true, nil, respEtag, respLastMod)
                 }
             } catch {
-                errors.append("公开公告：\(error.localizedDescription)")
+                return (initialPublic, false, "公开公告：\(error.localizedDescription)", nil, nil)
             }
-        } else {
-            publicList = []
-        }
+        }()
 
-        if internalEnabled {
+        let alreadyAuthed = hasAuthenticatedInternal
+        async let internalOutcome: (list: [JxfwNotice], ok: Bool, error: String?, authed: Bool?) = {
+            guard shouldFetchInternal else {
+                return ([], false, nil, nil)
+            }
             let account = (try? await KeychainStore.shared.get(.jxfwAccount)) ?? nil
             let password = (try? await KeychainStore.shared.get(.jxfwPassword)) ?? nil
-            if let account, !account.isEmpty, let password, !password.isEmpty {
-                do {
-                    if !hasAuthenticatedInternal {
-                        try await client.login(username: account, password: password)
-                        hasAuthenticatedInternal = true
-                    }
-                    do {
-                        internalList = try await client.fetchInternalNotices()
-                        anySuccess = true
-                    } catch let err as JxfwError where err.kind == .session {
-                        hasAuthenticatedInternal = false
-                        try await client.login(username: account, password: password)
-                        hasAuthenticatedInternal = true
-                        internalList = try await client.fetchInternalNotices()
-                        anySuccess = true
-                    }
-                } catch {
-                    errors.append("站内消息：\(error.localizedDescription)")
-                }
+            guard let account, !account.isEmpty, let password, !password.isEmpty else {
+                return (initialInternal, false, nil, nil)
             }
-        } else {
-            internalList = []
+            do {
+                if !alreadyAuthed {
+                    try await client.login(username: account, password: password)
+                }
+                do {
+                    let list = try await client.fetchInternalNotices()
+                    return (list, true, nil, true)
+                } catch let err as JxfwError where err.kind == .session {
+                    try await client.login(username: account, password: password)
+                    let list = try await client.fetchInternalNotices()
+                    return (list, true, nil, true)
+                }
+            } catch {
+                return (initialInternal, false, "站内消息：\(error.localizedDescription)", false)
+            }
+        }()
+
+        let (pub, intRes) = await (publicOutcome, internalOutcome)
+        if let authed = intRes.authed {
+            hasAuthenticatedInternal = authed
         }
+        if let respEtag = pub.etag {
+            ud.set(respEtag, forKey: Keys.publicEtag)
+        }
+        if let respLastMod = pub.lastMod {
+            ud.set(respLastMod, forKey: Keys.publicLastMod)
+        }
+
+        let publicList = pub.list
+        let internalList = intRes.list
+        let errors = [pub.error, intRes.error].compactMap { $0 }
+        let anySuccess = pub.ok || intRes.ok
 
         if anySuccess {
             let merged = JxfwNoticeDiff.mergeSources(
@@ -185,8 +226,11 @@ final class JxfwNoticesStore {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             fetchedAtMs = nowMs
 
-            if let encoded = try? JSONEncoder().encode(merged) {
-                ud.set(encoded, forKey: Keys.cachedNotices)
+            let url = Self.cacheFileURL
+            Task.detached(priority: .utility) {
+                if let encoded = try? MintJSON.makeEncoder(pretty: false).encode(merged) {
+                    try? encoded.write(to: url, options: .atomic)
+                }
             }
             ud.set(seenIds, forKey: Keys.seenIds)
             ud.set(NSNumber(value: nowMs), forKey: Keys.fetchedAtMs)
@@ -372,7 +416,7 @@ public struct JxfwNoticesView: View {
             Task { await refreshCredentialState() }
         }
         .task {
-            store.hydrate()
+            await store.hydrateAsync()
             await refreshCredentialState()
             if !store.publicEnabled && store.internalEnabled {
                 filter = .internal

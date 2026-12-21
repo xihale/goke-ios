@@ -135,9 +135,9 @@ public actor JxfwGradeCheckScheduler {
             }
             return .completedNoNewGrades
         } catch let err as JxfwError {
-            // 滑块验证码 / 短信验证 / 凭据失效等后台无法交互，静默结束避免重试风暴。
+            // 滑块验证码 / 短信验证 / 风控拦截 / 凭据失效等后台无法交互，静默结束避免重试风暴。
             switch err.kind {
-            case .captcha, .sms, .credentials, .session, .unsupported:
+            case .captcha, .sms, .blocked, .credentials, .session, .unsupported:
                 AppSettingsStore.setGradeCheckLastCheckAtMillis(nowMillis, in: defaults)
             case .network, .protocolError, .other:
                 await errorLog.record(source: "JxfwGradeCheckScheduler.checkIfDue", error: err)
