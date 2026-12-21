@@ -61,14 +61,22 @@ jobs:
   swift-tests:
     needs: gate
     if: needs.gate.outputs.run == 'true'
-    runs-on: macos-26
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     # ADAPTERS_SSH_KEY 存放在 release 环境
     environment: release
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Setup Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.2"
+
+      - name: Install SQLite development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
 
       - name: Check private adapters secret
         id: adapters_secret
@@ -92,7 +100,7 @@ jobs:
 
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
-          python3 scripts/restore_git_mtime.py --repo . ios
+          python3 scripts/restore_git_mtime.py --repo . ios/GokeCore ios/GokeAdapterLoader
           if [ -d adapters/.git ]; then
             python3 scripts/restore_git_mtime.py --repo adapters ios
           fi
@@ -104,7 +112,7 @@ jobs:
             ios/GokeCore/.build
             ios/GokeAdapterLoader/.build
             adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/**/Package.swift', 'ios/**/Package.resolved', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
+          key: ${{ runner.os }}-spm-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-spm-
 
