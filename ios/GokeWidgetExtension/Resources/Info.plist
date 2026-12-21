@@ -19,9 +19,9 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.0.1</string>
 	<key>CFBundleVersion</key>
-	<string>12070</string>
+	<string>12080</string>
 	<key>GokeDisplayVersion</key>
-	<string>0.0.1-beta.7</string>
+	<string>0.0.1-beta.8</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
