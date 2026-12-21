@@ -1,0 +1,106 @@
+{
+  "name": "Goke",
+  "identifier": "app.goke.source",
+  "subtitle": "广工离线课表与日程",
+  "description": "Goke（工课）官方 SideStore / AltStore 源。添加此源后，可在 SideStore / AltStore 内一键安装并持续接收 iOS 版本更新。",
+  "iconURL": "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png",
+  "website": "https://goke.xeed.ink/",
+  "tintColor": "#2B6CB0",
+  "featuredApps": [
+    "app.goke.ios"
+  ],
+  "apps": [
+    {
+      "name": "Goke",
+      "bundleIdentifier": "app.goke.ios",
+      "developerName": "xihale",
+      "subtitle": "为广工而写的离线课表与日程",
+      "localizedDescription": "Goke（工课）是专为广东工业大学设计的离线课表与日程应用，支持教务课表同步、空教室查询、考试成绩、待办事项、桌面小组件与多端同步。轻量原生、无广告、数据存本机，采用非商业半开源协议（Goke-NC-SA-2.0）。",
+      "iconURL": "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png",
+      "tintColor": "#2B6CB0",
+      "category": "utilities",
+      "screenshotURLs": [
+        "https://goke.xeed.ink/assets/shot-timetable.webp",
+        "https://goke.xeed.ink/assets/shot-today.webp",
+        "https://goke.xeed.ink/assets/shot-calendar.webp",
+        "https://goke.xeed.ink/assets/shot-todo.webp"
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "Goke 需要使用蓝牙连接宿舍水表，以支持一键开关热水与查询阀门状态。",
+          "NSCalendarsFullAccessUsageDescription": "Goke 需要完全访问系统日历，以实现课程与待办事项的双向同步。",
+          "NSLocalNetworkUsageDescription": "Goke 需要访问校园局域网，以连接课表快传与内网服务。"
+        }
+      },
+      "versions": [
+        {
+          "version": "0.0.1",
+          "buildVersion": "12080",
+          "date": "2026-12-21T10:45:10Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke-ios/commits/ios-v0.0.1-beta.8",
+          "downloadURL": "https://github.com/xihale/goke-ios/releases/download/ios-v0.0.1-beta.8/app.goke.ios.ipa",
+          "size": 7111388,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12070",
+          "date": "2026-12-18T11:14:37Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.50...ios-v0.0.1-beta.7",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.7/app.goke.ios.ipa",
+          "size": 6995946,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12060",
+          "date": "2026-12-14T12:14:11Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/ios-v0.0.1-beta.5...ios-v0.0.1-beta.6",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.6/app.goke.ios.ipa",
+          "size": 6766371,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12050",
+          "date": "2026-12-14T09:57:38Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.39...ios-v0.0.1-beta.5",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.5/goke-v0.0.1-beta.5-ios-unsigned.ipa",
+          "size": 6771094,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12040",
+          "date": "2026-12-05T08:03:08Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/compare/ios-v0.0.1-beta.3...ios-v0.0.1-beta.4",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.4/goke-v0.0.1-beta.4-ios-unsigned.ipa",
+          "size": 5932827,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12030",
+          "date": "2026-12-04T15:18:38Z",
+          "localizedDescription": "## What's Changed\n* fix(landing): 组件选中描边按素材圆角对齐 by @Hill-1024 in https://github.com/xihale/goke/pull/7\n\n## New Contributors\n* @Hill-1024 made their first contribution in https://github.com/xihale/goke/pull/7\n\n**Full Changelog**: https://github.com/xihale/goke/compare/v0.0.1-beta.32...ios-v0.0.1-beta.3",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.3/goke-v0.0.1-beta.3-ios-unsigned.ipa",
+          "size": 5916837,
+          "minOSVersion": "17.0"
+        },
+        {
+          "version": "0.0.1",
+          "buildVersion": "12020",
+          "date": "2026-11-29T15:49:03Z",
+          "localizedDescription": "**Full Changelog**: https://github.com/xihale/goke/commits/ios-v0.0.1-beta.2",
+          "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.2/goke-v0.0.1-beta.2-ios-unsigned.ipa",
+          "size": 5279894,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

@@ -50,7 +50,7 @@ CANONICAL_WEBSITE = "https://goke.xeed.ink/"
 CANONICAL_ICON_URL = (
     "https://raw.githubusercontent.com/xihale/goke-ios/main/ios/GokeApp/Resources/AppIcon.png"
 )
-TINT_COLOR = "#2E776C"
+TINT_COLOR = "#2B6CB0"
 MIN_OS_VERSION = "17.0"
 
 SCREENSHOT_URLS = [

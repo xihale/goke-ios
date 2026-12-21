@@ -277,10 +277,10 @@ jobs:
               --output altstore.json
             python3 -m json.tool altstore.json >/dev/null
             gh release upload "$TAG_NAME" altstore.json --clobber
-            if ! git diff --quiet -- altstore.json; then
+            git add altstore.json
+            if ! git diff --cached --quiet -- altstore.json; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add altstore.json
               git commit -m "chore(altstore): update altstore.json for ${TAG_NAME}"
               if git pull --rebase origin main && git push origin main; then
                 echo "Updated altstore.json on main."
