@@ -51,6 +51,7 @@ let package = Package(
                     "-Xlinker", "-framework", "-Xlinker", "ActivityKit",
                     "-Xlinker", "-framework", "-Xlinker", "WidgetKit",
                     "-Xlinker", "-framework", "-Xlinker", "AppIntents",
+                    "-Xlinker", "-framework", "-Xlinker", "AVFAudio",
                     "-Xlinker", "-no_implicit_dylibs",
                 ]),
                 .unsafeFlags([
