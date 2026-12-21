@@ -3156,19 +3156,15 @@ public struct AboutView: View {
             }
 
             Button {
-                if updateManager.availableUpdate != nil {
-                    updateManager.presentUpdateSheet()
-                } else {
-                    Task {
-                        let result = await updateManager.checkManually()
-                        switch result {
-                        case .upToDate:
-                            actions.showToast(message: "当前已是最新版本")
-                        case .failed(let message):
-                            actions.showToast(message: message)
-                        case .idle, .checking, .available:
-                            break
-                        }
+                Task {
+                    let result = await updateManager.checkManually()
+                    switch result {
+                    case .upToDate:
+                        actions.showToast(message: "当前已是最新版本")
+                    case .failed(let message):
+                        actions.showToast(message: message)
+                    case .idle, .checking, .available:
+                        break
                     }
                 }
             } label: {

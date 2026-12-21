@@ -159,4 +159,89 @@ struct UpdateCheckerTests {
         #expect(UpdateChecker.sideStoreAddSourceURL(sourceURL: "ftp://goke.xeed.ink/altstore.json") == nil)
         #expect(UpdateChecker.altStoreAddSourceURL(sourceURL: "not a url") == nil)
     }
+
+    @Test("Parses AltStore source JSON and extracts full SemVer tag from downloadURL")
+    func parsesAltStoreSourceManifest() throws {
+        let json = """
+        {
+          "name": "Goke",
+          "identifier": "app.goke.source",
+          "apps": [
+            {
+              "name": "Goke",
+              "bundleIdentifier": "app.goke.ios",
+              "versions": [
+                {
+                  "version": "0.0.1",
+                  "buildVersion": "12080",
+                  "date": "2026-12-21T10:45:10Z",
+                  "localizedDescription": "beta 8 notes",
+                  "downloadURL": "https://github.com/xihale/goke-ios/releases/download/ios-v0.0.1-beta.8/app.goke.ios.ipa",
+                  "size": 7111388
+                },
+                {
+                  "version": "0.0.1",
+                  "buildVersion": "12070",
+                  "date": "2026-12-18T11:14:37Z",
+                  "localizedDescription": "beta 7 notes",
+                  "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.7/app.goke.ios.ipa",
+                  "size": 6995946
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let data = Data(json.utf8)
+
+        let update = try UpdateChecker.selectLatestIOSRelease(
+            fromAltStoreSourceData: data,
+            currentVersion: "0.0.1-beta.6"
+        )
+        #expect(update != nil)
+        #expect(update?.version == "0.0.1-beta.8")
+        #expect(update?.tagName == "ios-v0.0.1-beta.8")
+        #expect(update?.releaseURL == "https://github.com/xihale/goke-ios/releases/tag/ios-v0.0.1-beta.8")
+        #expect(update?.ipaFileName == "app.goke.ios.ipa")
+        #expect(update?.ipaSizeBytes == 7_111_388)
+        #expect(update?.isPrerelease == true)
+        #expect(update?.notes == "beta 8 notes")
+
+        // Stable build ignores prereleases.
+        let stable = try UpdateChecker.selectLatestIOSRelease(
+            fromAltStoreSourceData: data,
+            currentVersion: "0.0.1"
+        )
+        #expect(stable == nil)
+
+        // Already on beta.8 -> nil.
+        let upToDate = try UpdateChecker.selectLatestIOSRelease(
+            fromAltStoreSourceData: data,
+            currentVersion: "0.0.1-beta.8"
+        )
+        #expect(upToDate == nil)
+
+        // Legacy repo release URL extracted accurately.
+        let legacyOnly = """
+        {
+          "apps": [
+            {
+              "versions": [
+                {
+                  "version": "0.0.1",
+                  "buildVersion": "12070",
+                  "downloadURL": "https://github.com/xihale/goke/releases/download/ios-v0.0.1-beta.7/app.goke.ios.ipa",
+                  "size": 6995946
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let legacy = try UpdateChecker.selectLatestIOSRelease(
+            fromAltStoreSourceData: Data(legacyOnly.utf8),
+            currentVersion: "0.0.1-beta.6"
+        )
+        #expect(legacy?.releaseURL == "https://github.com/xihale/goke/releases/tag/ios-v0.0.1-beta.7")
+    }
 }

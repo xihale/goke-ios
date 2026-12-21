@@ -253,6 +253,90 @@ public enum UpdateChecker: Sendable {
         return best?.info
     }
 
+    /// Parses an AltStore / SideStore Source v2 JSON manifest (`https://goke.xeed.ink/altstore.json`)
+    /// and returns the newest eligible version strictly newer than `currentVersion`.
+    /// Extracts the full `ios-v*` SemVer tag from `downloadURL` when available (since `version` in
+    /// the manifest matches Apple's numeric `CFBundleShortVersionString`, e.g. `0.0.1`).
+    public static func selectLatestIOSRelease(
+        fromAltStoreSourceData data: Data,
+        currentVersion: String,
+        includePrereleases: Bool? = nil
+    ) throws -> AppUpdateInfo? {
+        guard let currentSemVer = SemVer.parse(currentVersion) else {
+            return nil
+        }
+        let allowPrerelease = includePrereleases ?? currentSemVer.isPrerelease
+        let manifest = try JSONDecoder().decode(AltStoreSourceDTO.self, from: data)
+        guard let app = manifest.apps.first else {
+            return nil
+        }
+
+        var best: (semVer: SemVer, info: AppUpdateInfo)?
+        for entry in app.versions {
+            let downloadURL = entry.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !downloadURL.isEmpty else { continue }
+
+            let extracted = extractReleaseInfo(fromDownloadURL: downloadURL)
+            let tagName = extracted?.tagName ?? entry.version.trimmingCharacters(in: .whitespacesAndNewlines)
+            let versionStr: String
+            if tagName.lowercased().hasPrefix(iosTagPrefix) {
+                versionStr = String(tagName.dropFirst(iosTagPrefix.count))
+            } else {
+                versionStr = tagName
+            }
+            guard let candidateSemVer = SemVer.parse(versionStr) else { continue }
+
+            let isPre = candidateSemVer.isPrerelease
+            if !allowPrerelease && isPre { continue }
+            guard candidateSemVer > currentSemVer else { continue }
+
+            let fileName = URL(string: downloadURL)?.lastPathComponent ?? "app.goke.ios.ipa"
+            let releaseURL = extracted?.releasePageURL ?? githubReleasesPageURLString
+            let notes = (entry.localizedDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let info = AppUpdateInfo(
+                version: versionStr,
+                tagName: tagName,
+                releaseURL: releaseURL,
+                notes: notes,
+                ipaDownloadURL: downloadURL,
+                ipaFileName: fileName.isEmpty ? "app.goke.ios.ipa" : fileName,
+                ipaSizeBytes: max(0, entry.size),
+                isPrerelease: isPre,
+                publishedAt: entry.date
+            )
+
+            if let existing = best {
+                if candidateSemVer > existing.semVer {
+                    best = (candidateSemVer, info)
+                }
+            } else {
+                best = (candidateSemVer, info)
+            }
+        }
+
+        return best?.info
+    }
+
+    private static func extractReleaseInfo(fromDownloadURL urlString: String) -> (tagName: String, releasePageURL: String)? {
+        guard let url = URL(string: urlString) else { return nil }
+        let components = url.pathComponents
+        // Expected: /<owner>/<repo>/releases/download/<tag>/<asset>
+        guard let downloadIdx = components.firstIndex(of: "download"),
+              downloadIdx >= 4,
+              components[downloadIdx - 1] == "releases",
+              downloadIdx + 1 < components.count
+        else {
+            return nil
+        }
+        let owner = components[downloadIdx - 3]
+        let repo = components[downloadIdx - 2]
+        let tag = components[downloadIdx + 1]
+        guard !owner.isEmpty, !repo.isEmpty, !tag.isEmpty else { return nil }
+        let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? tag
+        return (tagName: tag, releasePageURL: "https://github.com/\(owner)/\(repo)/releases/tag/\(encodedTag)")
+    }
+
     /// Builds `sidestore://install?url=<encoded>` for direct SideStore installation.
     public static func sideStoreInstallURL(ipaURL: String) -> URL? {
         sideloadURL(scheme: "sidestore", action: "install", targetURL: ipaURL)
@@ -349,6 +433,57 @@ private struct GitHubAssetDTO: Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         self.browserDownloadURL = try container.decodeIfPresent(String.self, forKey: .browserDownloadURL) ?? ""
+        self.size = try container.decodeIfPresent(Int64.self, forKey: .size) ?? 0
+    }
+}
+
+private struct AltStoreSourceDTO: Decodable {
+    let apps: [AltStoreAppDTO]
+
+    private enum CodingKeys: String, CodingKey {
+        case apps
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.apps = try container.decodeIfPresent([AltStoreAppDTO].self, forKey: .apps) ?? []
+    }
+}
+
+private struct AltStoreAppDTO: Decodable {
+    let versions: [AltStoreVersionDTO]
+
+    private enum CodingKeys: String, CodingKey {
+        case versions
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.versions = try container.decodeIfPresent([AltStoreVersionDTO].self, forKey: .versions) ?? []
+    }
+}
+
+private struct AltStoreVersionDTO: Decodable {
+    let version: String
+    let date: String?
+    let localizedDescription: String?
+    let downloadURL: String
+    let size: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case version
+        case date
+        case localizedDescription
+        case downloadURL
+        case size
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try container.decodeIfPresent(String.self, forKey: .version) ?? ""
+        self.date = try container.decodeIfPresent(String.self, forKey: .date)
+        self.localizedDescription = try container.decodeIfPresent(String.self, forKey: .localizedDescription)
+        self.downloadURL = try container.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
         self.size = try container.decodeIfPresent(Int64.self, forKey: .size) ?? 0
     }
 }

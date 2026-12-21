@@ -23,6 +23,7 @@ final class AppUpdateManager {
 
     private static let lastCheckAtKey = "app.goke.ios.update.lastCheckAt.v1"
     private static let ignoredVersionKey = "app.goke.ios.update.ignoredVersion.v1"
+    private static let cachedUpdateKey = "app.goke.ios.update.cachedUpdate.v1"
 
     private(set) var status: CheckStatus = .idle
     private(set) var availableUpdate: AppUpdateInfo?
@@ -30,7 +31,7 @@ final class AppUpdateManager {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let currentVersionProvider: @Sendable () -> String
-    @ObservationIgnored private let fetchReleasesData: @Sendable (String) async throws -> Data
+    @ObservationIgnored private let fetchUpdate: @Sendable (String) async throws -> AppUpdateInfo?
 
     var isChecking: Bool {
         status == .checking
@@ -95,11 +96,19 @@ final class AppUpdateManager {
     init(
         defaults: UserDefaults = .standard,
         currentVersionProvider: @escaping @Sendable () -> String = { GokeAppVersion.displayVersion },
-        fetchReleasesData: @escaping @Sendable (String) async throws -> Data = AppUpdateManager.defaultFetchReleasesData
+        fetchReleasesData: (@Sendable (String) async throws -> Data)? = nil
     ) {
         self.defaults = defaults
         self.currentVersionProvider = currentVersionProvider
-        self.fetchReleasesData = fetchReleasesData
+        if let fetchReleasesData {
+            self.fetchUpdate = { version in
+                let data = try await fetchReleasesData(version)
+                return try UpdateChecker.selectLatestIOSRelease(from: data, currentVersion: version)
+            }
+        } else {
+            self.fetchUpdate = AppUpdateManager.defaultFetchUpdate
+        }
+        restoreCachedUpdate()
     }
 
     /// Runs a silent background check on launch when at least 24 hours have passed since the last check.
@@ -147,32 +156,53 @@ final class AppUpdateManager {
         }
     }
 
+    private func restoreCachedUpdate() {
+        guard let data = defaults.data(forKey: Self.cachedUpdateKey),
+              let cached = try? JSONDecoder().decode(AppUpdateInfo.self, from: data)
+        else {
+            return
+        }
+        if SemVer.isNewer(cached.version, than: currentVersion) {
+            availableUpdate = cached
+            status = .available(cached)
+        } else {
+            defaults.removeObject(forKey: Self.cachedUpdateKey)
+        }
+    }
+
+    private func persistCachedUpdate(_ update: AppUpdateInfo?) {
+        guard let update, let data = try? JSONEncoder().encode(update) else {
+            defaults.removeObject(forKey: Self.cachedUpdateKey)
+            return
+        }
+        defaults.set(data, forKey: Self.cachedUpdateKey)
+    }
+
     private func performCheck(now: Date, isManual: Bool) async {
         let previousUpdate = availableUpdate
         status = .checking
 
         let version = currentVersion
         do {
-            let data = try await fetchReleasesData(version)
-            let update = try UpdateChecker.selectLatestIOSRelease(
-                from: data,
-                currentVersion: version
-            )
+            let update = try await fetchUpdate(version)
             defaults.set(now.timeIntervalSince1970, forKey: Self.lastCheckAtKey)
 
             if let update {
                 availableUpdate = update
+                persistCachedUpdate(update)
                 status = .available(update)
                 if isManual || update.version != ignoredVersion {
                     isSheetPresented = true
                 }
             } else {
                 availableUpdate = nil
+                persistCachedUpdate(nil)
                 status = .upToDate
             }
         } catch {
             if isManual {
-                status = .failed("检查更新失败，请稍后重试")
+                availableUpdate = previousUpdate
+                status = .failed(Self.userFriendlyErrorMessage(for: error))
             } else {
                 availableUpdate = previousUpdate
                 status = previousUpdate.map(CheckStatus.available) ?? .idle
@@ -180,15 +210,63 @@ final class AppUpdateManager {
         }
     }
 
-    private static func defaultFetchReleasesData(currentVersion: String) async throws -> Data {
-        guard let url = URL(string: UpdateChecker.githubReleasesAPIURLString) else {
+    private static func userFriendlyErrorMessage(for error: Error) -> String {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .notConnectedToInternet, .networkConnectionLost:
+                return "当前网络不可用，请检查连接后重试"
+            case .timedOut:
+                return "检查更新超时，请稍后重试"
+            default:
+                break
+            }
+        }
+        return "检查更新失败，请稍后重试"
+    }
+
+    private static func defaultFetchUpdate(currentVersion: String) async throws -> AppUpdateInfo? {
+        // Prefer the server-synced AltStore/SideStore source mirror (no GitHub API rate limit).
+        do {
+            let sourceData = try await fetchData(
+                from: UpdateChecker.defaultSourceJSONURL,
+                accept: "application/json",
+                userAgent: "goke-ios/\(currentVersion)",
+                timeout: 10
+            )
+            return try UpdateChecker.selectLatestIOSRelease(
+                fromAltStoreSourceData: sourceData,
+                currentVersion: currentVersion
+            )
+        } catch {
+            // Fall back to GitHub Releases API if the mirror is temporarily unreachable.
+            let releasesData = try await fetchData(
+                from: UpdateChecker.githubReleasesAPIURLString,
+                accept: "application/vnd.github+json",
+                userAgent: "goke-ios/\(currentVersion)",
+                timeout: 15
+            )
+            return try UpdateChecker.selectLatestIOSRelease(
+                from: releasesData,
+                currentVersion: currentVersion
+            )
+        }
+    }
+
+    private static func fetchData(
+        from urlString: String,
+        accept: String,
+        userAgent: String,
+        timeout: TimeInterval
+    ) async throws -> Data {
+        guard let url = URL(string: urlString) else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 15
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("goke-ios/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = timeout
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
