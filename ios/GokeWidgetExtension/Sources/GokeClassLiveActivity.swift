@@ -24,7 +24,6 @@ struct GokeClassLiveActivity: Widget {
                 isStale: context.isStale
             )
             .widgetURL(WidgetDeepLink.course(context.state.courseId))
-            .activityBackgroundTint(Color(.secondarySystemBackground).opacity(0.78))
             .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
             let state = context.state
@@ -60,7 +59,6 @@ struct GokeClassLiveActivity: Widget {
                     }
                     .padding(.leading, 6)
                     .environment(\.colorScheme, .dark)
-                    .dynamicTypeSize(.small ... .xLarge)
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
@@ -74,7 +72,6 @@ struct GokeClassLiveActivity: Widget {
                             .minimumScaleFactor(0.85)
                             .padding(.trailing, 6)
                             .environment(\.colorScheme, .dark)
-                            .dynamicTypeSize(.small ... .xLarge)
                     }
                 }
 
@@ -108,7 +105,6 @@ struct GokeClassLiveActivity: Widget {
                                     .font(.system(size: 18, weight: .bold, design: .monospaced))
                                     .foregroundStyle(brightText)
                                     .monospacedDigit()
-                                    .contentTransition(.numericText(countsDown: true))
                                     .multilineTextAlignment(.trailing)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
@@ -180,7 +176,6 @@ struct GokeClassLiveActivity: Widget {
                     .padding(.horizontal, 6)
                     .padding(.bottom, 4)
                     .environment(\.colorScheme, .dark)
-                    .dynamicTypeSize(.small ... .xLarge)
                 }
             } compactLeading: {
                 HStack(spacing: 4.5) {
@@ -208,7 +203,6 @@ struct GokeClassLiveActivity: Widget {
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(brightText)
                     .monospacedDigit()
-                    .contentTransition(.numericText(countsDown: true))
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -495,33 +489,15 @@ struct GokeClassLiveActivity: Widget {
         switch phase {
         case .upcoming, .breakBetweenClasses:
             if state.courseStartDate > now {
-                let remaining = state.courseStartDate.timeIntervalSince(now)
-                if remaining >= 3600 {
-                    Text(
-                        timerInterval: now...state.courseStartDate,
-                        countsDown: true,
-                        showsHours: true
-                    )
-                } else {
-                    Text(
-                        timerInterval: now...state.courseStartDate,
-                        countsDown: true,
-                        showsHours: false
-                    )
-                }
+                Text(state.courseStartDate, style: .timer)
             } else if state.courseEndDate > state.courseStartDate {
-                Text(timerInterval: state.courseStartDate...state.courseEndDate, countsDown: true)
+                Text(state.courseEndDate, style: .timer)
             } else {
                 Text("即将开始")
             }
         case .inProgress:
             if state.courseEndDate > now {
-                let remaining = state.courseEndDate.timeIntervalSince(now)
-                Text(
-                    timerInterval: state.courseStartDate...state.courseEndDate,
-                    countsDown: true,
-                    showsHours: remaining >= 3600
-                )
+                Text(state.courseEndDate, style: .timer)
             } else {
                 Text("进行中")
             }
@@ -582,7 +558,7 @@ private struct ClassLiveActivityAdaptiveLockScreenView: View {
 private struct ClassLiveActivityCompactSmallView: View {
     let state: GokeClassActivityState
 
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    private let isLuminanceReduced: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -607,10 +583,9 @@ private struct ClassLiveActivityCompactSmallView: View {
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
                     .monospacedDigit()
-                    .contentTransition(.numericText(countsDown: true))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 46, maxWidth: 80, alignment: .trailing)
                     .layoutPriority(1)
             }
 
@@ -633,7 +608,6 @@ private struct ClassLiveActivityCompactSmallView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dynamicTypeSize(.small ... .xLarge)
     }
 }
 
@@ -645,7 +619,7 @@ private struct ClassLiveActivityLockScreenView: View {
     let state: GokeClassActivityState
     let isStale: Bool
 
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    private let isLuminanceReduced: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -677,11 +651,10 @@ private struct ClassLiveActivityLockScreenView: View {
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
                     .monospacedDigit()
-                    .contentTransition(.numericText(countsDown: true))
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 56, maxWidth: 96, alignment: .trailing)
                     .layoutPriority(2)
             }
 
@@ -745,25 +718,17 @@ private struct ClassLiveActivityLockScreenView: View {
                         )
                     }
                     if showControls {
-                        Button(intent: RefreshLiveActivityIntent()) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(isStale ? accentColor : .secondary)
-                                .frame(width: 24, height: 24)
-                                .background(Color.secondary.opacity(0.12), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("刷新课程状态")
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isStale ? accentColor : .secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Color.secondary.opacity(0.12), in: Circle())
 
-                        Button(intent: DismissLiveActivityIntent()) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24, height: 24)
-                                .background(Color.secondary.opacity(0.12), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("关闭实时活动")
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Color.secondary.opacity(0.12), in: Circle())
                     }
                 }
             }
@@ -771,6 +736,5 @@ private struct ClassLiveActivityLockScreenView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dynamicTypeSize(.small ... .xLarge)
     }
 }
