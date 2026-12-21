@@ -407,51 +407,8 @@ struct TimetableView: View {
             }
         }
         .gokeRootScreen(background: .plain)
-        .navigationTitle(currentSemester != nil ? "第 \(selectedWeek) 周" : "课表")
+        .navigationTitle(currentSemester != nil ? "" : "课表")
         .navigationBarTitleDisplayMode(.inline)
-        .gokeNavigationSubtitle(navigationSubtitleText)
-        .toolbarTitleMenu {
-            if currentSemester != nil {
-                if !selectedWeekDateRangeText.isEmpty {
-                    Section(selectedWeekDateRangeText) {
-                        Button(action: openWeekPicker) {
-                            Label("选择周次…", systemImage: "calendar")
-                        }
-                    }
-                } else {
-                    Button(action: openWeekPicker) {
-                        Label("选择周次…", systemImage: "calendar")
-                    }
-                }
-                if showsReturnToCurrentWeek {
-                    Button {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            selectedWeekOverride = actualCurrentWeek
-                        }
-                    } label: {
-                        Label("回到本周（第 \(actualCurrentWeek) 周）", systemImage: "arrow.uturn.backward")
-                    }
-                }
-                if selectedWeek > 1 {
-                    Button {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            selectedWeekOverride = selectedWeek - 1
-                        }
-                    } label: {
-                        Label("上一周（第 \(selectedWeek - 1) 周）", systemImage: "chevron.left")
-                    }
-                }
-                if selectedWeek < totalWeeks {
-                    Button {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            selectedWeekOverride = selectedWeek + 1
-                        }
-                    } label: {
-                        Label("下一周（第 \(selectedWeek + 1) 周）", systemImage: "chevron.right")
-                    }
-                }
-            }
-        }
         .toolbar { timetableToolbar }
         .sheet(item: $activeSheet, onDismiss: flushPendingSheetAction) { sheet in
             switch sheet {
@@ -711,8 +668,73 @@ struct TimetableView: View {
 
     @ToolbarContentBuilder
     private var timetableToolbar: some ToolbarContent {
-        if showsReturnToCurrentWeek {
+        if currentSemester != nil {
             ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    if !selectedWeekDateRangeText.isEmpty {
+                        Section(selectedWeekDateRangeText) {
+                            Button(action: openWeekPicker) {
+                                Label("选择周次…", systemImage: "calendar")
+                            }
+                        }
+                    } else {
+                        Button(action: openWeekPicker) {
+                            Label("选择周次…", systemImage: "calendar")
+                        }
+                    }
+                    if showsReturnToCurrentWeek {
+                        Button {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeekOverride = actualCurrentWeek
+                            }
+                        } label: {
+                            Label("回到本周（第 \(actualCurrentWeek) 周）", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                    if selectedWeek > 1 {
+                        Button {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeekOverride = selectedWeek - 1
+                            }
+                        } label: {
+                            Label("上一周（第 \(selectedWeek - 1) 周）", systemImage: "chevron.left")
+                        }
+                    }
+                    if selectedWeek < totalWeeks {
+                        Button {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeekOverride = selectedWeek + 1
+                            }
+                        } label: {
+                            Label("下一周（第 \(selectedWeek + 1) 周）", systemImage: "chevron.right")
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text("第 \(selectedWeek) 周")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(theme.ink)
+                                .monospacedDigit()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.muted)
+                        }
+                        if !navigationSubtitleText.isEmpty {
+                            Text(navigationSubtitleText)
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(theme.muted)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .accessibilityLabel("第 \(selectedWeek) 周，\(navigationSubtitleText)")
+            }
+        }
+        if showsReturnToCurrentWeek {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("回本周") {
                     withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
                         selectedWeekOverride = actualCurrentWeek
@@ -754,7 +776,7 @@ struct TimetableView: View {
                         Label("编辑课表与学期管理", systemImage: "pencil")
                     }
                 } label: {
-                    Label("更多", systemImage: "ellipsis.circle")
+                    Label("更多", systemImage: "ellipsis")
                 }
             }
         }
@@ -796,29 +818,12 @@ struct TimetableView: View {
                     Text(boundary)
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
-                    if #unavailable(iOS 26.0), !selectedWeekDateRangeText.isEmpty {
-                        Text("· \(selectedWeekDateRangeText)")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(theme.accent)
                 .padding(.horizontal, GokeSpacing.md)
                 .padding(.vertical, 6)
                 .background(theme.accentContainer.opacity(0.45))
-            } else if #unavailable(iOS 26.0), !selectedWeekDateRangeText.isEmpty {
-                HStack {
-                    Text(selectedWeekDateRangeText)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, GokeSpacing.md)
-                .padding(.vertical, 4)
-                .background(theme.paper)
             }
 
             if let picking = reschedulePickingCourse {
@@ -1990,7 +1995,7 @@ private struct TimetableWeekPageView: View {
 
     private let railWidth: CGFloat = 36
     private let groupGap: CGFloat = CGFloat(TimetableLayout.defaultGroupGap)
-    private let blockCornerRadius: CGFloat = GokeRadius.control
+    private let blockCornerRadius: CGFloat = GokeRadius.grouped
     private let minLaneWidth: CGFloat = 30
     private let weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"]
 
@@ -2249,24 +2254,23 @@ private struct TimetableWeekPageView: View {
                 VStack(spacing: 2) {
                     Text(weekdayLabels[max(0, min(6, col.dayOfWeek - 1))])
                         .font(.system(size: 11.5, weight: isToday ? .semibold : .medium))
-                        .foregroundStyle(isToday ? theme.accent : theme.muted)
+                        .foregroundStyle(isToday ? theme.onAccentDynamic : theme.muted)
 
                     Text("\(col.date.month)/\(col.date.day)")
                         .font(.system(size: 10.5, weight: isToday ? .semibold : .regular))
                         .monospacedDigit()
                         .foregroundStyle(isToday ? theme.onAccentDynamic : theme.muted)
-                        .padding(.horizontal, isToday ? 6 : 0)
-                        .padding(.vertical, isToday ? 1.5 : 0)
-                        .background {
-                            if isToday {
-                                Capsule()
-                                    .fill(theme.accent)
-                            }
-                        }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .padding(.vertical, 2)
+                .padding(.vertical, 5)
+                .background {
+                    if isToday {
+                        RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+                            .fill(theme.accent)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
             }
         }
         .background { theme.paper }
@@ -2716,8 +2720,7 @@ private struct TimetableWeekPageView: View {
                         .lineLimit(2)
                 }
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
@@ -2947,8 +2950,7 @@ private struct TimetableWeekPageView: View {
                 .monospacedDigit()
                 .lineLimit(1)
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
@@ -3065,15 +3067,15 @@ private struct TimetableWeekPageView: View {
         let inkColor = CourseProgressStyle.foreground(activeFg: pair.foreground, phase: phase, theme: theme)
         let span = max(1, occ.endPeriod - occ.startPeriod + 1)
         let isWide = cardWidth >= 62
-        let leadingPad: CGFloat = isWide ? 8.5 : 7.5
-        let trailingPad: CGFloat = isWide ? 5.5 : 4
+        let leadingPad: CGFloat = isWide ? 6.5 : 5.5
+        let trailingPad: CGFloat = isWide ? 6.5 : 5.5
         let vPad: CGFloat = (span == 1 && occ.course.isExam) ? 4 : 5
         let availableTextWidth = max(24, cardWidth - leadingPad - trailingPad)
         let diffKind = syncDiffPreview?.diffKind(for: occ, week: layout.week)
         let isHighlighted = highlightedDiffTarget?.matches(occurrence: occ, week: layout.week) == true
         let todoCount = sessionTodoCounts[CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)] ?? 0
         let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
-        let examSeat = occ.course.isExam ? JxfwSyncMapper.extractExamSeat(from: occ.course.note).map { "\($0)号" } : nil
+        let examSeat = occ.course.isExam ? JxfwSyncMapper.extractExamSeat(from: occ.course.note).map { "\($0)座" } : nil
 
         let titleMaxLines: Int = {
             if examDisplay != nil {
@@ -3092,21 +3094,9 @@ private struct TimetableWeekPageView: View {
             maxLines: titleMaxLines
         )
 
-        let rawRoomDisplay: String = {
-            if let examLoc = examDisplay != nil && isWide
-                ? JxfwSyncMapper.formatExamLocation(
-                    location: TodayFormatters.smartFoldRoom(occ.room),
-                    note: occ.course.note,
-                    seatSuffix: "号"
-                )
-                : nil
-            {
-                return "@\(examLoc)"
-            }
-            let base = TimetableTextFitter.normalizeRoom(occ.room)
-            if base.isEmpty { return "" }
-            return isWide && examDisplay == nil ? "@\(base)" : base
-        }()
+        let rawRoomDisplay: String = TimetableTextFitter.normalizeRoom(
+            examDisplay != nil ? TodayFormatters.smartFoldRoom(occ.room) : occ.room
+        )
 
         let roomMaxLines: Int = {
             if span >= 3 { return 3 }
@@ -3238,7 +3228,7 @@ private struct TimetableWeekPageView: View {
                         .lineLimit(roomMaxLines)
                         .minimumScaleFactor(0.78)
                 }
-                if !isWide, let examSeat, span >= 2 {
+                if let examSeat, span >= 2 {
                     Text(examSeat)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(inkColor.opacity(0.8))
@@ -3350,16 +3340,11 @@ private struct TimetableWeekPageView: View {
             )
             let barWidth = max(4.0, CGFloat(span.endX - span.startX))
 
-            HStack(spacing: 0) {
-                Circle()
-                    .fill(theme.accent)
-                    .frame(width: 5, height: 5)
-                Capsule()
-                    .fill(theme.accent.opacity(0.75))
-                    .frame(width: max(4, barWidth - 4), height: 1.5)
-            }
-            .offset(x: CGFloat(span.startX) - 2.5, y: yPos - 2.5)
-            .allowsHitTesting(false)
+            Capsule()
+                .fill(theme.accent.opacity(0.85))
+                .frame(width: barWidth, height: 1.5)
+                .offset(x: CGFloat(span.startX), y: yPos - 0.75)
+                .allowsHitTesting(false)
         }
     }
 }

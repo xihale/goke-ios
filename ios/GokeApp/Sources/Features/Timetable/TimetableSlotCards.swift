@@ -108,28 +108,21 @@ struct TimetableSyncDiffSession: Equatable, Sendable {
 
 // MARK: - Apple Calendar-Style Block Chrome
 
-/// Unified Apple Calendar-style surface for `TimetableView` course, event, and task blocks:
-/// - `8pt` continuous corners (`GokeRadius.control`)
-/// - Crisp `3pt` leading vertical `pair.barColor` stripe inset `2pt` vertically
+/// Clean rounded-rectangle surface for `TimetableView` course, event, and task blocks:
+/// - `10pt` continuous corners (`GokeRadius.grouped`)
+/// - Pure soft tonal fill with no leading vertical stripe bar
 /// - Feathered vertical elapsed progress wipe (`14%` tint, zero hard frontier line) for ongoing items
-/// - Zero resting borders or resting shadows (elevation shadow & accent ring only while dragging or diff-highlighted)
+/// - Resting borderless look (subtle border only for sync-diff states, dragging, or highlight)
 struct TimetableBlockChrome: View {
     let pair: CourseColorPair
     let phase: TimePhase
-    var cornerRadius: CGFloat = GokeRadius.control
+    var cornerRadius: CGFloat = GokeRadius.grouped
     var isDragging: Bool = false
     var diffKind: TimetableDiffCellKind? = nil
     var isHighlighted: Bool = false
 
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
-
-    private var stripeColor: Color {
-        if let diffKind, diffKind != .normal {
-            return diffAccentColor(for: diffKind)
-        }
-        return phase.isFinished ? pair.barColor.opacity(0.45) : pair.barColor
-    }
 
     private func diffAccentColor(for kind: TimetableDiffCellKind) -> Color {
         switch kind {
@@ -152,12 +145,6 @@ struct TimetableBlockChrome: View {
             if case .ongoing(let progress) = phase {
                 pair.progressWipeGradient(progress: progress)
             }
-
-            Capsule()
-                .fill(stripeColor)
-                .frame(width: 3)
-                .padding(.vertical, 2)
-                .padding(.leading, 1.5)
         }
         .clipShape(shape)
         .overlay {
@@ -165,6 +152,8 @@ struct TimetableBlockChrome: View {
                 shape.stroke(theme.accent, lineWidth: 1.5)
             } else if isHighlighted, let diffKind {
                 shape.stroke(diffAccentColor(for: diffKind), lineWidth: 2)
+            } else if let diffKind, diffKind != .normal {
+                shape.stroke(diffAccentColor(for: diffKind).opacity(0.75), lineWidth: 1.25)
             }
         }
         .shadow(
