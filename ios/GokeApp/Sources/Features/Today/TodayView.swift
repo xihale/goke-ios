@@ -1189,24 +1189,16 @@ struct TodayView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    router.presentQuickAdd(
-                        anchorDate: data.date,
-                        defaultStartDate: data.date,
-                        defaultBucket: data.isToday ? .TODAY : nil
-                    )
-                } label: {
-                    Label("快速添加待办", systemImage: "checkmark.circle")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: data.date))
-                } label: {
-                    Label("新建日程", systemImage: "calendar.badge.plus")
-                }
+            Button {
+                router.presentQuickAdd(
+                    anchorDate: data.date,
+                    defaultStartDate: data.date,
+                    defaultBucket: data.isToday ? .TODAY : nil
+                )
             } label: {
-                Label("添加", systemImage: "plus")
+                Label("快速添加", systemImage: "plus")
             }
+            .accessibilityLabel("快速添加待办")
         }
     }
 

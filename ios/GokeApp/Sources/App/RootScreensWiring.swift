@@ -57,7 +57,7 @@ struct GokeRouteDestinationView: View {
         switch route {
         case .courseDetail(_, let zoomSourceId): zoomSourceId
         case .todoEdit(let taskId?, _, _, _): "todo-\(taskId)"
-        case .eventEdit(let eventId?, _): "event-\(eventId)"
+        case .eventEdit(let eventId?, _, _): "event-\(eventId)"
         default: nil
         }
     }
@@ -86,8 +86,8 @@ struct GokeRouteDestinationView: View {
                 courseId: courseId,
                 isSheet: false
             )
-        case .eventEdit(let eventId, let initialDate):
-            EventEditView(eventId: eventId, initialDate: initialDate, isSheet: false)
+        case .eventEdit(let eventId, let initialDate, let initialKind):
+            EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: false)
         case .jxfw:
             JxfwImportView()
         case .jxfwNotices:
@@ -165,8 +165,8 @@ struct GokeSheetContentView: View {
                 isSheet: true
             )
             .gokeSheet(detents: [.large])
-        case .eventEdit(let eventId, let initialDate):
-            EventEditView(eventId: eventId, initialDate: initialDate, isSheet: true)
+        case .eventEdit(let eventId, let initialDate, let initialKind):
+            EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: true)
                 .gokeSheet(detents: [.large])
         case .morningTidy:
             MorningTidySheet()
