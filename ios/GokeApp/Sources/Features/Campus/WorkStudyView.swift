@@ -665,10 +665,16 @@ private struct WorkStudyPushSheet: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
+    private enum FailedAction {
+        case fetchRemote
+        case submit
+    }
+
     @State private var remote: WorkStudyTimesheetResult?
     @State private var isCheckingRemote = false
     @State private var isSubmitting = false
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
+    @State private var lastFailedAction: FailedAction = .fetchRemote
 
     private var onePeriodOneHourBinding: Binding<Bool> {
         Binding(
@@ -745,28 +751,24 @@ private struct WorkStudyPushSheet: View {
                     Toggle("1 节课按 1 小时前后扩充", isOn: onePeriodOneHourBinding)
                 }
 
-                if let errorMessage {
-                    Section {
-                        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                            Label {
-                                Text(errorMessage)
-                                    .font(.footnote)
-                                    .foregroundStyle(theme.error)
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(theme.error)
+                if let bannerError {
+                    GokeErrorBannerSection(
+                        message: bannerError.message,
+                        retryTitle: "重试",
+                        onRetry: {
+                            Task {
+                                switch lastFailedAction {
+                                case .fetchRemote:
+                                    await fetchFreshRemote()
+                                case .submit:
+                                    await submit()
+                                }
                             }
-                            Button("重试") {
-                                Task { await fetchFreshRemote() }
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .disabled(isCheckingRemote || isSubmitting)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .listRowBackground(theme.errorContainer)
+                        },
+                        retryDisabled: isCheckingRemote || isSubmitting,
+                        diagnosticSource: "WorkStudy",
+                        diagnosticDetail: bannerError.diagnosticDetail
+                    )
                 }
 
                 if let remote {
@@ -838,17 +840,19 @@ private struct WorkStudyPushSheet: View {
 
     private func fetchFreshRemote() async {
         guard container.workStudyClient.isSupported else {
-            errorMessage = "当前构建未包含勤工俭学适配器"
+            lastFailedAction = .fetchRemote
+            bannerError = MappedGokeError(message: "当前构建未包含勤工俭学适配器")
             return
         }
         let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         guard !user.isEmpty, !pass.isEmpty else {
-            errorMessage = "请先在「教务导入」登录学号与密码"
+            lastFailedAction = .fetchRemote
+            bannerError = MappedGokeError(message: "请先在「教务导入」登录学号与密码", suggestsRelogin: true)
             return
         }
         isCheckingRemote = true
-        errorMessage = nil
+        bannerError = nil
         defer { isCheckingRemote = false }
 
         do {
@@ -858,14 +862,15 @@ private struct WorkStudyPushSheet: View {
                 jobApplicationId: settingsStore.settings.workStudyJobId
             )
         } catch {
-            errorMessage = CampusHelpers.campusErrorMessage(error)
+            lastFailedAction = .fetchRemote
+            bannerError = GokeErrorMapper.map(error)
         }
     }
 
     private func submit() async {
         guard canPush else { return }
         isSubmitting = true
-        errorMessage = nil
+        bannerError = nil
         defer { isSubmitting = false }
 
         do {
@@ -884,7 +889,8 @@ private struct WorkStudyPushSheet: View {
             }
             dismiss()
         } catch {
-            errorMessage = CampusHelpers.campusErrorMessage(error)
+            lastFailedAction = .submit
+            bannerError = GokeErrorMapper.map(error)
         }
     }
 }

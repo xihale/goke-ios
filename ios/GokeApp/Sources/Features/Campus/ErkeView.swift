@@ -68,7 +68,7 @@ public struct ErkeView: View {
     @State private var showLoginSheet: Bool = false
     @State private var showLogoutConfirm: Bool = false
     @State private var selectedActivity: ErkeActivity?
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
 
     public init() {}
 
@@ -96,8 +96,19 @@ public struct ErkeView: View {
                     unsupportedBannerSection
                 }
 
-                if let errorMessage, !errorMessage.isEmpty {
-                    errorBannerSection(errorMessage)
+                if let bannerError {
+                    GokeErrorBannerSection(
+                        message: bannerError.message,
+                        retryTitle: "重试",
+                        onRetry: {
+                            Task { await refreshCurrentSegment(allowInteractiveLogin: true) }
+                        },
+                        retryDisabled: state.phase == .loading,
+                        secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
+                        onSecondaryAction: bannerError.suggestsRelogin ? { showLoginSheet = true } : nil,
+                        diagnosticSource: "Erke",
+                        diagnosticDetail: bannerError.diagnosticDetail
+                    )
                 }
 
                 switch segment {
@@ -230,30 +241,6 @@ public struct ErkeView: View {
             }
         }
         .listRowBackground(theme.surface)
-    }
-
-    private func errorBannerSection(_ message: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
-                Button("重试") {
-                    Task { await refreshCurrentSegment(allowInteractiveLogin: true) }
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                .disabled(state.phase == .loading || isLoadingSquare)
-            }
-            .padding(.vertical, 2)
-        }
-        .listRowBackground(theme.errorContainer)
     }
 
     // MARK: - Overview Segment
@@ -765,7 +752,7 @@ public struct ErkeView: View {
                 await refreshDashboardAndMyActivities()
             } catch {
                 if !hasData {
-                    errorMessage = CampusHelpers.campusErrorMessage(error)
+                    bannerError = GokeErrorMapper.map(error)
                 }
             }
         }
@@ -784,7 +771,7 @@ public struct ErkeView: View {
                     await container.saveErkeCredentials(account: account, password: password, token: token)
                     isAuthenticatedSession = true
                 } catch {
-                    errorMessage = CampusHelpers.campusErrorMessage(error)
+                    bannerError = GokeErrorMapper.map(error)
                     if allowInteractiveLogin { showLoginSheet = true }
                     return
                 }
@@ -804,7 +791,7 @@ public struct ErkeView: View {
     private func refreshDashboardAndMyActivities() async {
         guard isSupported else { return }
         state.phase = .loading
-        errorMessage = nil
+        bannerError = nil
         do {
             async let overviewTask = container.erkeClient.fetchOverview()
             async let modulesTask = container.erkeClient.fetchModules()
@@ -837,12 +824,12 @@ public struct ErkeView: View {
                 await refreshDashboardAndMyActivities()
             } else {
                 state.phase = .error
-                errorMessage = CampusHelpers.campusErrorMessage(err)
+                bannerError = GokeErrorMapper.map(err)
                 showLoginSheet = true
             }
         } catch {
             state.phase = .error
-            errorMessage = CampusHelpers.campusErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error)
         }
     }
 
@@ -896,7 +883,7 @@ public struct ErkeView: View {
                 isLoadingMoreSquare = false
             }
         }
-        errorMessage = nil
+        bannerError = nil
 
         var nextPage = reset ? 1 : squarePage.currentPage + 1
         var accumulated = reset ? [] : squarePage.items
@@ -940,14 +927,14 @@ public struct ErkeView: View {
                 if await trySilentRelogin() {
                     continue
                 } else {
-                    errorMessage = CampusHelpers.campusErrorMessage(err)
+                    bannerError = GokeErrorMapper.map(err)
                     showLoginSheet = true
                     break
                 }
             } catch is CancellationError {
                 break
             } catch {
-                errorMessage = CampusHelpers.campusErrorMessage(error)
+                bannerError = GokeErrorMapper.map(error)
                 break
             }
         }
@@ -977,7 +964,7 @@ public struct ErkeView: View {
         squarePage = ErkeActivityPage()
         selectedCampusId = nil
         campusFilterTouched = false
-        errorMessage = nil
+        bannerError = nil
         container.appGroup.userDefaults.removeObject(forKey: ErkeStorageKeys.stateCache)
         NotificationCenter.default.post(name: .gokeCampusErkeCacheDidChange, object: nil)
         actions.showToast(message: "已退出第二课堂登录")
