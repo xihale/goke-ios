@@ -291,3 +291,27 @@ jobs:
             fi
           )
           git worktree remove --force "$RUNNER_TEMP/main-wt" || true
+
+      - name: Trigger landing AltStore sync in xihale/goke
+        env:
+          DISPATCH_TOKEN: ${{ secrets.GOKE_LANDING_DISPATCH_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "::warning::未配置 GOKE_LANDING_DISPATCH_TOKEN Secret，已跳过自动同步 xihale/goke/landing/altstore.json。请在 release 环境配置仅限 xihale/goke 的细粒度 Token（contents: write）以启用自动同步。"
+            exit 0
+          fi
+          ALTSTORE_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/altstore.json"
+          GH_TOKEN="$DISPATCH_TOKEN" gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            repos/xihale/goke/dispatches \
+            -f event_type="sync-altstore" \
+            -f "client_payload[tag]=${TAG_NAME}" \
+            -f "client_payload[source_repo]=${GH_REPO}" \
+            -f "client_payload[altstore_url]=${ALTSTORE_URL}"
+          echo "Dispatched sync-altstore event to xihale/goke for ${TAG_NAME}."
+
