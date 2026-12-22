@@ -322,13 +322,14 @@ public enum JxfwSyncMapper {
 
     public static func fullImport(
         snapshot: AppSnapshot,
-        semester: Semester,
+        semester: Semester?,
         term: String,
         lessons: [JxfwLesson],
         exams: [JxfwExam]? = nil,
         week1Monday: LocalDate? = nil,
         weekInstances: [Int: [JxfwInstance]] = [:],
         now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        fallbackWeek1Monday: LocalDate = LocalDate.today().startOfWeekMonday,
         idGenerator: () -> String = { UUID().uuidString.lowercased() }
     ) -> JxfwPlan {
         if lessons.isEmpty {
@@ -345,16 +346,31 @@ public enum JxfwSyncMapper {
 
         var changes: [Change] = []
 
-        // Update semester week1Monday if provided and changed.
-        let currentSem = snapshot.semesters.first(where: { $0.id == semester.id }) ?? semester
+        // Resolve target semester: update week1Monday on an existing semester,
+        // or construct a default semester atomically inside the same ChangeSet.
         let effectiveSem: Semester
-        if let monday = week1Monday, monday != currentSem.week1Monday {
-            var updatedSem = currentSem
-            updatedSem.week1Monday = monday
-            changes.append(.modify(before: .semester(currentSem), after: .semester(updatedSem)))
-            effectiveSem = updatedSem
+        if let semester {
+            let currentSem = snapshot.semesters.first(where: { $0.id == semester.id }) ?? semester
+            if let monday = week1Monday, monday != currentSem.week1Monday {
+                var updatedSem = currentSem
+                updatedSem.week1Monday = monday
+                changes.append(.modify(before: .semester(currentSem), after: .semester(updatedSem)))
+                effectiveSem = updatedSem
+            } else {
+                effectiveSem = currentSem
+            }
         } else {
-            effectiveSem = currentSem
+            let newSemester = Semester(
+                id: idGenerator(),
+                name: JxfwParse.termLabel(term),
+                week1Monday: week1Monday ?? fallbackWeek1Monday,
+                totalWeeks: 20,
+                periods: GdutPeriods.default,
+                isCurrent: true,
+                updatedAt: now
+            )
+            changes.append(.add(after: .semester(newSemester)))
+            effectiveSem = newSemester
         }
 
         // Index weekly instances: (week, slot) -> (teacher, room, remark)
@@ -443,6 +459,18 @@ public enum JxfwSyncMapper {
             }
         }
 
+        if semester == nil && orderedKeys.isEmpty && officialExamEntries.isEmpty {
+            return JxfwPlan(
+                changeSet: ChangeSet(
+                    id: idGenerator(),
+                    description: "教务系统：全量同步",
+                    source: .IMPORT,
+                    createdAt: now
+                ),
+                skippedReason: "教务系统没有返回课程（可能本学期课表尚未发布），已保持原样"
+            )
+        }
+
         var groupCountBySlot: [Slot: Int] = [:]
         for key in orderedKeys {
             groupCountBySlot[key.slot, default: 0] += 1
@@ -452,7 +480,7 @@ public enum JxfwSyncMapper {
         var liveImportedByName: [String: Course] = [:]
         let termCoursePrefix = "\(coursePrefix)\(term)/"
         for c in snapshot.courses
-        where c.deletedAt == nil && c.semesterId == semester.id && c.source == .IMPORT && c.id.hasPrefix(termCoursePrefix) {
+        where c.deletedAt == nil && c.semesterId == effectiveSem.id && c.source == .IMPORT && c.id.hasPrefix(termCoursePrefix) {
             liveImportedByName[c.name] = c
         }
 
@@ -485,7 +513,7 @@ public enum JxfwSyncMapper {
             // official exams live in single-week jxfw-exam-course/ courses.
             let want = Course(
                 id: id,
-                semesterId: semester.id,
+                semesterId: effectiveSem.id,
                 name: key.slot.name,
                 teacher: key.teacher,
                 room: key.room,
@@ -528,7 +556,7 @@ public enum JxfwSyncMapper {
         // Remove stale jxfw-imported courses in this semester (plus their exceptions).
         var removedCourseIds: Set<String> = []
         for c in snapshot.courses
-        where c.deletedAt == nil && !c.userModified && c.source == .IMPORT && c.semesterId == semester.id
+        where c.deletedAt == nil && !c.userModified && c.source == .IMPORT && c.semesterId == effectiveSem.id
             && c.id.hasPrefix(coursePrefix) && !expectedIds.contains(c.id)
         {
             changes.append(.remove(before: .course(c)))
