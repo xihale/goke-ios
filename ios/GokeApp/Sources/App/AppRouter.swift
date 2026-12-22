@@ -46,10 +46,11 @@ enum GokeRoute: Hashable, Sendable {
         initialDate: LocalDate? = nil,
         courseId: String? = nil
     )
-    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil)
+    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
     case jxfw
     case jxfwNotices
     case courseSelection
+    case exams
     case grades
     /// 教评页；`courseName` 非空表示从成绩页「去评教」跳进来，命中唯一同名课程时由教评页直接打开问卷。
     case evaluation(courseName: String? = nil)
@@ -69,6 +70,7 @@ enum GokeRoute: Hashable, Sendable {
     case history
     case reliability
     case appearance
+    case timetableStyle
     case preferences
     case reminders
     case about
@@ -85,7 +87,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
         initialDate: LocalDate? = nil,
         courseId: String? = nil
     )
-    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil)
+    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
     case morningTidy
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
@@ -102,8 +104,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "courseEdit:\(courseId ?? "new")"
         case .todoEdit(let taskId, let title, let date, let courseId):
             "todoEdit:\(taskId ?? "new"):\(title ?? ""):\(date?.description ?? ""):\(courseId ?? "")"
-        case .eventEdit(let eventId, let date):
-            "eventEdit:\(eventId ?? "new"):\(date?.description ?? "")"
+        case .eventEdit(let eventId, let date, let initialKind):
+            "eventEdit:\(eventId ?? "new"):\(date?.description ?? ""):\(initialKind.rawValue)"
         case .morningTidy:
             "morningTidy"
         case .rescheduleTask(let taskId):
@@ -384,6 +386,10 @@ public final class AppRouter {
             present(.shareImport(initialInput: url.absoluteString))
             return true
 
+        case "timetable-style", "timetablestyle":
+            setRoutes([.timetableStyle], in: .timetable)
+            return true
+
         case "calendar":
             selectTab(.calendar, popToRoot: true)
             if let dateStr = queryValue("date"), let date = LocalDate.parse(dateStr) {
@@ -469,6 +475,10 @@ public final class AppRouter {
 
         case "xsxk", "courseselection":
             setRoutes([.courseSelection], in: .me)
+            return true
+
+        case "exams", "exam":
+            setRoutes([.exams], in: .me)
             return true
 
         case "grades":

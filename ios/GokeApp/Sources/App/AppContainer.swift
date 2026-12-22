@@ -64,6 +64,7 @@ public final class AppContainer {
     /// `true` when `init()` synchronously seeded `snapshot` / `liveSnapshot` from the binary-plist launch cache.
     private(set) var hasLaunchCache: Bool = false
     private(set) var isBootstrapped: Bool = false
+    private(set) var isBootstrapping: Bool = false
     private(set) var bootstrapError: String?
     private(set) var isForegroundRefreshing: Bool = false
     private(set) var recentErrors: [GokeErrorEntry] = []
@@ -81,7 +82,6 @@ public final class AppContainer {
     @ObservationIgnored private var hasAppliedSnapshot: Bool = false
     @ObservationIgnored private var lastObservedUndoneOpId: String?
     @ObservationIgnored private var lastTimetablePayload: LaunchTimetableCache?
-    @ObservationIgnored private var isBootstrapping: Bool = false
     @ObservationIgnored private var hasEnteredBackground: Bool = false
     @ObservationIgnored private var lastKnownExternalMutationMillis: Int64 = 0
     @ObservationIgnored private var isRootViewMounted: Bool = false
@@ -383,12 +383,13 @@ public final class AppContainer {
                 precomputedTimetablePayload: loaded.timetablePayload
             )
             bootstrapError = nil
+            isHydrated = true
         } catch {
             bootstrapError = error.localizedDescription
             await errorLog.record(source: "Bootstrap.Load", error: error)
+            await refreshErrorLog()
         }
 
-        isHydrated = true
         lastKnownExternalMutationMillis = appGroup.externalMutationMillis()
         consumePendingControlDeepLink()
         router.consumePendingIntentTab(from: intentBridge)
@@ -427,11 +428,22 @@ public final class AppContainer {
             await self.refreshErrorLog()
             guard !Task.isCancelled else { return }
 
-            self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+            if self.isHydrated {
+                self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+            }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
             await self.maybePingTelemetryDaily()
         }
+    }
+
+    /// Retries database bootstrap on demand after a startup load failure.
+    /// Guards against concurrent invocations while a bootstrap attempt is already in flight.
+    func retryBootstrap() async {
+        guard !isBootstrapping else { return }
+        isBootstrapped = false
+        bootstrapError = nil
+        await bootstrap()
     }
 
     /// Refreshes local database, settings, intents, widgets, reminders, and Live Activity
@@ -466,6 +478,8 @@ public final class AppContainer {
                 precomputedDeletedCount: reloaded.deletedRecordCount,
                 precomputedTimetablePayload: reloaded.timetablePayload
             )
+            bootstrapError = nil
+            isHydrated = true
         } catch {
             await errorLog.record(source: "ForegroundRefresh.Load", error: error)
             await refreshErrorLog()
@@ -475,7 +489,9 @@ public final class AppContainer {
         deferredForegroundTask = Task(priority: .utility) { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
 
-            self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+            if self.isHydrated {
+                self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+            }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
             await self.maybePingTelemetryDaily()

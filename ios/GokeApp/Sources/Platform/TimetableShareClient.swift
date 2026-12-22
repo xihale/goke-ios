@@ -168,6 +168,10 @@ public struct TimetableShareClient: Sendable {
 
     public init(baseURL: String = TimetableShareClient.defaultServerURL, session: URLSession = .shared) throws {
         guard let normalized = Self.normalizeServerURL(baseURL) else {
+            let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.lowercased().hasPrefix("http://") {
+                throw TimetableShareError("服务器地址仅支持 HTTPS")
+            }
             throw TimetableShareError("服务器地址不正确")
         }
         self.baseURL = normalized
@@ -185,7 +189,7 @@ public struct TimetableShareClient: Sendable {
         }
         guard let comps = URLComponents(string: trimmed),
               let scheme = comps.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
+              scheme == "https",
               let host = comps.host, !host.isEmpty
         else {
             return nil
@@ -533,11 +537,13 @@ public enum TimetableShareStorage {
 
     public static func saveCustomServerURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL {
+        guard let normalized = TimetableShareClient.normalizeServerURL(trimmed),
+              normalized != TimetableShareClient.defaultServerURL
+        else {
             UserDefaults.standard.removeObject(forKey: serverUrlKey)
-        } else {
-            UserDefaults.standard.set(trimmed, forKey: serverUrlKey)
+            return
         }
+        UserDefaults.standard.set(normalized, forKey: serverUrlKey)
     }
 }
 

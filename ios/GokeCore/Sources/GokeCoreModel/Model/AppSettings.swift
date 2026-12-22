@@ -19,12 +19,224 @@ public enum UpdateInterval: String, Sendable, Hashable, Codable, CaseIterable {
     case OFF
 }
 
+/// How a custom timetable wallpaper is scaled inside its container.
+public enum WallpaperScaleMode: String, Sendable, Hashable, Codable, CaseIterable {
+    case crop = "CROP"
+    case fit = "FIT"
+    case stretch = "STRETCH"
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self = WallpaperScaleMode(rawValue: raw) ?? .crop
+    }
+}
+
+/// Visual customization settings for the weekly timetable grid, course cards, and wallpaper.
+/// Bounds and defaults match Android's `TimetableCardStyle` (`Settings.kt`).
+public struct TimetableCardStyle: Sendable, Hashable, Codable {
+    public var cornerRadius: Double
+    public var cardInset: Double
+    public var borderWidth: Double
+    public var cardOpacity: Double
+    public var fontScale: Double
+    public var rowHeight: Double
+    public var wallpaperUpdatedAt: Int64
+    public var wallpaperDim: Double
+    public var wallpaperScaleMode: WallpaperScaleMode
+    public var wallpaperScale: Double
+    public var wallpaperOffsetX: Double
+    public var wallpaperOffsetY: Double
+    public var showRoom: Bool
+    public var showGridLines: Bool
+    public var showOtherWeekCourses: Bool
+
+    public static let minCornerRadius: Double = 0
+    public static let maxCornerRadius: Double = 24
+    public static let defaultCornerRadius: Double = 12
+
+    public static let minCardInset: Double = 0
+    public static let maxCardInset: Double = 6
+    public static let defaultCardInset: Double = 1.5
+
+    public static let minBorderWidth: Double = 0
+    public static let maxBorderWidth: Double = 3
+    public static let defaultBorderWidth: Double = 0
+
+    public static let minCardOpacity: Double = 0.15
+    public static let maxCardOpacity: Double = 1.0
+    public static let defaultCardOpacity: Double = 1.0
+
+    public static let minFontScale: Double = 0.85
+    public static let maxFontScale: Double = 1.30
+    public static let defaultFontScale: Double = 1.0
+
+    public static let minRowHeight: Double = 48
+    public static let maxRowHeight: Double = 88
+    public static let defaultRowHeight: Double = 60
+
+    public static let minWallpaperDim: Double = 0
+    public static let maxWallpaperDim: Double = 0.70
+    public static let defaultWallpaperDim: Double = 0.18
+
+    public static let minWallpaperScale: Double = 0.5
+    public static let maxWallpaperScale: Double = 4.0
+    public static let defaultWallpaperScale: Double = 1.0
+
+    public static let minWallpaperOffset: Double = -1.5
+    public static let maxWallpaperOffset: Double = 1.5
+
+    public static let `default` = TimetableCardStyle()
+
+    public var hasWallpaper: Bool { wallpaperUpdatedAt > 0 }
+    public var isDefault: Bool { self == .default }
+
+    public var hasWallpaperTransform: Bool {
+        wallpaperScaleMode != .crop
+            || abs(wallpaperScale - Self.defaultWallpaperScale) > 0.001
+            || abs(wallpaperOffsetX) > 0.001
+            || abs(wallpaperOffsetY) > 0.001
+    }
+
+    /// Horizontal card outer inset in points.
+    public var outerInset: Double {
+        Self.clamp(cardInset, min: Self.minCardInset, max: Self.maxCardInset)
+    }
+
+    /// Vertical card outer inset in points (matches Android: `1.5pt -> 2.0pt` default, `0` when inset <= 0.05).
+    public var verticalInset: Double {
+        let clamped = outerInset
+        return clamped <= 0.05 ? 0 : min(clamped + 0.5, Self.maxCardInset)
+    }
+
+    /// Caps the card corner radius to half of the block's shortest dimension so short 1-period blocks stay readable.
+    public func effectiveCornerRadius(blockHeight: Double, blockWidth: Double? = nil) -> Double {
+        let requested = max(0, cornerRadius)
+        guard blockHeight > 0 else { return 0 }
+        var cap = blockHeight * 0.5
+        if let blockWidth, blockWidth > 0 {
+            cap = min(cap, blockWidth * 0.5)
+        }
+        return min(requested, cap)
+    }
+
+    public func resetWallpaperTransform() -> TimetableCardStyle {
+        var copy = self
+        copy.wallpaperScaleMode = .crop
+        copy.wallpaperScale = Self.defaultWallpaperScale
+        copy.wallpaperOffsetX = 0
+        copy.wallpaperOffsetY = 0
+        return copy
+    }
+
+    public func normalized() -> TimetableCardStyle {
+        TimetableCardStyle(
+            cornerRadius: Self.clamp(cornerRadius, min: Self.minCornerRadius, max: Self.maxCornerRadius),
+            cardInset: Self.clamp(cardInset, min: Self.minCardInset, max: Self.maxCardInset),
+            borderWidth: Self.clamp(borderWidth, min: Self.minBorderWidth, max: Self.maxBorderWidth),
+            cardOpacity: Self.clamp(cardOpacity, min: Self.minCardOpacity, max: Self.maxCardOpacity),
+            fontScale: Self.clamp(fontScale, min: Self.minFontScale, max: Self.maxFontScale),
+            rowHeight: Self.clamp(rowHeight, min: Self.minRowHeight, max: Self.maxRowHeight),
+            wallpaperUpdatedAt: max(0, wallpaperUpdatedAt),
+            wallpaperDim: Self.clamp(wallpaperDim, min: Self.minWallpaperDim, max: Self.maxWallpaperDim),
+            wallpaperScaleMode: wallpaperScaleMode,
+            wallpaperScale: Self.clamp(wallpaperScale, min: Self.minWallpaperScale, max: Self.maxWallpaperScale),
+            wallpaperOffsetX: Self.clamp(wallpaperOffsetX, min: Self.minWallpaperOffset, max: Self.maxWallpaperOffset),
+            wallpaperOffsetY: Self.clamp(wallpaperOffsetY, min: Self.minWallpaperOffset, max: Self.maxWallpaperOffset),
+            showRoom: showRoom,
+            showGridLines: showGridLines,
+            showOtherWeekCourses: showOtherWeekCourses
+        )
+    }
+
+    public init(
+        cornerRadius: Double = TimetableCardStyle.defaultCornerRadius,
+        cardInset: Double = TimetableCardStyle.defaultCardInset,
+        borderWidth: Double = TimetableCardStyle.defaultBorderWidth,
+        cardOpacity: Double = TimetableCardStyle.defaultCardOpacity,
+        fontScale: Double = TimetableCardStyle.defaultFontScale,
+        rowHeight: Double = TimetableCardStyle.defaultRowHeight,
+        wallpaperUpdatedAt: Int64 = 0,
+        wallpaperDim: Double = TimetableCardStyle.defaultWallpaperDim,
+        wallpaperScaleMode: WallpaperScaleMode = .crop,
+        wallpaperScale: Double = TimetableCardStyle.defaultWallpaperScale,
+        wallpaperOffsetX: Double = 0,
+        wallpaperOffsetY: Double = 0,
+        showRoom: Bool = true,
+        showGridLines: Bool = false,
+        showOtherWeekCourses: Bool = false
+    ) {
+        self.cornerRadius = cornerRadius
+        self.cardInset = cardInset
+        self.borderWidth = borderWidth
+        self.cardOpacity = cardOpacity
+        self.fontScale = fontScale
+        self.rowHeight = rowHeight
+        self.wallpaperUpdatedAt = wallpaperUpdatedAt
+        self.wallpaperDim = wallpaperDim
+        self.wallpaperScaleMode = wallpaperScaleMode
+        self.wallpaperScale = wallpaperScale
+        self.wallpaperOffsetX = wallpaperOffsetX
+        self.wallpaperOffsetY = wallpaperOffsetY
+        self.showRoom = showRoom
+        self.showGridLines = showGridLines
+        self.showOtherWeekCourses = showOtherWeekCourses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cornerRadius
+        case cardInset
+        case borderWidth
+        case cardOpacity
+        case fontScale
+        case rowHeight
+        case wallpaperUpdatedAt
+        case wallpaperDim
+        case wallpaperScaleMode
+        case wallpaperScale
+        case wallpaperOffsetX
+        case wallpaperOffsetY
+        case showRoom
+        case showGridLines
+        case showOtherWeekCourses
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = TimetableCardStyle.default
+        let raw = TimetableCardStyle(
+            cornerRadius: try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? d.cornerRadius,
+            cardInset: try c.decodeIfPresent(Double.self, forKey: .cardInset) ?? d.cardInset,
+            borderWidth: try c.decodeIfPresent(Double.self, forKey: .borderWidth) ?? d.borderWidth,
+            cardOpacity: try c.decodeIfPresent(Double.self, forKey: .cardOpacity) ?? d.cardOpacity,
+            fontScale: try c.decodeIfPresent(Double.self, forKey: .fontScale) ?? d.fontScale,
+            rowHeight: try c.decodeIfPresent(Double.self, forKey: .rowHeight) ?? d.rowHeight,
+            wallpaperUpdatedAt: try c.decodeIfPresent(Int64.self, forKey: .wallpaperUpdatedAt) ?? d.wallpaperUpdatedAt,
+            wallpaperDim: try c.decodeIfPresent(Double.self, forKey: .wallpaperDim) ?? d.wallpaperDim,
+            wallpaperScaleMode: try c.decodeIfPresent(WallpaperScaleMode.self, forKey: .wallpaperScaleMode) ?? d.wallpaperScaleMode,
+            wallpaperScale: try c.decodeIfPresent(Double.self, forKey: .wallpaperScale) ?? d.wallpaperScale,
+            wallpaperOffsetX: try c.decodeIfPresent(Double.self, forKey: .wallpaperOffsetX) ?? d.wallpaperOffsetX,
+            wallpaperOffsetY: try c.decodeIfPresent(Double.self, forKey: .wallpaperOffsetY) ?? d.wallpaperOffsetY,
+            showRoom: try c.decodeIfPresent(Bool.self, forKey: .showRoom) ?? d.showRoom,
+            showGridLines: try c.decodeIfPresent(Bool.self, forKey: .showGridLines) ?? d.showGridLines,
+            showOtherWeekCourses: try c.decodeIfPresent(Bool.self, forKey: .showOtherWeekCourses) ?? d.showOtherWeekCourses
+        )
+        self = raw.normalized()
+    }
+
+    private static func clamp(_ value: Double, min lower: Double, max upper: Double) -> Double {
+        guard value.isFinite else { return lower }
+        return Swift.min(Swift.max(value, lower), upper)
+    }
+}
+
 /// Non-secret user preferences matching Android's `Settings`. Secrets live in Keychain only.
 public struct AppSettings: Sendable, Hashable, Codable {
     public var themeSource: ThemeSource
     public var preset: String
     public var seedColorARGB: UInt32
     public var darkMode: DarkMode
+    public var timetableCardStyle: TimetableCardStyle
     public var showTeacher: Bool
     public var defaultBlockMinutes: Int
     public var remindCourse: Bool
@@ -70,6 +282,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var telemetryNoticeSeen: Bool
     public var lastTelemetryPingDay: String
     public var autoGradeCheckEnabled: Bool
+    public var deferredExamKeys: Set<String>
+    public var dismissedAutoDeferredExamKeys: Set<String>
 
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
     public static let defaultWorkStudyHourlyWage: Double = 23.7
@@ -108,6 +322,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         preset: String = "mint",
         seedColorARGB: UInt32 = 0xFF2B6CB0,
         darkMode: DarkMode = .SYSTEM,
+        timetableCardStyle: TimetableCardStyle = .default,
         showTeacher: Bool = true,
         defaultBlockMinutes: Int = 30,
         remindCourse: Bool = false,
@@ -152,12 +367,15 @@ public struct AppSettings: Sendable, Hashable, Codable {
         telemetryEnabled: Bool = true,
         telemetryNoticeSeen: Bool = false,
         lastTelemetryPingDay: String = "",
-        autoGradeCheckEnabled: Bool = true
+        autoGradeCheckEnabled: Bool = true,
+        deferredExamKeys: Set<String> = [],
+        dismissedAutoDeferredExamKeys: Set<String> = []
     ) {
         self.themeSource = themeSource
         self.preset = preset
         self.seedColorARGB = seedColorARGB
         self.darkMode = darkMode
+        self.timetableCardStyle = timetableCardStyle.normalized()
         self.showTeacher = showTeacher
         self.defaultBlockMinutes = defaultBlockMinutes
         self.remindCourse = remindCourse
@@ -211,10 +429,12 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryNoticeSeen = telemetryNoticeSeen
         self.lastTelemetryPingDay = lastTelemetryPingDay
         self.autoGradeCheckEnabled = autoGradeCheckEnabled
+        self.deferredExamKeys = deferredExamKeys
+        self.dismissedAutoDeferredExamKeys = dismissedAutoDeferredExamKeys
     }
 
     private enum CodingKeys: String, CodingKey {
-        case themeSource, preset, seedColorARGB, darkMode, showTeacher, defaultBlockMinutes
+        case themeSource, preset, seedColorARGB, darkMode, timetableCardStyle, showTeacher, defaultBlockMinutes
         case remindCourse, courseRemindMinutes, courseRemindMinutesList
         case remindExam, examRemindMinutesList, examRemindPersistent
         case remindTask, remindEvent
@@ -225,7 +445,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
         case workStudyBalanceEnabled, workStudyWeeklyCapHours, workStudyMonthlyCapHours, workStudyCarryoverJson
         case telemetryEnabled, telemetryNoticeSeen, lastTelemetryPingDay
-        case autoGradeCheckEnabled
+        case autoGradeCheckEnabled, deferredExamKeys, dismissedAutoDeferredExamKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,6 +455,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? defaults.preset
         self.seedColorARGB = try c.decodeIfPresent(UInt32.self, forKey: .seedColorARGB) ?? defaults.seedColorARGB
         self.darkMode = try c.decodeIfPresent(DarkMode.self, forKey: .darkMode) ?? defaults.darkMode
+        self.timetableCardStyle = (try c.decodeIfPresent(TimetableCardStyle.self, forKey: .timetableCardStyle) ?? defaults.timetableCardStyle).normalized()
         self.showTeacher = try c.decodeIfPresent(Bool.self, forKey: .showTeacher) ?? defaults.showTeacher
         self.defaultBlockMinutes = try c.decodeIfPresent(Int.self, forKey: .defaultBlockMinutes) ?? defaults.defaultBlockMinutes
         self.remindCourse = try c.decodeIfPresent(Bool.self, forKey: .remindCourse) ?? defaults.remindCourse
@@ -289,6 +510,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
         self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
         self.autoGradeCheckEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoGradeCheckEnabled) ?? defaults.autoGradeCheckEnabled
+        self.deferredExamKeys = try c.decodeIfPresent(Set<String>.self, forKey: .deferredExamKeys) ?? defaults.deferredExamKeys
+        self.dismissedAutoDeferredExamKeys = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedAutoDeferredExamKeys) ?? defaults.dismissedAutoDeferredExamKeys
     }
 
     public static let `default` = AppSettings()

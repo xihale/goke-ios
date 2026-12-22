@@ -380,11 +380,17 @@ struct CalendarView: View {
             if today != nowDateTime.date {
                 today = nowDateTime.date
             }
-            let currentBucket = Int64(Date().timeIntervalSince1970 / 60)
+            let currentBucket = GokeMinuteTicker.currentMinuteBucket()
             if minuteBucket != currentBucket {
                 minuteBucket = currentBucket
             }
-            await runMinuteTicker()
+            await GokeMinuteTicker.run { bucket in
+                let nowDate = LocalDate.today()
+                if today != nowDate {
+                    today = nowDate
+                }
+                minuteBucket = bucket
+            }
         }
         .onChange(of: minuteBucket) { _, _ in
             cachedNow = LocalDateTime.now()
@@ -470,7 +476,14 @@ struct CalendarView: View {
                         activeSheet = nil
                     },
                     onToggleTask: { task, done in
-                        toggleTask(task, done: done, now: now)
+                        GokeAgendaActions.toggleTask(
+                            task,
+                            done: done,
+                            now: now,
+                            snapshot: container.liveSnapshot,
+                            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                            actions: actions
+                        )
                     },
                     onCreateNew: {
                         let target = wrapper.date
@@ -564,6 +577,11 @@ struct CalendarView: View {
                     router.present(.eventEdit(initialDate: selectedDate))
                 } label: {
                     Label("新建日程", systemImage: "calendar.badge.plus")
+                }
+                Button {
+                    router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
+                } label: {
+                    Label("手动添加考试", systemImage: "graduationcap")
                 }
             } label: {
                 Label("添加", systemImage: "plus")
@@ -696,22 +714,17 @@ struct CalendarView: View {
                             router.present(.todoEdit(taskId: taskId))
                         },
                         onToggleTask: { task, done in
-                            toggleTask(task, done: done, now: now)
+                            GokeAgendaActions.toggleTask(
+                                task,
+                                done: done,
+                                now: now,
+                                snapshot: container.liveSnapshot,
+                                defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                                actions: actions
+                            )
                         }
                     )
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        if let task = extractTask(from: item) {
-                            taskCompleteSwipeButton(task, now: now)
-                        }
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if let task = extractTask(from: item) {
-                            taskDeleteSwipeButton(task)
-                            taskRescheduleSwipeButton(task)
-                        } else if case .event(let event, _, _, _) = item {
-                            eventDeleteSwipeButton(event)
-                        }
-                    }
+                    .gokeAgendaItemSwipeActions(item: item, now: now)
                 }
             }
         } header: {
@@ -741,85 +754,6 @@ struct CalendarView: View {
             }
             .textCase(nil)
             .accessibilityElement(children: .contain)
-        }
-    }
-
-    // MARK: - Swipe Action Builders
-
-    private func taskCompleteSwipeButton(_ task: GokeTask, now: LocalDateTime) -> some View {
-        Button {
-            toggleTask(task, done: !task.done, now: now)
-        } label: {
-            Label(
-                task.done ? "未完成" : "完成",
-                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
-            )
-        }
-        .tint(task.done ? Color.gray : Color.green)
-    }
-
-    private func taskRescheduleSwipeButton(_ task: GokeTask) -> some View {
-        Button {
-            router.present(.rescheduleTask(taskId: task.id))
-        } label: {
-            Label("改期", systemImage: "calendar.badge.clock")
-        }
-        .tint(.orange)
-    }
-
-    private func taskDeleteSwipeButton(_ task: GokeTask) -> some View {
-        Button(role: .destructive) {
-            deleteTask(task)
-        } label: {
-            Label("删除", systemImage: "trash")
-        }
-    }
-
-    private func eventDeleteSwipeButton(_ event: Event) -> some View {
-        Button(role: .destructive) {
-            deleteEvent(event)
-        } label: {
-            Label("删除", systemImage: "trash")
-        }
-    }
-
-    private func extractTask(from item: AgendaItem) -> GokeTask? {
-        switch item {
-        case .task(let t, _, _): return t
-        case .block(let t, _, _): return t
-        default: return nil
-        }
-    }
-
-    private func deleteTask(_ task: GokeTask) {
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let subtasks = TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: task.id)
-        var changes: [Change] = [.remove(before: .task(task))]
-        for sub in subtasks {
-            changes.append(.remove(before: .task(sub)))
-        }
-        let cs = ChangeSet(
-            description: "删除「\(task.title)」",
-            source: .MANUAL,
-            createdAt: nowMillis,
-            changes: changes
-        )
-        Task {
-            await actions.commit(cs, label: "已移入回收站")
-        }
-    }
-
-    private func deleteEvent(_ event: Event) {
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let desc = "删除「\(event.title)」"
-        let cs = ChangeSet(
-            description: desc,
-            source: .MANUAL,
-            createdAt: nowMillis,
-            changes: [.remove(before: .event(event))]
-        )
-        Task {
-            await actions.commit(cs, label: desc)
         }
     }
 
@@ -892,35 +826,6 @@ struct CalendarView: View {
             anchorForOffset: { anchorDate(forPageOffset: $0, mode: key.mode) },
             liveSnapshot: container.liveSnapshot
         )
-    }
-
-    private func toggleTask(_ task: GokeTask, done: Bool, now: LocalDateTime) {
-        let snap = container.liveSnapshot
-        let blockMins = settingsStore.settings.defaultBlockMinutes
-        Task {
-            await GokeTaskToggle.toggle(
-                task: task,
-                done: done,
-                snapshot: snap,
-                now: now,
-                defaultBlockMinutes: blockMins,
-                actions: actions
-            )
-        }
-    }
-
-    private func runMinuteTicker() async {
-        while !Task.isCancelled {
-            let nowEpoch = Date().timeIntervalSince1970
-            let nextMinuteDelay = max(1.0, 60.0 - nowEpoch.truncatingRemainder(dividingBy: 60.0) + 0.1)
-            try? await Task.sleep(for: .seconds(nextMinuteDelay))
-            guard !Task.isCancelled else { break }
-            let nowDate = LocalDate.today()
-            if today != nowDate {
-                today = nowDate
-            }
-            minuteBucket = Int64(Date().timeIntervalSince1970 / 60)
-        }
     }
 
     static func dayCounts(from items: [AgendaItem]) -> (scheduled: Int, pending: Int, done: Int) {
@@ -1160,16 +1065,10 @@ private struct CalendarDayPreviewSheet: View {
                                     onToggleTask: onToggleTask
                                 )
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                    if let task = extractTask(from: entry) {
-                                        Button {
+                                    if let task = entry.extractedTask {
+                                        GokeAgendaSwipeButtons.taskComplete(task) {
                                             onToggleTask(task, !task.done)
-                                        } label: {
-                                            Label(
-                                                task.done ? "未完成" : "完成",
-                                                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
-                                            )
                                         }
-                                        .tint(task.done ? Color.gray : Color.green)
                                     }
                                 }
                             }
@@ -1209,14 +1108,6 @@ private struct CalendarDayPreviewSheet: View {
                         .fontWeight(.semibold)
                 }
             }
-        }
-    }
-
-    private func extractTask(from item: AgendaItem) -> GokeTask? {
-        switch item {
-        case .task(let t, _, _): return t
-        case .block(let t, _, _): return t
-        default: return nil
         }
     }
 }

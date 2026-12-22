@@ -208,6 +208,7 @@ public struct AppearanceSettingsView: View {
     public var body: some View {
         Form {
             darkModeSection
+            timetableStyleSection
         }
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
@@ -215,6 +216,26 @@ public struct AppearanceSettingsView: View {
         .gokeDetailScreen(title: "外观")
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
+        }
+    }
+
+    private var timetableStyleSummary: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
+    private var timetableStyleSection: some View {
+        Section {
+            NavigationLink(value: GokeRoute.timetableStyle) {
+                LabeledContent("课表样式", value: timetableStyleSummary)
+            }
+        } header: {
+            Text("课表")
+        } footer: {
+            Text("自定义课表背景图、卡片透明度、圆角、行高与网格显示，并同步至本周课表小组件。")
         }
     }
 
@@ -1120,6 +1141,10 @@ public struct DataManagementView: View {
     @State private var exportJSONURL: URL?
     @State private var exportICSURL: URL?
     @State private var exportXLSXURL: URL?
+    @State private var exportJSONError: String?
+    @State private var exportICSError: String?
+    @State private var exportXLSXError: String?
+    @State private var exportRetryToken: Int = 0
     @State private var isPreparingExports: Bool = false
     @State private var showResetPrefsConfirm: Bool = false
     @State private var pendingDeleteBackup: BackupFileItem?
@@ -1181,10 +1206,16 @@ public struct DataManagementView: View {
             if let file = pendingDeleteBackup {
                 Button("删除「\(file.name)」", role: .destructive) {
                     GokeHaptics.destructiveConfirm()
-                    try? FileManager.default.removeItem(at: file.url)
                     pendingDeleteBackup = nil
-                    reloadBackupFiles()
-                    actions.showToast(message: "已删除本地备份")
+                    do {
+                        try DataExportFileService.deleteBackupFile(at: file.url)
+                        reloadBackupFiles()
+                        actions.showToast(message: "已删除本地备份")
+                    } catch {
+                        container.recordError(source: "DataManagement.DeleteBackup", error: error)
+                        reloadBackupFiles()
+                        actions.showToast(message: "删除本地备份失败：\(error.localizedDescription)")
+                    }
                 }
             }
             Button("取消", role: .cancel) {
@@ -1193,7 +1224,7 @@ public struct DataManagementView: View {
         } message: {
             Text("删除后将无法通过该本地备份恢复数据。")
         }
-        .task(id: container.snapshotRevision) {
+        .task(id: "\(container.snapshotRevision)-\(exportRetryToken)") {
             reloadBackupFiles()
             await prepareExportFiles()
         }
@@ -1244,6 +1275,12 @@ public struct DataManagementView: View {
                     Label("导出 Excel (.xlsx)", systemImage: "tablecells")
                         .foregroundStyle(.primary)
                 }
+            } else if let xlsxError = exportXLSXError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出 Excel (.xlsx)",
+                    systemImage: "tablecells",
+                    errorMessage: xlsxError
+                )
             } else {
                 LabeledContent {
                     Text(hasCurrentSemester ? (isPreparingExports ? "准备中..." : "暂无课表数据") : "需先创建学期")
@@ -1260,6 +1297,12 @@ public struct DataManagementView: View {
                     Label("导出日历 (.ics)", systemImage: "calendar.badge.plus")
                         .foregroundStyle(.primary)
                 }
+            } else if let icsError = exportICSError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出日历 (.ics)",
+                    systemImage: "calendar.badge.plus",
+                    errorMessage: icsError
+                )
             } else {
                 LabeledContent {
                     Text(isPreparingExports ? "准备中..." : "暂不可用")
@@ -1276,6 +1319,12 @@ public struct DataManagementView: View {
                     Label("导出备份 (JSON)", systemImage: "doc.badge.arrow.up")
                         .foregroundStyle(.primary)
                 }
+            } else if let jsonError = exportJSONError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出备份 (JSON)",
+                    systemImage: "doc.badge.arrow.up",
+                    errorMessage: jsonError
+                )
             } else {
                 LabeledContent {
                     Text(isPreparingExports ? "准备中..." : "暂不可用")
@@ -1416,9 +1465,37 @@ public struct DataManagementView: View {
         }
     }
 
+    private func exportErrorRow(
+        title: String,
+        systemImage: String,
+        errorMessage: String
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(.primary)
+                Text("准备失败：\(errorMessage)")
+                    .font(.caption)
+                    .foregroundStyle(theme.error)
+                    .lineLimit(3)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("重试") {
+                exportRetryToken += 1
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .disabled(isPreparingExports)
+        }
+        .padding(.vertical, 2)
+    }
+
     private func prepareExportFiles() async {
+        guard !Task.isCancelled else { return }
         isPreparingExports = true
-        defer { isPreparingExports = false }
 
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let today = LocalDate.today().description
@@ -1426,47 +1503,35 @@ public struct DataManagementView: View {
         let liveSnapshot = container.liveSnapshot
         let includeTeacher = settingsStore.settings.showTeacher
 
-        let result: (json: URL?, ics: URL?, xlsx: URL?) = await Task.detached(priority: .userInitiated) {
-            let tempDir = FileManager.default.temporaryDirectory
-            var jsonURL: URL?
-            var icsURL: URL?
-            var xlsxURL: URL?
-
-            let bundle = ExportBundle(exportedAt: nowMillis, snapshot: fullSnapshot)
-            if let encoded = try? BackupCodec.encode(bundle, pretty: true),
-               let data = encoded.data(using: .utf8) {
-                let url = tempDir.appendingPathComponent("goke-backup-\(today).json")
-                if (try? data.write(to: url, options: .atomic)) != nil {
-                    jsonURL = url
-                }
-            }
-
-            let icsText = ICSCodec.write(snapshot: liveSnapshot, nowMillis: nowMillis)
-            if let data = icsText.data(using: .utf8) {
-                let url = tempDir.appendingPathComponent("goke-calendar-\(today).ics")
-                if (try? data.write(to: url, options: .atomic)) != nil {
-                    icsURL = url
-                }
-            }
-
-            if liveSnapshot.currentSemester != nil,
-               let xlsxData = try? TimetableXlsxExporter.write(
-                   snapshot: liveSnapshot,
-                   includeTeacher: includeTeacher
-               ) {
-                let url = tempDir.appendingPathComponent("goke-timetable-\(today).xlsx")
-                if (try? xlsxData.write(to: url, options: .atomic)) != nil {
-                    xlsxURL = url
-                }
-            }
-
-            return (jsonURL, icsURL, xlsxURL)
+        let result = await Task.detached(priority: .userInitiated) {
+            DataExportFileService.prepareExportFiles(
+                fullSnapshot: fullSnapshot,
+                liveSnapshot: liveSnapshot,
+                includeTeacher: includeTeacher,
+                nowMillis: nowMillis,
+                dateStamp: today
+            )
         }.value
 
         guard !Task.isCancelled else { return }
-        exportJSONURL = result.json
-        exportICSURL = result.ics
-        exportXLSXURL = result.xlsx
+        isPreparingExports = false
+
+        exportJSONURL = result.json.url
+        exportICSURL = result.ics.url
+        exportXLSXURL = result.xlsx.url
+        exportJSONError = result.json.errorMessage
+        exportICSError = result.ics.errorMessage
+        exportXLSXError = result.xlsx.errorMessage
+
+        if let jsonErr = result.json.errorMessage {
+            container.recordError(source: "DataManagement.Export.JSON", summary: jsonErr)
+        }
+        if let icsErr = result.ics.errorMessage {
+            container.recordError(source: "DataManagement.Export.ICS", summary: icsErr)
+        }
+        if let xlsxErr = result.xlsx.errorMessage {
+            container.recordError(source: "DataManagement.Export.XLSX", summary: xlsxErr)
+        }
     }
 
     private func createLocalBackupNow() {
@@ -3075,7 +3140,15 @@ public struct ReliabilityView: View {
             await runDiagnostics()
         }
         .task {
+            if container.bootstrapError != nil {
+                showAdvancedDiagnostics = true
+            }
             await runDiagnostics()
+        }
+        .onChange(of: container.bootstrapError) { _, newError in
+            if newError != nil {
+                showAdvancedDiagnostics = true
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -3102,20 +3175,47 @@ public struct ReliabilityView: View {
 
     private var summarySection: some View {
         let bgRefreshHealthy = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
-        let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && container.bootstrapError == nil
+        let bootstrapError = container.bootstrapError
+        let hasBootstrapError = bootstrapError != nil
+        let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && !hasBootstrapError
+        let iconName = healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+        let iconColor = healthy ? theme.success : (hasBootstrapError ? theme.error : theme.modified)
+        let titleText = healthy
+            ? "核心服务运行正常"
+            : (hasBootstrapError ? "本地数据库加载失败" : "部分权限待开启")
+        let subtitleText = healthy
+            ? "已就绪"
+            : (bootstrapError ?? "请检查下方未授权项")
+
         return Section {
             HStack(spacing: 14) {
-                Image(systemName: healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                Image(systemName: iconName)
                     .font(.title2)
-                    .foregroundStyle(healthy ? theme.success : theme.modified)
+                    .foregroundStyle(iconColor)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(healthy ? "核心服务运行正常" : "部分权限待开启")
+                    Text(titleText)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(healthy ? "已就绪" : "请检查下方未授权项")
+                    Text(subtitleText)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+
+                if hasBootstrapError {
+                    Spacer(minLength: 8)
+                    Button(container.isBootstrapping ? "重试中..." : "重试") {
+                        Task {
+                            await container.retryBootstrap()
+                            await runDiagnostics()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.error)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(container.isBootstrapping)
                 }
             }
             .padding(.vertical, 4)
@@ -3261,17 +3361,22 @@ public struct ReliabilityView: View {
                     status: container.appGroup.isAppGroupAvailable ? .ok : .warning,
                     actionTitle: "刷新快照"
                 ) {
-                    try? container.appGroup.writeWidgetSnapshot(
-                        container.snapshot,
-                        settings: settingsStore.settings,
-                        reloadTimelines: true
-                    )
-                    Task {
-                        await HotWaterStore(keychain: container.keychain, appGroup: container.appGroup)
-                            .syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+                    do {
+                        try container.appGroup.writeWidgetSnapshot(
+                            container.snapshot,
+                            settings: settingsStore.settings,
+                            reloadTimelines: true
+                        )
+                        Task {
+                            await HotWaterStore(keychain: container.keychain, appGroup: container.appGroup)
+                                .syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+                        }
+                        widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
+                        actions.showToast(message: "已刷新小组件快照")
+                    } catch {
+                        container.recordError(source: "Reliability.WidgetSnapshot", error: error)
+                        actions.showToast(message: "刷新小组件快照失败：\(error.localizedDescription)")
                     }
-                    widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
-                    actions.showToast(message: "已刷新小组件快照")
                 }
 
                 diagnosticRow(
@@ -3288,8 +3393,16 @@ public struct ReliabilityView: View {
                     detail: container.bootstrapError ?? "正常 · \(container.liveSnapshot.allRecords().count) 条记录",
                     statusText: container.bootstrapError == nil ? "健康" : "异常",
                     status: container.bootstrapError == nil ? .ok : .error,
-                    actionTitle: nil
-                ) {}
+                    actionTitle: container.bootstrapError == nil
+                        ? nil
+                        : (container.isBootstrapping ? "重试中..." : "重试")
+                ) {
+                    guard !container.isBootstrapping else { return }
+                    Task {
+                        await container.retryBootstrap()
+                        await runDiagnostics()
+                    }
+                }
             }
         }
     }

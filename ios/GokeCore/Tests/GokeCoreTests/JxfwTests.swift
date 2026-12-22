@@ -522,4 +522,74 @@ struct JxfwTests {
         #expect(!JxfwSyncMapper.hasAcademicFieldDiff(before: normalCourse, after: colorOnly))
         #expect(JxfwSyncMapper.hasAcademicFieldDiff(before: normalCourse, after: updatedMath))
     }
+
+    @Test("JxfwSyncMapper.fullImport with nil semester atomically creates semester or stays noop when empty")
+    func fullImportWithNilSemester() throws {
+        let emptySnap = AppSnapshot()
+        let fallbackMonday = LocalDate(year: 2026, month: 9, day: 7)
+
+        // Empty lessons must never create an orphan semester.
+        let noopPlan = JxfwSyncMapper.fullImport(
+            snapshot: emptySnap,
+            semester: nil,
+            term: "202601",
+            lessons: [],
+            now: 1000,
+            fallbackWeek1Monday: fallbackMonday
+        )
+        #expect(noopPlan.isNoop)
+        #expect(noopPlan.skippedReason != nil)
+        #expect(noopPlan.changeSet.changes.isEmpty)
+
+        // Valid lessons with calibrated week1Monday create semester + courses in one ChangeSet.
+        let calibratedMonday = LocalDate(year: 2026, month: 8, day: 31)
+        let lessons = [
+            JxfwLesson(kcmc: "高等数学", jcdm2: "01,02", zcs: "1,2,3", xq: "1", jxcdmcs: "教3-101", teaxms: "张三"),
+        ]
+        let planWithMonday = JxfwSyncMapper.fullImport(
+            snapshot: emptySnap,
+            semester: nil,
+            term: "202601",
+            lessons: lessons,
+            week1Monday: calibratedMonday,
+            now: 2000,
+            fallbackWeek1Monday: fallbackMonday
+        )
+        #expect(!planWithMonday.isNoop)
+        #expect(planWithMonday.courseCount == 1)
+        if case .add(after: .semester(let addedSem)) = planWithMonday.changeSet.changes.first {
+            #expect(addedSem.name == "2026-2027 第一学期")
+            #expect(addedSem.week1Monday == calibratedMonday)
+            #expect(addedSem.totalWeeks == 20)
+            #expect(addedSem.periods == GdutPeriods.default)
+            #expect(addedSem.isCurrent == true)
+        } else {
+            Issue.record("Expected first change in ChangeSet to be .add(.semester)")
+        }
+
+        let appliedSnap = emptySnap.applying(planWithMonday.changeSet, at: 2000)
+        let createdSem = try #require(appliedSnap.currentSemester)
+        #expect(createdSem.name == "2026-2027 第一学期")
+        #expect(createdSem.week1Monday == calibratedMonday)
+        let importedCourse = try #require(appliedSnap.live().courses.first)
+        #expect(importedCourse.semesterId == createdSem.id)
+        #expect(importedCourse.name == "高等数学")
+
+        // When week1Monday is nil, fallbackWeek1Monday is used.
+        let planFallback = JxfwSyncMapper.fullImport(
+            snapshot: emptySnap,
+            semester: nil,
+            term: "202602",
+            lessons: lessons,
+            week1Monday: nil,
+            now: 3000,
+            fallbackWeek1Monday: fallbackMonday
+        )
+        let fallbackSnap = emptySnap.applying(planFallback.changeSet, at: 3000)
+        let fallbackSem = try #require(fallbackSnap.currentSemester)
+        #expect(fallbackSem.name == "2026-2027 第二学期")
+        #expect(fallbackSem.week1Monday == fallbackMonday)
+        #expect(fallbackSem.totalWeeks == 20)
+        #expect(fallbackSem.periods == GdutPeriods.default)
+    }
 }
