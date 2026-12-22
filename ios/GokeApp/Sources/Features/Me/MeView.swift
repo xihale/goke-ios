@@ -31,7 +31,6 @@ private final class MeCampusSummaryCacheBox {
 /// settings catalog.
 struct MeView: View {
     private static let gradesCacheKey = CampusStorageKeys.gradesCache
-    private static let gradesUpdatedAtKey = CampusStorageKeys.gradesUpdatedAt
     private static let tzcsCacheKey = "app.goke.ios.campus.tzcsCache.v1"
     private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
     private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
@@ -63,7 +62,6 @@ struct MeView: View {
     @State private var selectedCalendarCount: Int = 0
     @State private var hotWaterClient: HotWaterClient?
     @State private var updateManager = AppUpdateManager.shared
-    @State private var isTranscriptLookupRunning: Bool = false
 
     init() {}
 
@@ -84,6 +82,16 @@ struct MeView: View {
 
     private var trashCount: Int {
         container.deletedRecordCount
+    }
+
+    private var upcomingExamCount: Int {
+        let settings = settingsStore.settings
+        return ExamSchedule.build(
+            snapshot: live,
+            now: LocalDateTime.now(),
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
+        ).upcoming.count
     }
 
     private var appearanceName: String {
@@ -234,17 +242,8 @@ struct MeView: View {
         } else {
             Section {
                 ForEach(searchMatches) { item in
-                    if item.performsTranscriptLookup {
-                        Button {
-                            openTranscriptLookup()
-                        } label: {
-                            searchRowLabel(item)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        NavigationLink(value: item.route) {
-                            searchRowLabel(item)
-                        }
+                    NavigationLink(value: item.route) {
+                        searchRowLabel(item)
                     }
                 }
             } header: {
@@ -273,7 +272,7 @@ struct MeView: View {
 
     private static func badgeTint(forSection section: String, theme: GokeTheme) -> Color {
         switch section {
-        case "学业", "校园服务", "课表与学期":
+        case "学业", "校园服务", "课表与学期", "成绩与绩点":
             GokeIconTint.academic.color(in: theme)
         case "校园工具":
             GokeIconTint.campusTool.color(in: theme)
@@ -351,6 +350,15 @@ struct MeView: View {
                 tint: academicTint,
                 route: .editTimetable
             )
+            let upcomingExams = upcomingExamCount
+            navRow(
+                "考试安排",
+                systemImage: "calendar.badge.clock",
+                tint: academicTint,
+                detail: upcomingExams > 0 ? "\(upcomingExams) 场待考" : nil,
+                detailColor: upcomingExams > 0 ? theme.accent : nil,
+                route: .exams
+            )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
             navRow(
                 "教务通知",
@@ -393,21 +401,6 @@ struct MeView: View {
                 tint: academicTint,
                 route: .evaluation()
             )
-            // 「成绩单直查」：只有一行标题，无副标题、无确认弹窗。每次点击都会在教务生成一条只发起、
-            // 未提交的申请实例，因此只在用户点击时触发，不做任何自动或静默调用。
-            Button {
-                openTranscriptLookup()
-            } label: {
-                Label {
-                    Text("成绩单直查")
-                        .lineLimit(1)
-                } icon: {
-                    Image(systemName: "note.text")
-                        .foregroundStyle(academicTint)
-                }
-                .font(GokeTypography.body)
-            }
-            .tint(.primary)
         }
     }
 
@@ -452,6 +445,14 @@ struct MeView: View {
         }
     }
 
+    private var timetableStyleDetailText: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
     private var settingsSection: some View {
         let neutralTint = GokeIconTint.neutral.color(in: theme)
         return Section("设置") {
@@ -461,6 +462,13 @@ struct MeView: View {
                 tint: neutralTint,
                 detail: appearanceName,
                 route: .appearance
+            )
+            navRow(
+                "课表样式",
+                systemImage: "paintbrush",
+                tint: neutralTint,
+                detail: timetableStyleDetailText,
+                route: .timetableStyle
             )
             navRow(
                 "显示与交互",
@@ -600,51 +608,6 @@ struct MeView: View {
                 }
             }
             .font(GokeTypography.body)
-        }
-    }
-
-    // MARK: - Transcript Lookup
-
-    /// 进入「成绩与绩点」页并向教务申请一次成绩单（只发起、不提交）。
-    private func openTranscriptLookup() {
-        router.push(.grades)
-        Task { await fetchGradesViaTranscript() }
-    }
-
-    private func fetchGradesViaTranscript() async {
-        guard !isTranscriptLookupRunning else { return }
-        isTranscriptLookupRunning = true
-        defer { isTranscriptLookupRunning = false }
-
-        let keychain = container.keychain
-        let savedAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let savedPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
-        guard let savedAccount, !savedAccount.isEmpty, let savedPassword, !savedPassword.isEmpty else {
-            actions.showToast(message: "请先登录教务后再试")
-            return
-        }
-
-        do {
-            let rows = try await container.jxfwClient.fetchGradesViaTranscript(
-                username: savedAccount,
-                password: savedPassword
-            )
-            let defaults = container.appGroup.userDefaults
-            let existing = defaults.data(forKey: Self.gradesCacheKey)
-                .flatMap { try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: $0) } ?? []
-            let merged = JxfwParse.mergeTranscript(rows, into: existing)
-            if let data = try? MintJSON.makeEncoder().encode(merged) {
-                defaults.set(data, forKey: Self.gradesCacheKey)
-            }
-            defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: Self.gradesUpdatedAtKey)
-            NotificationCenter.default.post(name: .gokeCampusGradesCacheDidChange, object: nil)
-            GokeFeedback.play(.success)
-        } catch {
-            if CampusHelpers.isUnexpectedJxfwError(error) {
-                container.recordError(source: "Jxfw.transcript", error: error)
-            }
-            actions.showToast(message: "成绩单获取失败，请稍后重试")
         }
     }
 
@@ -812,8 +775,6 @@ private struct MeSettingsSearchItem: Identifiable {
     let systemImage: String
     let route: GokeRoute
     let isTopLevel: Bool
-    /// 点击即执行的入口（如「成绩单直查」）：搜索结果里渲染成按钮而不是 `NavigationLink`。
-    var performsTranscriptLookup: Bool = false
 }
 
 private enum MeSettingsSearchCatalog {
@@ -904,6 +865,16 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
+            id: "exams",
+            title: "考试安排",
+            section: "学业",
+            subtitle: "考试倒计时、考场与座位号",
+            keywords: ["考试", "考试安排", "倒计时", "考场", "座位号", "缓考", "期末", "期中", "exam"],
+            systemImage: "calendar.badge.clock",
+            route: .exams,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
             id: "grades",
             title: "成绩与绩点",
             section: "学业",
@@ -916,13 +887,12 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "transcript",
             title: "成绩单直查",
-            section: "学业",
-            subtitle: "",
+            section: "成绩与绩点",
+            subtitle: "在成绩页发起，补齐未评教隐藏成绩",
             keywords: ["成绩单", "直查", "成绩单直查", "未评教", "transcript"],
             systemImage: "note.text",
             route: .grades,
-            isTopLevel: true,
-            performsTranscriptLookup: true
+            isTopLevel: false
         ),
         MeSettingsSearchItem(
             id: "physicalTest",

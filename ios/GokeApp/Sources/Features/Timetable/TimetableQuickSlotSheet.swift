@@ -5,14 +5,7 @@ import SwiftUI
 
 // MARK: - Unified Quick Slot & Course Drag Models
 
-enum QuickSlotKind: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case todo
-    case shift
-    case course
-    case exam
-
-    var id: String { rawValue }
-
+extension QuickSlotKind {
     var label: String {
         switch self {
         case .todo: "日程"
@@ -23,37 +16,13 @@ enum QuickSlotKind: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
-enum QuickWeekScope: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case thisWeek
-    case allWeeks
-    case oddWeeks
-    case evenWeeks
-
-    var id: String { rawValue }
-
+extension QuickWeekScope {
     func label(currentWeek: Int) -> String {
         switch self {
         case .thisWeek: "仅本周（第\(currentWeek)周）"
         case .allWeeks: "全学期"
         case .oddWeeks: "单周"
         case .evenWeeks: "双周"
-        }
-    }
-
-    func resolveWeeks(currentWeek: Int, totalWeeks: Int) -> Set<Int> {
-        let maxW = max(1, totalWeeks)
-        let clamped = min(max(1, currentWeek), maxW)
-        switch self {
-        case .thisWeek:
-            return [clamped]
-        case .allWeeks:
-            return Set(1...maxW)
-        case .oddWeeks:
-            let set = Set((1...maxW).filter { $0 % 2 == 1 })
-            return set.isEmpty ? [clamped] : set
-        case .evenWeeks:
-            let set = Set((1...maxW).filter { $0 % 2 == 0 })
-            return set.isEmpty ? [clamped] : set
         }
     }
 }
@@ -97,12 +66,13 @@ struct TimetableQuickSlotSheet: View {
     let initialKind: QuickSlotKind
     let defaultShiftTitle: String
     let onKindChanged: (QuickSlotKind) -> Void
-    let onOpenFullCourseEditor: (Int, Int, Int, Int) -> Void
-    let onOpenFullTodoEditor: () -> Void
+    let onOpenFullCourseEditor: (QuickSlotCourseHandoff) -> Void
+    let onOpenFullTodoEditor: (TodoEditDraft) -> Void
     let onStartBrush: (QuickShiftBrush) -> Void
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @State private var kind: QuickSlotKind
@@ -121,8 +91,8 @@ struct TimetableQuickSlotSheet: View {
         recentShift: Course?,
         defaultColorIndex: Int,
         onKindChanged: @escaping (QuickSlotKind) -> Void,
-        onOpenFullCourseEditor: @escaping (Int, Int, Int, Int) -> Void,
-        onOpenFullTodoEditor: @escaping () -> Void,
+        onOpenFullCourseEditor: @escaping (QuickSlotCourseHandoff) -> Void,
+        onOpenFullTodoEditor: @escaping (TodoEditDraft) -> Void,
         onStartBrush: @escaping (QuickShiftBrush) -> Void
     ) {
         self.draft = draft
@@ -135,21 +105,60 @@ struct TimetableQuickSlotSheet: View {
         self.onStartBrush = onStartBrush
 
         let maxP = max(1, draft.periods.last?.index ?? semester.periods.count)
-        let sp = min(max(1, draft.startPeriod), maxP)
-        let ep = min(max(sp, draft.endPeriod), maxP)
+        let clamped = QuickSlotHandoffMapper.clampPeriodRange(
+            startPeriod: draft.startPeriod,
+            endPeriod: draft.endPeriod,
+            maxPeriod: maxP
+        )
         let fallbackShift = recentShift?.name ?? defaultShiftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
         _kind = State(initialValue: initialKind)
-        _startPeriod = State(initialValue: sp)
-        _endPeriod = State(initialValue: ep)
+        _startPeriod = State(initialValue: clamped.startPeriod)
+        _endPeriod = State(initialValue: clamped.endPeriod)
         _title = State(initialValue: initialKind == .shift ? fallbackShift : "")
         _roomOrNote = State(initialValue: initialKind == .shift ? (recentShift?.room ?? "") : "")
         _weekScope = State(initialValue: initialKind == .course ? .allWeeks : .thisWeek)
         _shiftColorIndex = State(initialValue: recentShift?.colorIndex ?? defaultColorIndex)
     }
 
+    private var availablePeriods: [PeriodTime] {
+        let source = draft.periods.isEmpty ? semester.periods : draft.periods
+        let resolved = source.isEmpty ? GdutPeriods.default : source
+        return resolved.sorted { $0.index < $1.index }
+    }
+
     private var maxPeriod: Int {
-        max(1, draft.periods.last?.index ?? semester.periods.count)
+        max(1, availablePeriods.last?.index ?? semester.periods.count)
+    }
+
+    private var startPeriodBinding: Binding<Int> {
+        Binding(
+            get: { startPeriod },
+            set: { next in
+                let clamped = QuickSlotHandoffMapper.clampPeriodRange(
+                    startPeriod: next,
+                    endPeriod: endPeriod,
+                    maxPeriod: maxPeriod
+                )
+                startPeriod = clamped.startPeriod
+                endPeriod = clamped.endPeriod
+            }
+        )
+    }
+
+    private var endPeriodBinding: Binding<Int> {
+        Binding(
+            get: { endPeriod },
+            set: { next in
+                let clamped = QuickSlotHandoffMapper.clampPeriodRange(
+                    startPeriod: startPeriod,
+                    endPeriod: next,
+                    maxPeriod: maxPeriod
+                )
+                startPeriod = clamped.startPeriod
+                endPeriod = clamped.endPeriod
+            }
+        )
     }
 
     private var recentShifts: [Course] {
@@ -167,16 +176,16 @@ struct TimetableQuickSlotSheet: View {
     }
 
     private var startTime: LocalTime {
-        draft.periods.first(where: { $0.index == startPeriod })?.start ?? LocalTime(hour: 8, minute: 30)
+        availablePeriods.first(where: { $0.index == startPeriod })?.start ?? LocalTime(hour: 8, minute: 30)
     }
 
     private var endTime: LocalTime {
-        draft.periods.first(where: { $0.index == endPeriod })?.end
+        availablePeriods.first(where: { $0.index == endPeriod })?.end
             ?? LocalTime(hour: min(23, startTime.hour + 1), minute: startTime.minute)
     }
 
     private var durationMinutes: Int {
-        max(15, min(720, (endTime.totalSeconds - startTime.totalSeconds) / 60))
+        QuickSlotHandoffMapper.durationMinutes(startTime: startTime, endTime: endTime)
     }
 
     private var daySummary: String {
@@ -279,11 +288,23 @@ struct TimetableQuickSlotSheet: View {
                         Text("\(periodSummary) · \(startTime.description)–\(endTime.description)")
                             .monospacedDigit()
                     }
-                    Stepper("开始节次：第 \(startPeriod) 节", value: $startPeriod, in: 1...maxPeriod)
-                        .onChange(of: startPeriod) { _, next in
-                            if endPeriod < next { endPeriod = next }
+                    Picker("开始节次", selection: startPeriodBinding) {
+                        ForEach(availablePeriods) { p in
+                            Text("第 \(p.index) 节 · \(p.start.description)").tag(p.index)
                         }
-                    Stepper("结束节次：第 \(endPeriod) 节", value: $endPeriod, in: startPeriod...maxPeriod)
+                    }
+                    .pickerStyle(.menu)
+                    .monospacedDigit()
+                    .tint(theme.accent)
+
+                    Picker("结束节次", selection: endPeriodBinding) {
+                        ForEach(availablePeriods.filter { $0.index >= startPeriod }) { p in
+                            Text("第 \(p.index) 节 · \(p.end.description)").tag(p.index)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .monospacedDigit()
+                    .tint(theme.accent)
 
                     if kind == .shift || kind == .course {
                         Picker("周次范围", selection: $weekScope) {
@@ -316,12 +337,39 @@ struct TimetableQuickSlotSheet: View {
 
                 Section {
                     Button {
-                        let firstDow = draft.days.first ?? 1
-                        dismiss()
                         if kind == .todo {
-                            onOpenFullTodoEditor()
+                            let mapped = QuickSlotHandoffMapper.makeTodoHandoff(
+                                title: title,
+                                roomOrNote: roomOrNote,
+                                dates: draft.dates,
+                                startTime: startTime,
+                                endTime: endTime
+                            )
+                            onOpenFullTodoEditor(
+                                TodoEditDraft(
+                                    title: mapped.title,
+                                    note: mapped.note,
+                                    blockStart: mapped.blockStart,
+                                    blockMinutes: mapped.blockMinutes
+                                )
+                            )
                         } else {
-                            onOpenFullCourseEditor(firstDow, startPeriod, endPeriod, draft.week)
+                            let colorIdx = kind == .shift
+                                ? shiftColorIndex
+                                : ((container.liveSnapshot.courses.count + 1) % 8)
+                            let handoff = QuickSlotHandoffMapper.makeCourseHandoff(
+                                title: title,
+                                roomOrNote: roomOrNote,
+                                weekScope: weekScope,
+                                days: draft.days,
+                                startPeriod: startPeriod,
+                                endPeriod: endPeriod,
+                                maxPeriod: maxPeriod,
+                                week: draft.week,
+                                kind: kind,
+                                colorIndex: colorIdx
+                            )
+                            onOpenFullCourseEditor(handoff)
                         }
                     } label: {
                         Label("更多设置（完整编辑页）", systemImage: "slider.horizontal.3")

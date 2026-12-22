@@ -106,6 +106,7 @@ private final class QuickAddDerivedCacheBox {
         let text: String
         let nowMinute: LocalDateTime
         let config: QuickAddConfig
+        let ignoredTokens: Set<QuickToken>
     }
 
     private var cachedParseKey: ParseKey?
@@ -120,13 +121,14 @@ private final class QuickAddDerivedCacheBox {
     func parse(
         _ text: String,
         nowMinute: LocalDateTime,
-        config: QuickAddConfig
+        config: QuickAddConfig,
+        ignoredTokens: Set<QuickToken> = []
     ) -> (parsed: QuickAddResult, tokenSpans: [QuickTokenSpan]) {
-        let key = ParseKey(text: text, nowMinute: nowMinute, config: config)
+        let key = ParseKey(text: text, nowMinute: nowMinute, config: config, ignoredTokens: ignoredTokens)
         if key == cachedParseKey, let cachedParsed {
             return (cachedParsed, cachedTokenSpans)
         }
-        let parsed = QuickAddParser.parse(text, now: nowMinute, config: config)
+        let parsed = QuickAddParser.parse(text, now: nowMinute, config: config, ignoredTokens: ignoredTokens)
         let spans = QuickAddParser.tokenRanges(in: text, tokens: parsed.tokens)
         cachedParseKey = key
         cachedParsed = parsed
@@ -194,6 +196,7 @@ struct QuickAddSheet: View {
     @State private var dueTime: Date = QuickAddSheet.defaultTime()
     @State private var showCustomDatePicker: Bool = false
     @State private var repeatFreq: Freq?
+    @State private var appliedRepeatRule: Recurrence?
     @State private var remindList: [Int] = []
     @State private var remindPersistent: Bool = false
     @State private var priority: Int = 0
@@ -204,6 +207,7 @@ struct QuickAddSheet: View {
     @State private var tags: [String] = []
     @State private var batchLines: [String] = []
     @State private var ignoreParsed: Bool = false
+    @State private var dismissedTokens: Set<QuickToken> = []
     @State private var manualPriorityOverride: Bool = false
     @State private var manualListOverride: Bool = false
     @State private var manualCourseOverride: Bool = false
@@ -347,7 +351,14 @@ struct QuickAddSheet: View {
             for tag in parsed.tags where !mergedTags.contains(tag) { mergedTags.append(tag) }
         }
 
-        let rule: Recurrence? = (due != nil) ? repeatFreq.map { Recurrence(freq: $0) } : nil
+        let parsedRepeat = useParsed ? parsed.repeatRule : nil
+        let rule: Recurrence? = {
+            guard due != nil else { return nil }
+            if let freq = repeatFreq {
+                return Recurrence(freq: freq)
+            }
+            return appliedRepeatRule ?? parsedRepeat
+        }()
 
         return Resolved(
             title: resolvedTitle,
@@ -373,7 +384,7 @@ struct QuickAddSheet: View {
         let today = nowMin.date
         let defaults = contextDefaults(today: today)
         let config = container.settingsStore.settings.quickAddConfig
-        let (parsed, _) = derivedCache.parse(title, nowMinute: nowMin, config: config)
+        let (parsed, _) = derivedCache.parse(title, nowMinute: nowMin, config: config, ignoredTokens: dismissedTokens)
         let live = container.liveSnapshot
         let (sortedLists, courses, _) = derivedCache.snapshotIndices(
             revision: container.snapshotRevision,
@@ -416,6 +427,9 @@ struct QuickAddSheet: View {
         .onChange(of: title) { _, newValue in
             if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ignoreParsed = false
+                dismissedTokens.removeAll()
+            } else if !dismissedTokens.isEmpty {
+                dismissedTokens = dismissedTokens.filter { newValue.contains($0.text) }
             }
             splitPastedLines(newValue)
         }
@@ -424,6 +438,7 @@ struct QuickAddSheet: View {
             if !on {
                 hasTime = false
                 repeatFreq = nil
+                appliedRepeatRule = nil
                 remindList = []
                 remindPersistent = false
             }
@@ -443,6 +458,9 @@ struct QuickAddSheet: View {
         today: LocalDate,
         canSubmit: Bool
     ) -> some View {
+        let activeAnchorDate: LocalDate? =
+            hasDate ? Self.localDate(dueDate) : (defaults.dueDate ?? defaults.startDate ?? initialDate)
+
         VStack(alignment: .leading, spacing: GokeSpacing.sm) {
             TextField("新待办", text: $title)
                 .font(.title3.weight(.semibold))
@@ -497,6 +515,9 @@ struct QuickAddSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: GokeSpacing.xs) {
                         dateMenu(parsed: parsed, resolved: resolved, defaults: defaults, today: today)
+                        if let rule = resolved.repeatRule {
+                            recurrenceChip(rule: rule, parsed: parsed, anchor: resolved.due?.date ?? today)
+                        }
                         contextMenu(resolved: resolved, sortedLists: sortedLists, courses: courses)
                         priorityMenu(resolved: resolved)
                         Button {
@@ -510,6 +531,30 @@ struct QuickAddSheet: View {
                         .controlSize(.small)
                         .tint(.secondary)
                         .accessibilityLabel("打开详细编辑器")
+
+                        Button {
+                            switchToEventEdit(kind: .NORMAL, anchorDate: activeAnchorDate)
+                        } label: {
+                            Label("新建日程", systemImage: "calendar.badge.plus")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .accessibilityLabel("切换到新建日程")
+
+                        Button {
+                            switchToEventEdit(kind: .EXAM, anchorDate: activeAnchorDate)
+                        } label: {
+                            Label("手动添加考试", systemImage: "graduationcap")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .accessibilityLabel("切换到手动添加考试")
                     }
                     .padding(.vertical, 2)
                 }
@@ -641,6 +686,40 @@ struct QuickAddSheet: View {
             showCustomDatePicker = false
             selectedDetent?.wrappedValue = .height(210)
         }
+    }
+
+    @ViewBuilder
+    private func recurrenceChip(
+        rule: Recurrence,
+        parsed: QuickAddResult,
+        anchor: LocalDate
+    ) -> some View {
+        let label = TodoQuickHelpers.recurrenceSummary(rule, anchor: anchor)
+        let parsedRepeatToken = parsed.tokens.first(where: { $0.kind == .repeat })
+        Button {
+            withAnimation(.snappy) {
+                if repeatFreq != nil || appliedRepeatRule != nil {
+                    repeatFreq = nil
+                    appliedRepeatRule = nil
+                } else if let tok = parsedRepeatToken {
+                    dismissedTokens.insert(tok)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "repeat")
+                Text(label)
+                    .lineLimit(1)
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption2)
+                    .opacity(0.7)
+            }
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(theme.accent)
+        .accessibilityLabel("取消重复：\(label)")
     }
 
     @ViewBuilder
@@ -900,6 +979,9 @@ struct QuickAddSheet: View {
             let pick = WhenPick(date: due.date, start: parsed.dueHasTime ? due.time : nil)
             parts.append(GokeWhenFormatter.formatWhenPick(pick, today: today))
         }
+        if let rule = parsed.repeatRule {
+            parts.append(TodoQuickHelpers.recurrenceSummary(rule, anchor: parsed.due?.date ?? today))
+        }
         if parsed.priority > 0 {
             parts.append(Self.priorityLabel(parsed.priority))
         }
@@ -934,6 +1016,8 @@ struct QuickAddSheet: View {
         tags = r.tags
         remindList = r.remindList
         remindPersistent = r.persistent
+        appliedRepeatRule = r.repeatRule
+        repeatFreq = nil
     }
 
     // MARK: Lifecycle helpers
@@ -981,6 +1065,15 @@ struct QuickAddSheet: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
             router.present(.batchAdd(lines: lines))
+        }
+    }
+
+    private func switchToEventEdit(kind: EventKind, anchorDate: LocalDate?) {
+        titleFocused = false
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            router.present(.eventEdit(initialDate: anchorDate, initialKind: kind))
         }
     }
 
@@ -1250,6 +1343,9 @@ struct BatchAddSheet: View {
         } else if let d = sharedDueDate {
             caption.append(TodoDateFormatter.shortDate(d))
         }
+        if let rule = item.repeatRule {
+            caption.append(TodoQuickHelpers.recurrenceSummary(rule, anchor: item.due?.date ?? now.date))
+        }
         if let course = matchedCourse {
             caption.append("/\(course.name)")
         } else if let cname = item.courseName {
@@ -1359,6 +1455,7 @@ struct BatchAddSheet: View {
                 due: due,
                 dueHasTime: dueHasTime,
                 parentId: parentId,
+                repeat: item.repeatRule,
                 remindMinutes: reminders.first,
                 remindPersistent: item.remindPersistent && !reminders.isEmpty,
                 courseId: matchedCourseId,

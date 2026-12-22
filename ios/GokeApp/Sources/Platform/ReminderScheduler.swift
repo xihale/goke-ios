@@ -872,9 +872,7 @@ actor ReminderScheduler {
         content.body = body
         content.sound = chime.notificationSound
         content.categoryIdentifier = category.rawValue
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = timeSensitive ? .timeSensitive : .active
-        }
+        content.interruptionLevel = timeSensitive ? .timeSensitive : .active
         var info: [String: Any] = [
             "entityId": entityId,
             "category": category.rawValue,
@@ -985,10 +983,8 @@ actor ReminderScheduler {
         content.body = item.body
         content.sound = sound
         content.categoryIdentifier = item.category.rawValue
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = item.timeSensitive ? .timeSensitive : .active
-            content.relevanceScore = item.timeSensitive ? 0.9 : 0.6
-        }
+        content.interruptionLevel = item.timeSensitive ? .timeSensitive : .active
+        content.relevanceScore = item.timeSensitive ? 0.9 : 0.6
         var info: [String: Any] = [
             "entityId": item.entityId,
             "category": item.category.rawValue,

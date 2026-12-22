@@ -8,7 +8,6 @@ import AppIntents
 #if canImport(AppIntents)
 /// Interactive Lock Screen / Dynamic Island intent that refreshes the active Live Activity
 /// and widget snapshot directly from SQLite in low-memory mode without opening the app.
-@available(iOS 16.2, *)
 struct RefreshLiveActivityIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "刷新课程状态"
     static let description: IntentDescription? = IntentDescription("立即同步最新课表与待办进度到灵动岛和锁屏实时活动。")
@@ -44,7 +43,6 @@ struct RefreshLiveActivityIntent: LiveActivityIntent {
 
 /// Interactive Lock Screen / Dynamic Island intent that dismisses the active class Live Activity
 /// immediately and suppresses re-creation for the same course until the next class or next day.
-@available(iOS 16.2, *)
 struct DismissLiveActivityIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "关闭实时活动"
     static let description: IntentDescription? = IntentDescription("立即关闭当前课程的灵动岛与锁屏实时活动。")
