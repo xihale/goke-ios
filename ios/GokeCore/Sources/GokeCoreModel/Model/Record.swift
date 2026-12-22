@@ -121,6 +121,42 @@ public struct Attachment: Sendable, Hashable, Codable {
         mime.lowercased().hasPrefix("image/")
     }
 
+    public var hasSafeFileName: Bool {
+        Self.isSafeFileName(file)
+    }
+
+    /// Returns `true` only for non-blank single-segment filenames without path separators, NUL, `.`, or `..`.
+    public static func isSafeFileName(_ fileName: String) -> Bool {
+        let trimmed = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
+            return false
+        }
+        return !fileName.unicodeScalars.contains { scalar in
+            scalar == "/" || scalar == "\\" || scalar.value == 0
+        }
+    }
+
+    /// Resolves `file` inside `directory` and verifies standardized/canonical containment (including symlink escape checks).
+    public func resolvedFileURL(in directory: URL) -> URL? {
+        Self.resolvedFileURL(for: file, in: directory)
+    }
+
+    public static func resolvedFileURL(for fileName: String, in directory: URL) -> URL? {
+        guard isSafeFileName(fileName) else {
+            return nil
+        }
+        let baseURL = directory.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = baseURL
+            .appendingPathComponent(fileName, isDirectory: false)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        let basePath = baseURL.path.hasSuffix("/") ? baseURL.path : baseURL.path + "/"
+        guard candidate.path.hasPrefix(basePath), candidate.path != baseURL.path else {
+            return nil
+        }
+        return candidate
+    }
+
     public init(name: String, mime: String, file: String) {
         self.name = name
         self.mime = mime

@@ -1770,8 +1770,9 @@ struct TodoEditView: View {
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
                         Spacer()
-                        if TodoAttachmentStore.fileExists(for: file) {
-                            ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
+                        if let fileURL = TodoAttachmentStore.fileURL(for: file),
+                           FileManager.default.fileExists(atPath: fileURL.path) {
+                            ShareLink(item: fileURL) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
