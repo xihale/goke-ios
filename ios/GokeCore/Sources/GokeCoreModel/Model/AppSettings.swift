@@ -70,6 +70,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var telemetryNoticeSeen: Bool
     public var lastTelemetryPingDay: String
     public var autoGradeCheckEnabled: Bool
+    public var deferredExamKeys: Set<String>
+    public var dismissedAutoDeferredExamKeys: Set<String>
 
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
     public static let defaultWorkStudyHourlyWage: Double = 23.7
@@ -152,7 +154,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
         telemetryEnabled: Bool = true,
         telemetryNoticeSeen: Bool = false,
         lastTelemetryPingDay: String = "",
-        autoGradeCheckEnabled: Bool = true
+        autoGradeCheckEnabled: Bool = true,
+        deferredExamKeys: Set<String> = [],
+        dismissedAutoDeferredExamKeys: Set<String> = []
     ) {
         self.themeSource = themeSource
         self.preset = preset
@@ -211,6 +215,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryNoticeSeen = telemetryNoticeSeen
         self.lastTelemetryPingDay = lastTelemetryPingDay
         self.autoGradeCheckEnabled = autoGradeCheckEnabled
+        self.deferredExamKeys = deferredExamKeys
+        self.dismissedAutoDeferredExamKeys = dismissedAutoDeferredExamKeys
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -225,7 +231,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
         case workStudyBalanceEnabled, workStudyWeeklyCapHours, workStudyMonthlyCapHours, workStudyCarryoverJson
         case telemetryEnabled, telemetryNoticeSeen, lastTelemetryPingDay
-        case autoGradeCheckEnabled
+        case autoGradeCheckEnabled, deferredExamKeys, dismissedAutoDeferredExamKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -289,6 +295,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
         self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
         self.autoGradeCheckEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoGradeCheckEnabled) ?? defaults.autoGradeCheckEnabled
+        self.deferredExamKeys = try c.decodeIfPresent(Set<String>.self, forKey: .deferredExamKeys) ?? defaults.deferredExamKeys
+        self.dismissedAutoDeferredExamKeys = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedAutoDeferredExamKeys) ?? defaults.dismissedAutoDeferredExamKeys
     }
 
     public static let `default` = AppSettings()

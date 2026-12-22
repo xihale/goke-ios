@@ -94,6 +94,8 @@ struct GokeRouteDestinationView: View {
             JxfwNoticesView()
         case .courseSelection:
             CourseSelectionView()
+        case .exams:
+            ExamsView()
         case .grades:
             GradesView()
         case .evaluation(let courseName):

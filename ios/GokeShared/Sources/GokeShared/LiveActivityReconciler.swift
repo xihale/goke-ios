@@ -30,11 +30,10 @@ public actor LiveActivityReconciler {
     /// Returns whether Live Activities are authorized for Goke in iOS Settings.
     public func areActivitiesEnabled() -> Bool {
         #if canImport(ActivityKit)
-        if #available(iOS 16.2, *) {
-            return ActivityAuthorizationInfo().areActivitiesEnabled
-        }
-        #endif
+        return ActivityAuthorizationInfo().areActivitiesEnabled
+        #else
         return false
+        #endif
     }
 
     /// Reads the user's in-app Live Activity toggle from shared `AppGroupContainer.userDefaults`.
@@ -49,21 +48,19 @@ public actor LiveActivityReconciler {
     /// Returns the `courseId` currently displayed in an active Live Activity, if any.
     public func activeCourseId() -> String? {
         #if canImport(ActivityKit)
-        if #available(iOS 16.2, *) {
-            return Activity<GokeClassActivityAttributes>.activities.first?.content.state.courseId
-        }
-        #endif
+        return Activity<GokeClassActivityAttributes>.activities.first?.content.state.courseId
+        #else
         return nil
+        #endif
     }
 
     /// Returns the `sessionDate` (`YYYY-MM-DD`) of the active day-session Live Activity, if any.
     public func activeSessionDate() -> String? {
         #if canImport(ActivityKit)
-        if #available(iOS 16.2, *) {
-            return Activity<GokeClassActivityAttributes>.activities.first?.attributes.sessionDate
-        }
-        #endif
+        return Activity<GokeClassActivityAttributes>.activities.first?.attributes.sessionDate
+        #else
         return nil
+        #endif
     }
 
     /// Reads the currently suppressed dismissal key (`"YYYY-MM-DD:courseId"`), if any.
@@ -112,10 +109,6 @@ public actor LiveActivityReconciler {
     ) async -> String? {
         lastError = nil
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else {
-            return nil
-        }
-
         let isEnabled = enabled ?? isUserEnabled(in: container)
         guard isEnabled else {
             await endAll(dismissalPolicy: .immediate)
@@ -224,7 +217,6 @@ public actor LiveActivityReconciler {
     /// so the next background refresh won't resurrect the same class.
     public func dismissActive(in container: AppGroupContainer = .shared) async {
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else { return }
         if let active = Activity<GokeClassActivityAttributes>.activities.first {
             recordDismissal(
                 sessionDate: active.attributes.sessionDate,
@@ -239,7 +231,6 @@ public actor LiveActivityReconciler {
     /// Ends all active Goke class Live Activities with the given dismissal policy.
     public func endAll(dismissalPolicy: LiveActivityDismissalMode = .immediate) async {
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else { return }
         let uiPolicy: ActivityUIDismissalPolicy = switch dismissalPolicy {
         case .immediate:
             .immediate

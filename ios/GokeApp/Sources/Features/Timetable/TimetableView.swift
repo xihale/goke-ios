@@ -65,21 +65,14 @@ private struct ReschedulePickDraft: Identifiable, Hashable {
     let targetEndPeriod: Int
 }
 
-private struct EmptySlotDraft: Identifiable, Hashable {
-    var id: String { "\(week):\(dayOfWeek):\(startPeriod)-\(endPeriod)" }
-    let week: Int
-    let dayOfWeek: Int
-    let startPeriod: Int
-    let endPeriod: Int
-}
-
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
     case export
     case importShift
     case createSemester
     case previewCourse(CourseOccurrence)
-    case emptySlot(EmptySlotDraft)
+    case emptySlot(QuickSlotCourseHandoff)
+    case todoDraft(TodoEditDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
     case quickSlot(QuickSlotDraft)
     case courseDragConfirm(CourseDragPending)
@@ -93,7 +86,8 @@ private enum TimetableActiveSheet: Identifiable {
         case .importShift: "importShift"
         case .createSemester: "createSemester"
         case .previewCourse(let occ): "preview:\(occ.id)"
-        case .emptySlot(let draft): "empty:\(draft.id)"
+        case .emptySlot(let handoff): "empty:\(handoff.id)"
+        case .todoDraft(let draft): "todoDraft:\(draft.id.uuidString)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
         case .quickSlot(let draft): "quick:\(draft.id)"
         case .courseDragConfirm(let pending): "courseDrag:\(pending.id)"
@@ -105,6 +99,8 @@ private enum TimetableActiveSheet: Identifiable {
 
 private enum PendingTimetableSheetAction {
     case openTask(String)
+    case openCourseDraft(QuickSlotCourseHandoff)
+    case openTodoDraft(TodoEditDraft)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
 
@@ -267,7 +263,7 @@ struct TimetableView: View {
     @State private var reschedulePickingCourse: Course?
     @State private var rescheduleSourceWeek: Int = 1
     @State private var rescheduleInitialRoom: String = ""
-    @State private var lastQuickSlotKind: QuickSlotKind = .todo
+    @State private var lastQuickSlotKind: QuickSlotKind = .course
     @State private var quickShiftBrush: QuickShiftBrush?
     @State private var pendingSheetAction: PendingTimetableSheetAction?
     @State private var weekCache = WeekLayoutCacheBox()
@@ -396,6 +392,8 @@ struct TimetableView: View {
         VStack(spacing: 0) {
             if let sem = currentSemester {
                 timetableBody(semester: sem)
+            } else if let bootstrapError = container.bootstrapError {
+                bootstrapErrorView(message: bootstrapError)
             } else if !container.isHydrated {
                 hydratingGridShell
             } else {
@@ -472,16 +470,31 @@ struct TimetableView: View {
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
 
-            case .emptySlot(let draft):
+            case .emptySlot(let handoff):
+                let maxP = currentSemester?.periods.last?.index ?? 12
+                let resolved = QuickSlotHandoffMapper.resolveCourseDraft(
+                    handoff,
+                    totalWeeks: totalWeeks,
+                    maxPeriod: maxP
+                )
                 CourseEditView(
                     courseId: nil,
-                    initialDayOfWeek: draft.dayOfWeek,
-                    initialStartPeriod: draft.startPeriod,
-                    initialEndPeriod: draft.endPeriod,
-                    initialWeek: draft.week,
+                    initialDayOfWeek: resolved.dayOfWeek,
+                    initialStartPeriod: resolved.startPeriod,
+                    initialEndPeriod: resolved.endPeriod,
+                    initialWeek: resolved.week,
+                    initialTitle: resolved.title,
+                    initialRoom: resolved.room,
+                    initialWeeks: resolved.weeks,
+                    initialKind: resolved.eventKind,
+                    initialColorIndex: resolved.colorIndex,
                     isSheet: true
                 )
                 .gokeSheet(detents: Set([.large]))
+
+            case .todoDraft(let draft):
+                TodoEditView(draft: draft, isSheet: true)
+                    .gokeSheet(detents: Set([.large]))
 
             case .boxSelectTodo(let draft):
                 BoxSelectTimedTaskSheet(draft: draft)
@@ -503,20 +516,13 @@ struct TimetableView: View {
                         onKindChanged: { next in
                             lastQuickSlotKind = next
                         },
-                        onOpenFullCourseEditor: { dow, sp, ep, w in
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                activeSheet = .emptySlot(EmptySlotDraft(
-                                    week: w,
-                                    dayOfWeek: dow,
-                                    startPeriod: sp,
-                                    endPeriod: ep
-                                ))
-                            }
+                        onOpenFullCourseEditor: { handoff in
+                            pendingSheetAction = .openCourseDraft(handoff)
+                            activeSheet = nil
                         },
-                        onOpenFullTodoEditor: {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                router.present(.todoEdit(taskId: nil))
-                            }
+                        onOpenFullTodoEditor: { todoDraft in
+                            pendingSheetAction = .openTodoDraft(todoDraft)
+                            activeSheet = nil
                         },
                         onStartBrush: { brush in
                             quickShiftBrush = brush
@@ -769,6 +775,10 @@ struct TimetableView: View {
         switch action {
         case .openTask(let taskId):
             router.present(.todoEdit(taskId: taskId))
+        case .openCourseDraft(let handoff):
+            activeSheet = .emptySlot(handoff)
+        case .openTodoDraft(let draft):
+            activeSheet = .todoDraft(draft)
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
             beginReschedulePicking(
                 course: course,
@@ -1353,13 +1363,33 @@ struct TimetableView: View {
                             createdAt: nowMs,
                             changes: changes
                         )
-                        await actions.commit(cs, showToast: false)
+                        await actions.commit(cs, record: false, undoable: false, showToast: false)
                     }
                 }
             } catch {
                 // Silent background refresh; fallback title remains usable.
             }
         }
+    }
+
+    private func bootstrapErrorView(message: String) -> some View {
+        ContentUnavailableView {
+            Label("本地数据加载失败", systemImage: "externaldrive.badge.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button(container.isBootstrapping ? "重试中..." : "重试") {
+                Task { await container.retryBootstrap() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(container.isBootstrapping)
+
+            Button("数据与备份") {
+                router.push(.dataManagement)
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptySemesterView: some View {
