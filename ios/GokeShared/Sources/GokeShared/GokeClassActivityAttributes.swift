@@ -117,7 +117,6 @@ public struct GokeClassActivityState: Codable, Hashable, Sendable {
 /// Day-session ActivityKit attributes for Goke's class Live Activity.
 /// Immutable fields are intentionally limited to day-session identity so background updates
 /// can transition across every class and inter-class break of the day in place.
-@available(iOS 16.2, *)
 public struct GokeClassActivityAttributes: ActivityAttributes, Sendable, Hashable {
     public typealias ContentState = GokeClassActivityState
 

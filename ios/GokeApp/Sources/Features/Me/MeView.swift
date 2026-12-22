@@ -86,6 +86,16 @@ struct MeView: View {
         container.deletedRecordCount
     }
 
+    private var upcomingExamCount: Int {
+        let settings = settingsStore.settings
+        return ExamSchedule.build(
+            snapshot: live,
+            now: LocalDateTime.now(),
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
+        ).upcoming.count
+    }
+
     private var appearanceName: String {
         switch settingsStore.settings.darkMode {
         case .SYSTEM: "跟随系统"
@@ -351,6 +361,15 @@ struct MeView: View {
                 tint: academicTint,
                 route: .editTimetable
             )
+            let upcomingExams = upcomingExamCount
+            navRow(
+                "考试安排",
+                systemImage: "calendar.badge.clock",
+                tint: academicTint,
+                detail: upcomingExams > 0 ? "\(upcomingExams) 场待考" : nil,
+                detailColor: upcomingExams > 0 ? theme.accent : nil,
+                route: .exams
+            )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
             navRow(
                 "教务通知",
@@ -452,6 +471,14 @@ struct MeView: View {
         }
     }
 
+    private var timetableStyleDetailText: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
     private var settingsSection: some View {
         let neutralTint = GokeIconTint.neutral.color(in: theme)
         return Section("设置") {
@@ -461,6 +488,13 @@ struct MeView: View {
                 tint: neutralTint,
                 detail: appearanceName,
                 route: .appearance
+            )
+            navRow(
+                "课表样式",
+                systemImage: "paintbrush",
+                tint: neutralTint,
+                detail: timetableStyleDetailText,
+                route: .timetableStyle
             )
             navRow(
                 "显示与交互",
@@ -901,6 +935,16 @@ private enum MeSettingsSearchCatalog {
             keywords: ["教务通知", "公告", "通知", "教务处", "站内消息", "jwc", "notice"],
             systemImage: "bell.badge",
             route: .jxfwNotices,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "exams",
+            title: "考试安排",
+            section: "学业",
+            subtitle: "考试倒计时、考场与座位号",
+            keywords: ["考试", "考试安排", "倒计时", "考场", "座位号", "缓考", "期末", "期中", "exam"],
+            systemImage: "calendar.badge.clock",
+            route: .exams,
             isTopLevel: true
         ),
         MeSettingsSearchItem(

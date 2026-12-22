@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
@@ -25,13 +25,13 @@ jobs:
     timeout-minutes: 15
     environment: release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
 
       - name: Setup Swift
-        uses: swift-actions/setup-swift@v2
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
           swift-version: "6.2"
 
@@ -48,7 +48,7 @@ jobs:
           fi
 
       - name: Checkout private adapters
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -68,7 +68,7 @@ jobs:
           python3 scripts/restore_git_mtime.py --repo adapters ios
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ios/GokeCore/.build
@@ -94,7 +94,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
@@ -109,7 +109,7 @@ jobs:
           fi
 
       - name: Checkout private adapters
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -129,7 +129,7 @@ jobs:
           python3 scripts/restore_git_mtime.py --repo adapters ios
 
       - name: Cache Homebrew downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Caches/Homebrew
           key: ${{ runner.os }}-brew-xcodegen-v1
@@ -145,7 +145,7 @@ jobs:
           (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Release)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Release
           key: ${{ runner.os }}-dd-release-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
@@ -190,7 +190,7 @@ jobs:
           (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
       - name: Upload unsigned .ipa for publish
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-release-ipa
           path: Goke-unsigned.ipa
@@ -198,7 +198,7 @@ jobs:
 
       - name: Upload xcodebuild logs on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-release-xcodebuild-logs
           path: ${{ runner.temp }}/xcodebuild-*.log
@@ -210,17 +210,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
 
       - name: Download unsigned .ipa
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ios-release-ipa
           path: .
+
+      - name: Prepare release payload
+        run: |
+          set -euo pipefail
+          ASSET_NAME="app.goke.ios.ipa"
+          mkdir -p release-payload
+          if [ ! -f "Goke-unsigned.ipa" ]; then
+            echo "::error::缺少构建产物: Goke-unsigned.ipa"
+            exit 1
+          fi
+          cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
+          (cd release-payload && sha256sum "${ASSET_NAME}" > SHA256SUMS.txt)
+          cat release-payload/SHA256SUMS.txt
+          ls -lh "release-payload/${ASSET_NAME}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-payload/app.goke.ios.ipa
 
       - name: Publish GitHub Release & update AltStore source
         env:
@@ -231,14 +254,7 @@ jobs:
           set -euo pipefail
           VER="${TAG_NAME#ios-}"
           ASSET_NAME="app.goke.ios.ipa"
-          mkdir -p release-payload
-          if [ ! -f "Goke-unsigned.ipa" ]; then
-            echo "::error::缺少构建产物: Goke-unsigned.ipa"
-            exit 1
-          fi
-          cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
           IPA_SIZE="$(wc -c < "release-payload/${ASSET_NAME}" | tr -d '[:space:]')"
-          ls -lh "release-payload/${ASSET_NAME}"
 
           FLAGS=(--title "$TAG_NAME" --generate-notes)
           case "$VER" in
@@ -247,10 +263,10 @@ jobs:
               ;;
           esac
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" --clobber
+            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt --clobber
             gh release edit "$TAG_NAME" --title "$TAG_NAME"
           else
-            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" "${FLAGS[@]}"
+            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt "${FLAGS[@]}"
           fi
 
           IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
@@ -291,3 +307,27 @@ jobs:
             fi
           )
           git worktree remove --force "$RUNNER_TEMP/main-wt" || true
+
+      - name: Trigger landing AltStore sync in xihale/goke
+        env:
+          DISPATCH_TOKEN: ${{ secrets.GOKE_LANDING_DISPATCH_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "::warning::未配置 GOKE_LANDING_DISPATCH_TOKEN Secret，已跳过自动同步 xihale/goke/landing/altstore.json。请在 release 环境配置仅限 xihale/goke 的细粒度 Token（contents: write）以启用自动同步。"
+            exit 0
+          fi
+          ALTSTORE_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/altstore.json"
+          GH_TOKEN="$DISPATCH_TOKEN" gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            repos/xihale/goke/dispatches \
+            -f event_type="sync-altstore" \
+            -f "client_payload[tag]=${TAG_NAME}" \
+            -f "client_payload[source_repo]=${GH_REPO}" \
+            -f "client_payload[altstore_url]=${ALTSTORE_URL}"
+          echo "Dispatched sync-altstore event to xihale/goke for ${TAG_NAME}."
+

@@ -437,4 +437,83 @@ struct StorageUndoTests {
         try await store.write(upserts: [.task(afterTask)])
         #expect(try await store.loadRecords().map(\.id) == ["t-after"])
     }
+
+    @Test("RepositoryActor commit with record: false persists changes without recording OpRow and preserves prior undo")
+    func commitWithoutRecordingPersistsAndPreservesUndoChain() async throws {
+        let path = tempDBPath()
+        defer { try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent()) }
+
+        let clock = StepClock(start: 1_700_000_000_000)
+        let store = try SQLiteStore(path: path)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        try await repo.load()
+
+        // 1. Record a user operation so the undo history is non-empty and loaded in memory.
+        let userTask = GokeTask(id: "t-user", title: "用户任务")
+        let userCS = ChangeSet(
+            id: "op-user",
+            description: "Add user task",
+            changes: [.add(after: .task(userTask))]
+        )
+        try await repo.commit(userCS)
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-user"])
+
+        // 2. Commit an external/background mutation with record: false.
+        let syncedTask = GokeTask(id: "t-synced", title: "外部同步任务")
+        let syncCS = ChangeSet(
+            id: "op-sync",
+            description: "系统日历同步",
+            source: .IMPORT,
+            changes: [.add(after: .task(syncedTask))]
+        )
+        try await repo.commit(syncCS, record: false)
+
+        // Persisted in snapshot and on disk, but no OpRow is written to undoHistory or SQLite ops.
+        let snapAfterSync = await repo.snapshot
+        #expect(snapAfterSync.find(id: "t-user") != nil)
+        #expect(snapAfterSync.find(id: "t-synced") != nil)
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-user"])
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-user"])
+        #expect(try await repo.undo(opId: "op-sync") == false)
+
+        // 3. Earlier unrelated recorded user operation remains undoable without affecting the unrecorded record.
+        #expect(try await repo.undo(opId: "op-user"))
+        let snapAfterUndo = await repo.snapshot
+        #expect(snapAfterUndo.find(id: "t-user") == nil)
+        #expect(snapAfterUndo.find(id: "t-synced") != nil)
+
+        // 4. If an unrecorded commit modifies the same record as an earlier recorded op, content equality blocks stale undo.
+        let sharedTask = GokeTask(id: "t-shared", title: "原名称")
+        try await repo.commit(
+            ChangeSet(
+                id: "op-shared",
+                description: "Add shared task",
+                changes: [.add(after: .task(sharedTask))]
+            )
+        )
+        let renamedTask = GokeTask(id: "t-shared", title: "后台重命名")
+        try await repo.commit(
+            ChangeSet(
+                id: "op-bg-rename",
+                description: "后台重命名",
+                source: .IMPORT,
+                changes: [.modify(before: .task(sharedTask), after: .task(renamedTask))]
+            ),
+            record: false
+        )
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-shared", "op-user"])
+        #expect(try await repo.undo(opId: "op-shared") == false)
+        if case .task(let currentShared) = await repo.snapshot.find(id: "t-shared") {
+            #expect(currentShared.title == "后台重命名")
+        } else {
+            Issue.record("Expected renamed shared task to remain persisted")
+        }
+
+        // 5. Verify unrecorded records survive SQLite reopen and never appear in persisted oplog.
+        let reopened = try SQLiteStore(path: path)
+        let persistedRecords = try await reopened.loadRecords()
+        #expect(persistedRecords.contains(where: { $0.id == "t-synced" }))
+        #expect(persistedRecords.contains(where: { $0.id == "t-shared" }))
+        #expect(try await reopened.ops(limit: 10).map(\.id) == ["op-shared", "op-user"])
+    }
 }

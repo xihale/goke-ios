@@ -16,6 +16,7 @@ struct RootTabView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
+    @Environment(\.gokeTheme) private var theme
 
     /// Tracks tabs that have been mounted at least once so cold launch only instantiates
     /// the active tab (`.timetable` by default) instead of constructing all 5 root tabs upfront.
@@ -179,6 +180,11 @@ struct RootTabView: View {
             // The tab bar is never repainted; only the root accent tint is applied.
             rootTabView
                 .gokeAdaptiveTabBarMinimize()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let bootstrapError = container.bootstrapError {
+                        bootstrapErrorBanner(message: bootstrapError)
+                    }
+                }
             .sheet(item: router.sheetBinding, onDismiss: {
                 if let draft = pendingQuickAddHandoffDraft {
                     pendingQuickAddHandoffDraft = nil
@@ -226,6 +232,48 @@ struct RootTabView: View {
         }
         .onChange(of: settingsStore.settings.soundFeedback) { _, _ in
             wireFeedbackPreferences()
+        }
+    }
+
+    private func bootstrapErrorBanner(message: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(theme.error)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("本地数据库加载失败")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.onErrorContainer)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(theme.onErrorContainer.opacity(0.85))
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(container.isBootstrapping ? "重试中" : "重试") {
+                Task { await container.retryBootstrap() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(theme.error)
+            .controlSize(.mini)
+            .disabled(container.isBootstrapping)
+
+            Button("诊断") {
+                router.push(.reliability)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(theme.errorContainer)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.error.opacity(0.25))
+                .frame(height: 0.5)
         }
     }
 

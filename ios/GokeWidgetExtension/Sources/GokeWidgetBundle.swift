@@ -10,6 +10,7 @@ struct GokeWidgetBundle: WidgetBundle {
         NextClassWidget()
         WeeklyTimetableWidget()
         TodoChecklistWidget()
+        ExamCountdownWidget()
         HotWaterWidget()
         if #available(iOS 18.0, *) {
             QuickAddControlWidget()

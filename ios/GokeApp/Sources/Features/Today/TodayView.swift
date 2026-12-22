@@ -5,88 +5,6 @@ import SwiftUI
 import UIKit
 #endif
 
-// MARK: - Shared Task Toggle Logic (Android Rows.kt / TodayScreen.kt Parity)
-
-enum GokeTaskToggle {
-    /// Mirrors Android `isClearingTodayTasks(snap, setOf(task.id), now)`:
-    /// returns `true` if completing `completingIds` finishes the last remaining open task for today (including overdue).
-    static func isClearingTodayTasks(
-        snapshot: AppSnapshot,
-        completingIds: Set<String>,
-        now: LocalDateTime,
-        defaultBlockMinutes: Int = 30
-    ) -> Bool {
-        let live = snapshot.live()
-        let today = now.date
-        let items = AgendaEngine.forDay(
-            snapshot: live,
-            date: today,
-            defaultBlockMinutes: defaultBlockMinutes
-        )
-        var openIds = Set<String>()
-        for item in items {
-            switch item {
-            case .task(let t, _, _) where !t.done:
-                openIds.insert(t.id)
-            case .block(let t, _, _) where !t.done:
-                openIds.insert(t.id)
-            default:
-                break
-            }
-        }
-        for t in TaskLogic.filter(live.tasks, smartList: .OVERDUE, now: now) where !t.done {
-            openIds.insert(t.id)
-        }
-        return !openIds.isEmpty && openIds.isSubset(of: completingIds)
-    }
-
-    @MainActor
-    static func toggle(
-        task: GokeTask,
-        done: Bool,
-        snapshot: AppSnapshot,
-        now: LocalDateTime,
-        defaultBlockMinutes: Int,
-        actions: ActionDispatcher
-    ) async {
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        if done {
-            let clearedToday = isClearingTodayTasks(
-                snapshot: snapshot,
-                completingIds: [task.id],
-                now: now,
-                defaultBlockMinutes: defaultBlockMinutes
-            )
-            let result = TaskLogic.complete(task, nowMillis: nowMillis, now: now)
-            var changes: [Change] = [.modify(before: .task(task), after: .task(result.finished))]
-            if let next = result.next {
-                changes.append(.add(after: .task(next)))
-            }
-            let desc = clearedToday ? "今日待办已全部完成！" : "已完成「\(task.title)」"
-            let cs = ChangeSet(
-                description: desc,
-                source: .MANUAL,
-                createdAt: nowMillis,
-                changes: changes
-            )
-            _ = await actions.commit(cs, label: desc)
-        } else {
-            var updated = task
-            updated.done = false
-            updated.doneAt = nil
-            updated.updatedAt = nowMillis
-            let desc = "恢复待办「\(task.title)」"
-            let cs = ChangeSet(
-                description: desc,
-                source: .MANUAL,
-                createdAt: nowMillis,
-                changes: [.modify(before: .task(task), after: .task(updated))]
-            )
-            _ = await actions.commit(cs, label: desc)
-        }
-    }
-}
-
 // MARK: - Native List Helpers & Shared Controls
 
 /// Reminders-style circular completion control (44pt hit target, 24pt glyph).
@@ -829,24 +747,17 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         var overdueEffectiveDues: [String: LocalDateTime] = [:]
         let overdue: [GokeTask]
         if isToday {
-            let overdueCandidates = TaskLogic.topLevel(live.tasks).filter { task in
-                TaskLogic.isOverdue(
-                    task,
-                    semester: semester,
-                    courses: live.courses,
-                    exceptions: live.exceptions,
-                    now: now
-                )
+            let courseIndex = semester.map {
+                CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
             }
-            for task in overdueCandidates {
-                if let resolvedDue = TaskLogic.effectiveDue(
-                    task: task,
-                    semester: semester,
-                    courses: live.courses,
-                    exceptions: live.exceptions,
-                    now: now
-                ) {
-                    overdueEffectiveDues[task.id] = resolvedDue
+            var overdueCandidates: [GokeTask] = []
+            for task in TaskLogic.topLevel(live.tasks) {
+                let resolvedDue = TaskLogic.effectiveDue(task: task, index: courseIndex, now: now)
+                if TaskLogic.isOverdue(task, due: resolvedDue, now: now) {
+                    overdueCandidates.append(task)
+                    if let resolvedDue {
+                        overdueEffectiveDues[task.id] = resolvedDue
+                    }
                 }
             }
             overdue = overdueCandidates.sorted { lhs, rhs in
@@ -975,6 +886,8 @@ private struct TodayPagerReloadToken: Equatable {
     let scrollToTopToken: Int
     let scrollToTopTargetOffset: Int
     let showTeacher: Bool
+    let deferredExamKeys: Set<String>
+    let dismissedAutoDeferredExamKeys: Set<String>
 }
 
 @MainActor
@@ -1112,7 +1025,9 @@ struct TodayView: View {
                 expandedDoneDates: expandedDoneDates,
                 scrollToTopToken: scrollToTopToken,
                 scrollToTopTargetOffset: scrollToTopTargetOffset,
-                showTeacher: settingsStore.settings.showTeacher
+                showTeacher: settingsStore.settings.showTeacher,
+                deferredExamKeys: settingsStore.settings.deferredExamKeys,
+                dismissedAutoDeferredExamKeys: settingsStore.settings.dismissedAutoDeferredExamKeys
             )
         ) { offset in
             todayPageView(
@@ -1131,11 +1046,13 @@ struct TodayView: View {
         }
         .task(id: isMinuteTickerActive) {
             guard isMinuteTickerActive else { return }
-            let currentBucket = Int64(Date().timeIntervalSince1970 / 60)
+            let currentBucket = GokeMinuteTicker.currentMinuteBucket()
             if minuteBucket != currentBucket {
                 minuteBucket = currentBucket
             }
-            await runMinuteTicker()
+            await GokeMinuteTicker.run { bucket in
+                minuteBucket = bucket
+            }
         }
         .onChange(of: router.reselectCount(for: .today)) { _, _ in
             jumpToToday()
@@ -1166,10 +1083,30 @@ struct TodayView: View {
         }
     }
 
+    private func nextUpcomingExam(now: LocalDateTime) -> ExamEntry? {
+        let settings = settingsStore.settings
+        return ExamSchedule.build(
+            snapshot: container.liveSnapshot,
+            now: now,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys
+        ).nextExam
+    }
+
     @ViewBuilder
     private func todayPageView(offset: Int, data: TodayDisplaySnapshot) -> some View {
+        let nextExam = nextUpcomingExam(now: data.now)
         if data.dayEmpty {
-            emptyDayView(data: data)
+            if let nextExam {
+                VStack(spacing: 0) {
+                    upcomingExamStandaloneBanner(exam: nextExam, now: data.now)
+                        .padding(.horizontal, GokeSpacing.lg)
+                        .padding(.top, GokeSpacing.md)
+                    emptyDayView(data: data)
+                }
+            } else {
+                emptyDayView(data: data)
+            }
         } else {
             ScrollViewReader { proxy in
                 List {
@@ -1185,12 +1122,17 @@ struct TodayView: View {
                         }
                     }
 
+                    if let nextExam {
+                        upcomingExamBannerSection(exam: nextExam, now: data.now)
+                            .id(data.dayQuiet ? "today-top" : "today-exam-banner")
+                    }
+
                     if data.overdue.count == 1, let single = data.overdue.first {
                         singleOverdueSection(task: single, data: data)
-                            .id(data.dayQuiet ? "today-top" : "today-overdue")
+                            .id((data.dayQuiet && nextExam == nil) ? "today-top" : "today-overdue")
                     } else if data.overdue.count >= 2 {
                         overdueTidySection(count: data.overdue.count)
-                            .id(data.dayQuiet ? "today-top" : "today-overdue")
+                            .id((data.dayQuiet && nextExam == nil) ? "today-top" : "today-overdue")
                     }
 
                     if !data.pendingItems.isEmpty {
@@ -1247,24 +1189,16 @@ struct TodayView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    router.presentQuickAdd(
-                        anchorDate: data.date,
-                        defaultStartDate: data.date,
-                        defaultBucket: data.isToday ? .TODAY : nil
-                    )
-                } label: {
-                    Label("快速添加待办", systemImage: "checkmark.circle")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: data.date))
-                } label: {
-                    Label("新建日程", systemImage: "calendar.badge.plus")
-                }
+            Button {
+                router.presentQuickAdd(
+                    anchorDate: data.date,
+                    defaultStartDate: data.date,
+                    defaultBucket: data.isToday ? .TODAY : nil
+                )
             } label: {
-                Label("添加", systemImage: "plus")
+                Label("快速添加", systemImage: "plus")
             }
+            .accessibilityLabel("快速添加待办")
         }
     }
 
@@ -1369,6 +1303,99 @@ struct TodayView: View {
         }
     }
 
+    // MARK: - Upcoming Exam Banner
+
+    private func upcomingExamBannerSection(exam: ExamEntry, now: LocalDateTime) -> some View {
+        Section {
+            Button {
+                router.push(.exams)
+            } label: {
+                upcomingExamBannerContent(exam: exam, now: now)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func upcomingExamStandaloneBanner(exam: ExamEntry, now: LocalDateTime) -> some View {
+        Button {
+            router.push(.exams)
+        } label: {
+            upcomingExamBannerContent(exam: exam, now: now)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func upcomingExamBannerContent(exam: ExamEntry, now: LocalDateTime) -> some View {
+        let days = ExamSchedule.daysUntil(now: now, start: exam.start)
+        let countdownText: String = {
+            if exam.status == .inProgress { return "进行中" }
+            if days <= 0 { return "今天" }
+            if days == 1 { return "明天" }
+            return "还有 \(days) 天"
+        }()
+        let isUrgent = exam.status == .inProgress || days <= 0
+        let accentColor: Color = isUrgent ? theme.error : theme.accent
+        let location = JxfwSyncMapper.formatExamLocation(
+            location: exam.room,
+            note: exam.note,
+            seatSuffix: "号"
+        ) ?? exam.room
+        let timeStr = String(
+            format: "%d月%d日 %02d:%02d",
+            exam.start.date.month,
+            exam.start.date.day,
+            exam.start.time.hour,
+            exam.start.time.minute
+        )
+        let detailLine = location.isEmpty ? timeStr : "\(timeStr) · \(location)"
+
+        return HStack(spacing: 10) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .frame(width: 28, height: 28)
+                .background(
+                    (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.8),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exam.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(detailLine)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(countdownText)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.75),
+                    in: Capsule()
+                )
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("下一场考试 \(exam.title)，\(countdownText)，\(detailLine)")
+    }
+
     // MARK: - Sections
 
     private func singleOverdueSection(task: GokeTask, data: TodayDisplaySnapshot) -> some View {
@@ -1382,16 +1409,19 @@ struct TodayView: View {
                 subtitle: overdueSub,
                 subtitleColor: .red,
                 listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
-                onToggle: { toggleTask(task, done: !task.done, now: data.now) },
+                onToggle: {
+                    GokeAgendaActions.toggleTask(
+                        task,
+                        done: !task.done,
+                        now: data.now,
+                        snapshot: container.liveSnapshot,
+                        defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                        actions: actions
+                    )
+                },
                 onOpen: { router.present(.todoEdit(taskId: task.id)) }
             )
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                taskCompleteSwipeButton(task, now: data.now)
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                taskDeleteSwipeButton(task)
-                taskRescheduleSwipeButton(task)
-            }
+            .gokeTaskSwipeActions(task: task, now: data.now)
         } header: {
             HStack {
                 Text("已逾期")
@@ -1450,22 +1480,17 @@ struct TodayView: View {
                         router.present(.todoEdit(taskId: taskId))
                     },
                     onToggleTask: { task, done in
-                        toggleTask(task, done: done, now: data.now)
+                        GokeAgendaActions.toggleTask(
+                            task,
+                            done: done,
+                            now: data.now,
+                            snapshot: container.liveSnapshot,
+                            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                            actions: actions
+                        )
                     }
                 )
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if let task = extractTask(from: item) {
-                        taskCompleteSwipeButton(task, now: data.now)
-                    }
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    if let task = extractTask(from: item) {
-                        taskDeleteSwipeButton(task)
-                        taskRescheduleSwipeButton(task)
-                    } else if case .event(let event, _, _, _) = item {
-                        eventDeleteSwipeButton(event)
-                    }
-                }
+                .gokeAgendaItemSwipeActions(item: item, now: data.now)
             }
         } header: {
             HStack {
@@ -1477,7 +1502,7 @@ struct TodayView: View {
     }
 
     private func doneSection(data: TodayDisplaySnapshot) -> some View {
-        let doneTasks = data.doneItems.compactMap { extractTask(from: $0) }
+        let doneTasks = data.doneItems.compactMap(\.extractedTask)
         let isExpandedBinding = Binding<Bool>(
             get: { expandedDoneDates.contains(data.date) },
             set: { expanded in
@@ -1497,16 +1522,19 @@ struct TodayView: View {
                         task: task,
                         subtitle: nil,
                         listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
-                        onToggle: { toggleTask(task, done: !task.done, now: data.now) },
+                        onToggle: {
+                            GokeAgendaActions.toggleTask(
+                                task,
+                                done: !task.done,
+                                now: data.now,
+                                snapshot: container.liveSnapshot,
+                                defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                                actions: actions
+                            )
+                        },
                         onOpen: { router.present(.todoEdit(taskId: task.id)) }
                     )
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        taskCompleteSwipeButton(task, now: data.now)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        taskDeleteSwipeButton(task)
-                        taskRescheduleSwipeButton(task)
-                    }
+                    .gokeTaskSwipeActions(task: task, now: data.now)
                 }
             } label: {
                 HStack {
@@ -1549,101 +1577,7 @@ struct TodayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Swipe Action Builders
-
-    private func taskCompleteSwipeButton(_ task: GokeTask, now: LocalDateTime) -> some View {
-        Button {
-            toggleTask(task, done: !task.done, now: now)
-        } label: {
-            Label(
-                task.done ? "未完成" : "完成",
-                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
-            )
-        }
-        .tint(task.done ? Color.gray : Color.green)
-    }
-
-    private func taskRescheduleSwipeButton(_ task: GokeTask) -> some View {
-        Button {
-            router.present(.rescheduleTask(taskId: task.id))
-        } label: {
-            Label("改期", systemImage: "calendar.badge.clock")
-        }
-        .tint(.orange)
-    }
-
-    private func taskDeleteSwipeButton(_ task: GokeTask) -> some View {
-        Button(role: .destructive) {
-            deleteTask(task)
-        } label: {
-            Label("删除", systemImage: "trash")
-        }
-    }
-
-    private func eventDeleteSwipeButton(_ event: Event) -> some View {
-        Button(role: .destructive) {
-            deleteEvent(event)
-        } label: {
-            Label("删除", systemImage: "trash")
-        }
-    }
-
     // MARK: - Lifecycle Helpers
-
-    private func extractTask(from item: AgendaItem) -> GokeTask? {
-        switch item {
-        case .task(let t, _, _): return t
-        case .block(let t, _, _): return t
-        default: return nil
-        }
-    }
-
-    private func toggleTask(_ task: GokeTask, done: Bool, now: LocalDateTime) {
-        let snap = container.liveSnapshot
-        let blockMins = settingsStore.settings.defaultBlockMinutes
-        Task {
-            await GokeTaskToggle.toggle(
-                task: task,
-                done: done,
-                snapshot: snap,
-                now: now,
-                defaultBlockMinutes: blockMins,
-                actions: actions
-            )
-        }
-    }
-
-    private func deleteTask(_ task: GokeTask) {
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let subtasks = TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: task.id)
-        var changes: [Change] = [.remove(before: .task(task))]
-        for sub in subtasks {
-            changes.append(.remove(before: .task(sub)))
-        }
-        let cs = ChangeSet(
-            description: "删除「\(task.title)」",
-            source: .MANUAL,
-            createdAt: nowMillis,
-            changes: changes
-        )
-        Task {
-            await actions.commit(cs, label: "已移入回收站")
-        }
-    }
-
-    private func deleteEvent(_ event: Event) {
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        let desc = "删除「\(event.title)」"
-        let cs = ChangeSet(
-            description: desc,
-            source: .MANUAL,
-            createdAt: nowMillis,
-            changes: [.remove(before: .event(event))]
-        )
-        Task {
-            await actions.commit(cs, label: desc)
-        }
-    }
 
     private func stepDay(by delta: Int) {
         withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
@@ -1687,16 +1621,6 @@ struct TodayView: View {
             liveSnapshot: container.liveSnapshot,
             now: now
         )
-    }
-
-    private func runMinuteTicker() async {
-        while !Task.isCancelled {
-            let nowEpoch = Date().timeIntervalSince1970
-            let nextMinuteDelay = max(1.0, 60.0 - nowEpoch.truncatingRemainder(dividingBy: 60.0) + 0.1)
-            try? await Task.sleep(for: .seconds(nextMinuteDelay))
-            guard !Task.isCancelled else { break }
-            minuteBucket = Int64(Date().timeIntervalSince1970 / 60)
-        }
     }
 }
 

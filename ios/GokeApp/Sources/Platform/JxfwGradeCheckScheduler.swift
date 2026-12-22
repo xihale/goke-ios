@@ -81,7 +81,9 @@ public actor JxfwGradeCheckScheduler {
         let pending = JxfwGradeCheck.pendingExamsForGradeCheck(
             snapshot: snapshot,
             now: localNow,
-            grades: cachedGrades
+            grades: cachedGrades,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
         )
         guard !pending.isEmpty else {
             return .skippedNoPendingExams

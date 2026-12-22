@@ -934,22 +934,28 @@ public struct GradesView: View {
     }
 
     private var finishedExams: [ExamEntry] {
-        ExamSchedule.build(
+        let settings = container.settingsStore.settings
+        return ExamSchedule.build(
             snapshot: container.liveSnapshot,
             now: LocalDateTime.now(),
-            grades: grades
+            grades: grades,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
         ).finished
     }
 
     private var pendingGradeExamKeys: Set<String> {
-        guard hasSavedCredentials, container.settingsStore.settings.autoGradeCheckEnabled else {
+        let settings = container.settingsStore.settings
+        guard hasSavedCredentials, settings.autoGradeCheckEnabled else {
             return []
         }
         return Set(
             JxfwGradeCheck.pendingExamsForGradeCheck(
                 snapshot: container.liveSnapshot,
                 now: LocalDateTime.now(),
-                grades: grades
+                grades: grades,
+                manualDeferredKeys: settings.deferredExamKeys,
+                dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
             ).map(\.key)
         )
     }
