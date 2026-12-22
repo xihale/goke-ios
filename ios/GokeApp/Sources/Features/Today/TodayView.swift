@@ -829,24 +829,17 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         var overdueEffectiveDues: [String: LocalDateTime] = [:]
         let overdue: [GokeTask]
         if isToday {
-            let overdueCandidates = TaskLogic.topLevel(live.tasks).filter { task in
-                TaskLogic.isOverdue(
-                    task,
-                    semester: semester,
-                    courses: live.courses,
-                    exceptions: live.exceptions,
-                    now: now
-                )
+            let courseIndex = semester.map {
+                CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
             }
-            for task in overdueCandidates {
-                if let resolvedDue = TaskLogic.effectiveDue(
-                    task: task,
-                    semester: semester,
-                    courses: live.courses,
-                    exceptions: live.exceptions,
-                    now: now
-                ) {
-                    overdueEffectiveDues[task.id] = resolvedDue
+            var overdueCandidates: [GokeTask] = []
+            for task in TaskLogic.topLevel(live.tasks) {
+                let resolvedDue = TaskLogic.effectiveDue(task: task, index: courseIndex, now: now)
+                if TaskLogic.isOverdue(task, due: resolvedDue, now: now) {
+                    overdueCandidates.append(task)
+                    if let resolvedDue {
+                        overdueEffectiveDues[task.id] = resolvedDue
+                    }
                 }
             }
             overdue = overdueCandidates.sorted { lhs, rhs in
