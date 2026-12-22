@@ -325,6 +325,9 @@ struct XlsxImporterTests {
             cells: [
                 XlsxCellCoord(row: 1, col: 2): "周一",
                 XlsxCellCoord(row: 1, col: 3): "周二",
+                XlsxCellCoord(row: 1, col: 4): "周三",
+                XlsxCellCoord(row: 1, col: 5): "周四",
+                XlsxCellCoord(row: 1, col: 6): "周五",
                 XlsxCellCoord(row: 2, col: 1): "1",
                 XlsxCellCoord(row: 2, col: 2): "课程设计\n教3-102",
             ]
