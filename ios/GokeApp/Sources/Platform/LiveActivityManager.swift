@@ -98,9 +98,6 @@ public actor LiveActivityManager {
         await beginMutation()
         defer { endMutation() }
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else {
-            throw LiveActivityError.unsupportedPlatform
-        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             throw LiveActivityError.activitiesDisabled
         }
