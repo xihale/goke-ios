@@ -225,6 +225,28 @@ public enum ExamSchedule {
         return ExamScheduleState(upcoming: upcoming, deferred: deferred, finished: finished)
     }
 
+    /// 返回包含未删除考试课程的学期列表（当前学期优先，其余按开学日期倒序）。
+    public static func semestersWithExams(snapshot: AppSnapshot) -> [Semester] {
+        let examSemesterIds = Set(
+            snapshot.courses
+                .filter { $0.deletedAt == nil && $0.isExam }
+                .map(\.semesterId)
+        )
+        guard !examSemesterIds.isEmpty else { return [] }
+        return snapshot.semesters
+            .filter { $0.deletedAt == nil && examSemesterIds.contains($0.id) }
+            .sorted { lhs, rhs in
+                if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+                if lhs.week1Monday != rhs.week1Monday { return lhs.week1Monday > rhs.week1Monday }
+                return lhs.name > rhs.name
+            }
+    }
+
+    /// 计算从 `now` 所在自然日到考试开始自然日的剩余天数（当天返回 0，明天返回 1）。
+    public static func daysUntil(now: LocalDateTime, start: LocalDateTime) -> Int {
+        now.date.daysUntil(start.date)
+    }
+
     private static func activeDeferredGradeCourseNames(_ grades: [JxfwGrade]) -> Set<String> {
         guard !grades.isEmpty else { return [] }
         let superseded = JxfwParse.supersededGradeKeys(grades)

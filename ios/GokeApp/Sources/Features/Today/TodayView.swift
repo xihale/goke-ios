@@ -886,6 +886,8 @@ private struct TodayPagerReloadToken: Equatable {
     let scrollToTopToken: Int
     let scrollToTopTargetOffset: Int
     let showTeacher: Bool
+    let deferredExamKeys: Set<String>
+    let dismissedAutoDeferredExamKeys: Set<String>
 }
 
 @MainActor
@@ -1023,7 +1025,9 @@ struct TodayView: View {
                 expandedDoneDates: expandedDoneDates,
                 scrollToTopToken: scrollToTopToken,
                 scrollToTopTargetOffset: scrollToTopTargetOffset,
-                showTeacher: settingsStore.settings.showTeacher
+                showTeacher: settingsStore.settings.showTeacher,
+                deferredExamKeys: settingsStore.settings.deferredExamKeys,
+                dismissedAutoDeferredExamKeys: settingsStore.settings.dismissedAutoDeferredExamKeys
             )
         ) { offset in
             todayPageView(
@@ -1079,10 +1083,30 @@ struct TodayView: View {
         }
     }
 
+    private func nextUpcomingExam(now: LocalDateTime) -> ExamEntry? {
+        let settings = settingsStore.settings
+        return ExamSchedule.build(
+            snapshot: container.liveSnapshot,
+            now: now,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys
+        ).nextExam
+    }
+
     @ViewBuilder
     private func todayPageView(offset: Int, data: TodayDisplaySnapshot) -> some View {
+        let nextExam = nextUpcomingExam(now: data.now)
         if data.dayEmpty {
-            emptyDayView(data: data)
+            if let nextExam {
+                VStack(spacing: 0) {
+                    upcomingExamStandaloneBanner(exam: nextExam, now: data.now)
+                        .padding(.horizontal, GokeSpacing.lg)
+                        .padding(.top, GokeSpacing.md)
+                    emptyDayView(data: data)
+                }
+            } else {
+                emptyDayView(data: data)
+            }
         } else {
             ScrollViewReader { proxy in
                 List {
@@ -1098,12 +1122,17 @@ struct TodayView: View {
                         }
                     }
 
+                    if let nextExam {
+                        upcomingExamBannerSection(exam: nextExam, now: data.now)
+                            .id(data.dayQuiet ? "today-top" : "today-exam-banner")
+                    }
+
                     if data.overdue.count == 1, let single = data.overdue.first {
                         singleOverdueSection(task: single, data: data)
-                            .id(data.dayQuiet ? "today-top" : "today-overdue")
+                            .id((data.dayQuiet && nextExam == nil) ? "today-top" : "today-overdue")
                     } else if data.overdue.count >= 2 {
                         overdueTidySection(count: data.overdue.count)
-                            .id(data.dayQuiet ? "today-top" : "today-overdue")
+                            .id((data.dayQuiet && nextExam == nil) ? "today-top" : "today-overdue")
                     }
 
                     if !data.pendingItems.isEmpty {
@@ -1280,6 +1309,99 @@ struct TodayView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Upcoming Exam Banner
+
+    private func upcomingExamBannerSection(exam: ExamEntry, now: LocalDateTime) -> some View {
+        Section {
+            Button {
+                router.push(.exams)
+            } label: {
+                upcomingExamBannerContent(exam: exam, now: now)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func upcomingExamStandaloneBanner(exam: ExamEntry, now: LocalDateTime) -> some View {
+        Button {
+            router.push(.exams)
+        } label: {
+            upcomingExamBannerContent(exam: exam, now: now)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func upcomingExamBannerContent(exam: ExamEntry, now: LocalDateTime) -> some View {
+        let days = ExamSchedule.daysUntil(now: now, start: exam.start)
+        let countdownText: String = {
+            if exam.status == .inProgress { return "进行中" }
+            if days <= 0 { return "今天" }
+            if days == 1 { return "明天" }
+            return "还有 \(days) 天"
+        }()
+        let isUrgent = exam.status == .inProgress || days <= 0
+        let accentColor: Color = isUrgent ? theme.error : theme.accent
+        let location = JxfwSyncMapper.formatExamLocation(
+            location: exam.room,
+            note: exam.note,
+            seatSuffix: "号"
+        ) ?? exam.room
+        let timeStr = String(
+            format: "%d月%d日 %02d:%02d",
+            exam.start.date.month,
+            exam.start.date.day,
+            exam.start.time.hour,
+            exam.start.time.minute
+        )
+        let detailLine = location.isEmpty ? timeStr : "\(timeStr) · \(location)"
+
+        return HStack(spacing: 10) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .frame(width: 28, height: 28)
+                .background(
+                    (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.8),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exam.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(detailLine)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(countdownText)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.75),
+                    in: Capsule()
+                )
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("下一场考试 \(exam.title)，\(countdownText)，\(detailLine)")
     }
 
     // MARK: - Sections
