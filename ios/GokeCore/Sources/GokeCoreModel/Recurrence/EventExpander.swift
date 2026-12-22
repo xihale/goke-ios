@@ -39,8 +39,162 @@ public struct CourseOccurrence: Sendable, Hashable, Identifiable {
     }
 }
 
+/// Immutable, `Sendable` per-pass index of course occurrences for a single semester.
+/// Precomputes `SemesterCalendar`, live courses by `courseId` and `(semesterId, trimmedName)`,
+/// live exceptions by `(courseId, week)`, O(1) session & same-date lookups, and sorted
+/// post-`promoteExamOccurrences` occurrences per course group for binary-search `nextOccurrence`.
+public struct CourseOccurrenceIndex: Sendable {
+    private struct GroupKey: Hashable, Sendable {
+        let semesterId: String
+        let trimmedName: String
+    }
+
+    private struct GroupDateKey: Hashable, Sendable {
+        let group: GroupKey
+        let date: LocalDate
+    }
+
+    private struct SessionKey: Hashable, Sendable {
+        let courseId: String
+        let originalWeek: Int
+    }
+
+    public let semester: Semester
+    public let calendar: SemesterCalendar
+    private let semesterEnd: LocalDate
+    private let liveCoursesById: [String: Course]
+    private let coursesByGroup: [GroupKey: [Course]]
+    private let exceptionsByKey: [CourseExpander.ExceptionKey: CourseException]
+    private let byCourseAndOriginalWeek: [SessionKey: CourseOccurrence]
+    private let groupOccurrences: [GroupKey: [CourseOccurrence]]
+    private let groupOccurrencesByDate: [GroupDateKey: [CourseOccurrence]]
+
+    public init(
+        semester: Semester,
+        courses: [Course],
+        exceptions: [CourseException]
+    ) {
+        self.semester = semester
+        let cal = SemesterCalendar(semester: semester)
+        self.calendar = cal
+        self.semesterEnd = cal.weekEnd(cal.totalWeeks)
+
+        var byId: [String: Course] = [:]
+        byId.reserveCapacity(courses.count)
+        var byGroup: [GroupKey: [Course]] = [:]
+        for c in courses where c.deletedAt == nil && c.semesterId == semester.id {
+            byId[c.id] = c
+            let gk = GroupKey(
+                semesterId: c.semesterId,
+                trimmedName: c.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            byGroup[gk, default: []].append(c)
+        }
+        self.liveCoursesById = byId
+        self.coursesByGroup = byGroup
+
+        var exMap: [CourseExpander.ExceptionKey: CourseException] = [:]
+        if !exceptions.isEmpty {
+            exMap.reserveCapacity(exceptions.count)
+            for ex in exceptions where ex.deletedAt == nil {
+                exMap[CourseExpander.ExceptionKey(courseId: ex.courseId, week: ex.week)] = ex
+            }
+        }
+        self.exceptionsByKey = exMap
+
+        var bySession: [SessionKey: CourseOccurrence] = [:]
+        var sortedByGroup: [GroupKey: [CourseOccurrence]] = [:]
+        sortedByGroup.reserveCapacity(byGroup.count)
+        var byGroupDate: [GroupDateKey: [CourseOccurrence]] = [:]
+
+        for (gk, groupCourses) in byGroup {
+            var raw: [CourseOccurrence] = []
+            for c in groupCourses {
+                for w in c.weeks {
+                    let ex = exMap.isEmpty ? nil : exMap[CourseExpander.ExceptionKey(courseId: c.id, week: w)]
+                    guard let occ = CourseExpander.expandOne(cal: cal, course: c, week: w, exception: ex) else {
+                        continue
+                    }
+                    bySession[SessionKey(courseId: c.id, originalWeek: w)] = occ
+                    raw.append(occ)
+                }
+            }
+            let promoted = CourseExpander.promoteExamOccurrences(raw).sorted { lhs, rhs in
+                if lhs.start != rhs.start { return lhs.start < rhs.start }
+                return lhs.course.name < rhs.course.name
+            }
+            sortedByGroup[gk] = promoted
+            for occ in promoted {
+                byGroupDate[GroupDateKey(group: gk, date: occ.date), default: []].append(occ)
+            }
+        }
+
+        self.byCourseAndOriginalWeek = bySession
+        self.groupOccurrences = sortedByGroup
+        self.groupOccurrencesByDate = byGroupDate
+    }
+
+    /// O(1) lookup for a concrete session `(courseId, originalWeek)` (returns `nil` if cancelled or not scheduled).
+    public func occurrence(courseId: String, originalWeek: Int) -> CourseOccurrence? {
+        byCourseAndOriginalWeek[SessionKey(courseId: courseId, originalWeek: originalWeek)]
+    }
+
+    /// O(1) lookup for all sorted occurrences of `courseId` (including same-semester same-name slots) on `date`.
+    public func occurrencesOnDate(courseId: String, date: LocalDate) -> [CourseOccurrence] {
+        guard let anchor = liveCoursesById[courseId] else { return [] }
+        let gk = GroupKey(
+            semesterId: anchor.semesterId,
+            trimmedName: anchor.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        return groupOccurrencesByDate[GroupDateKey(group: gk, date: date)] ?? []
+    }
+
+    /// Binary search for the next occurrence strictly after `after` (and within `semesterEnd`),
+    /// merging multi-slot courses with the same name in the same semester.
+    public func nextOccurrence(courseId: String, after: LocalDateTime) -> CourseOccurrence? {
+        guard let anchor = liveCoursesById[courseId] else { return nil }
+        let gk = GroupKey(
+            semesterId: anchor.semesterId,
+            trimmedName: anchor.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        guard let list = groupOccurrences[gk], !list.isEmpty else { return nil }
+        var lo = 0
+        var hi = list.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if list[mid].start > after {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        guard lo < list.count else { return nil }
+        let candidate = list[lo]
+        return candidate.date <= semesterEnd ? candidate : nil
+    }
+}
+
 public enum CourseExpander {
-    internal struct ExceptionKey: Hashable {
+    internal final class ExpansionCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _count = 0
+
+        internal var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return _count
+        }
+
+        internal func increment() {
+            lock.lock()
+            _count += 1
+            lock.unlock()
+        }
+    }
+
+    @TaskLocal internal static var testExpansionCounter: ExpansionCounter?
+
+    internal struct ExceptionKey: Hashable, Sendable {
         let courseId: String
         let week: Int
     }
@@ -51,6 +205,7 @@ public enum CourseExpander {
         week w: Int,
         exception ex: CourseException?
     ) -> CourseOccurrence? {
+        testExpansionCounter?.increment()
         if ex?.type == .CANCEL { return nil }
         let isRescheduled = ex?.type == .RESCHEDULE
         let week = isRescheduled ? (ex?.newWeek ?? w) : w

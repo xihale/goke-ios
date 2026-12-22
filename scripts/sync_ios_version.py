@@ -102,6 +102,7 @@ def _git_describe(repo_root: Path, match_pattern: str) -> str:
 def parse_version_string(
     raw: str,
     include_commits: bool = False,
+    include_commits_in_build: bool = True,
 ) -> IosVersion | None:
     match = DESCRIBE_RE.match(raw.strip())
     if not match:
@@ -120,7 +121,8 @@ def parse_version_string(
         if include_commits and commits_after > 0
         else base_display
     )
-    code = compute_version_code(major, minor, patch, pre, commits_after)
+    build_commits_after = commits_after if include_commits_in_build else 0
+    code = compute_version_code(major, minor, patch, pre, build_commits_after)
 
     return IosVersion(
         short_version=short_version,
@@ -134,9 +136,14 @@ def resolve_version(
     repo_root: Path = REPO_ROOT,
     include_commits: bool = False,
     explicit_tag: str | None = None,
+    include_commits_in_build: bool = True,
 ) -> IosVersion:
     if explicit_tag:
-        parsed = parse_version_string(explicit_tag, include_commits=include_commits)
+        parsed = parse_version_string(
+            explicit_tag,
+            include_commits=include_commits,
+            include_commits_in_build=include_commits_in_build,
+        )
         if parsed is not None:
             return parsed
 
@@ -144,7 +151,11 @@ def resolve_version(
     pattern = "ios-v[0-9]*" if _has_ios_tags(repo_root) else "v[0-9]*"
     describe = _git_describe(repo_root, pattern)
     if describe:
-        parsed = parse_version_string(describe, include_commits=include_commits)
+        parsed = parse_version_string(
+            describe,
+            include_commits=include_commits,
+            include_commits_in_build=include_commits_in_build,
+        )
         if parsed is not None:
             return parsed
 
@@ -233,7 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    ver = resolve_version(include_commits=args.include_commits, explicit_tag=args.tag)
+    ver = resolve_version(
+        include_commits=args.include_commits,
+        explicit_tag=args.tag,
+        include_commits_in_build=not (args.check and not args.include_commits),
+    )
     if args.print_only:
         print(
             json.dumps(

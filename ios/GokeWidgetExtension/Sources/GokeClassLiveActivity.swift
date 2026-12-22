@@ -10,7 +10,6 @@ import WidgetKit
 /// forced `.colorScheme(.dark)` botanical dark-surface tokens on Dynamic Island, adaptive
 /// Lock Screen / StandBy / Always-On Display styling, interactive `LiveActivityIntent` controls,
 /// and iOS 18 `.supplementalActivityFamilies([.small])` for Apple Watch / CarPlay Smart Stack.
-@available(iOS 16.2, *)
 struct GokeClassLiveActivity: Widget {
     var body: some WidgetConfiguration {
         Self.makeConfiguration()
@@ -509,7 +508,6 @@ struct GokeClassLiveActivity: Widget {
 
 // MARK: - Lock Screen / StandBy / Watch / CarPlay Host
 
-@available(iOS 16.2, *)
 private struct ClassLiveActivityLockScreenHost: View {
     let attributes: GokeClassActivityAttributes
     let state: GokeClassActivityState
@@ -613,7 +611,6 @@ private struct ClassLiveActivityCompactSmallView: View {
 
 // MARK: - Lock Screen / StandBy Banner View
 
-@available(iOS 16.2, *)
 private struct ClassLiveActivityLockScreenView: View {
     let attributes: GokeClassActivityAttributes
     let state: GokeClassActivityState

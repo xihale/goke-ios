@@ -37,6 +37,7 @@ private final class WidgetTimelineBuilder {
     let theme: GokeTheme
     let currentSemester: Semester?
     let semesterCalendar: SemesterCalendar?
+    let courseIndex: CourseOccurrenceIndex?
     let listColorById: [String: Int]
     let scope: WidgetTimelineScope
 
@@ -56,6 +57,9 @@ private final class WidgetTimelineBuilder {
         self.theme = GokeTheme.resolve(settings: settings)
         self.currentSemester = live.currentSemester
         self.semesterCalendar = live.currentSemester.map(SemesterCalendar.init(semester:))
+        self.courseIndex = live.currentSemester.map {
+            CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
+        }
         self.scope = scope
         var colorMap: [String: Int] = [:]
         colorMap.reserveCapacity(live.lists.count)
@@ -191,35 +195,30 @@ private final class WidgetTimelineBuilder {
             if let firstOcc = upcoming.first {
                 let related = TaskLogic.forOccurrence(
                     liveSnapshot.tasks,
-                    semester: currentSemester,
-                    courses: liveSnapshot.courses,
-                    exceptions: liveSnapshot.exceptions,
+                    index: courseIndex,
                     occurrence: firstOcc,
                     now: localNow
                 )
                 .filter { $0.source != .PARCEL }
+                .map { task in
+                    (
+                        task: task,
+                        due: TaskLogic.effectiveDue(
+                            task: task,
+                            index: courseIndex,
+                            now: localNow
+                        )
+                    )
+                }
                 .sorted { lhs, rhs in
-                    let ld = TaskLogic.effectiveDue(
-                        task: lhs,
-                        semester: currentSemester,
-                        courses: liveSnapshot.courses,
-                        exceptions: liveSnapshot.exceptions,
-                        now: localNow
-                    )
-                    let rd = TaskLogic.effectiveDue(
-                        task: rhs,
-                        semester: currentSemester,
-                        courses: liveSnapshot.courses,
-                        exceptions: liveSnapshot.exceptions,
-                        now: localNow
-                    )
-                    switch (ld, rd) {
+                    switch (lhs.due, rhs.due) {
                     case (let a?, let b?): return a < b
                     case (_?, nil): return true
                     case (nil, _?): return false
-                    case (nil, nil): return lhs.priority > rhs.priority
+                    case (nil, nil): return lhs.task.priority > rhs.task.priority
                     }
                 }
+                .map(\.task)
                 nextUp = NextUp(occurrence: firstOcc, tasks: related)
             } else {
                 nextUp = nil
@@ -240,9 +239,7 @@ private final class WidgetTimelineBuilder {
             todayTasks = TaskLogic.filter(
                 liveSnapshot.tasks,
                 smartList: .TODAY,
-                semester: currentSemester,
-                courses: liveSnapshot.courses,
-                exceptions: liveSnapshot.exceptions,
+                index: courseIndex,
                 now: localNow
             ).filter { !$0.done && $0.source != .PARCEL }
 
@@ -251,9 +248,7 @@ private final class WidgetTimelineBuilder {
                 let restTasks = TaskLogic.filter(
                     liveSnapshot.tasks,
                     smartList: .ALL,
-                    semester: currentSemester,
-                    courses: liveSnapshot.courses,
-                    exceptions: liveSnapshot.exceptions,
+                    index: courseIndex,
                     now: localNow
                 ).filter { !$0.done && $0.source != .PARCEL && !todayIds.contains($0.id) }
                 checklistTasks = todayTasks + restTasks
@@ -265,9 +260,7 @@ private final class WidgetTimelineBuilder {
             for task in checklistTasks {
                 if let resolvedDue = TaskLogic.effectiveDue(
                     task: task,
-                    semester: currentSemester,
-                    courses: liveSnapshot.courses,
-                    exceptions: liveSnapshot.exceptions,
+                    index: courseIndex,
                     now: localNow
                 ) {
                     effectiveDueByTaskId[task.id] = resolvedDue
@@ -486,7 +479,8 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             now: now,
             liveSnapshot: builder.liveSnapshot,
             settings: builder.settings,
-            scope: scope
+            scope: scope,
+            courseIndex: builder.courseIndex
         )
 
         var entries: [GokeWidgetEntry] = []
@@ -545,7 +539,8 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         liveSnapshot snapshot: AppSnapshot,
         settings: AppSettings,
         scope: WidgetTimelineScope = .all,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        courseIndex: CourseOccurrenceIndex? = nil
     ) -> [Date] {
         let localNow = LocalDateTime.fromDate(now, in: timeZone)
         let tomorrowStart = localNow.date.addingDays(1).atStartOfDay().toDate(in: timeZone)
@@ -620,14 +615,14 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
         // Timed task deadlines today so tasks flip to overdue immediately when due passes.
         if scope.contains(.checklistTasks) || scope.contains(.todayAgenda) {
-            let activeSemester = snapshot.currentSemester
+            let resolvedCourseIndex: CourseOccurrenceIndex? = courseIndex ?? snapshot.currentSemester.map {
+                CourseOccurrenceIndex(semester: $0, courses: snapshot.courses, exceptions: snapshot.exceptions)
+            }
             for task in snapshot.tasks where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
                 guard task.dueHasTime || task.dueBeforeNextClass,
                       let resolvedDue = TaskLogic.effectiveDue(
                           task: task,
-                          semester: activeSemester,
-                          courses: snapshot.courses,
-                          exceptions: snapshot.exceptions,
+                          index: resolvedCourseIndex,
                           now: localNow
                       ),
                       resolvedDue.date == localNow.date
