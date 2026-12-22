@@ -206,7 +206,8 @@ public enum TimelineLayout {
         if layouts.contains(where: { $0.date == today }) {
             return max(0, now.hour - 1) * 60
         }
-        let earliestCourse = layouts
+        let earliestCourse =
+            layouts
             .flatMap(\.timedItems)
             .filter {
                 if case .course = $0.item { return true }

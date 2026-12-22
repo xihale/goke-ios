@@ -5,7 +5,7 @@ import GokeShared
 import PhotosUI
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// Full-featured iOS Timetable Style Studio (`GokeRoute.timetableStyle`):
@@ -242,10 +242,12 @@ public struct TimetableStyleView: View {
     private var wallpaperTransformGesture: some Gesture {
         let drag = DragGesture(minimumDistance: 0)
             .onChanged { value in
-                let baseOffset = gestureBaseOffset ?? CGSize(
-                    width: adjustDraft.wallpaperOffsetX,
-                    height: adjustDraft.wallpaperOffsetY
-                )
+                let baseOffset =
+                    gestureBaseOffset
+                    ?? CGSize(
+                        width: adjustDraft.wallpaperOffsetX,
+                        height: adjustDraft.wallpaperOffsetY
+                    )
                 if gestureBaseOffset == nil {
                     gestureBaseOffset = baseOffset
                 }
@@ -467,10 +469,12 @@ public struct TimetableStyleView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(theme.ink)
                         if draftStyle.hasWallpaper {
-                            Text("\(scaleModeTitle(draftStyle.wallpaperScaleMode)) · \(Int((draftStyle.wallpaperScale * 100).rounded()))%")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(theme.muted)
+                            Text(
+                                "\(scaleModeTitle(draftStyle.wallpaperScaleMode)) · \(Int((draftStyle.wallpaperScale * 100).rounded()))%"
+                            )
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.muted)
                         } else {
                             Text("未设置，使用系统背景")
                                 .font(.caption)
@@ -534,7 +538,9 @@ public struct TimetableStyleView: View {
                 }
             }
             .padding(12)
-            .background(theme.surface.opacity(disableBlur ? 1.0 : 0.72), in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+            .background(
+                theme.surface.opacity(disableBlur ? 1.0 : 0.72),
+                in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
 
             if draftStyle.hasWallpaper {
                 studioSliderRow(
@@ -564,22 +570,23 @@ public struct TimetableStyleView: View {
     private var wallpaperThumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         #if canImport(UIKit)
-        if draftStyle.hasWallpaper,
-           let img = TimetableWallpaperStore.loadImageSync(updatedAt: draftStyle.wallpaperUpdatedAt, forWidget: true)
-        {
-            Image(uiImage: img)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 40, height: 40)
-                .clipShape(shape)
-                .overlay {
-                    shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
-                }
-        } else {
-            placeholderThumbnail(shape: shape)
-        }
+            if draftStyle.hasWallpaper,
+                let img = TimetableWallpaperStore.loadImageSync(
+                    updatedAt: draftStyle.wallpaperUpdatedAt, forWidget: true)
+            {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 40, height: 40)
+                    .clipShape(shape)
+                    .overlay {
+                        shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
+                    }
+            } else {
+                placeholderThumbnail(shape: shape)
+            }
         #else
-        placeholderThumbnail(shape: shape)
+            placeholderThumbnail(shape: shape)
         #endif
     }
 
@@ -703,7 +710,9 @@ public struct TimetableStyleView: View {
                 )
             )
         }
-        .background(theme.surface.opacity(disableBlur ? 1.0 : 0.72), in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+        .background(
+            theme.surface.opacity(disableBlur ? 1.0 : 0.72),
+            in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
     }
 
     // MARK: - Reusable Controls
@@ -833,13 +842,14 @@ private struct StudioPreviewModel {
                 if !hasSlots {
                     let nonEmpty = TimetableLayout.nonEmptyWeeks(snapshot: live, semester: sem)
                     if let firstWeek = nonEmpty.min(),
-                       let fallback = TimetableLayout.buildWeek(
-                           snapshot: live,
-                           semester: sem,
-                           week: firstWeek,
-                           defaultBlockMinutes: defaultBlockMinutes,
-                           includeTimedEvents: false
-                       ) {
+                        let fallback = TimetableLayout.buildWeek(
+                            snapshot: live,
+                            semester: sem,
+                            week: firstWeek,
+                            defaultBlockMinutes: defaultBlockMinutes,
+                            includeTimedEvents: false
+                        )
+                    {
                         chosenWeek = firstWeek
                         chosenLayout = fallback
                     }
@@ -849,7 +859,9 @@ private struct StudioPreviewModel {
                     let otherWeek = activeCourses.filter { course in
                         guard !course.weeks.contains(chosenWeek) else { return false }
                         let daySlots = slotsByDow[course.dayOfWeek] ?? []
-                        return !daySlots.contains { $0.startPeriod <= course.endPeriod && $0.endPeriod >= course.startPeriod }
+                        return !daySlots.contains {
+                            $0.startPeriod <= course.endPeriod && $0.endPeriod >= course.startPeriod
+                        }
                     }
                     return StudioPreviewModel(
                         layout: layout,
@@ -877,29 +889,45 @@ private struct StudioPreviewModel {
         let allWeeks = Set(1...16)
         let otherWeeks: Set<Int> = [2, 4, 6, 8]
         let courses: [Course] = [
-            Course(id: "s1", semesterId: sem.id, name: "高等数学", teacher: "陈教授", room: "教3-204", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 0),
-            Course(id: "s2", semesterId: sem.id, name: "数据结构与算法", teacher: "林老师", room: "实2-408", dayOfWeek: 1, startPeriod: 5, endPeriod: 7, weeks: allWeeks, colorIndex: 1),
-            Course(id: "s3", semesterId: sem.id, name: "大学英语", teacher: "周老师", room: "教1-305", dayOfWeek: 2, startPeriod: 3, endPeriod: 4, weeks: allWeeks, colorIndex: 2),
-            Course(id: "s4", semesterId: sem.id, name: "线性代数", teacher: "吴教授", room: "教2-108", dayOfWeek: 3, startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 3),
-            Course(id: "s5", semesterId: sem.id, name: "计算机组成原理", teacher: "郑老师", room: "教4-502", dayOfWeek: 4, startPeriod: 5, endPeriod: 6, weeks: allWeeks, colorIndex: 5),
-            Course(id: "s6", semesterId: sem.id, name: "数字逻辑实验", teacher: "黄老师", room: "实1-201", dayOfWeek: 5, startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 6),
-            Course(id: "s7", semesterId: sem.id, name: "形势与政策", teacher: "张老师", room: "教3-101", dayOfWeek: 3, startPeriod: 5, endPeriod: 6, weeks: otherWeeks, colorIndex: 7),
+            Course(
+                id: "s1", semesterId: sem.id, name: "高等数学", teacher: "陈教授", room: "教3-204", dayOfWeek: 1,
+                startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 0),
+            Course(
+                id: "s2", semesterId: sem.id, name: "数据结构与算法", teacher: "林老师", room: "实2-408", dayOfWeek: 1,
+                startPeriod: 5, endPeriod: 7, weeks: allWeeks, colorIndex: 1),
+            Course(
+                id: "s3", semesterId: sem.id, name: "大学英语", teacher: "周老师", room: "教1-305", dayOfWeek: 2,
+                startPeriod: 3, endPeriod: 4, weeks: allWeeks, colorIndex: 2),
+            Course(
+                id: "s4", semesterId: sem.id, name: "线性代数", teacher: "吴教授", room: "教2-108", dayOfWeek: 3,
+                startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 3),
+            Course(
+                id: "s5", semesterId: sem.id, name: "计算机组成原理", teacher: "郑老师", room: "教4-502", dayOfWeek: 4,
+                startPeriod: 5, endPeriod: 6, weeks: allWeeks, colorIndex: 5),
+            Course(
+                id: "s6", semesterId: sem.id, name: "数字逻辑实验", teacher: "黄老师", room: "实1-201", dayOfWeek: 5,
+                startPeriod: 1, endPeriod: 2, weeks: allWeeks, colorIndex: 6),
+            Course(
+                id: "s7", semesterId: sem.id, name: "形势与政策", teacher: "张老师", room: "教3-101", dayOfWeek: 3,
+                startPeriod: 5, endPeriod: 6, weeks: otherWeeks, colorIndex: 7),
         ]
         let snap = AppSnapshot(semesters: [sem], courses: courses)
-        let layout = TimetableLayout.buildWeek(
-            snapshot: snap,
-            semester: sem,
-            week: 1,
-            defaultBlockMinutes: 30,
-            includeTimedEvents: false
-        ) ?? TimetableWeekLayout(
-            semesterId: sem.id,
-            week: 1,
-            startDate: week1Monday,
-            endDate: week1Monday.addingDays(6),
-            periods: GdutPeriods.default,
-            columns: []
-        )
+        let layout =
+            TimetableLayout.buildWeek(
+                snapshot: snap,
+                semester: sem,
+                week: 1,
+                defaultBlockMinutes: 30,
+                includeTimedEvents: false
+            )
+            ?? TimetableWeekLayout(
+                semesterId: sem.id,
+                week: 1,
+                startDate: week1Monday,
+                endDate: week1Monday.addingDays(6),
+                periods: GdutPeriods.default,
+                columns: []
+            )
         let otherWeek = courses.filter { !$0.weeks.contains(1) }
         return StudioPreviewModel(
             layout: layout,
@@ -1108,14 +1136,16 @@ private struct TimetableStylePreviewGrid: View {
 
     @ViewBuilder
     private func otherWeekLayer(columns: [TimetableColumn], colWidth: CGFloat) -> some View {
-        let dayIndexByDow = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($0.element.dayOfWeek, $0.offset) })
+        let dayIndexByDow = Dictionary(
+            uniqueKeysWithValues: columns.enumerated().map { ($0.element.dayOfWeek, $0.offset) })
         let ghostAlpha = min(max(style.cardOpacity * 0.65, 0.18), 0.72)
         ForEach(model.otherWeekCourses, id: \.id) { course in
             if let colIndex = dayIndexByDow[course.dayOfWeek] {
                 let bounds = slotVerticalBounds(startPeriod: course.startPeriod, endPeriod: course.endPeriod)
                 let width = max(16, colWidth - outerInset * 2)
                 let height = max(16, bounds.height - verticalInset * 2)
-                let corner = CGFloat(style.effectiveCornerRadius(blockHeight: Double(height), blockWidth: Double(width)))
+                let corner = CGFloat(
+                    style.effectiveCornerRadius(blockHeight: Double(height), blockWidth: Double(width)))
                 let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
                 VStack(alignment: .leading, spacing: 1.5) {

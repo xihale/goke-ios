@@ -2432,22 +2432,25 @@ struct SemesterFormSheet: View {
                 }
 
                 Section("显示偏好") {
-                    Picker("周末列显示", selection: Binding(
-                        get: {
-                            switch showWeekendOverride {
-                            case nil: 0
-                            case true: 1
-                            case false: 2
+                    Picker(
+                        "周末列显示",
+                        selection: Binding(
+                            get: {
+                                switch showWeekendOverride {
+                                case nil: 0
+                                case true: 1
+                                case false: 2
+                                }
+                            },
+                            set: { value in
+                                switch value {
+                                case 1: showWeekendOverride = true
+                                case 2: showWeekendOverride = false
+                                default: showWeekendOverride = nil
+                                }
                             }
-                        },
-                        set: { value in
-                            switch value {
-                            case 1: showWeekendOverride = true
-                            case 2: showWeekendOverride = false
-                            default: showWeekendOverride = nil
-                            }
-                        }
-                    )) {
+                        )
+                    ) {
                         Text("跟随全局设置").tag(0)
                         Text("始终显示周末").tag(1)
                         Text("隐藏周末列").tag(2)

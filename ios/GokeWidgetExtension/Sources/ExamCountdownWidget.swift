@@ -141,7 +141,8 @@ private struct ExamCountdownWidgetView: View {
                 let isUrgent = inProgress || days <= 0
                 let accentColor = isAccented ? Color.primary : (isUrgent ? theme.error : theme.accent)
                 let venueLine = exam.locationLine
-                let timeStr = "\(WidgetFormat.shortDate(exam.start.date)) \(WidgetFormat.weekdayLabel(exam.start.date.dayOfWeek)) \(WidgetFormat.timeRange(start: exam.start.time, end: exam.end.time))"
+                let timeStr =
+                    "\(WidgetFormat.shortDate(exam.start.date)) \(WidgetFormat.weekdayLabel(exam.start.date.dayOfWeek)) \(WidgetFormat.timeRange(start: exam.start.time, end: exam.end.time))"
                 let metaLine = venueLine.isEmpty ? timeStr : "\(timeStr) · \(venueLine)"
                 let following = Array(entry.upcomingExams.dropFirst().prefix(2))
 

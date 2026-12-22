@@ -202,11 +202,11 @@ public struct TimetableShareClient: Sendable {
         guard (6...32).contains(trimmed.count) else { return false }
         return trimmed.unicodeScalars.allSatisfy { scalar in
             let v = scalar.value
-            return (v >= 48 && v <= 57) // 0-9
-                || (v >= 65 && v <= 90) // A-Z
-                || (v >= 97 && v <= 122) // a-z
-                || v == 45 // -
-                || v == 95 // _
+            return (v >= 48 && v <= 57)  // 0-9
+                || (v >= 65 && v <= 90)  // A-Z
+                || (v >= 97 && v <= 122)  // a-z
+                || v == 45  // -
+                || v == 95  // _
         }
     }
 
@@ -223,7 +223,8 @@ public struct TimetableShareClient: Sendable {
 
         // Extract first http(s):// or goke:// URL using ASCII URL characters so trailing CJK text is not absorbed
         if let urlString = extractFirstURL(from: trimmed),
-           let parsed = parseShareURL(urlString) {
+            let parsed = parseShareURL(urlString)
+        {
             return parsed
         }
 
@@ -258,7 +259,7 @@ public struct TimetableShareClient: Sendable {
                 .compactMap { normalizedOrigin($0) }
         )
         guard let parsedOrigin = normalizedOrigin(normalizedParsed),
-              allowedOrigins.contains(parsedOrigin)
+            allowedOrigins.contains(parsedOrigin)
         else {
             return nil
         }
@@ -275,7 +276,7 @@ public struct TimetableShareClient: Sendable {
             throw TimetableShareError("分享码格式不正确")
         }
         guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "\(baseURL)/api/v1/share/\(encoded)")
+            let url = URL(string: "\(baseURL)/api/v1/share/\(encoded)")
         else {
             throw TimetableShareError("服务器地址不正确")
         }
@@ -332,7 +333,7 @@ public struct TimetableShareClient: Sendable {
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = regex.firstMatch(in: text, options: [], range: range),
-              let swiftRange = Range(match.range, in: text)
+            let swiftRange = Range(match.range, in: text)
         else {
             return nil
         }
@@ -345,7 +346,7 @@ public struct TimetableShareClient: Sendable {
 
     private static func parseShareURL(_ rawURL: String) -> ParsedShareReference? {
         guard let comps = URLComponents(string: rawURL),
-              let scheme = comps.scheme?.lowercased()
+            let scheme = comps.scheme?.lowercased()
         else {
             return nil
         }
@@ -376,7 +377,7 @@ public struct TimetableShareClient: Sendable {
         }
 
         guard scheme == "http" || scheme == "https",
-              let host = comps.host, !host.isEmpty
+            let host = comps.host, !host.isEmpty
         else {
             return nil
         }
@@ -414,8 +415,8 @@ public struct TimetableShareClient: Sendable {
 
     private static func normalizedOrigin(_ normalizedURL: String) -> String? {
         guard let comps = URLComponents(string: normalizedURL),
-              let scheme = comps.scheme?.lowercased(),
-              let host = comps.host?.lowercased(), !host.isEmpty
+            let scheme = comps.scheme?.lowercased(),
+            let host = comps.host?.lowercased(), !host.isEmpty
         else {
             return nil
         }
@@ -583,24 +584,25 @@ public enum TimetableQRCodeGenerator {
 
 public enum TimetableQRCodeDecoder {
     #if canImport(UIKit) && canImport(CoreImage)
-    public static func decodeFirstQRString(from imageData: Data) -> String? {
-        guard let ciImage = CIImage(data: imageData) else { return nil }
-        let detector = CIDetector(
-            ofType: CIDetectorTypeQRCode,
-            context: nil,
-            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
-        )
-        guard let features = detector?.features(in: ciImage) else { return nil }
-        for feature in features {
-            if let qr = feature as? CIQRCodeFeature,
-               let msg = qr.messageString?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !msg.isEmpty {
-                return msg
+        public static func decodeFirstQRString(from imageData: Data) -> String? {
+            guard let ciImage = CIImage(data: imageData) else { return nil }
+            let detector = CIDetector(
+                ofType: CIDetectorTypeQRCode,
+                context: nil,
+                options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+            )
+            guard let features = detector?.features(in: ciImage) else { return nil }
+            for feature in features {
+                if let qr = feature as? CIQRCodeFeature,
+                    let msg = qr.messageString?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !msg.isEmpty
+                {
+                    return msg
+                }
             }
+            return nil
         }
-        return nil
-    }
     #else
-    public static func decodeFirstQRString(from imageData: Data) -> String? { nil }
+        public static func decodeFirstQRString(from imageData: Data) -> String? { nil }
     #endif
 }

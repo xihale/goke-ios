@@ -358,7 +358,8 @@ struct TimetableQuickSlotSheet: View {
                                 )
                             )
                         } else {
-                            let colorIdx = kind == .shift
+                            let colorIdx =
+                                kind == .shift
                                 ? shiftColorIndex
                                 : ((container.liveSnapshot.courses.count + 1) % 8)
                             let handoff = QuickSlotHandoffMapper.makeCourseHandoff(

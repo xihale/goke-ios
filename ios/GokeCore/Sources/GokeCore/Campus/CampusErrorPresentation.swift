@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+    import FoundationNetworking
 #endif
 
 /// Shared campus error classification and user-facing copy across iOS campus views.
@@ -29,8 +29,10 @@ public enum CampusErrorPresentation {
             return isNetworkURLErrorCode(urlError.code)
         }
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain {
-            return isNetworkURLErrorCode(URLError.Code(rawValue: nsError.code))
+        if nsError.domain == NSURLErrorDomain,
+            let code = URLError.Code(rawValue: nsError.code)
+        {
+            return isNetworkURLErrorCode(code)
         }
         return false
     }
@@ -38,19 +40,19 @@ public enum CampusErrorPresentation {
     private static func isNetworkURLErrorCode(_ code: URLError.Code) -> Bool {
         switch code {
         case .notConnectedToInternet,
-             .cannotFindHost,
-             .dnsLookupFailed,
-             .timedOut,
-             .networkConnectionLost,
-             .cannotConnectToHost,
-             .secureConnectionFailed,
-             .cannotLoadFromNetwork:
+            .cannotFindHost,
+            .dnsLookupFailed,
+            .timedOut,
+            .networkConnectionLost,
+            .cannotConnectToHost,
+            .secureConnectionFailed,
+            .cannotLoadFromNetwork:
             return true
         #if !os(Linux)
-        case .internationalRoamingOff,
-             .dataNotAllowed,
-             .callIsActive:
-            return true
+            case .internationalRoamingOff,
+                .dataNotAllowed,
+                .callIsActive:
+                return true
         #endif
         default:
             return false

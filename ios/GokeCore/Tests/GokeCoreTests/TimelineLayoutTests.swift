@@ -81,7 +81,8 @@ struct TimelineLayoutTests {
     @Test("All-day events and untimed tasks partition into allDayItems")
     func allDayPartitioning() {
         let allDayEvent = AgendaItem.event(
-            event: Event(id: "e1", title: "Holiday", start: date.atStartOfDay(), end: date.atStartOfDay(), allDay: true),
+            event: Event(
+                id: "e1", title: "Holiday", start: date.atStartOfDay(), end: date.atStartOfDay(), allDay: true),
             start: date.atStartOfDay(),
             end: date.atStartOfDay(),
             allDay: true
@@ -115,10 +116,14 @@ struct TimelineLayoutTests {
     func unscheduledTaskFiltering() {
         let now = LocalDateTime(date: date, time: LocalTime(hour: 10, minute: 0))
         let tasks = [
-            GokeTask(id: "today-due", title: "Due today", due: LocalDateTime(date: date, time: LocalTime(hour: 18, minute: 0)), dueHasTime: true),
+            GokeTask(
+                id: "today-due", title: "Due today",
+                due: LocalDateTime(date: date, time: LocalTime(hour: 18, minute: 0)), dueHasTime: true),
             GokeTask(id: "overdue", title: "Overdue", due: date.addingDays(-1).atStartOfDay()),
             GokeTask(id: "inbox", title: "Inbox item"),
-            GokeTask(id: "scheduled", title: "Already blocked", blockStart: LocalDateTime(date: date, time: LocalTime(hour: 14, minute: 0)), blockMinutes: 45),
+            GokeTask(
+                id: "scheduled", title: "Already blocked",
+                blockStart: LocalDateTime(date: date, time: LocalTime(hour: 14, minute: 0)), blockMinutes: 45),
             GokeTask(id: "done", title: "Completed", done: true),
             GokeTask(id: "sub", title: "Subtask", parentId: "inbox"),
             GokeTask(id: "future", title: "Next week", due: date.addingDays(5).atStartOfDay()),
@@ -141,21 +146,28 @@ struct TimelineLayoutTests {
         #expect(TimelineLayout.snapStartForDuration(23 * 60 + 45, durationMinutes: 60) == 23 * 60)
         #expect(TimelineLayout.snapDuration(5) == 15)
         #expect(TimelineLayout.snapDuration(84) == 90)
-        #expect(TimelineLayout.defaultBlockDuration(task: GokeTask(id: "t", title: "T", estimateMinutes: 45), defaultBlockMinutes: 30) == 45)
+        #expect(
+            TimelineLayout.defaultBlockDuration(
+                task: GokeTask(id: "t", title: "T", estimateMinutes: 45), defaultBlockMinutes: 30) == 45)
         #expect(TimelineLayout.defaultBlockDuration(task: GokeTask(id: "t", title: "T"), defaultBlockMinutes: 30) == 30)
     }
 
     @Test("Initial scroll minute uses current hour when today is visible and first course otherwise")
     func initialScrollHour() {
         let now = LocalDateTime(date: date, time: LocalTime(hour: 11, minute: 20))
-        let todayLayout = TimelineLayout.layoutDay(date: date, items: [courseItem(id: "c1", startHour: 8, startMin: 0, endHour: 9, endMin: 30)])
+        let todayLayout = TimelineLayout.layoutDay(
+            date: date, items: [courseItem(id: "c1", startHour: 8, startMin: 0, endHour: 9, endMin: 30)])
         #expect(TimelineLayout.initialScrollMinute(layouts: [todayLayout], today: date, now: now) == 10 * 60)
 
         let tomorrow = date.addingDays(1)
-        let tomorrowLayout = TimelineLayout.layoutDay(date: tomorrow, items: [courseItem(id: "c2", startHour: 9, startMin: 0, endHour: 10, endMin: 30, onDate: tomorrow)])
+        let tomorrowLayout = TimelineLayout.layoutDay(
+            date: tomorrow,
+            items: [courseItem(id: "c2", startHour: 9, startMin: 0, endHour: 10, endMin: 30, onDate: tomorrow)])
         #expect(TimelineLayout.initialScrollMinute(layouts: [tomorrowLayout], today: date, now: now) == 8 * 60 + 30)
 
         let emptyTomorrow = TimelineLayout.layoutDay(date: tomorrow, items: [])
-        #expect(TimelineLayout.initialScrollMinute(layouts: [emptyTomorrow], today: date, now: now) == TimelineLayout.defaultScrollMinute)
+        #expect(
+            TimelineLayout.initialScrollMinute(layouts: [emptyTomorrow], today: date, now: now)
+                == TimelineLayout.defaultScrollMinute)
     }
 }

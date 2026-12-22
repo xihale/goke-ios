@@ -181,7 +181,8 @@ enum GokeErrorMapper: Sendable {
         fallback: String = "加载或操作失败，请稍后重试"
     ) -> MappedGokeError {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let detail = (rawDetail?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        let detail =
+            (rawDetail?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? (trimmed.isEmpty ? nil : trimmed)
 
         if trimmed.isEmpty {
@@ -353,7 +354,7 @@ enum GokeErrorMapper: Sendable {
         case .timedOut:
             message = "请求超时，服务响应较慢，请稍后重试"
         case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
-             .cannotConnectToHost, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed:
+            .cannotConnectToHost, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed:
             message = "网络连接失败，请检查网络或校园网后重试"
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot:
             message = "安全连接建立失败，请检查网络环境后重试"

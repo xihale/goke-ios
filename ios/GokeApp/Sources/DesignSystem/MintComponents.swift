@@ -911,7 +911,7 @@ struct GokeErrorBannerSection: View {
             )
             let report = await GokeErrorLog.shared.formattedDiagnosticReport(limit: 5)
             #if canImport(UIKit)
-            UIPasteboard.general.string = report
+                UIPasteboard.general.string = report
             #endif
             copiedDiagnostics = true
         }

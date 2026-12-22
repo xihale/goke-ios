@@ -72,9 +72,9 @@ public enum WakeUpImporter {
         }
 
         guard let periodArray = parseJSONArray(lines[1]),
-              let tableObject = parseJSONObject(lines[2]),
-              let baseArray = parseJSONArray(lines[3]),
-              let detailArray = parseJSONArray(lines[4])
+            let tableObject = parseJSONObject(lines[2]),
+            let baseArray = parseJSONArray(lines[3]),
+            let detailArray = parseJSONArray(lines[4])
         else {
             return .failure("bad_wakeup_json")
         }
@@ -85,13 +85,13 @@ public enum WakeUpImporter {
         var periodByIndex: [Int: PeriodTime] = [:]
         for rawItem in periodArray {
             guard let item = rawItem as? [String: Any],
-                  let node = intValue(item["node"]),
-                  node >= 1,
-                  let startRaw = stringValue(item["startTime"]),
-                  let endRaw = stringValue(item["endTime"]),
-                  let start = LocalTime.parse(startRaw),
-                  let end = LocalTime.parse(endRaw),
-                  start < end
+                let node = intValue(item["node"]),
+                node >= 1,
+                let startRaw = stringValue(item["startTime"]),
+                let endRaw = stringValue(item["endTime"]),
+                let start = LocalTime.parse(startRaw),
+                let end = LocalTime.parse(endRaw),
+                start < end
             else {
                 continue
             }
@@ -124,9 +124,9 @@ public enum WakeUpImporter {
         var bases: [Int: CourseBase] = [:]
         for rawItem in baseArray {
             guard let item = rawItem as? [String: Any],
-                  let id = intValue(item["id"]),
-                  let rawName = stringValue(item["courseName"])?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawName.isEmpty
+                let id = intValue(item["id"]),
+                let rawName = stringValue(item["courseName"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !rawName.isEmpty
             else {
                 continue
             }
@@ -141,8 +141,8 @@ public enum WakeUpImporter {
 
         for (idx, rawItem) in detailArray.enumerated() {
             guard let item = rawItem as? [String: Any],
-                  let id = intValue(item["id"]),
-                  let base = bases[id]
+                let id = intValue(item["id"]),
+                let base = bases[id]
             else {
                 skipped.append("slot_\(idx + 1)_missing_course")
                 continue
@@ -160,10 +160,10 @@ public enum WakeUpImporter {
             let endPeriod = startNode + step - 1
 
             guard let startWeek = intValue(item["startWeek"]),
-                  let endWeek = intValue(item["endWeek"]),
-                  startWeek >= 1,
-                  endWeek >= startWeek,
-                  endWeek <= 60
+                let endWeek = intValue(item["endWeek"]),
+                startWeek >= 1,
+                endWeek >= startWeek,
+                endWeek <= 60
             else {
                 skipped.append("\(base.name):bad_weeks")
                 continue
@@ -193,11 +193,12 @@ public enum WakeUpImporter {
             var customStart: String?
             var customEnd: String?
             if ownTime,
-               let sRaw = stringValue(item["startTime"]),
-               let eRaw = stringValue(item["endTime"]),
-               let sTime = LocalTime.parse(sRaw),
-               let eTime = LocalTime.parse(eRaw),
-               sTime < eTime {
+                let sRaw = stringValue(item["startTime"]),
+                let eRaw = stringValue(item["endTime"]),
+                let sTime = LocalTime.parse(sRaw),
+                let eTime = LocalTime.parse(eRaw),
+                sTime < eTime
+            {
                 customStart = sTime.description
                 customEnd = eTime.description
             }
@@ -278,7 +279,8 @@ public enum WakeUpImporter {
         if cleaned.hasPrefix("\u{FEFF}") {
             cleaned.removeFirst()
         }
-        return cleaned
+        return
+            cleaned
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: true)
@@ -288,7 +290,7 @@ public enum WakeUpImporter {
 
     private static func parseJSONObject(_ line: String) -> [String: Any]? {
         guard let data = line.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
             return nil
         }
@@ -297,7 +299,7 @@ public enum WakeUpImporter {
 
     private static func parseJSONArray(_ line: String) -> [Any]? {
         guard let data = line.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any]
+            let arr = try? JSONSerialization.jsonObject(with: data) as? [Any]
         else {
             return nil
         }

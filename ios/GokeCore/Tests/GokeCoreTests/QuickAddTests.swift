@@ -635,7 +635,8 @@ struct QuickAddTokenSpanAndRewriteTests {
         #expect(workdayCn.due == LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 30))
         #expect(workdayCn.dueHasTime)
 
-        let workdayEn = QuickAddParser.parse("Standup every weekday", now: LocalDateTime(year: 2026, month: 10, day: 31, hour: 9, minute: 0))
+        let workdayEn = QuickAddParser.parse(
+            "Standup every weekday", now: LocalDateTime(year: 2026, month: 10, day: 31, hour: 9, minute: 0))
         #expect(workdayEn.title == "Standup")
         #expect(workdayEn.repeatRule == Recurrence(freq: .WEEKLY, byDays: [1, 2, 3, 4, 5]))
         // Saturday 2026-10-31 -> next workday Monday 2026-11-02

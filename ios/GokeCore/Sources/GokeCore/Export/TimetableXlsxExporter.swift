@@ -742,9 +742,9 @@ public enum SharedTimetable {
         var periodByIndex: [Int: PeriodTime] = [:]
         for p in payload.semester.periods {
             guard p.index >= 1,
-                  let start = LocalTime.parse(p.start),
-                  let end = LocalTime.parse(p.end),
-                  start < end
+                let start = LocalTime.parse(p.start),
+                let end = LocalTime.parse(p.end),
+                start < end
             else {
                 continue
             }
@@ -754,9 +754,10 @@ public enum SharedTimetable {
         }
         let periods = periodByIndex.values.sorted { $0.index < $1.index }
 
-        let fallbackColors = Palette.assign(names: payload.courses.map {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        })
+        let fallbackColors = Palette.assign(
+            names: payload.courses.map {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            })
 
         var courses: [Course] = []
         var courseIdByIndex: [Int: String] = [:]
@@ -777,7 +778,8 @@ public enum SharedTimetable {
                 continue
             }
             let kind = EventKind(rawValue: sc.kind.uppercased()) ?? .NORMAL
-            let colorIdx = (0..<Palette.size).contains(sc.colorIndex)
+            let colorIdx =
+                (0..<Palette.size).contains(sc.colorIndex)
                 ? sc.colorIndex
                 : (fallbackColors[name] ?? 0)
             let startTime = sc.startTime.flatMap(LocalTime.parse)?.description
@@ -904,12 +906,13 @@ public enum SharedTimetable {
         changes.append(contentsOf: coursePlan.changeSet.changes)
 
         // Collect course IDs affected by removal or incoming exceptions so stale exceptions are replaced cleanly
-        let removedCourseIds: Set<String> = Set(coursePlan.changeSet.changes.compactMap { change in
-            if case .remove(let before) = change, case .course(let c) = before {
-                return c.id
-            }
-            return nil
-        })
+        let removedCourseIds: Set<String> = Set(
+            coursePlan.changeSet.changes.compactMap { change in
+                if case .remove(let before) = change, case .course(let c) = before {
+                    return c.id
+                }
+                return nil
+            })
 
         let remappedExceptions: [CourseException] = imported.exceptions.compactMap { ex in
             guard let finalCourseId = coursePlan.idMap[ex.courseId] else { return nil }
@@ -1051,7 +1054,8 @@ public enum ImportPlanner {
                 updated.source = .IMPORT
                 updated.updatedAt = now
 
-                let contentSame = matched.name == updated.name
+                let contentSame =
+                    matched.name == updated.name
                     && matched.teacher == updated.teacher
                     && matched.room == updated.room
                     && matched.dayOfWeek == updated.dayOfWeek
@@ -1078,7 +1082,7 @@ public enum ImportPlanner {
 
         if replaceImported {
             for existing in existingLive
-                where !matchedExistingIds.contains(existing.id)
+            where !matchedExistingIds.contains(existing.id)
                 && existing.source == .IMPORT
                 && !existing.userModified
             {

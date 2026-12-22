@@ -145,29 +145,30 @@ struct AttachmentSafetyTests {
         #expect(decoded.snapshot.tasks[0].attachments == [safeAtt])
 
         let legacyJson = """
-        {
-          "app": "mintcal-web",
-          "exportedAt": 1730000000000,
-          "records": [
             {
-              "_t": "task",
-              "id": "t-legacy",
-              "title": "Legacy",
-              "attachments": [
-                {"name": "bad", "mime": "image/jpeg", "file": "../sentinel.txt"},
-                {"name": "good", "mime": "image/png", "file": "valid-uuid.png"}
-              ],
-              "updatedAt": 51,
-              "deletedAt": null,
-              "userId": null
+              "app": "mintcal-web",
+              "exportedAt": 1730000000000,
+              "records": [
+                {
+                  "_t": "task",
+                  "id": "t-legacy",
+                  "title": "Legacy",
+                  "attachments": [
+                    {"name": "bad", "mime": "image/jpeg", "file": "../sentinel.txt"},
+                    {"name": "good", "mime": "image/png", "file": "valid-uuid.png"}
+                  ],
+                  "updatedAt": 51,
+                  "deletedAt": null,
+                  "userId": null
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         let legacyDecoded = try BackupCodec.decode(legacyJson)
         #expect(legacyDecoded.snapshot.tasks.count == 1)
-        #expect(legacyDecoded.snapshot.tasks[0].attachments == [
-            Attachment(name: "good", mime: "image/png", file: "valid-uuid.png")
-        ])
+        #expect(
+            legacyDecoded.snapshot.tasks[0].attachments == [
+                Attachment(name: "good", mime: "image/png", file: "valid-uuid.png")
+            ])
     }
 }

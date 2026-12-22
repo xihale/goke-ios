@@ -496,19 +496,19 @@ struct CoreModelTests {
     @Test("Semester backward-compatible decoding and reference timetable isolation")
     func semesterReferenceIsolation() throws {
         let legacyJSON = """
-        {
-          "_t": "semester",
-          "id": "sem-legacy",
-          "name": "2026春",
-          "week1Monday": "2026-03-02",
-          "totalWeeks": 18,
-          "periods": [],
-          "isCurrent": true,
-          "updatedAt": 100,
-          "deletedAt": null,
-          "userId": null
-        }
-        """
+            {
+              "_t": "semester",
+              "id": "sem-legacy",
+              "name": "2026春",
+              "week1Monday": "2026-03-02",
+              "totalWeeks": 18,
+              "periods": [],
+              "isCurrent": true,
+              "updatedAt": 100,
+              "deletedAt": null,
+              "userId": null
+            }
+            """
         let decodedRecord = try MintJSON.decodeFromString(Record.self, from: legacyJSON)
         guard case .semester(let legacySem) = decodedRecord else {
             Issue.record("Expected .semester record")

@@ -26,7 +26,9 @@ struct CourseOccurrenceIndexTests {
         return counter.count
     }
 
-    @Test("CourseOccurrenceIndex matches uncached CourseExpander for regular, multi-slot, cancelled, rescheduled, custom-time and exam-promoted courses")
+    @Test(
+        "CourseOccurrenceIndex matches uncached CourseExpander for regular, multi-slot, cancelled, rescheduled, custom-time and exam-promoted courses"
+    )
     func indexParityWithUncachedCourseExpander() {
         let mon = Course(
             id: "c-mon",

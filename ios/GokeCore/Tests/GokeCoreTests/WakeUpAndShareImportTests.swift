@@ -18,15 +18,17 @@ struct WakeUpAndShareImportTests {
 
     // MARK: - WakeUpImporter
 
-    @Test("Parses WakeUp 5-line schedule with all/odd/even weeks, multi-period blocks, merged slots, and non-Monday startDate")
+    @Test(
+        "Parses WakeUp 5-line schedule with all/odd/even weeks, multi-period blocks, merged slots, and non-Monday startDate"
+    )
     func parsesWakeUpSchedule() throws {
         let sample = """
-        {"courseLen":45,"id":1,"name":"默认时间表","sameBreakLen":false,"sameLen":true,"theBreakLen":10}
-        [{"endTime":"09:15","node":1,"startTime":"08:30","timeTable":1},{"endTime":"10:05","node":2,"startTime":"09:20","timeTable":1},{"endTime":"11:10","node":3,"startTime":"10:25","timeTable":1},{"endTime":"12:00","node":4,"startTime":"11:15","timeTable":1}]
-        {"background":"","courseTextColor":-1,"id":1,"itemAlpha":60,"itemHeight":64,"itemTextSize":12,"maxWeek":20,"nodes":12,"showOtherWeekCourse":true,"showSat":true,"showSun":true,"showTime":false,"startDate":"2026-9-2","strokeColor":-2130706433,"sundayFirst":false,"tableName":"2026秋课表","textColor":-16777216,"timeTable":1,"type":0,"widgetCourseTextColor":-1,"widgetItemAlpha":60,"widgetItemHeight":64,"widgetItemTextSize":12,"widgetStrokeColor":-2130706433,"widgetTextColor":-16777216}
-        [{"color":"#ff2196f3","courseName":"高等数学","credit":4.0,"id":1,"note":"闭卷考试","tableId":1},{"color":"#ff4caf50","courseName":"大学物理实验","credit":1.5,"id":2,"note":"","tableId":1},{"color":"#ffff9800","courseName":"体育","credit":1.0,"id":3,"note":"","tableId":1}]
-        [{"day":1,"endTime":"","endWeek":8,"id":1,"level":0,"ownTime":false,"room":"教3-201","startNode":1,"startTime":"","startWeek":1,"step":2,"tableId":1,"teacher":"张老师","type":0},{"day":1,"endTime":"","endWeek":16,"id":1,"level":0,"ownTime":false,"room":"教3-201","startNode":1,"startTime":"","startWeek":10,"step":2,"tableId":1,"teacher":"张老师","type":0},{"day":3,"endTime":"11:45","endWeek":15,"id":2,"level":0,"ownTime":true,"room":"实验楼B302","startNode":3,"startTime":"10:15","startWeek":1,"step":2,"tableId":1,"teacher":"李老师","type":1},{"day":5,"endTime":"","endWeek":16,"id":3,"level":0,"ownTime":false,"room":"田径场","startNode":3,"startTime":"","startWeek":2,"step":2,"tableId":1,"teacher":"王老师","type":2}]
-        """
+            {"courseLen":45,"id":1,"name":"默认时间表","sameBreakLen":false,"sameLen":true,"theBreakLen":10}
+            [{"endTime":"09:15","node":1,"startTime":"08:30","timeTable":1},{"endTime":"10:05","node":2,"startTime":"09:20","timeTable":1},{"endTime":"11:10","node":3,"startTime":"10:25","timeTable":1},{"endTime":"12:00","node":4,"startTime":"11:15","timeTable":1}]
+            {"background":"","courseTextColor":-1,"id":1,"itemAlpha":60,"itemHeight":64,"itemTextSize":12,"maxWeek":20,"nodes":12,"showOtherWeekCourse":true,"showSat":true,"showSun":true,"showTime":false,"startDate":"2026-9-2","strokeColor":-2130706433,"sundayFirst":false,"tableName":"2026秋课表","textColor":-16777216,"timeTable":1,"type":0,"widgetCourseTextColor":-1,"widgetItemAlpha":60,"widgetItemHeight":64,"widgetItemTextSize":12,"widgetStrokeColor":-2130706433,"widgetTextColor":-16777216}
+            [{"color":"#ff2196f3","courseName":"高等数学","credit":4.0,"id":1,"note":"闭卷考试","tableId":1},{"color":"#ff4caf50","courseName":"大学物理实验","credit":1.5,"id":2,"note":"","tableId":1},{"color":"#ffff9800","courseName":"体育","credit":1.0,"id":3,"note":"","tableId":1}]
+            [{"day":1,"endTime":"","endWeek":8,"id":1,"level":0,"ownTime":false,"room":"教3-201","startNode":1,"startTime":"","startWeek":1,"step":2,"tableId":1,"teacher":"张老师","type":0},{"day":1,"endTime":"","endWeek":16,"id":1,"level":0,"ownTime":false,"room":"教3-201","startNode":1,"startTime":"","startWeek":10,"step":2,"tableId":1,"teacher":"张老师","type":0},{"day":3,"endTime":"11:45","endWeek":15,"id":2,"level":0,"ownTime":true,"room":"实验楼B302","startNode":3,"startTime":"10:15","startWeek":1,"step":2,"tableId":1,"teacher":"李老师","type":1},{"day":5,"endTime":"","endWeek":16,"id":3,"level":0,"ownTime":false,"room":"田径场","startNode":3,"startTime":"","startWeek":2,"step":2,"tableId":1,"teacher":"王老师","type":2}]
+            """
 
         #expect(WakeUpImporter.looksLikeWakeUp(sample) == true)
 

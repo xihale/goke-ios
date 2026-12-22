@@ -150,8 +150,8 @@ struct ExamsView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("考试安排")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -635,7 +635,8 @@ struct ExamsView: View {
         guard !hasInitializedSemester else { return }
         let semesters = examSemesters
         if let currentId = liveSnapshot.currentSemester?.id,
-           semesters.contains(where: { $0.id == currentId }) {
+            semesters.contains(where: { $0.id == currentId })
+        {
             selectedSemesterId = currentId
             hasInitializedSemester = true
         }
@@ -644,13 +645,15 @@ struct ExamsView: View {
     private func loadCachedGrades() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
-           let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data) {
+            let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
+        {
             grades = decoded
         }
     }
 
     private func loadSavedCredentials() async {
-        let account = ((try? await container.keychain.get(.jxfwAccount)) ?? nil)?
+        let account =
+            ((try? await container.keychain.get(.jxfwAccount)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let password = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         savedUsername = account
@@ -711,7 +714,8 @@ struct ExamsView: View {
         defer { isSyncing = false }
 
         let defaults = container.appGroup.userDefaults
-        let savedTerm = defaults.string(forKey: CampusStorageKeys.lastJxfwTerm)?
+        let savedTerm =
+            defaults.string(forKey: CampusStorageKeys.lastJxfwTerm)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let term = savedTerm.isEmpty ? JxfwParse.currentTerm(today: .today()) : savedTerm
 
@@ -883,7 +887,8 @@ private struct ExamDetailSheet: View {
                     } label: {
                         Label(
                             entry.isDeferred ? "取消缓考标记" : "标记为缓考",
-                            systemImage: entry.isDeferred ? "arrow.uturn.backward.circle" : "clock.badge.exclamationmark"
+                            systemImage: entry.isDeferred
+                                ? "arrow.uturn.backward.circle" : "clock.badge.exclamationmark"
                         )
                     }
 

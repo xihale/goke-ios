@@ -210,12 +210,14 @@ public enum QuickSlotHandoffMapper {
             endPeriod: handoff.endPeriod,
             maxPeriod: maxPeriod
         )
-        let eventKind: EventKind = switch handoff.kind {
-        case .shift: .SHIFT
-        case .exam: .EXAM
-        case .course, .todo: .NORMAL
-        }
-        let weeks: Set<Int> = handoff.kind == .exam
+        let eventKind: EventKind =
+            switch handoff.kind {
+            case .shift: .SHIFT
+            case .exam: .EXAM
+            case .course, .todo: .NORMAL
+            }
+        let weeks: Set<Int> =
+            handoff.kind == .exam
             ? [clampedWeek]
             : handoff.weekScope.resolveWeeks(currentWeek: clampedWeek, totalWeeks: maxW)
 

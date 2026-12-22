@@ -146,7 +146,8 @@ public struct Attachment: Sendable, Hashable, Codable {
             return nil
         }
         let baseURL = directory.standardizedFileURL.resolvingSymlinksInPath()
-        let candidate = baseURL
+        let candidate =
+            baseURL
             .appendingPathComponent(fileName, isDirectory: false)
             .standardizedFileURL
             .resolvingSymlinksInPath()
@@ -214,7 +215,8 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, week1Monday, totalWeeks, periods, isCurrent, isReference, accentColorIndex, showWeekendOverride, updatedAt, deletedAt, userId
+        case id, name, week1Monday, totalWeeks, periods, isCurrent, isReference, accentColorIndex, showWeekendOverride,
+            updatedAt, deletedAt, userId
     }
 
     public init(from decoder: Decoder) throws {

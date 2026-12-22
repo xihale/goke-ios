@@ -358,18 +358,18 @@ struct XlsxImporterTests {
         #expect(emptySnap.live().currentSemester == nil)
 
         let ics = """
-        BEGIN:VCALENDAR
-        VERSION:2.0
-        PRODID:-//WakeUp//CourseSchedule//CN
-        BEGIN:VEVENT
-        SUMMARY:高等数学
-        DTSTART:20260902T083000
-        DTEND:20260902T100500
-        DESCRIPTION:第 1 - 2 节\\n教3-201\\n王老师
-        RRULE:FREQ=WEEKLY;COUNT=16
-        END:VEVENT
-        END:VCALENDAR
-        """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//WakeUp//CourseSchedule//CN
+            BEGIN:VEVENT
+            SUMMARY:高等数学
+            DTSTART:20260902T083000
+            DTEND:20260902T100500
+            DESCRIPTION:第 1 - 2 节\\n教3-201\\n王老师
+            RRULE:FREQ=WEEKLY;COUNT=16
+            END:VEVENT
+            END:VCALENDAR
+            """
         let parsed = ICSCodec.parse(ics)
         #expect(parsed.error == nil)
         let cal = try #require(parsed.value)

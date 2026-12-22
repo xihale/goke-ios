@@ -552,7 +552,7 @@ struct JxfwTests {
         // Valid lessons with calibrated week1Monday create semester + courses in one ChangeSet.
         let calibratedMonday = LocalDate(year: 2026, month: 8, day: 31)
         let lessons = [
-            JxfwLesson(kcmc: "高等数学", jcdm2: "01,02", zcs: "1,2,3", xq: "1", jxcdmcs: "教3-101", teaxms: "张三"),
+            JxfwLesson(kcmc: "高等数学", jcdm2: "01,02", zcs: "1,2,3", xq: "1", jxcdmcs: "教3-101", teaxms: "张三")
         ]
         let planWithMonday = JxfwSyncMapper.fullImport(
             snapshot: emptySnap,

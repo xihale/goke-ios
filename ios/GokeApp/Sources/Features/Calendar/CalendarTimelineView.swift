@@ -205,7 +205,8 @@ struct CalendarTimelineView: View {
                                 Text("\(date.day)")
                                     .font(.subheadline.weight((isToday || isSelected) ? .bold : .medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
+                                    .foregroundStyle(
+                                        isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
                             }
                             .frame(width: 28, height: 28)
                         }
@@ -309,7 +310,8 @@ struct CalendarTimelineView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(
+                        Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
         default:
@@ -356,7 +358,9 @@ struct CalendarTimelineView: View {
                         .background(
                             GeometryReader { colsGeo in
                                 Color.clear
-                                    .preference(key: TimelineColumnsBoundsKey.self, value: colsGeo.frame(in: .named(coordinateSpaceName)))
+                                    .preference(
+                                        key: TimelineColumnsBoundsKey.self,
+                                        value: colsGeo.frame(in: .named(coordinateSpaceName)))
                             }
                         )
                     }
@@ -367,7 +371,9 @@ struct CalendarTimelineView: View {
                 .background(
                     GeometryReader { contentGeo in
                         Color.clear
-                            .preference(key: TimelineScrollOffsetKey.self, value: contentGeo.frame(in: .named(coordinateSpaceName)).minY)
+                            .preference(
+                                key: TimelineScrollOffsetKey.self,
+                                value: contentGeo.frame(in: .named(coordinateSpaceName)).minY)
                     }
                 )
             }
@@ -375,7 +381,8 @@ struct CalendarTimelineView: View {
             .background(
                 GeometryReader { vpGeo in
                     Color.clear
-                        .preference(key: TimelineViewportBoundsKey.self, value: vpGeo.frame(in: .named(coordinateSpaceName)))
+                        .preference(
+                            key: TimelineViewportBoundsKey.self, value: vpGeo.frame(in: .named(coordinateSpaceName)))
                 }
             )
             .onAppear {
@@ -460,7 +467,8 @@ struct CalendarTimelineView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     guard let pending = tapToPlaceTask else { return }
-                    let duration = TimelineLayout.defaultBlockDuration(task: pending, defaultBlockMinutes: defaultBlockMinutes)
+                    let duration = TimelineLayout.defaultBlockDuration(
+                        task: pending, defaultBlockMinutes: defaultBlockMinutes)
                     let rawMin = Int((location.y / minuteHeight).rounded())
                     let snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes: duration)
                     commitSchedule(
@@ -613,7 +621,10 @@ struct CalendarTimelineView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                .background(
+                    Color.orange.opacity(0.16),
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                         .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1)
@@ -682,7 +693,9 @@ struct CalendarTimelineView: View {
                         blockMove = nil
                         lastSnapKey = nil
                         autoScrollAnchorHour = nil
-                        if session.targetDate != session.sourceDate || session.snappedMinute != session.originalStartMinute {
+                        if session.targetDate != session.sourceDate
+                            || session.snappedMinute != session.originalStartMinute
+                        {
                             commitSchedule(
                                 task: session.task,
                                 targetDate: session.targetDate,
@@ -742,7 +755,9 @@ struct CalendarTimelineView: View {
                                 let deltaMin = Int((drag.translation.height / minuteHeight).rounded())
                                 let maxDur = min(
                                     TimelineLayout.maxBlockMinutes,
-                                    max(TimelineLayout.minBlockMinutes, TimelineLayout.minutesPerDay - session.startMinute)
+                                    max(
+                                        TimelineLayout.minBlockMinutes,
+                                        TimelineLayout.minutesPerDay - session.startMinute)
                                 )
                                 let nextDur = TimelineLayout.snapDuration(
                                     session.originalDurationMinutes + deltaMin,
@@ -758,7 +773,8 @@ struct CalendarTimelineView: View {
                                 if let session = blockResize {
                                     blockResize = nil
                                     if session.snappedDurationMinutes != session.originalDurationMinutes {
-                                        commitResize(task: session.task, durationMinutes: session.snappedDurationMinutes)
+                                        commitResize(
+                                            task: session.task, durationMinutes: session.snappedDurationMinutes)
                                     }
                                 }
                             }
@@ -916,7 +932,8 @@ struct CalendarTimelineView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
+                .strokeBorder(
+                    isSelected ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
         )
         .contentShape(Rectangle())
         .onTapGesture {
