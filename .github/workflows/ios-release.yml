@@ -25,13 +25,13 @@ jobs:
     timeout-minutes: 15
     environment: release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
 
       - name: Setup Swift
-        uses: swift-actions/setup-swift@v2
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
           swift-version: "6.2"
 
@@ -48,7 +48,7 @@ jobs:
           fi
 
       - name: Checkout private adapters
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -68,7 +68,7 @@ jobs:
           python3 scripts/restore_git_mtime.py --repo adapters ios
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ios/GokeCore/.build
@@ -94,7 +94,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
@@ -109,7 +109,7 @@ jobs:
           fi
 
       - name: Checkout private adapters
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -129,7 +129,7 @@ jobs:
           python3 scripts/restore_git_mtime.py --repo adapters ios
 
       - name: Cache Homebrew downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Caches/Homebrew
           key: ${{ runner.os }}-brew-xcodegen-v1
@@ -145,7 +145,7 @@ jobs:
           (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Release)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Release
           key: ${{ runner.os }}-dd-release-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
@@ -190,7 +190,7 @@ jobs:
           (cd "$RUNNER_TEMP" && zip -6 -X -r "$GITHUB_WORKSPACE/Goke-unsigned.ipa" Payload)
 
       - name: Upload unsigned .ipa for publish
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-release-ipa
           path: Goke-unsigned.ipa
@@ -198,7 +198,7 @@ jobs:
 
       - name: Upload xcodebuild logs on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-release-xcodebuild-logs
           path: ${{ runner.temp }}/xcodebuild-*.log
@@ -215,13 +215,13 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
 
       - name: Download unsigned .ipa
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ios-release-ipa
           path: .
