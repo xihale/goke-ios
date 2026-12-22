@@ -260,9 +260,9 @@ final class ActionDispatcher {
         for exception in live.exceptions where targetCourseIds.contains(exception.courseId) {
             changes.append(.remove(before: .courseException(exception)))
         }
-        if target.isCurrent,
+        if target.isCurrent && !target.isReference,
            let nextCurrent = live.semesters
-               .filter({ $0.id != target.id })
+               .filter({ $0.id != target.id && !$0.isReference })
                .max(by: { $0.week1Monday < $1.week1Monday }),
            !nextCurrent.isCurrent {
             var promoted = nextCurrent

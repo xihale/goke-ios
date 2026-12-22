@@ -485,4 +485,60 @@ struct CoreModelTests {
         #expect(decoded.timetableCardStyle.hasWallpaper)
         #expect(decoded.timetableCardStyle.wallpaperScaleMode == .stretch)
     }
+
+    @Test("Semester backward-compatible decoding and reference timetable isolation")
+    func semesterReferenceIsolation() throws {
+        let legacyJSON = """
+        {
+          "_t": "semester",
+          "id": "sem-legacy",
+          "name": "2026春",
+          "week1Monday": "2026-03-02",
+          "totalWeeks": 18,
+          "periods": [],
+          "isCurrent": true,
+          "updatedAt": 100,
+          "deletedAt": null,
+          "userId": null
+        }
+        """
+        let decodedRecord = try MintJSON.decodeFromString(Record.self, from: legacyJSON)
+        guard case .semester(let legacySem) = decodedRecord else {
+            Issue.record("Expected .semester record")
+            return
+        }
+        #expect(legacySem.isReference == false)
+        #expect(legacySem.accentColorIndex == nil)
+        #expect(legacySem.showWeekendOverride == nil)
+
+        let refSem = Semester(
+            id: "sem-ref",
+            name: "室友课表",
+            week1Monday: LocalDate(year: 2026, month: 3, day: 2),
+            totalWeeks: 18,
+            isCurrent: true,
+            isReference: true,
+            accentColorIndex: 2,
+            showWeekendOverride: true,
+            updatedAt: 200
+        )
+        let encodedRef = try MintJSON.encodeToString(Record.semester(refSem))
+        let decodedRefRecord = try MintJSON.decodeFromString(Record.self, from: encodedRef)
+        #expect(decodedRefRecord == .semester(refSem))
+
+        let personalArchived = Semester(
+            id: "sem-archive",
+            name: "2025秋",
+            week1Monday: LocalDate(year: 2025, month: 9, day: 1),
+            totalWeeks: 20,
+            isCurrent: false,
+            isReference: false,
+            updatedAt: 50
+        )
+        let snapWithRefMarkedCurrent = AppSnapshot(semesters: [refSem, personalArchived])
+        #expect(snapWithRefMarkedCurrent.currentSemester?.id == "sem-archive")
+
+        let snapOnlyRef = AppSnapshot(semesters: [refSem])
+        #expect(snapOnlyRef.currentSemester == nil)
+    }
 }

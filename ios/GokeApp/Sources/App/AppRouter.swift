@@ -39,7 +39,7 @@ enum GokeRoute: Hashable, Sendable {
     case editTimetable
     case periods(semesterId: String? = nil)
     case courseDetail(courseId: String, zoomSourceId: String? = nil)
-    case courseEdit(courseId: String? = nil)
+    case courseEdit(courseId: String? = nil, semesterId: String? = nil)
     case todoEdit(
         taskId: String? = nil,
         initialTitle: String? = nil,
@@ -80,7 +80,7 @@ enum GokeRoute: Hashable, Sendable {
 enum GokeSheet: Identifiable, Hashable, Sendable {
     case quickAdd(initialText: String? = nil, initialDate: LocalDate? = nil)
     case batchAdd(lines: [String])
-    case courseEdit(courseId: String? = nil)
+    case courseEdit(courseId: String? = nil, semesterId: String? = nil)
     case todoEdit(
         taskId: String? = nil,
         initialTitle: String? = nil,
@@ -100,8 +100,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "quickAdd:\(text ?? ""):\(date?.description ?? "")"
         case .batchAdd(let lines):
             "batchAdd:\(lines.count):\(lines.first ?? "")"
-        case .courseEdit(let courseId):
-            "courseEdit:\(courseId ?? "new")"
+        case .courseEdit(let courseId, let semesterId):
+            "courseEdit:\(courseId ?? "new"):\(semesterId ?? "")"
         case .todoEdit(let taskId, let title, let date, let courseId):
             "todoEdit:\(taskId ?? "new"):\(title ?? ""):\(date?.description ?? ""):\(courseId ?? "")"
         case .eventEdit(let eventId, let date, let initialKind):
