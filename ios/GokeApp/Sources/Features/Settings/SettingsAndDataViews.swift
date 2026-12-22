@@ -1563,7 +1563,7 @@ public struct ImportFileView: View {
     private enum ParsedPayload {
         case backup(ExportBundle, filename: String)
         case ics(IcsCalendar, filename: String, warnings: [String])
-        case xlsx(TimetableImport, filename: String, warnings: [String])
+        case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
     }
 
     private enum IcsImportMode: String, CaseIterable, Identifiable {
@@ -1619,8 +1619,8 @@ public struct ImportFileView: View {
                         backupSections(bundle: bundle, filename: filename)
                     case .ics(let calendar, let filename, let warnings):
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
-                    case .xlsx(let imported, let filename, let warnings):
-                        xlsxSections(imported: imported, filename: filename, warnings: warnings)
+                    case .xlsx(let imported, let filename, let warnings, let autoSemester):
+                        xlsxSections(imported: imported, filename: filename, warnings: warnings, autoSemester: autoSemester)
                     }
                 }
             }
@@ -1788,11 +1788,21 @@ public struct ImportFileView: View {
                 }
             }
 
-            if icsMode == .timetable, let suggestedMonday {
-                Toggle(
-                    "将开学第 1 周周一调整为 \(suggestedMonday.description)",
-                    isOn: $updateWeek1Monday
-                )
+            if icsMode == .timetable {
+                if container.liveSnapshot.currentSemester != nil {
+                    if let suggestedMonday {
+                        Toggle(
+                            "将开学第 1 周周一调整为 \(suggestedMonday.description)",
+                            isOn: $updateWeek1Monday
+                        )
+                    }
+                } else {
+                    let targetMonday = suggestedMonday ?? LocalDate.today().startOfWeekMonday
+                    LabeledContent("目标学期") {
+                        Text("自动创建「默认学期」（第 1 周 \(targetMonday.description)）")
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
 
@@ -1815,12 +1825,17 @@ public struct ImportFileView: View {
     }
 
     @ViewBuilder
-    private func xlsxSections(imported: TimetableImport, filename: String, warnings: [String]) -> some View {
+    private func xlsxSections(imported: TimetableImport, filename: String, warnings: [String], autoSemester: Semester?) -> some View {
         Section("文件信息") {
             LabeledContent("文件名", value: filename)
             LabeledContent("类型", value: "Excel 课表 (.xlsx)")
             if let sem = container.liveSnapshot.currentSemester {
                 LabeledContent("目标学期", value: sem.name)
+            } else if let autoSemester {
+                LabeledContent("目标学期") {
+                    Text("自动创建「\(autoSemester.name)」（第 1 周 \(autoSemester.week1Monday.description)）")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
 
@@ -1865,7 +1880,7 @@ public struct ImportFileView: View {
 
         Section {
             Button {
-                Task { await commitXlsxImport(imported) }
+                Task { await commitXlsxImport(imported, autoSemester: autoSemester) }
             } label: {
                 HStack {
                     Text(isImporting ? "正在导入..." : "确认导入")
@@ -1913,14 +1928,21 @@ public struct ImportFileView: View {
                 && data[data.startIndex + 3] == 0x04
 
             if ext == "xlsx" || isZipMagic {
-                guard let semester = container.liveSnapshot.currentSemester else {
-                    errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
-                    return
-                }
                 let now = Int64(Date().timeIntervalSince1970 * 1000)
-                let res = TimetableXlsxImporter.import(data: data, semester: semester, now: now)
+                let existingSemester = container.liveSnapshot.currentSemester
+                let targetSemester = existingSemester ?? Semester.autoCreatedForImport(
+                    week1Monday: LocalDate.today().startOfWeekMonday,
+                    now: now
+                )
+                let res = TimetableXlsxImporter.import(data: data, semester: targetSemester, now: now)
                 if let imported = res.value {
-                    parsedPayload = .xlsx(imported, filename: name, warnings: res.warnings)
+                    var autoSem: Semester?
+                    if existingSemester == nil {
+                        var created = targetSemester
+                        created.totalWeeks = max(20, imported.maxWeek)
+                        autoSem = created
+                    }
+                    parsedPayload = .xlsx(imported, filename: name, warnings: res.warnings, autoSemester: autoSem)
                 } else {
                     errorMessage = "XLSX 课表解析失败：\(res.error ?? "格式不受支持")"
                 }
@@ -1945,11 +1967,11 @@ public struct ImportFileView: View {
         }
     }
 
-    private func commitXlsxImport(_ imported: TimetableImport) async {
+    private func commitXlsxImport(_ imported: TimetableImport, autoSemester: Semester?) async {
         isImporting = true
         defer { isImporting = false }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let changes = imported.courses.map { Change.add(after: .course($0)) }
+        let changes = imported.toChanges(autoSemester: autoSemester)
         guard !changes.isEmpty else {
             errorMessage = "未在文件中找到可导入的课程。"
             return
@@ -2013,23 +2035,38 @@ public struct ImportFileView: View {
         var changes: [Change] = []
         switch icsMode {
         case .timetable:
-            guard var semester = container.liveSnapshot.currentSemester else {
-                errorMessage = "当前没有可用学期，请先创建学期。"
-                return
-            }
-            if updateWeek1Monday, let monday = suggestedMonday, monday != semester.week1Monday {
-                let before = semester
-                semester.week1Monday = monday
-                semester.updatedAt = now
-                changes.append(.modify(before: .semester(before), after: .semester(semester)))
+            let existingSemester = container.liveSnapshot.currentSemester
+            var semester: Semester
+            if let existing = existingSemester {
+                semester = existing
+                if updateWeek1Monday, let monday = suggestedMonday, monday != semester.week1Monday {
+                    let before = semester
+                    semester.week1Monday = monday
+                    semester.updatedAt = now
+                    changes.append(.modify(before: .semester(before), after: .semester(semester)))
+                }
+            } else {
+                semester = Semester.autoCreatedForImport(
+                    week1Monday: suggestedMonday ?? LocalDate.today().startOfWeekMonday,
+                    now: now
+                )
             }
             let result = ICSCodec.toCourses(calendar, semester: semester, now: now)
             guard let imported = result.value else {
                 errorMessage = result.error ?? "课表转换失败"
                 return
             }
-            for course in imported.courses {
-                changes.append(.add(after: .course(course)))
+            if existingSemester == nil {
+                let autoChanges = imported.toChanges(autoSemester: semester)
+                guard !autoChanges.isEmpty else {
+                    errorMessage = "未在文件中找到可导入的课程。"
+                    return
+                }
+                changes.append(contentsOf: autoChanges)
+            } else {
+                for course in imported.courses {
+                    changes.append(.add(after: .course(course)))
+                }
             }
             let cs = ChangeSet(
                 description: "导入 ICS 课表（\(imported.courses.count) 门）",

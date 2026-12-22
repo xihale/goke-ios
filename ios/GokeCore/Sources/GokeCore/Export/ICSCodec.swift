@@ -96,6 +96,42 @@ public struct TimetableImport: Sendable, Hashable {
         self.maxWeek = maxWeek
         self.skipped = skipped
     }
+
+    /// Builds `Change` entries for imported courses, prepending `.add(after: .semester(...))`
+    /// when `autoSemester` is provided and `courses` is non-empty.
+    public func toChanges(autoSemester: Semester? = nil) -> [Change] {
+        guard !courses.isEmpty else { return [] }
+        var changes: [Change] = []
+        if var sem = autoSemester {
+            sem.totalWeeks = max(20, max(sem.totalWeeks, maxWeek))
+            changes.append(.add(after: .semester(sem)))
+        }
+        for course in courses {
+            changes.append(.add(after: .course(course)))
+        }
+        return changes
+    }
+}
+
+public extension Semester {
+    /// Synthesizes an active default semester for first-run timetable file imports when no `currentSemester` exists.
+    static func autoCreatedForImport(
+        name: String = "默认学期",
+        week1Monday: LocalDate,
+        maxWeek: Int = 0,
+        now: Int64,
+        id: String = UUID().uuidString.lowercased()
+    ) -> Semester {
+        Semester(
+            id: id,
+            name: name,
+            week1Monday: week1Monday.startOfWeekMonday,
+            totalWeeks: max(20, maxWeek),
+            periods: GdutPeriods.default,
+            isCurrent: true,
+            updatedAt: now
+        )
+    }
 }
 
 public enum Palette {

@@ -300,4 +300,102 @@ struct XlsxImporterTests {
         #expect(res.warnings.contains("weeks_exceed:20"))
         #expect(res.value?.maxWeek == 20)
     }
+
+    // MARK: - Auto-Created Semester on First-Run File Import
+
+    @Test("XLSX import with empty snapshot auto-creates active semester and expands totalWeeks beyond 20")
+    func xlsxImportAutoCreatesSemesterOnEmptySnapshot() throws {
+        let emptySnap = AppSnapshot()
+        #expect(emptySnap.live().currentSemester == nil)
+
+        // Wednesday 2026-03-04 -> normalized to Monday 2026-03-02
+        let fallbackDate = LocalDate(year: 2026, month: 3, day: 4)
+        let autoSem = Semester.autoCreatedForImport(
+            week1Monday: fallbackDate,
+            now: 5000,
+            id: "sem-auto-xlsx"
+        )
+        #expect(autoSem.week1Monday == LocalDate(year: 2026, month: 3, day: 2))
+        #expect(autoSem.isCurrent == true)
+        #expect(autoSem.periods == GdutPeriods.default)
+        #expect(autoSem.totalWeeks == 20)
+
+        let sheet = XlsxSheet(
+            name: "第24周",
+            cells: [
+                XlsxCellCoord(row: 1, col: 2): "周一",
+                XlsxCellCoord(row: 1, col: 3): "周二",
+                XlsxCellCoord(row: 2, col: 1): "1",
+                XlsxCellCoord(row: 2, col: 2): "课程设计\n教3-102",
+            ]
+        )
+        let res = TimetableXlsxImporter.fromSheets([sheet], semester: autoSem, now: 5000)
+        #expect(res.error == nil)
+        let imported = try #require(res.value)
+        #expect(imported.maxWeek == 24)
+
+        let changes = imported.toChanges(autoSemester: autoSem)
+        #expect(changes.count == 2)
+        let cs = ChangeSet(description: "导入 XLSX 课表", source: .IMPORT, createdAt: 5000, changes: changes)
+        let after = emptySnap.applying(cs).live()
+
+        let createdSem = try #require(after.currentSemester)
+        #expect(createdSem.id == "sem-auto-xlsx")
+        #expect(createdSem.isCurrent == true)
+        #expect(createdSem.week1Monday == LocalDate(year: 2026, month: 3, day: 2))
+        #expect(createdSem.totalWeeks == 24)
+        #expect(createdSem.periods == GdutPeriods.default)
+        #expect(after.courses.count == 1)
+        #expect(after.courses.first?.semesterId == createdSem.id)
+    }
+
+    @Test("ICS timetable import with empty snapshot infers week1Monday and auto-creates active semester")
+    func icsImportAutoCreatesSemesterOnEmptySnapshot() throws {
+        let emptySnap = AppSnapshot()
+        #expect(emptySnap.live().currentSemester == nil)
+
+        let ics = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//WakeUp//CourseSchedule//CN
+        BEGIN:VEVENT
+        SUMMARY:高等数学
+        DTSTART:20260902T083000
+        DTEND:20260902T100500
+        DESCRIPTION:第 1 - 2 节\\n教3-201\\n王老师
+        RRULE:FREQ=WEEKLY;COUNT=16
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let parsed = ICSCodec.parse(ics)
+        #expect(parsed.error == nil)
+        let cal = try #require(parsed.value)
+        #expect(ICSCodec.looksLikeTimetable(cal) == true)
+
+        // 2026-09-02 is Wednesday -> Monday of that week is 2026-08-31
+        let suggested = ICSCodec.suggestWeek1Monday(cal)
+        #expect(suggested == LocalDate(year: 2026, month: 8, day: 31))
+
+        let fallback = LocalDate(year: 2026, month: 3, day: 4)
+        let autoSem = Semester.autoCreatedForImport(
+            week1Monday: suggested ?? fallback,
+            now: 6000,
+            id: "sem-auto-ics"
+        )
+        let imported = try #require(ICSCodec.toCourses(cal, semester: autoSem, now: 6000).value)
+        #expect(imported.courses.count == 1)
+
+        let changes = imported.toChanges(autoSemester: autoSem)
+        let cs = ChangeSet(description: "导入 ICS 课表", source: .IMPORT, createdAt: 6000, changes: changes)
+        let after = emptySnap.applying(cs).live()
+
+        let createdSem = try #require(after.currentSemester)
+        #expect(createdSem.id == "sem-auto-ics")
+        #expect(createdSem.isCurrent == true)
+        #expect(createdSem.week1Monday == LocalDate(year: 2026, month: 8, day: 31))
+        #expect(createdSem.totalWeeks == 20)
+        #expect(createdSem.periods == GdutPeriods.default)
+        #expect(after.courses.count == 1)
+        #expect(after.courses.first?.semesterId == createdSem.id)
+    }
 }
