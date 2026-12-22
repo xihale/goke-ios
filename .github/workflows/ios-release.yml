@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
@@ -210,6 +210,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -222,6 +226,25 @@ jobs:
           name: ios-release-ipa
           path: .
 
+      - name: Prepare release payload
+        run: |
+          set -euo pipefail
+          ASSET_NAME="app.goke.ios.ipa"
+          mkdir -p release-payload
+          if [ ! -f "Goke-unsigned.ipa" ]; then
+            echo "::error::缺少构建产物: Goke-unsigned.ipa"
+            exit 1
+          fi
+          cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
+          (cd release-payload && sha256sum "${ASSET_NAME}" > SHA256SUMS.txt)
+          cat release-payload/SHA256SUMS.txt
+          ls -lh "release-payload/${ASSET_NAME}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-payload/app.goke.ios.ipa
+
       - name: Publish GitHub Release & update AltStore source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -231,14 +254,7 @@ jobs:
           set -euo pipefail
           VER="${TAG_NAME#ios-}"
           ASSET_NAME="app.goke.ios.ipa"
-          mkdir -p release-payload
-          if [ ! -f "Goke-unsigned.ipa" ]; then
-            echo "::error::缺少构建产物: Goke-unsigned.ipa"
-            exit 1
-          fi
-          cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
           IPA_SIZE="$(wc -c < "release-payload/${ASSET_NAME}" | tr -d '[:space:]')"
-          ls -lh "release-payload/${ASSET_NAME}"
 
           FLAGS=(--title "$TAG_NAME" --generate-notes)
           case "$VER" in
@@ -247,10 +263,10 @@ jobs:
               ;;
           esac
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" --clobber
+            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt --clobber
             gh release edit "$TAG_NAME" --title "$TAG_NAME"
           else
-            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" "${FLAGS[@]}"
+            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt "${FLAGS[@]}"
           fi
 
           IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
