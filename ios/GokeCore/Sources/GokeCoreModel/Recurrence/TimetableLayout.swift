@@ -344,7 +344,8 @@ public enum TimetableLayout {
                 let next = ordered[i + 1]
                 if time > p.end && time < next.start {
                     let gapStart = rowTop + rowHeight
-                    let gapEnd = periodTop(periodIndex: next.index, periodCount: n, rowHeight: rowHeight, groupGap: groupGap)
+                    let gapEnd = periodTop(
+                        periodIndex: next.index, periodCount: n, rowHeight: rowHeight, groupGap: groupGap)
                     if gapEnd <= gapStart { return gapStart }
                     let gapTotal = max(1, next.start.totalSeconds - p.end.totalSeconds)
                     let gapElapsed = min(max(0, time.totalSeconds - p.end.totalSeconds), gapTotal)
@@ -370,7 +371,8 @@ public enum TimetableLayout {
         var result = Set<Int>()
         result.reserveCapacity(total)
         for c in snapshot.courses where c.deletedAt == nil && c.semesterId == semester.id {
-            let baseHasClock = (c.startLocalTime != nil || cal.startTime(period: c.startPeriod) != nil)
+            let baseHasClock =
+                (c.startLocalTime != nil || cal.startTime(period: c.startPeriod) != nil)
                 && (c.endLocalTime != nil || cal.endTime(period: c.endPeriod) != nil)
             for w in c.weeks {
                 let ex = exByKey.isEmpty ? nil : exByKey[CourseExpander.ExceptionKey(courseId: c.id, week: w)]
@@ -380,18 +382,21 @@ public enum TimetableLayout {
                     let sp = ex?.newStartPeriod ?? c.startPeriod
                     let ep = ex?.newEndPeriod ?? c.endPeriod
                     let useCustomClock = ex?.newStartPeriod == nil && ex?.newEndPeriod == nil
-                    let hasClock = ((useCustomClock ? c.startLocalTime : nil) ?? cal.startTime(period: sp)) != nil
+                    let hasClock =
+                        ((useCustomClock ? c.startLocalTime : nil) ?? cal.startTime(period: sp)) != nil
                         && ((useCustomClock ? c.endLocalTime : nil) ?? cal.endTime(period: ep)) != nil
                     guard hasClock else { continue }
                     let targetWeek = ex?.newWeek ?? w
                     let dow = ex?.newDayOfWeek ?? c.dayOfWeek
-                    let resolvedWeek = (1...7).contains(dow) ? targetWeek : cal.weekOf(cal.dateOf(week: targetWeek, dayOfWeek: dow))
+                    let resolvedWeek =
+                        (1...7).contains(dow) ? targetWeek : cal.weekOf(cal.dateOf(week: targetWeek, dayOfWeek: dow))
                     if resolvedWeek >= 1 && resolvedWeek <= total {
                         result.insert(resolvedWeek)
                     }
                 } else {
                     guard baseHasClock else { continue }
-                    let resolvedWeek = (1...7).contains(c.dayOfWeek) ? w : cal.weekOf(cal.dateOf(week: w, dayOfWeek: c.dayOfWeek))
+                    let resolvedWeek =
+                        (1...7).contains(c.dayOfWeek) ? w : cal.weekOf(cal.dateOf(week: w, dayOfWeek: c.dayOfWeek))
                     if resolvedWeek >= 1 && resolvedWeek <= total {
                         result.insert(resolvedWeek)
                     }
@@ -453,7 +458,8 @@ public enum TimetableLayout {
             exceptions: live.exceptions,
             week: week
         )
-        let events = includeTimedEvents
+        let events =
+            includeTimedEvents
             ? EventExpander.occurrences(events: live.events, from: startDate, to: endDate).filter { !$0.event.allDay }
             : []
 
@@ -483,7 +489,9 @@ public enum TimetableLayout {
 
         for ev in events {
             guard ev.date >= startDate && ev.date <= endDate else { continue }
-            guard let rows = AgendaEngine.blockRows(periods: periods, start: ev.start.time, end: ev.end.time) else { continue }
+            guard let rows = AgendaEngine.blockRows(periods: periods, start: ev.start.time, end: ev.end.time) else {
+                continue
+            }
             let dow = ev.date.dayOfWeek
             rawByDay[dow, default: []].append(
                 RawSlot(
@@ -507,7 +515,7 @@ public enum TimetableLayout {
             }
 
             guard let blockStart = task.blockStart,
-                  let blockEnd = TaskLogic.blockEnd(task: task, defaultMinutes: defaultBlockMinutes)
+                let blockEnd = TaskLogic.blockEnd(task: task, defaultMinutes: defaultBlockMinutes)
             else { continue }
 
             let durationSecs = max(60, blockStart.secondsUntil(blockEnd))
@@ -525,13 +533,14 @@ public enum TimetableLayout {
                 occDates = [blockStart.date]
             }
 
-            let resolvedListColor: Int = if task.listId == nil && task.isExam {
-                2
-            } else if let lid = task.listId, let idx = listColorById[lid] {
-                idx
-            } else {
-                1
-            }
+            let resolvedListColor: Int =
+                if task.listId == nil && task.isExam {
+                    2
+                } else if let lid = task.listId, let idx = listColorById[lid] {
+                    idx
+                } else {
+                    1
+                }
 
             for occDate in occDates {
                 let occStart = LocalDateTime(date: occDate, time: blockStart.time)

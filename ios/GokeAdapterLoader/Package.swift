@@ -3,8 +3,8 @@ import PackageDescription
 import Foundation
 
 let adapterManifest = URL(fileURLWithPath: Context.packageDirectory)
-    .deletingLastPathComponent() // ios/
-    .deletingLastPathComponent() // repo root
+    .deletingLastPathComponent()  // ios/
+    .deletingLastPathComponent()  // repo root
     .appendingPathComponent("adapters/ios/GokeAdapters/Package.swift")
     .path
 
@@ -20,19 +20,19 @@ let package = Package(
         .library(
             name: "GokeAdapterLoader",
             targets: ["GokeAdapterLoader"]
-        ),
+        )
     ],
     dependencies: [
-        .package(path: "../GokeCore"),
+        .package(path: "../GokeCore")
     ] + (hasPrivateAdapters ? [.package(path: "../../adapters/ios/GokeAdapters")] : []),
     targets: [
         .target(
             name: "GokeAdapterLoader",
             dependencies: [
-                .product(name: "GokeCore", package: "GokeCore"),
+                .product(name: "GokeCore", package: "GokeCore")
             ] + (hasPrivateAdapters ? [.product(name: "GokeAdapters", package: "GokeAdapters")] : []),
             swiftSettings: [
-                .swiftLanguageMode(.v6),
+                .swiftLanguageMode(.v6)
             ] + (hasPrivateAdapters ? [.define("GOKE_HAS_PRIVATE_ADAPTERS")] : [])
         ),
         .testTarget(
@@ -42,7 +42,7 @@ let package = Package(
                 .product(name: "GokeCore", package: "GokeCore"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v6),
+                .swiftLanguageMode(.v6)
             ]
         ),
     ]

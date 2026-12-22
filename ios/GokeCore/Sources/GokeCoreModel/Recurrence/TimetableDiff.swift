@@ -172,7 +172,8 @@ public enum TimetableDiff {
             }
             return TimetableDiffCell(occ: occ, kind: .removed)
         }
-        let afterCells = a
+        let afterCells =
+            a
             .filter { !bSigs.contains(signature($0)) }
             .map { occ in
                 TimetableDiffCell(occ: occ, kind: oldIds.contains(occ.course.id) ? .modified : .added)
@@ -270,32 +271,36 @@ public enum TimetableDiff {
             diffs.append(TimetableFieldDiff(field: "时间", before: bt, after: at))
         }
         if before.room != after.room {
-            diffs.append(TimetableFieldDiff(
-                field: "教室",
-                before: before.room.isEmpty ? "无" : before.room,
-                after: after.room.isEmpty ? "无" : after.room
-            ))
+            diffs.append(
+                TimetableFieldDiff(
+                    field: "教室",
+                    before: before.room.isEmpty ? "无" : before.room,
+                    after: after.room.isEmpty ? "无" : after.room
+                ))
         }
         if before.teacher != after.teacher {
-            diffs.append(TimetableFieldDiff(
-                field: "教师",
-                before: before.teacher.isEmpty ? "无" : before.teacher,
-                after: after.teacher.isEmpty ? "无" : after.teacher
-            ))
+            diffs.append(
+                TimetableFieldDiff(
+                    field: "教师",
+                    before: before.teacher.isEmpty ? "无" : before.teacher,
+                    after: after.teacher.isEmpty ? "无" : after.teacher
+                ))
         }
         if before.weeks != after.weeks {
-            diffs.append(TimetableFieldDiff(
-                field: "周次",
-                before: WeekSets.format(before.weeks),
-                after: WeekSets.format(after.weeks)
-            ))
+            diffs.append(
+                TimetableFieldDiff(
+                    field: "周次",
+                    before: WeekSets.format(before.weeks),
+                    after: WeekSets.format(after.weeks)
+                ))
         }
         if before.note != after.note {
-            diffs.append(TimetableFieldDiff(
-                field: "备注",
-                before: before.note.isEmpty ? "无" : before.note,
-                after: after.note.isEmpty ? "无" : after.note
-            ))
+            diffs.append(
+                TimetableFieldDiff(
+                    field: "备注",
+                    before: before.note.isEmpty ? "无" : before.note,
+                    after: after.note.isEmpty ? "无" : after.note
+                ))
         }
         return diffs
     }
@@ -310,19 +315,21 @@ public enum TimetableDiff {
             let newSp = ex.newStartPeriod ?? parent.startPeriod
             let newEp = ex.newEndPeriod ?? parent.endPeriod
             if newDay != parent.dayOfWeek || newSp != parent.startPeriod || newEp != parent.endPeriod {
-                diffs.append(TimetableFieldDiff(
-                    field: "时间",
-                    before: "\(dayLabel(parent.dayOfWeek)) \(periodLabel(parent.startPeriod, parent.endPeriod))",
-                    after: "\(dayLabel(newDay)) \(periodLabel(newSp, newEp))"
-                ))
+                diffs.append(
+                    TimetableFieldDiff(
+                        field: "时间",
+                        before: "\(dayLabel(parent.dayOfWeek)) \(periodLabel(parent.startPeriod, parent.endPeriod))",
+                        after: "\(dayLabel(newDay)) \(periodLabel(newSp, newEp))"
+                    ))
             }
         }
         if let newRoom = ex.newRoom, newRoom != (parent?.room ?? "") {
-            diffs.append(TimetableFieldDiff(
-                field: "教室",
-                before: (parent?.room.isEmpty == false) ? parent!.room : "原教室",
-                after: newRoom.isEmpty ? "无" : newRoom
-            ))
+            diffs.append(
+                TimetableFieldDiff(
+                    field: "教室",
+                    before: (parent?.room.isEmpty == false) ? parent!.room : "原教室",
+                    after: newRoom.isEmpty ? "无" : newRoom
+                ))
         }
         return diffs
     }
@@ -351,39 +358,42 @@ public enum TimetableDiff {
             case .add(let rec):
                 switch rec {
                 case .course(let c):
-                    entries.append(TimetableSyncDiffEntry(
-                        id: "add:\(c.id)",
-                        kind: .added,
-                        courseName: c.name,
-                        isExam: c.isExam,
-                        summary: courseSummary(c),
-                        weeks: c.weeks
-                    ))
+                    entries.append(
+                        TimetableSyncDiffEntry(
+                            id: "add:\(c.id)",
+                            kind: .added,
+                            courseName: c.name,
+                            isExam: c.isExam,
+                            summary: courseSummary(c),
+                            weeks: c.weeks
+                        ))
                 case .courseException(let ex):
                     let parent = coursesById[ex.courseId]
                     let name = parent?.name ?? ex.courseId
                     let isExam = parent?.isExam ?? false
                     if ex.type == .CANCEL {
-                        entries.append(TimetableSyncDiffEntry(
-                            id: "ex-cancel:\(ex.id)",
-                            kind: .removed,
-                            courseName: name,
-                            isExam: isExam,
-                            summary: "第\(ex.week)周停课",
-                            weeks: [ex.week]
-                        ))
+                        entries.append(
+                            TimetableSyncDiffEntry(
+                                id: "ex-cancel:\(ex.id)",
+                                kind: .removed,
+                                courseName: name,
+                                isExam: isExam,
+                                summary: "第\(ex.week)周停课",
+                                weeks: [ex.week]
+                            ))
                     } else {
                         var affected: Set<Int> = [ex.week]
                         if let nw = ex.newWeek { affected.insert(nw) }
-                        entries.append(TimetableSyncDiffEntry(
-                            id: "ex-resched:\(ex.id)",
-                            kind: .modified,
-                            courseName: name,
-                            isExam: isExam,
-                            summary: "第\(ex.week)周调课",
-                            weeks: affected,
-                            fieldDiffs: buildExceptionFieldDiffs(parent: parent, ex: ex)
-                        ))
+                        entries.append(
+                            TimetableSyncDiffEntry(
+                                id: "ex-resched:\(ex.id)",
+                                kind: .modified,
+                                courseName: name,
+                                isExam: isExam,
+                                summary: "第\(ex.week)周调课",
+                                weeks: affected,
+                                fieldDiffs: buildExceptionFieldDiffs(parent: parent, ex: ex)
+                            ))
                     }
                 default:
                     break
@@ -392,40 +402,43 @@ public enum TimetableDiff {
             case .remove(let rec):
                 switch rec {
                 case .course(let c):
-                    entries.append(TimetableSyncDiffEntry(
-                        id: "rem:\(c.id)",
-                        kind: .removed,
-                        courseName: c.name,
-                        isExam: c.isExam,
-                        summary: courseSummary(c),
-                        weeks: c.weeks
-                    ))
+                    entries.append(
+                        TimetableSyncDiffEntry(
+                            id: "rem:\(c.id)",
+                            kind: .removed,
+                            courseName: c.name,
+                            isExam: c.isExam,
+                            summary: courseSummary(c),
+                            weeks: c.weeks
+                        ))
                 case .courseException(let ex):
                     if removedCourseIds.contains(ex.courseId) { continue }
                     let parent = coursesById[ex.courseId]
                     let name = parent?.name ?? ex.courseId
                     let isExam = parent?.isExam ?? false
                     if ex.type == .CANCEL {
-                        entries.append(TimetableSyncDiffEntry(
-                            id: "ex-restore:\(ex.id)",
-                            kind: .added,
-                            courseName: name,
-                            isExam: isExam,
-                            summary: "第\(ex.week)周恢复上课",
-                            weeks: [ex.week]
-                        ))
+                        entries.append(
+                            TimetableSyncDiffEntry(
+                                id: "ex-restore:\(ex.id)",
+                                kind: .added,
+                                courseName: name,
+                                isExam: isExam,
+                                summary: "第\(ex.week)周恢复上课",
+                                weeks: [ex.week]
+                            ))
                     } else {
                         var affected: Set<Int> = [ex.week]
                         if let nw = ex.newWeek { affected.insert(nw) }
-                        entries.append(TimetableSyncDiffEntry(
-                            id: "ex-revert:\(ex.id)",
-                            kind: .modified,
-                            courseName: name,
-                            isExam: isExam,
-                            summary: "第\(ex.week)周恢复原安排",
-                            weeks: affected,
-                            fieldDiffs: [TimetableFieldDiff(field: "调课", before: "已调课", after: "恢复原时间/教室")]
-                        ))
+                        entries.append(
+                            TimetableSyncDiffEntry(
+                                id: "ex-revert:\(ex.id)",
+                                kind: .modified,
+                                courseName: name,
+                                isExam: isExam,
+                                summary: "第\(ex.week)周恢复原安排",
+                                weeks: affected,
+                                fieldDiffs: [TimetableFieldDiff(field: "调课", before: "已调课", after: "恢复原时间/教室")]
+                            ))
                     }
                 default:
                     break
@@ -436,15 +449,16 @@ public enum TimetableDiff {
                 case (.course(let bc), .course(let ac)):
                     let diffs = computeCourseFieldDiffs(before: bc, after: ac)
                     if !diffs.isEmpty {
-                        entries.append(TimetableSyncDiffEntry(
-                            id: "mod:\(ac.id)",
-                            kind: .modified,
-                            courseName: ac.name,
-                            isExam: ac.isExam,
-                            summary: courseSummary(ac),
-                            weeks: bc.weeks.union(ac.weeks),
-                            fieldDiffs: diffs
-                        ))
+                        entries.append(
+                            TimetableSyncDiffEntry(
+                                id: "mod:\(ac.id)",
+                                kind: .modified,
+                                courseName: ac.name,
+                                isExam: ac.isExam,
+                                summary: courseSummary(ac),
+                                weeks: bc.weeks.union(ac.weeks),
+                                fieldDiffs: diffs
+                            ))
                     }
                 case (.courseException(let be), .courseException(let ae)):
                     let parent = coursesById[ae.courseId]
@@ -453,15 +467,16 @@ public enum TimetableDiff {
                     var affected: Set<Int> = [be.week, ae.week]
                     if let nw = be.newWeek { affected.insert(nw) }
                     if let nw = ae.newWeek { affected.insert(nw) }
-                    entries.append(TimetableSyncDiffEntry(
-                        id: "ex-mod:\(ae.id)",
-                        kind: .modified,
-                        courseName: name,
-                        isExam: isExam,
-                        summary: "第\(ae.week)周调课更新",
-                        weeks: affected,
-                        fieldDiffs: buildExceptionFieldDiffs(parent: parent, ex: ae)
-                    ))
+                    entries.append(
+                        TimetableSyncDiffEntry(
+                            id: "ex-mod:\(ae.id)",
+                            kind: .modified,
+                            courseName: name,
+                            isExam: isExam,
+                            summary: "第\(ae.week)周调课更新",
+                            weeks: affected,
+                            fieldDiffs: buildExceptionFieldDiffs(parent: parent, ex: ae)
+                        ))
                 default:
                     break
                 }

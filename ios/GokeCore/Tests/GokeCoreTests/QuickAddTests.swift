@@ -71,10 +71,11 @@ struct QuickAddTests {
         #expect(mixedWithPlain.title == "交作业")
         #expect(mixedWithPlain.remindMinutesList == [0, 15])
         #expect(mixedWithPlain.remindPersistent)
-        #expect(mixedWithPlain.tokens == [
-            QuickToken(text: "重要提醒", kind: .remind),
-            QuickToken(text: "提醒", kind: .remind),
-        ])
+        #expect(
+            mixedWithPlain.tokens == [
+                QuickToken(text: "重要提醒", kind: .remind),
+                QuickToken(text: "提醒", kind: .remind),
+            ])
 
         let priorityColocated = QuickAddParser.parse("买牛奶 持续提醒!高", now: now)
         #expect(priorityColocated.title == "买牛奶")
@@ -275,12 +276,13 @@ struct QuickAddTests {
         #expect(r.tags == ["数学", "作业"])
         #expect(r.priority == 2)
 
-        let batch = QuickAddParser.parseLines("""
-        1. 完成实验报告 明天 提醒
-          - 整理数据
-          - 画图
-        2. 预习高数 /高等数学 !高
-        """, now: now)
+        let batch = QuickAddParser.parseLines(
+            """
+            1. 完成实验报告 明天 提醒
+              - 整理数据
+              - 画图
+            2. 预习高数 /高等数学 !高
+            """, now: now)
         #expect(batch.count == 4)
         #expect(batch[0].parentIndex == nil)
         #expect(batch[0].result.title == "完成实验报告")
@@ -298,8 +300,12 @@ struct QuickAddTests {
 
     @Test("CourseExpander nextOccurrence merges multi-slot courses and occurrence handles reschedule/cancel")
     func courseExpanderSessionLogic() {
-        let mon = Course(id: "c-mon", semesterId: sem.id, name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: Set(1...16))
-        let wed = Course(id: "c-wed", semesterId: sem.id, name: "高等数学", dayOfWeek: 3, startPeriod: 3, endPeriod: 4, weeks: Set(1...16))
+        let mon = Course(
+            id: "c-mon", semesterId: sem.id, name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2,
+            weeks: Set(1...16))
+        let wed = Course(
+            id: "c-wed", semesterId: sem.id, name: "高等数学", dayOfWeek: 3, startPeriod: 3, endPeriod: 4,
+            weeks: Set(1...16))
 
         let next = CourseExpander.nextOccurrence(
             semester: sem,
@@ -311,7 +317,9 @@ struct QuickAddTests {
         #expect(next?.date == LocalDate(year: 2026, month: 9, day: 2))
         #expect(next?.course.id == wed.id)
 
-        let course = Course(id: "c-prob", semesterId: sem.id, name: "概率论", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2, 3, 5])
+        let course = Course(
+            id: "c-prob", semesterId: sem.id, name: "概率论", dayOfWeek: 1, startPeriod: 1, endPeriod: 2,
+            weeks: [1, 2, 3, 5])
         let exMove = CourseException(
             id: "ex-move",
             courseId: course.id,
@@ -325,40 +333,63 @@ struct QuickAddTests {
         )
         let exCancel = CourseException(id: "ex-cancel", courseId: course.id, week: 5, type: .CANCEL)
 
-        let occ2 = CourseExpander.occurrence(semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 2)
+        let occ2 = CourseExpander.occurrence(
+            semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 2)
         #expect(occ2?.week == 2)
         #expect(occ2?.originalWeek == 2)
         #expect(occ2?.date == LocalDate(year: 2026, month: 9, day: 7))
 
-        let occ3 = CourseExpander.occurrence(semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 3)
+        let occ3 = CourseExpander.occurrence(
+            semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 3)
         #expect(occ3?.week == 4)
         #expect(occ3?.originalWeek == 3)
         #expect(occ3?.date == LocalDate(year: 2026, month: 9, day: 25))
         #expect(occ3?.room == "教3-301")
         #expect(occ3?.rescheduled == true)
 
-        #expect(CourseExpander.occurrence(semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 5) == nil)
-        #expect(CourseExpander.occurrence(semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 99) == nil)
+        #expect(
+            CourseExpander.occurrence(
+                semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 5)
+                == nil)
+        #expect(
+            CourseExpander.occurrence(
+                semester: sem, courses: [course], exceptions: [exMove, exCancel], courseId: course.id, originalWeek: 99)
+                == nil)
     }
 
     @Test("Pinned courseWeek task only matches its pinned slot and week, follows reschedule, and clears on cancel")
     func pinnedCourseWeekScoping() {
-        let mon = Course(id: "c-mon", semesterId: sem.id, name: "概率论", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: Set(1...16))
-        let fri = Course(id: "c-fri", semesterId: sem.id, name: "概率论", dayOfWeek: 5, startPeriod: 1, endPeriod: 2, weeks: Set(1...16))
+        let mon = Course(
+            id: "c-mon", semesterId: sem.id, name: "概率论", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: Set(1...16)
+        )
+        let fri = Course(
+            id: "c-fri", semesterId: sem.id, name: "概率论", dayOfWeek: 5, startPeriod: 1, endPeriod: 2, weeks: Set(1...16)
+        )
         let courses = [mon, fri]
-        let pinned = GokeTask(id: "t-pin", title: "交第一批作业").withCourseLink(courseId: mon.id, courseWeek: 14, dueBeforeNextClass: true)
+        let pinned = GokeTask(id: "t-pin", title: "交第一批作业").withCourseLink(
+            courseId: mon.id, courseWeek: 14, dueBeforeNextClass: true)
         #expect(pinned.courseWeek == 14)
 
         let nowWeek14 = LocalDateTime(year: 2026, month: 11, day: 30, hour: 8, minute: 0)
-        let counts = TaskLogic.occurrenceCounts([pinned], semester: sem, courses: courses, exceptions: [], now: nowWeek14)
+        let counts = TaskLogic.occurrenceCounts(
+            [pinned], semester: sem, courses: courses, exceptions: [], now: nowWeek14)
         #expect(counts == [TaskLogic.CourseOccurrenceKey(courseId: mon.id, originalWeek: 14): 1])
 
-        let occMon14 = CourseExpander.occurrence(semester: sem, courses: courses, exceptions: [], courseId: mon.id, originalWeek: 14)!
-        let occFri14 = CourseExpander.occurrence(semester: sem, courses: courses, exceptions: [], courseId: fri.id, originalWeek: 14)!
-        let occMon15 = CourseExpander.occurrence(semester: sem, courses: courses, exceptions: [], courseId: mon.id, originalWeek: 15)!
-        #expect(TaskLogic.matchesOccurrence(task: pinned, occurrence: occMon14, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
-        #expect(!TaskLogic.matchesOccurrence(task: pinned, occurrence: occFri14, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
-        #expect(!TaskLogic.matchesOccurrence(task: pinned, occurrence: occMon15, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
+        let occMon14 = CourseExpander.occurrence(
+            semester: sem, courses: courses, exceptions: [], courseId: mon.id, originalWeek: 14)!
+        let occFri14 = CourseExpander.occurrence(
+            semester: sem, courses: courses, exceptions: [], courseId: fri.id, originalWeek: 14)!
+        let occMon15 = CourseExpander.occurrence(
+            semester: sem, courses: courses, exceptions: [], courseId: mon.id, originalWeek: 15)!
+        #expect(
+            TaskLogic.matchesOccurrence(
+                task: pinned, occurrence: occMon14, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
+        #expect(
+            !TaskLogic.matchesOccurrence(
+                task: pinned, occurrence: occFri14, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
+        #expect(
+            !TaskLogic.matchesOccurrence(
+                task: pinned, occurrence: occMon15, semester: sem, courses: courses, exceptions: [], now: nowWeek14))
 
         let resched = CourseException(
             id: "ex-r",
@@ -370,32 +401,49 @@ struct QuickAddTests {
             newEndPeriod: 4
         )
         let nowWeek15 = LocalDateTime(year: 2026, month: 12, day: 7, hour: 10, minute: 0)
-        let movedOcc = CourseExpander.occurrence(semester: sem, courses: courses, exceptions: [resched], courseId: mon.id, originalWeek: 14)!
+        let movedOcc = CourseExpander.occurrence(
+            semester: sem, courses: courses, exceptions: [resched], courseId: mon.id, originalWeek: 14)!
         #expect(movedOcc.date == LocalDate(year: 2026, month: 12, day: 1))
-        #expect(TaskLogic.matchesOccurrence(task: pinned, occurrence: movedOcc, semester: sem, courses: courses, exceptions: [resched], now: nowWeek15))
-        #expect(TaskLogic.effectiveDue(task: pinned, semester: sem, courses: courses, exceptions: [resched], now: nowWeek15) == movedOcc.start)
+        #expect(
+            TaskLogic.matchesOccurrence(
+                task: pinned, occurrence: movedOcc, semester: sem, courses: courses, exceptions: [resched],
+                now: nowWeek15))
+        #expect(
+            TaskLogic.effectiveDue(task: pinned, semester: sem, courses: courses, exceptions: [resched], now: nowWeek15)
+                == movedOcc.start)
 
         let cancelled = CourseException(id: "ex-c", courseId: mon.id, week: 14, type: .CANCEL)
-        #expect(TaskLogic.occurrenceCounts([pinned], semester: sem, courses: courses, exceptions: [cancelled], now: nowWeek14).isEmpty)
+        #expect(
+            TaskLogic.occurrenceCounts(
+                [pinned], semester: sem, courses: courses, exceptions: [cancelled], now: nowWeek14
+            ).isEmpty)
     }
 
     @Test("Unpinned dueBeforeNextClass task attaches only to single next occurrence")
     func unpinnedNextOccurrenceScoping() {
-        let mon = Course(id: "c-mon", semesterId: sem.id, name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: Set(1...16))
-        let fri = Course(id: "c-fri", semesterId: sem.id, name: "高等数学", dayOfWeek: 5, startPeriod: 1, endPeriod: 2, weeks: Set(1...16))
+        let mon = Course(
+            id: "c-mon", semesterId: sem.id, name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2,
+            weeks: Set(1...16))
+        let fri = Course(
+            id: "c-fri", semesterId: sem.id, name: "高等数学", dayOfWeek: 5, startPeriod: 1, endPeriod: 2,
+            weeks: Set(1...16))
         let courses = [mon, fri]
         let unpinned = GokeTask(id: "t-unpinned", title: "预习", courseId: mon.id, dueBeforeNextClass: true)
 
         let tuesday = LocalDateTime(year: 2026, month: 9, day: 1, hour: 10, minute: 0)
-        let counts = TaskLogic.occurrenceCounts([unpinned], semester: sem, courses: courses, exceptions: [], now: tuesday)
+        let counts = TaskLogic.occurrenceCounts(
+            [unpinned], semester: sem, courses: courses, exceptions: [], now: tuesday)
         #expect(counts == [TaskLogic.CourseOccurrenceKey(courseId: fri.id, originalWeek: 1): 1])
     }
 
     @Test("forCourse groups same semester slots and isolates other semesters")
     func forCourseGrouping() {
-        let mon = Course(id: "c1", semesterId: sem.id, name: "数字逻辑", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2])
-        let thu = Course(id: "c2", semesterId: sem.id, name: " 数字逻辑 ", dayOfWeek: 4, startPeriod: 3, endPeriod: 4, weeks: [1, 2])
-        let nextSemCourse = Course(id: "c3", semesterId: otherSem.id, name: "数字逻辑", dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1])
+        let mon = Course(
+            id: "c1", semesterId: sem.id, name: "数字逻辑", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2])
+        let thu = Course(
+            id: "c2", semesterId: sem.id, name: " 数字逻辑 ", dayOfWeek: 4, startPeriod: 3, endPeriod: 4, weeks: [1, 2])
+        let nextSemCourse = Course(
+            id: "c3", semesterId: otherSem.id, name: "数字逻辑", dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1])
 
         let tasks = [
             GokeTask(id: "t1", title: "交预习报告", courseId: mon.id),
@@ -408,7 +456,10 @@ struct QuickAddTests {
         let courses = [mon, thu, nextSemCourse]
 
         #expect(TaskLogic.forCourse(tasks, courses: courses, target: mon).map(\.id) == ["t1", "t2"])
-        #expect(TaskLogic.forCourse(tasks, courses: courses, target: thu, includeDone: true).map(\.id) == ["t1", "t2", "t3"])
+        #expect(
+            TaskLogic.forCourse(tasks, courses: courses, target: thu, includeDone: true).map(\.id) == [
+                "t1", "t2", "t3",
+            ])
         #expect(TaskLogic.forCourse(tasks, courses: courses, target: nextSemCourse).map(\.id) == ["t6"])
     }
 }
@@ -553,7 +604,8 @@ struct QuickAddTokenSpanAndRewriteTests {
         let removed = QuickAddParser.toggleTag(current: base, tokens: parsed.tokens, tag: "重要")
         #expect(removed.text == "交作业 @考试")
 
-        let added = QuickAddParser.toggleTag(current: "交作业 @考试", tokens: QuickAddParser.parse("交作业 @考试", now: now).tokens, tag: "复习")
+        let added = QuickAddParser.toggleTag(
+            current: "交作业 @考试", tokens: QuickAddParser.parse("交作业 @考试", now: now).tokens, tag: "复习")
         #expect(added.text == "交作业 @考试 @复习 ")
     }
 

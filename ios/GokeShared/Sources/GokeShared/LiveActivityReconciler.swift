@@ -1,10 +1,10 @@
 import Foundation
 import GokeCoreModel
 #if canImport(ActivityKit)
-import ActivityKit
+    import ActivityKit
 #endif
 #if canImport(os)
-import os
+    import os
 #endif
 
 /// Cross-platform dismissal policy mirroring `ActivityUIDismissalPolicy`.
@@ -30,9 +30,9 @@ public actor LiveActivityReconciler {
     /// Returns whether Live Activities are authorized for Goke in iOS Settings.
     public func areActivitiesEnabled() -> Bool {
         #if canImport(ActivityKit)
-        return ActivityAuthorizationInfo().areActivitiesEnabled
+            return ActivityAuthorizationInfo().areActivitiesEnabled
         #else
-        return false
+            return false
         #endif
     }
 
@@ -48,18 +48,18 @@ public actor LiveActivityReconciler {
     /// Returns the `courseId` currently displayed in an active Live Activity, if any.
     public func activeCourseId() -> String? {
         #if canImport(ActivityKit)
-        return Activity<GokeClassActivityAttributes>.activities.first?.content.state.courseId
+            return Activity<GokeClassActivityAttributes>.activities.first?.content.state.courseId
         #else
-        return nil
+            return nil
         #endif
     }
 
     /// Returns the `sessionDate` (`YYYY-MM-DD`) of the active day-session Live Activity, if any.
     public func activeSessionDate() -> String? {
         #if canImport(ActivityKit)
-        return Activity<GokeClassActivityAttributes>.activities.first?.attributes.sessionDate
+            return Activity<GokeClassActivityAttributes>.activities.first?.attributes.sessionDate
         #else
-        return nil
+            return nil
         #endif
     }
 
@@ -109,107 +109,111 @@ public actor LiveActivityReconciler {
     ) async -> String? {
         lastError = nil
         #if canImport(ActivityKit)
-        let isEnabled = enabled ?? isUserEnabled(in: container)
-        guard isEnabled else {
-            await endAll(dismissalPolicy: .immediate)
-            return nil
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            return nil
-        }
-
-        let todayPrefix = "\(now.date):"
-        var activeDismissalKey = dismissedCourseKey(in: container)
-        if let existingKey = activeDismissalKey, !existingKey.hasPrefix(todayPrefix) {
-            clearDismissal(in: container)
-            activeDismissalKey = nil
-        }
-
-        guard let resolved = LiveClassStateMachine.resolve(
-            snapshot: snapshot,
-            now: now,
-            policy: policy,
-            dismissedCourseKey: activeDismissalKey
-        ) else {
-            await endAll(dismissalPolicy: .immediate)
-            return nil
-        }
-
-        // Auto-clear an older dismissal key once the schedule advances to a different course.
-        if let existingKey = activeDismissalKey, existingKey != resolved.dismissalKey {
-            clearDismissal(in: container)
-        }
-
-        let sessionDate = resolved.sessionDate.description
-        let attributes = GokeClassActivityAttributes(
-            sessionDate: sessionDate,
-            weekNumber: resolved.weekNumber
-        )
-        let state = GokeClassActivityState(resolved: resolved, timeZone: timeZone)
-        let staleDate = resolved.staleAt?.toDate(in: timeZone)
-        let content = ActivityContent(
-            state: state,
-            staleDate: staleDate,
-            relevanceScore: resolved.relevanceScore
-        )
-
-        let existing = Activity<GokeClassActivityAttributes>.activities
-        let dayMatch = existing.first(where: { $0.attributes.sessionDate == sessionDate })
-
-        if resolved.phase == .dayCompleted {
-            for other in existing where other.id != dayMatch?.id {
-                await other.end(nil, dismissalPolicy: .immediate)
+            let isEnabled = enabled ?? isUserEnabled(in: container)
+            guard isEnabled else {
+                await endAll(dismissalPolicy: .immediate)
+                return nil
             }
-            if let dayMatch {
-                let policy: ActivityUIDismissalPolicy = resolved.dismissalAt
-                    .map { .after($0.toDate(in: timeZone)) } ?? .immediate
-                await dayMatch.end(content, dismissalPolicy: policy)
-                return dayMatch.id
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+                return nil
             }
-            return nil
-        }
 
-        if let dayMatch {
-            for other in existing where other.id != dayMatch.id {
-                await other.end(nil, dismissalPolicy: .immediate)
+            let todayPrefix = "\(now.date):"
+            var activeDismissalKey = dismissedCourseKey(in: container)
+            if let existingKey = activeDismissalKey, !existingKey.hasPrefix(todayPrefix) {
+                clearDismissal(in: container)
+                activeDismissalKey = nil
             }
-            if dayMatch.content.state == state,
-               dayMatch.content.staleDate == staleDate,
-               dayMatch.content.relevanceScore == resolved.relevanceScore {
-                return dayMatch.id
+
+            guard
+                let resolved = LiveClassStateMachine.resolve(
+                    snapshot: snapshot,
+                    now: now,
+                    policy: policy,
+                    dismissedCourseKey: activeDismissalKey
+                )
+            else {
+                await endAll(dismissalPolicy: .immediate)
+                return nil
             }
-            await dayMatch.update(content)
-            return dayMatch.id
-        }
 
-        // End stale activities from prior days before deciding whether to start a new one.
-        for stale in existing {
-            await stale.end(nil, dismissalPolicy: .immediate)
-        }
+            // Auto-clear an older dismissal key once the schedule advances to a different course.
+            if let existingKey = activeDismissalKey, existingKey != resolved.dismissalKey {
+                clearDismissal(in: container)
+            }
 
-        guard allowStartNew else {
-            return nil
-        }
-
-        do {
-            let created = try Activity<GokeClassActivityAttributes>.request(
-                attributes: attributes,
-                content: content,
-                pushType: nil
+            let sessionDate = resolved.sessionDate.description
+            let attributes = GokeClassActivityAttributes(
+                sessionDate: sessionDate,
+                weekNumber: resolved.weekNumber
             )
-            return created.id
-        } catch {
-            let nsError = error as NSError
-            let message = "\(nsError.domain) (\(nsError.code)): \(nsError.localizedDescription)"
-            lastError = message
-            #if canImport(os)
-            Logger(subsystem: "app.goke.ios", category: "LiveActivity")
-                .error("Failed to request Live Activity: \(message, privacy: .public)")
-            #endif
-            return nil
-        }
+            let state = GokeClassActivityState(resolved: resolved, timeZone: timeZone)
+            let staleDate = resolved.staleAt?.toDate(in: timeZone)
+            let content = ActivityContent(
+                state: state,
+                staleDate: staleDate,
+                relevanceScore: resolved.relevanceScore
+            )
+
+            let existing = Activity<GokeClassActivityAttributes>.activities
+            let dayMatch = existing.first(where: { $0.attributes.sessionDate == sessionDate })
+
+            if resolved.phase == .dayCompleted {
+                for other in existing where other.id != dayMatch?.id {
+                    await other.end(nil, dismissalPolicy: .immediate)
+                }
+                if let dayMatch {
+                    let policy: ActivityUIDismissalPolicy =
+                        resolved.dismissalAt
+                        .map { .after($0.toDate(in: timeZone)) } ?? .immediate
+                    await dayMatch.end(content, dismissalPolicy: policy)
+                    return dayMatch.id
+                }
+                return nil
+            }
+
+            if let dayMatch {
+                for other in existing where other.id != dayMatch.id {
+                    await other.end(nil, dismissalPolicy: .immediate)
+                }
+                if dayMatch.content.state == state,
+                    dayMatch.content.staleDate == staleDate,
+                    dayMatch.content.relevanceScore == resolved.relevanceScore
+                {
+                    return dayMatch.id
+                }
+                await dayMatch.update(content)
+                return dayMatch.id
+            }
+
+            // End stale activities from prior days before deciding whether to start a new one.
+            for stale in existing {
+                await stale.end(nil, dismissalPolicy: .immediate)
+            }
+
+            guard allowStartNew else {
+                return nil
+            }
+
+            do {
+                let created = try Activity<GokeClassActivityAttributes>.request(
+                    attributes: attributes,
+                    content: content,
+                    pushType: nil
+                )
+                return created.id
+            } catch {
+                let nsError = error as NSError
+                let message = "\(nsError.domain) (\(nsError.code)): \(nsError.localizedDescription)"
+                lastError = message
+                #if canImport(os)
+                    Logger(subsystem: "app.goke.ios", category: "LiveActivity")
+                        .error("Failed to request Live Activity: \(message, privacy: .public)")
+                #endif
+                return nil
+            }
         #else
-        return nil
+            return nil
         #endif
     }
 
@@ -217,13 +221,13 @@ public actor LiveActivityReconciler {
     /// so the next background refresh won't resurrect the same class.
     public func dismissActive(in container: AppGroupContainer = .shared) async {
         #if canImport(ActivityKit)
-        if let active = Activity<GokeClassActivityAttributes>.activities.first {
-            recordDismissal(
-                sessionDate: active.attributes.sessionDate,
-                courseId: active.content.state.courseId,
-                in: container
-            )
-        }
+            if let active = Activity<GokeClassActivityAttributes>.activities.first {
+                recordDismissal(
+                    sessionDate: active.attributes.sessionDate,
+                    courseId: active.content.state.courseId,
+                    in: container
+                )
+            }
         #endif
         await endAll(dismissalPolicy: .immediate)
     }
@@ -231,22 +235,23 @@ public actor LiveActivityReconciler {
     /// Ends all active Goke class Live Activities with the given dismissal policy.
     public func endAll(dismissalPolicy: LiveActivityDismissalMode = .immediate) async {
         #if canImport(ActivityKit)
-        let uiPolicy: ActivityUIDismissalPolicy = switch dismissalPolicy {
-        case .immediate:
-            .immediate
-        case .after(let date):
-            .after(date)
-        }
-        for activity in Activity<GokeClassActivityAttributes>.activities {
-            var endedState = activity.content.state
-            endedState.phase = .ended
-            let finalContent = ActivityContent(
-                state: endedState,
-                staleDate: nil,
-                relevanceScore: 0
-            )
-            await activity.end(finalContent, dismissalPolicy: uiPolicy)
-        }
+            let uiPolicy: ActivityUIDismissalPolicy =
+                switch dismissalPolicy {
+                case .immediate:
+                    .immediate
+                case .after(let date):
+                    .after(date)
+                }
+            for activity in Activity<GokeClassActivityAttributes>.activities {
+                var endedState = activity.content.state
+                endedState.phase = .ended
+                let finalContent = ActivityContent(
+                    state: endedState,
+                    staleDate: nil,
+                    relevanceScore: 0
+                )
+                await activity.end(finalContent, dismissalPolicy: uiPolicy)
+            }
         #endif
     }
 }

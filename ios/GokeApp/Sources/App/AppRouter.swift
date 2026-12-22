@@ -402,12 +402,13 @@ public final class AppRouter {
             if let id = targetId, !id.isEmpty {
                 if id.lowercased() == "new" {
                     let parsedDate = queryValue("date").flatMap(LocalDate.parse)
-                    present(.todoEdit(
-                        taskId: nil,
-                        initialTitle: queryValue("title"),
-                        initialDate: parsedDate,
-                        courseId: queryValue("courseId")
-                    ))
+                    present(
+                        .todoEdit(
+                            taskId: nil,
+                            initialTitle: queryValue("title"),
+                            initialDate: parsedDate,
+                            courseId: queryValue("courseId")
+                        ))
                 } else {
                     present(.todoEdit(taskId: id))
                 }
@@ -419,12 +420,13 @@ public final class AppRouter {
             if let id = targetId, !id.isEmpty {
                 if id.lowercased() == "new" {
                     let parsedDate = queryValue("date").flatMap(LocalDate.parse)
-                    present(.todoEdit(
-                        taskId: nil,
-                        initialTitle: queryValue("title"),
-                        initialDate: parsedDate,
-                        courseId: queryValue("courseId")
-                    ))
+                    present(
+                        .todoEdit(
+                            taskId: nil,
+                            initialTitle: queryValue("title"),
+                            initialDate: parsedDate,
+                            courseId: queryValue("courseId")
+                        ))
                 } else {
                     present(.todoEdit(taskId: id))
                 }
@@ -448,17 +450,19 @@ public final class AppRouter {
         case "add", "quickadd":
             let parsedDate = queryValue("date").flatMap(LocalDate.parse)
             if let rawText = queryValue("text") {
-                let rawLines = rawText
+                let rawLines =
+                    rawText
                     .components(separatedBy: .newlines)
                     .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 if rawLines.count > 1 {
                     selectTab(.todo, popToRoot: false)
                     present(.batchAdd(lines: rawLines))
                 } else {
-                    present(.quickAdd(
-                        initialText: rawLines.first?.trimmingCharacters(in: .whitespacesAndNewlines),
-                        initialDate: parsedDate
-                    ))
+                    present(
+                        .quickAdd(
+                            initialText: rawLines.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+                            initialDate: parsedDate
+                        ))
                 }
             } else {
                 present(.quickAdd(initialDate: parsedDate))

@@ -3,10 +3,10 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 
 // MARK: - HotWaterView (智慧热水)
@@ -127,8 +127,8 @@ public struct HotWaterView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("智慧热水")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             if state.isBound {
@@ -215,11 +215,11 @@ public struct HotWaterView: View {
         .alert("未开启通知权限", isPresented: $showNotifyDeniedAlert) {
             Button("取消", role: .cancel) {}
             #if canImport(UIKit)
-            Button("前往系统设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+                Button("前往系统设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
                 }
-            }
             #endif
         } message: {
             Text("系统通知权限已关闭，请前往系统设置开启后再启用洗浴结算通知。")
@@ -268,8 +268,8 @@ public struct HotWaterView: View {
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: .phone)
                             #if os(iOS)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
+                                .keyboardType(.phonePad)
+                                .textContentType(.telephoneNumber)
                             #endif
                             .foregroundStyle(theme.ink)
                     }
@@ -278,7 +278,7 @@ public struct HotWaterView: View {
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: .password)
                             #if os(iOS)
-                            .textContentType(.password)
+                                .textContentType(.password)
                             #endif
                             .foregroundStyle(theme.ink)
                             .submitLabel(.go)
@@ -295,8 +295,8 @@ public struct HotWaterView: View {
                             .multilineTextAlignment(.trailing)
                             .focused($focusedField, equals: .phone)
                             #if os(iOS)
-                            .keyboardType(.phonePad)
-                            .textContentType(.telephoneNumber)
+                                .keyboardType(.phonePad)
+                                .textContentType(.telephoneNumber)
                             #endif
                             .foregroundStyle(theme.ink)
                     }
@@ -306,8 +306,8 @@ public struct HotWaterView: View {
                                 .multilineTextAlignment(.trailing)
                                 .focused($focusedField, equals: .smsCode)
                                 #if os(iOS)
-                                .keyboardType(.numberPad)
-                                .textContentType(.oneTimeCode)
+                                    .keyboardType(.numberPad)
+                                    .textContentType(.oneTimeCode)
                                 #endif
                                 .foregroundStyle(theme.ink)
                             Button {
@@ -340,7 +340,7 @@ public struct HotWaterView: View {
                             .focused($focusedField, equals: .userId)
                             .autocorrectionDisabled()
                             #if os(iOS)
-                            .textInputAutocapitalization(.never)
+                                .textInputAutocapitalization(.never)
                             #endif
                             .foregroundStyle(theme.ink)
                     }
@@ -350,7 +350,7 @@ public struct HotWaterView: View {
                             .focused($focusedField, equals: .uuid)
                             .autocorrectionDisabled()
                             #if os(iOS)
-                            .textInputAutocapitalization(.never)
+                                .textInputAutocapitalization(.never)
                             #endif
                             .foregroundStyle(theme.ink)
                             .submitLabel(.go)
@@ -625,14 +625,14 @@ public struct HotWaterView: View {
             }
             Spacer(minLength: 4)
             #if canImport(UIKit)
-            Button("去设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+                Button("去设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
                 }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
             #endif
         }
     }
@@ -817,7 +817,7 @@ public struct HotWaterView: View {
             if code == .networkError || code == .bleError {
                 Button {
                     #if canImport(UIKit)
-                    UIPasteboard.general.string = "\(message) [\(code.rawValue):\(detail)]"
+                        UIPasteboard.general.string = "\(message) [\(code.rawValue):\(detail)]"
                     #endif
                     actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                 } label: {
@@ -896,25 +896,26 @@ public struct HotWaterView: View {
 
     private func requestNotificationPermissionIfNeeded() {
         #if canImport(UserNotifications)
-        Task {
-            let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            switch settings.authorizationStatus {
-            case .denied:
-                client.updateShowerNotifyEnabled(false)
-                showNotifyDeniedAlert = true
-            case .notDetermined:
-                let granted = (try? await center.requestAuthorization(
-                    options: [.alert, .sound, .badge]
-                )) ?? false
-                if !granted {
+            Task {
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                switch settings.authorizationStatus {
+                case .denied:
                     client.updateShowerNotifyEnabled(false)
                     showNotifyDeniedAlert = true
+                case .notDetermined:
+                    let granted =
+                        (try? await center.requestAuthorization(
+                            options: [.alert, .sound, .badge]
+                        )) ?? false
+                    if !granted {
+                        client.updateShowerNotifyEnabled(false)
+                        showNotifyDeniedAlert = true
+                    }
+                default:
+                    break
                 }
-            default:
-                break
             }
-        }
         #endif
     }
 }
@@ -940,10 +941,10 @@ public struct HotWaterBillsView: View {
         var loaded: Bool = false
         var loading: Bool = false
         var orders: [HotWaterOrder] = []
-        var totalAmount: Double? = nil
+        var totalAmount: Double?
         var hasMore: Bool = false
         var pageIndex: Int = 1
-        var error: HotWaterErrorCode? = nil
+        var error: HotWaterErrorCode?
     }
 
     @Environment(\.gokeTheme) private var theme
@@ -1088,8 +1089,8 @@ public struct HotWaterBillsView: View {
         .gokeRootScreen(background: .grouped)
         .navigationTitle("账单")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .refreshable {
             localRecords = client.cachedShowerRecords()
@@ -1218,8 +1219,8 @@ private enum HotWaterUIFormat {
         balanceYuan: Double? = nil
     ) -> String {
         if code == .authFailed,
-           !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           detail.unicodeScalars.contains(where: { $0.value > 127 })
+            !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            detail.unicodeScalars.contains(where: { $0.value > 127 })
         {
             return detail
         }

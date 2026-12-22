@@ -73,7 +73,8 @@ public enum RecurrenceEngine {
         case .MONTHLY:
             let days = (rule.byDays.isEmpty ? [anchor.day] : rule.byDays.sorted())
             let anchorMonthStart = anchor.withDayOfMonth(1)
-            var k = canFastForward ? max(0, ((from.year - anchor.year) * 12 + (from.month - anchor.month)) / interval) : 0
+            var k =
+                canFastForward ? max(0, ((from.year - anchor.year) * 12 + (from.month - anchor.month)) / interval) : 0
             outer: while iter < maxIterations {
                 iter += 1
                 let m = anchorMonthStart.addingMonths(k * interval)
@@ -114,6 +115,7 @@ public enum RecurrenceEngine {
         anchor: LocalDate,
         after: LocalDate
     ) -> LocalDate? {
-        expandDates(rule: rule, anchor: anchor, from: after.addingDays(1), to: after.addingYears(8), maxResults: 1).first
+        expandDates(rule: rule, anchor: anchor, from: after.addingDays(1), to: after.addingYears(8), maxResults: 1)
+            .first
     }
 }

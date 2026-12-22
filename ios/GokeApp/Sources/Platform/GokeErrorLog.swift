@@ -117,7 +117,8 @@ public actor GokeErrorLog {
         if let fileURL {
             self.fileURL = fileURL
         } else {
-            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            let base =
+                fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? AppGroupContainer.shared.rootURL
             let dir = base.appendingPathComponent("GokeDiagnostics", isDirectory: true)
             self.fileURL = dir.appendingPathComponent("error-log.json", isDirectory: false)
@@ -255,10 +256,10 @@ public actor GokeErrorLog {
         ensureLoaded()
         let current = entriesCache ?? []
         if let latest = current.first,
-           !latest.acknowledged,
-           latest.source == source,
-           latest.summary == summary,
-           (0...Self.dedupWindowMillis).contains(nowMillis - latest.timestampMillis)
+            !latest.acknowledged,
+            latest.source == source,
+            latest.summary == summary,
+            (0...Self.dedupWindowMillis).contains(nowMillis - latest.timestampMillis)
         {
             return nil
         }
@@ -280,8 +281,8 @@ public actor GokeErrorLog {
     private func ensureLoaded() {
         guard entriesCache == nil else { return }
         guard let data = try? Data(contentsOf: fileURL),
-              !data.isEmpty,
-              let decoded = try? decoder.decode([GokeErrorEntry].self, from: data)
+            !data.isEmpty,
+            let decoded = try? decoder.decode([GokeErrorEntry].self, from: data)
         else {
             entriesCache = []
             return
@@ -318,7 +319,8 @@ public actor GokeErrorLog {
         ]
         if !rawDetail.isEmpty {
             let maxChars = 4000
-            let clipped = rawDetail.count > maxChars
+            let clipped =
+                rawDetail.count > maxChars
                 ? String(rawDetail.prefix(maxChars)) + "\n... (truncated)"
                 : rawDetail
             lines.append("")

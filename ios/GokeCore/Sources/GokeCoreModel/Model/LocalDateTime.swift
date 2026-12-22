@@ -144,7 +144,7 @@ public struct LocalDate: Sendable, Hashable, Comparable, Codable, CustomStringCo
         guard start < end else { return nil }
         var idx = start
         var negative = false
-        if buf[idx] == 45 { // '-'
+        if buf[idx] == 45 {  // '-'
             negative = true
             idx += 1
             guard idx < end else { return nil }
@@ -163,7 +163,9 @@ public struct LocalDate: Sendable, Hashable, Comparable, Codable, CustomStringCo
         return negative ? -value : value
     }
 
-    fileprivate static func parseUTF8(_ buf: UnsafeBufferPointer<UInt8>, start rawStart: Int, end rawEnd: Int) -> LocalDate? {
+    fileprivate static func parseUTF8(_ buf: UnsafeBufferPointer<UInt8>, start rawStart: Int, end rawEnd: Int)
+        -> LocalDate?
+    {
         var s = rawStart
         var e = rawEnd
         while s < e && isASCIIWhitespace(buf[s]) { s += 1 }
@@ -179,8 +181,8 @@ public struct LocalDate: Sendable, Hashable, Comparable, Codable, CustomStringCo
             }
             if allDigits {
                 guard let y = parseASCIIInt(buf, start: s, end: s + 4),
-                      let m = parseASCIIInt(buf, start: s + 4, end: s + 6),
-                      let d = parseASCIIInt(buf, start: s + 6, end: s + 8)
+                    let m = parseASCIIInt(buf, start: s + 4, end: s + 6),
+                    let d = parseASCIIInt(buf, start: s + 6, end: s + 8)
                 else { return nil }
                 return LocalDate(validatingYear: y, month: m, day: d)
             }
@@ -192,16 +194,14 @@ public struct LocalDate: Sendable, Hashable, Comparable, Codable, CustomStringCo
         if i < e && buf[i] == 45 { i += 1 }
         while i < e {
             if buf[i] == 45 {
-                if firstDash < 0 { firstDash = i }
-                else if secondDash < 0 { secondDash = i }
-                else { return nil }
+                if firstDash < 0 { firstDash = i } else if secondDash < 0 { secondDash = i } else { return nil }
             }
             i += 1
         }
         guard firstDash > s, secondDash > firstDash + 1, secondDash + 1 < e else { return nil }
         guard let y = parseASCIIInt(buf, start: s, end: firstDash),
-              let m = parseASCIIInt(buf, start: firstDash + 1, end: secondDash),
-              let d = parseASCIIInt(buf, start: secondDash + 1, end: e)
+            let m = parseASCIIInt(buf, start: firstDash + 1, end: secondDash),
+            let d = parseASCIIInt(buf, start: secondDash + 1, end: e)
         else { return nil }
         return LocalDate(validatingYear: y, month: m, day: d)
     }
@@ -239,10 +239,10 @@ public struct LocalDate: Sendable, Hashable, Comparable, Codable, CustomStringCo
             buf[1] = UInt8(48 + (year / 100) % 10)
             buf[2] = UInt8(48 + (year / 10) % 10)
             buf[3] = UInt8(48 + year % 10)
-            buf[4] = 45 // '-'
+            buf[4] = 45  // '-'
             buf[5] = UInt8(48 + (month / 10) % 10)
             buf[6] = UInt8(48 + month % 10)
-            buf[7] = 45 // '-'
+            buf[7] = 45  // '-'
             buf[8] = UInt8(48 + (day / 10) % 10)
             buf[9] = UInt8(48 + day % 10)
             return 10
@@ -295,7 +295,9 @@ public struct LocalTime: Sendable, Hashable, Comparable, Codable, CustomStringCo
     public var totalMinutes: Int { hour * 60 + minute }
     public var totalSeconds: Int { hour * 3600 + minute * 60 + second }
 
-    fileprivate static func parseUTF8(_ buf: UnsafeBufferPointer<UInt8>, start rawStart: Int, end rawEnd: Int) -> LocalTime? {
+    fileprivate static func parseUTF8(_ buf: UnsafeBufferPointer<UInt8>, start rawStart: Int, end rawEnd: Int)
+        -> LocalTime?
+    {
         var s = rawStart
         var e = rawEnd
         while s < e && LocalDate.isASCIIWhitespace(buf[s]) { s += 1 }
@@ -303,7 +305,7 @@ public struct LocalTime: Sendable, Hashable, Comparable, Codable, CustomStringCo
         // Strip fractional seconds if present (e.g. "08:30:00.123")
         var dot = s
         while dot < e {
-            if buf[dot] == 46 { // '.'
+            if buf[dot] == 46 {  // '.'
                 e = dot
                 break
             }
@@ -313,24 +315,22 @@ public struct LocalTime: Sendable, Hashable, Comparable, Codable, CustomStringCo
         var secondColon = -1
         var i = s
         while i < e {
-            if buf[i] == 58 { // ':'
-                if firstColon < 0 { firstColon = i }
-                else if secondColon < 0 { secondColon = i }
-                else { return nil }
+            if buf[i] == 58 {  // ':'
+                if firstColon < 0 { firstColon = i } else if secondColon < 0 { secondColon = i } else { return nil }
             }
             i += 1
         }
         guard firstColon > s, firstColon + 1 < e else { return nil }
         if secondColon < 0 {
             guard let h = LocalDate.parseASCIIInt(buf, start: s, end: firstColon),
-                  let m = LocalDate.parseASCIIInt(buf, start: firstColon + 1, end: e)
+                let m = LocalDate.parseASCIIInt(buf, start: firstColon + 1, end: e)
             else { return nil }
             return LocalTime(validatingHour: h, minute: m, second: 0)
         } else {
             guard secondColon > firstColon + 1, secondColon + 1 < e,
-                  let h = LocalDate.parseASCIIInt(buf, start: s, end: firstColon),
-                  let m = LocalDate.parseASCIIInt(buf, start: firstColon + 1, end: secondColon),
-                  let sec = LocalDate.parseASCIIInt(buf, start: secondColon + 1, end: e)
+                let h = LocalDate.parseASCIIInt(buf, start: s, end: firstColon),
+                let m = LocalDate.parseASCIIInt(buf, start: firstColon + 1, end: secondColon),
+                let sec = LocalDate.parseASCIIInt(buf, start: secondColon + 1, end: e)
             else { return nil }
             return LocalTime(validatingHour: h, minute: m, second: sec)
         }
@@ -354,7 +354,7 @@ public struct LocalTime: Sendable, Hashable, Comparable, Codable, CustomStringCo
             return String(unsafeUninitializedCapacity: 5) { buf in
                 buf[0] = UInt8(48 + (hour / 10) % 10)
                 buf[1] = UInt8(48 + hour % 10)
-                buf[2] = 58 // ':'
+                buf[2] = 58  // ':'
                 buf[3] = UInt8(48 + (minute / 10) % 10)
                 buf[4] = UInt8(48 + minute % 10)
                 return 5
@@ -363,10 +363,10 @@ public struct LocalTime: Sendable, Hashable, Comparable, Codable, CustomStringCo
         return String(unsafeUninitializedCapacity: 8) { buf in
             buf[0] = UInt8(48 + (hour / 10) % 10)
             buf[1] = UInt8(48 + hour % 10)
-            buf[2] = 58 // ':'
+            buf[2] = 58  // ':'
             buf[3] = UInt8(48 + (minute / 10) % 10)
             buf[4] = UInt8(48 + minute % 10)
-            buf[5] = 58 // ':'
+            buf[5] = 58  // ':'
             buf[6] = UInt8(48 + (second / 10) % 10)
             buf[7] = UInt8(48 + second % 10)
             return 8
@@ -491,7 +491,7 @@ public struct LocalDateTime: Sendable, Hashable, Comparable, Codable, CustomStri
             var i = s
             while i < e {
                 let b = buf[i]
-                if b == 84 || b == 32 { // 'T' or ' '
+                if b == 84 || b == 32 {  // 'T' or ' '
                     sep = i
                     break
                 }
@@ -499,7 +499,7 @@ public struct LocalDateTime: Sendable, Hashable, Comparable, Codable, CustomStri
             }
             if sep >= 0 {
                 guard let d = LocalDate.parseUTF8(buf, start: s, end: sep),
-                      let t = LocalTime.parseUTF8(buf, start: sep + 1, end: e)
+                    let t = LocalTime.parseUTF8(buf, start: sep + 1, end: e)
                 else { return nil }
                 return LocalDateTime(date: d, time: t)
             }

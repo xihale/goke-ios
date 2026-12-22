@@ -4,7 +4,8 @@ import Foundation
 /// `JxfwSyncMapper`, and `GokeWidgetExtension` without pulling in JXFW networking/parsing.
 public enum ExamTextHelper {
     private static let examRemarkIncludeRegex = try! NSRegularExpression(
-        pattern: #"考试|测验|小测|机考|机试|笔试|口试|补考|重考|缓考|随堂考|结课考|实验考|(?:期中|期末|随堂|结课)(?:测试|考核)|实验考核|\b(?:midterm|final\s+exam|quiz)\b"#,
+        pattern:
+            #"考试|测验|小测|机考|机试|笔试|口试|补考|重考|缓考|随堂考|结课考|实验考|(?:期中|期末|随堂|结课)(?:测试|考核)|实验考核|\b(?:midterm|final\s+exam|quiz)\b"#,
         options: [.caseInsensitive]
     )
     private static let examRemarkExcludeRegex = try! NSRegularExpression(
@@ -22,7 +23,8 @@ public enum ExamTextHelper {
 
     /// Normalizes a course/exam name by stripping exam prefixes/suffixes, brackets, and whitespace.
     public static func normalizeCourseNameForExam(_ raw: String) -> String {
-        var s = raw
+        var s =
+            raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "（", with: "(")
             .replacingOccurrences(of: "）", with: ")")
@@ -61,7 +63,7 @@ public enum ExamTextHelper {
         let ns = note as NSString
         let range = NSRange(location: 0, length: ns.length)
         guard let match = examSeatRegex.firstMatch(in: note, range: range),
-              match.numberOfRanges > 1
+            match.numberOfRanges > 1
         else {
             return nil
         }

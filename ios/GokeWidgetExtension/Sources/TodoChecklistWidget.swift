@@ -66,7 +66,7 @@ struct ToggleWidgetTaskIntent: AppIntent {
         let settings = container.readAppSettings(fallback: existingPayload?.settings ?? .default)
         let updated: AppSnapshot
         if let existing = existingPayload,
-           abs(nowMillis - existing.generatedAtMillis) <= LaunchTimetableCache.defaultMaxAgeMillis
+            abs(nowMillis - existing.generatedAtMillis) <= LaunchTimetableCache.defaultMaxAgeMillis
         {
             updated = existing.snapshot
                 .putBatch(upserts)
@@ -79,7 +79,8 @@ struct ToggleWidgetTaskIntent: AppIntent {
             try? container.writeLaunchTimetableCache(from: updated, now: nowDate)
         }
 
-        let affectedKinds = target.courseId != nil
+        let affectedKinds =
+            target.courseId != nil
             ? GokeWidgetKind.courseTaskKinds
             : GokeWidgetKind.taskKinds
         _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
@@ -221,7 +222,8 @@ private struct TodoChecklistWidgetView: View {
                     Spacer(minLength: 4)
                     if let due = resolvedDue {
                         let hasTime = task.dueHasTime || task.dueBeforeNextClass
-                        let label = hasTime && due.date == entry.localNow.date
+                        let label =
+                            hasTime && due.date == entry.localNow.date
                             ? WidgetFormat.hhmm(due.time)
                             : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
                         Text(label)

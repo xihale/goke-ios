@@ -3,10 +3,10 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(EventKit)
-import EventKit
+    import EventKit
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Local Helpers
@@ -22,9 +22,9 @@ private enum SyncCalendarStorageKeys {
 private enum SyncUIHelpers {
     static func openAppSettings() {
         #if canImport(UIKit)
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
-        }
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
         #endif
     }
 
@@ -196,10 +196,12 @@ public struct CalendarSyncView: View {
 
             if let result = lastSyncResult {
                 LabeledContent("上次同步") {
-                    Text("推送 \(result.pushedAdded + result.pushedUpdated) · 拉取 \(result.pulledAdded + result.pulledUpdated)")
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.accent)
+                    Text(
+                        "推送 \(result.pushedAdded + result.pushedUpdated) · 拉取 \(result.pulledAdded + result.pulledUpdated)"
+                    )
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.accent)
                 }
             }
         } footer: {
@@ -346,17 +348,19 @@ public struct CalendarSyncView: View {
     private var sourceCalendarsSection: some View {
         Section {
             ForEach(calendars, id: \.id) { cal in
-                Toggle(isOn: Binding(
-                    get: { selectedSourceIds.contains(cal.id) },
-                    set: { isIncluded in
-                        if isIncluded {
-                            selectedSourceIds.insert(cal.id)
-                        } else {
-                            selectedSourceIds.remove(cal.id)
+                Toggle(
+                    isOn: Binding(
+                        get: { selectedSourceIds.contains(cal.id) },
+                        set: { isIncluded in
+                            if isIncluded {
+                                selectedSourceIds.insert(cal.id)
+                            } else {
+                                selectedSourceIds.remove(cal.id)
+                            }
+                            persistSelection()
                         }
-                        persistSelection()
-                    }
-                )) {
+                    )
+                ) {
                     HStack(spacing: GokeSpacing.sm) {
                         Image(systemName: "circle.fill")
                             .font(.system(size: 10))
@@ -490,16 +494,16 @@ public struct CalendarSyncView: View {
 
     private static func loadSystemCalendarColors() -> [String: Color] {
         #if canImport(EventKit)
-        let store = EKEventStore()
-        var map: [String: Color] = [:]
-        for ekCal in store.calendars(for: .event) {
-            if let cg = ekCal.cgColor {
-                map[ekCal.calendarIdentifier] = Color(cgColor: cg)
+            let store = EKEventStore()
+            var map: [String: Color] = [:]
+            for ekCal in store.calendars(for: .event) {
+                if let cg = ekCal.cgColor {
+                    map[ekCal.calendarIdentifier] = Color(cgColor: cg)
+                }
             }
-        }
-        return map
+            return map
         #else
-        return [:]
+            return [:]
         #endif
     }
 

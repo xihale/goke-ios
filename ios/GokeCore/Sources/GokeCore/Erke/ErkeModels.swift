@@ -375,7 +375,9 @@ public enum ErkeActivityVisualState: Sendable, Hashable {
         if actStatus == "not_started" || actStatus == "waiting" || actStatus.contains("未开始") {
             return .upcoming
         }
-        if appStatus == "ended" || appStatus == "finished" || appStatus == "closed" || appStatus.contains("已结束") || appStatus.contains("截止") {
+        if appStatus == "ended" || appStatus == "finished" || appStatus == "closed" || appStatus.contains("已结束")
+            || appStatus.contains("截止")
+        {
             return .ended
         }
         return .upcoming

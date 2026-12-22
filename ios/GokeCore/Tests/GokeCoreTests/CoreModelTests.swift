@@ -8,8 +8,8 @@ struct CoreModelTests {
     @Test("LocalDate civil calendar math, leap years, and ISO day of week")
     func localDateMath() {
         #expect(GdutPeriods.week1Monday == LocalDate(year: 2026, month: 8, day: 31))
-        #expect(GdutPeriods.week1Monday.dayOfWeek == 1) // Monday
-        #expect(LocalDate(year: 1970, month: 1, day: 1).dayOfWeek == 4) // Thursday
+        #expect(GdutPeriods.week1Monday.dayOfWeek == 1)  // Monday
+        #expect(LocalDate(year: 1970, month: 1, day: 1).dayOfWeek == 4)  // Thursday
         #expect(LocalDate.isLeapYear(2024))
         #expect(!LocalDate.isLeapYear(2026))
         #expect(LocalDate.isLeapYear(2000))
@@ -23,11 +23,18 @@ struct CoreModelTests {
 
     @Test("LocalDateTime lenient parsing & ISO-8601 formatting")
     func localDateTimeLenientParsing() throws {
-        #expect(LocalDateTime.parseLenient("2026-09-01T08:30") == LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30))
-        #expect(LocalDateTime.parseLenient("2026-09-01 08:30") == LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30))
-        #expect(LocalDateTime.parseLenient("2026-09-01") == LocalDateTime(year: 2026, month: 9, day: 1, hour: 0, minute: 0))
+        #expect(
+            LocalDateTime.parseLenient("2026-09-01T08:30")
+                == LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30))
+        #expect(
+            LocalDateTime.parseLenient("2026-09-01 08:30")
+                == LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30))
+        #expect(
+            LocalDateTime.parseLenient("2026-09-01") == LocalDateTime(year: 2026, month: 9, day: 1, hour: 0, minute: 0))
         #expect(LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30).description == "2026-09-01T08:30")
-        #expect(LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30, second: 45).description == "2026-09-01T08:30:45")
+        #expect(
+            LocalDateTime(year: 2026, month: 9, day: 1, hour: 8, minute: 30, second: 45).description
+                == "2026-09-01T08:30:45")
     }
 
     @Test("All 6 Record types encode with exact _t discriminator and encodeDefaults parity")
@@ -118,48 +125,48 @@ struct CoreModelTests {
     @Test("Decode web/Android WireRecord fixtures including omitted newer fields & unknown _t")
     func decodeWebFixtureParity() throws {
         let webTaskWire = """
-        {
-          "id": "b4d963e9-6cca-451f-8e41-ad8094915ffe",
-          "kind": "Task",
-          "data": {
-            "_t": "task",
-            "id": "b4d963e9-6cca-451f-8e41-ad8094915ffe",
-            "updatedAt": 1700000000007,
-            "deletedAt": null,
-            "userId": null,
-            "title": "交作业",
-            "note": "",
-            "listId": "16294041-b1e6-41fc-9206-0be5b516b0b0",
-            "tags": ["数学", "紧急"],
-            "priority": 3,
-            "startDate": "2026-10-20",
-            "due": "2026-10-23T18:00",
-            "dueHasTime": true,
-            "estimateMinutes": 90,
-            "done": false,
-            "doneAt": null,
-            "parentId": null,
-            "repeat": {
-              "freq": "DAILY",
-              "interval": 2,
-              "byDays": [],
-              "until": null,
-              "count": 5,
-              "exDates": []
-            },
-            "remindMinutes": 30,
-            "courseId": "2543be38-67ec-4162-ba94-b0a7461f9369",
-            "dueBeforeNextClass": false,
-            "blockStart": null,
-            "blockMinutes": null,
-            "sortOrder": 0,
-            "source": "MANUAL",
-            "extra": {}
-          },
-          "updatedAt": 1700000000007,
-          "deletedAt": null
-        }
-        """
+            {
+              "id": "b4d963e9-6cca-451f-8e41-ad8094915ffe",
+              "kind": "Task",
+              "data": {
+                "_t": "task",
+                "id": "b4d963e9-6cca-451f-8e41-ad8094915ffe",
+                "updatedAt": 1700000000007,
+                "deletedAt": null,
+                "userId": null,
+                "title": "交作业",
+                "note": "",
+                "listId": "16294041-b1e6-41fc-9206-0be5b516b0b0",
+                "tags": ["数学", "紧急"],
+                "priority": 3,
+                "startDate": "2026-10-20",
+                "due": "2026-10-23T18:00",
+                "dueHasTime": true,
+                "estimateMinutes": 90,
+                "done": false,
+                "doneAt": null,
+                "parentId": null,
+                "repeat": {
+                  "freq": "DAILY",
+                  "interval": 2,
+                  "byDays": [],
+                  "until": null,
+                  "count": 5,
+                  "exDates": []
+                },
+                "remindMinutes": 30,
+                "courseId": "2543be38-67ec-4162-ba94-b0a7461f9369",
+                "dueBeforeNextClass": false,
+                "blockStart": null,
+                "blockMinutes": null,
+                "sortOrder": 0,
+                "source": "MANUAL",
+                "extra": {}
+              },
+              "updatedAt": 1700000000007,
+              "deletedAt": null
+            }
+            """
 
         let wire = try MintJSON.decodeFromString(WireRecord.self, from: webTaskWire)
         #expect(wire.seq == 0)
@@ -255,18 +262,18 @@ struct CoreModelTests {
 
         // Legacy Course JSON without remindMinutesList or kind decodes cleanly
         let legacyCourseJSON = """
-        {
-          "_t": "course",
-          "id": "c-legacy",
-          "semesterId": "s1",
-          "name": "物理实验",
-          "dayOfWeek": 1,
-          "startPeriod": 1,
-          "endPeriod": 2,
-          "weeks": [1, 2],
-          "remindMinutes": 15
-        }
-        """
+            {
+              "_t": "course",
+              "id": "c-legacy",
+              "semesterId": "s1",
+              "name": "物理实验",
+              "dayOfWeek": 1,
+              "startPeriod": 1,
+              "endPeriod": 2,
+              "weeks": [1, 2],
+              "remindMinutes": 15
+            }
+            """
         let decodedCourse = try MintJSON.decodeFromString(Course.self, from: legacyCourseJSON)
         #expect(decodedCourse.remindMinutes == 15)
         #expect(decodedCourse.remindMinutesList == [15])
@@ -296,16 +303,16 @@ struct CoreModelTests {
 
         // Event & GokeTask legacy remindMinutes -> remindMinutesList + effectiveRemindMinutes
         let legacyEventJSON = """
-        {
-          "_t": "event",
-          "id": "e-legacy",
-          "title": "期末考",
-          "start": "2026-12-20T14:00",
-          "end": "2026-12-20T16:00",
-          "remindMinutes": 45,
-          "kind": "EXAM"
-        }
-        """
+            {
+              "_t": "event",
+              "id": "e-legacy",
+              "title": "期末考",
+              "start": "2026-12-20T14:00",
+              "end": "2026-12-20T16:00",
+              "remindMinutes": 45,
+              "kind": "EXAM"
+            }
+            """
         let decodedEvent = try MintJSON.decodeFromString(Event.self, from: legacyEventJSON)
         #expect(decodedEvent.remindMinutesList == [45])
         #expect(decodedEvent.effectiveRemindMinutes == [45])
@@ -323,12 +330,12 @@ struct CoreModelTests {
     @Test("CourseNotes parses week-scoped lines, general notes, and user note appending")
     func courseNotesParsing() {
         let raw = """
-        请带实验手册
-        第1,3-4周：线上授课
-        第2周：线下实验课
-        第5周：
-        请带实验手册
-        """
+            请带实验手册
+            第1,3-4周：线上授课
+            第2周：线下实验课
+            第5周：
+            请带实验手册
+            """
         let week3 = CourseNotes.parse(raw, week: 3)
         #expect(week3.currentWeekNotes == ["线上授课"])
         #expect(week3.generalNotes == ["请带实验手册"])

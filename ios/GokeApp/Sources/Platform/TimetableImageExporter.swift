@@ -3,7 +3,7 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// Configuration for high-DPI timetable PNG export.
@@ -53,28 +53,28 @@ public enum TimetableExportError: Error, Sendable, Equatable, LocalizedError {
 @MainActor
 public enum TimetableImageExporter {
     #if canImport(UIKit)
-    /// Renders a `TimetableWeekLayout` to a high-DPI `UIImage`, capping scale via `performance.maxExportScale` when provided.
-    public static func renderUIImage(
-        layout: TimetableWeekLayout,
-        semesterName: String,
-        theme: GokeTheme = .mint,
-        options: TimetableExportOptions = TimetableExportOptions(),
-        performance: GokePerformancePolicy? = nil
-    ) -> UIImage? {
-        var resolvedOptions = options
-        let effectivePolicy = performance ?? .current()
-        resolvedOptions.scale = min(options.scale, effectivePolicy.maxExportScale)
-        let view = TimetableExportCardView(
-            layout: layout,
-            semesterName: semesterName,
-            theme: theme,
-            options: resolvedOptions
-        )
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = resolvedOptions.scale
-        renderer.isOpaque = true
-        return renderer.uiImage
-    }
+        /// Renders a `TimetableWeekLayout` to a high-DPI `UIImage`, capping scale via `performance.maxExportScale` when provided.
+        public static func renderUIImage(
+            layout: TimetableWeekLayout,
+            semesterName: String,
+            theme: GokeTheme = .mint,
+            options: TimetableExportOptions = TimetableExportOptions(),
+            performance: GokePerformancePolicy? = nil
+        ) -> UIImage? {
+            var resolvedOptions = options
+            let effectivePolicy = performance ?? .current()
+            resolvedOptions.scale = min(options.scale, effectivePolicy.maxExportScale)
+            let view = TimetableExportCardView(
+                layout: layout,
+                semesterName: semesterName,
+                theme: theme,
+                options: resolvedOptions
+            )
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = resolvedOptions.scale
+            renderer.isOpaque = true
+            return renderer.uiImage
+        }
     #endif
 
     /// Renders a `TimetableWeekLayout` into crisp PNG `Data` at `options.scale` (capped by `performance.maxExportScale`).
@@ -86,17 +86,17 @@ public enum TimetableImageExporter {
         performance: GokePerformancePolicy? = nil
     ) -> Data? {
         #if canImport(UIKit)
-        return autoreleasepool {
-            renderUIImage(
-                layout: layout,
-                semesterName: semesterName,
-                theme: theme,
-                options: options,
-                performance: performance
-            )?.pngData()
-        }
+            return autoreleasepool {
+                renderUIImage(
+                    layout: layout,
+                    semesterName: semesterName,
+                    theme: theme,
+                    options: options,
+                    performance: performance
+                )?.pngData()
+            }
         #else
-        return nil
+            return nil
         #endif
     }
 
@@ -108,16 +108,19 @@ public enum TimetableImageExporter {
         options: TimetableExportOptions = TimetableExportOptions(),
         performance: GokePerformancePolicy? = nil
     ) throws -> URL {
-        guard let data = renderPNGData(
-            layout: layout,
-            semesterName: semesterName,
-            theme: theme,
-            options: options,
-            performance: performance
-        ) else {
+        guard
+            let data = renderPNGData(
+                layout: layout,
+                semesterName: semesterName,
+                theme: theme,
+                options: options,
+                performance: performance
+            )
+        else {
             throw TimetableExportError.renderingFailed
         }
-        let safeSemester = semesterName
+        let safeSemester =
+            semesterName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: " ", with: "_")
         let fileName = "Goke_\(safeSemester)_W\(layout.week).png"

@@ -85,15 +85,17 @@ private struct NextClassWidgetView: View {
                 let isExam = occ.course.isExam
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
-                let venueLine = isExam
+                let venueLine =
+                    isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
                 let statusPrefix = quietStatusPrefix(occ: occ, inProgress: inProgress, isExam: isExam)
-                let headerMeta: String = if !inProgress, let badge = examDisplay?.badgeShort {
-                    "\(badge) · \(statusPrefix) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))"
-                } else {
-                    "\(statusPrefix) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))"
-                }
+                let headerMeta: String =
+                    if !inProgress, let badge = examDisplay?.badgeShort {
+                        "\(badge) · \(statusPrefix) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))"
+                    } else {
+                        "\(statusPrefix) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))"
+                    }
                 let dotColor = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor)
                 let accentInk = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground)
 
@@ -176,7 +178,8 @@ private struct NextClassWidgetView: View {
                 let isExam = occ.course.isExam
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
-                let venueLine = isExam
+                let venueLine =
+                    isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
                 let following = Array(entry.upcomingCourses(limit: 3).filter { $0.id != occ.id }.prefix(2))
@@ -250,14 +253,20 @@ private struct NextClassWidgetView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(following) { item in
                                 let itemPair = theme.courseColor(index: item.course.colorIndex)
-                                let itemExam = item.course.isExam ? WidgetFormat.splitExamDisplay(item.course.name) : nil
-                                let timeLabel = item.date == entry.localNow.date
+                                let itemExam =
+                                    item.course.isExam ? WidgetFormat.splitExamDisplay(item.course.name) : nil
+                                let timeLabel =
+                                    item.date == entry.localNow.date
                                     ? WidgetFormat.hhmm(item.start.time)
                                     : "\(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: item.date)) \(WidgetFormat.hhmm(item.start.time))"
                                 Link(destination: WidgetDeepLink.course(item.course.id)) {
                                     HStack(spacing: 6) {
                                         Circle()
-                                            .fill(isAccented ? Color.primary.opacity(0.75) : (item.course.isExam ? theme.tertiary : itemPair.barColor))
+                                            .fill(
+                                                isAccented
+                                                    ? Color.primary.opacity(0.75)
+                                                    : (item.course.isExam ? theme.tertiary : itemPair.barColor)
+                                            )
                                             .frame(width: 6, height: 6)
                                             .widgetAccentable()
                                         Text(itemExam?.title ?? item.course.name)
@@ -307,7 +316,8 @@ private struct NextClassWidgetView: View {
                 let isExam = occ.course.isExam
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
-                let venueLine = isExam
+                let venueLine =
+                    isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
                 let upcomingStack = Array(
@@ -324,11 +334,13 @@ private struct NextClassWidgetView: View {
                                 .fill(dotColor)
                                 .frame(width: 7, height: 7)
                                 .widgetAccentable()
-                            Text("\(quietStatusPrefix(occ: occ, inProgress: inProgress, isExam: isExam)) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.secondary : theme.muted)
-                                .lineLimit(1)
+                            Text(
+                                "\(quietStatusPrefix(occ: occ, inProgress: inProgress, isExam: isExam)) · \(WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))"
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.secondary : theme.muted)
+                            .lineLimit(1)
                             Spacer(minLength: 6)
                             countdownView(for: occ, inProgress: inProgress)
                                 .font(.system(size: 14.5, weight: .bold, design: .monospaced))
@@ -420,7 +432,8 @@ private struct NextClassWidgetView: View {
         let isExam = occ.course.isExam
         let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
         let title = examDisplay?.title ?? occ.course.name
-        let venue = isExam
+        let venue =
+            isExam
             ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
             : occ.room
         let isToday = occ.date == entry.localNow.date
@@ -523,8 +536,10 @@ private struct NextClassWidgetView: View {
     }
 
     private func mediumMetaLine(occ: CourseOccurrence, inProgress: Bool, venue: String) -> String {
-        let timeStr = inProgress
-            ? (occ.course.isExam ? "考试中 · \(WidgetFormat.hhmm(occ.end.time))结束" : "上课中 · \(WidgetFormat.hhmm(occ.end.time))下课")
+        let timeStr =
+            inProgress
+            ? (occ.course.isExam
+                ? "考试中 · \(WidgetFormat.hhmm(occ.end.time))结束" : "上课中 · \(WidgetFormat.hhmm(occ.end.time))下课")
             : (occ.date == entry.localNow.date
                 ? WidgetFormat.timeRange(start: occ.start.time, end: occ.end.time)
                 : "\(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)) \(WidgetFormat.hhmm(occ.start.time))")
@@ -566,7 +581,8 @@ private struct NextClassWidgetView: View {
                 let isExam = occ.course.isExam
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
-                let venueLine = isExam
+                let venueLine =
+                    isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
 
@@ -598,10 +614,13 @@ private struct NextClassWidgetView: View {
                                 .lineLimit(1)
                                 .frame(minWidth: 0)
                         } else {
-                            Text(examDisplay?.badgeShort ?? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .lineLimit(1)
+                            Text(
+                                examDisplay?.badgeShort
+                                    ?? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod)
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -611,11 +630,14 @@ private struct NextClassWidgetView: View {
                         .font(.system(size: 13.5, weight: .bold))
                         .lineLimit(1)
 
-                    Text(venueLine.isEmpty ? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod) : venueLine)
-                        .font(.system(size: 11))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(
+                        venueLine.isEmpty
+                            ? WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod) : venueLine
+                    )
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -673,12 +695,14 @@ private struct NextClassWidgetView: View {
                         Text(
                             !isToday
                                 ? WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)
-                                : (isExam ? WidgetFormat.splitExamDisplay(occ.course.name).badgeShort : WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
+                                : (isExam
+                                    ? WidgetFormat.splitExamDisplay(occ.course.name).badgeShort
+                                    : WidgetFormat.periodRange(start: occ.startPeriod, end: occ.endPeriod))
                         )
-                            .font(.system(size: 9, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        .font(.system(size: 9, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     }
                     .padding(4)
                 } else {
@@ -704,15 +728,22 @@ private struct NextClassWidgetView: View {
                 let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
                 let displayTitle = examDisplay?.title ?? occ.course.name
                 let isToday = occ.date == entry.localNow.date
-                let dayPrefix = isToday ? "" : "\(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)) "
-                let prefix = entry.isInProgress(occ)
+                let dayPrefix =
+                    isToday ? "" : "\(WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)) "
+                let prefix =
+                    entry.isInProgress(occ)
                     ? (isExam ? "考试中" : "上课中")
-                    : (examDisplay != nil ? "\(dayPrefix)\(examDisplay!.badgeShort) \(WidgetFormat.hhmm(occ.start.time))" : "\(dayPrefix)\(WidgetFormat.hhmm(occ.start.time))")
-                let venue = isExam
+                    : (examDisplay != nil
+                        ? "\(dayPrefix)\(examDisplay!.badgeShort) \(WidgetFormat.hhmm(occ.start.time))"
+                        : "\(dayPrefix)\(WidgetFormat.hhmm(occ.start.time))")
+                let venue =
+                    isExam
                     ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                     : occ.room
                 let roomPart = venue.isEmpty ? "" : " · \(venue)"
-                Label("\(prefix) \(displayTitle)\(roomPart)", systemImage: isExam ? "pencil.and.ruler.fill" : "book.closed.fill")
+                Label(
+                    "\(prefix) \(displayTitle)\(roomPart)",
+                    systemImage: isExam ? "pencil.and.ruler.fill" : "book.closed.fill")
             } else {
                 let kind: EmptyPoetry.Kind = entry.hasFinishedAllTodayCourses ? .scheduleDone : .schedule
                 Label(

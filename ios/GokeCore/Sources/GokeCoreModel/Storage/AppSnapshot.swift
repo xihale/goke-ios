@@ -148,7 +148,8 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
 
     public func allRecords() -> [Record] {
         var out: [Record] = []
-        out.reserveCapacity(semesters.count + courses.count + exceptions.count + events.count + tasks.count + lists.count)
+        out.reserveCapacity(
+            semesters.count + courses.count + exceptions.count + events.count + tasks.count + lists.count)
         out.append(contentsOf: semesters.map(Record.semester))
         out.append(contentsOf: courses.map(Record.course))
         out.append(contentsOf: exceptions.map(Record.courseException))

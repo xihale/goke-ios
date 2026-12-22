@@ -23,9 +23,9 @@ public struct YearMonth: Sendable, Hashable, Comparable, Codable, CustomStringCo
     public static func parse(_ raw: String) -> YearMonth? {
         let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-")
         guard parts.count == 2,
-              let y = Int(parts[0]),
-              let m = Int(parts[1]),
-              (1...12).contains(m)
+            let y = Int(parts[0]),
+            let m = Int(parts[1]),
+            (1...12).contains(m)
         else { return nil }
         return YearMonth(year: y, month: m)
     }

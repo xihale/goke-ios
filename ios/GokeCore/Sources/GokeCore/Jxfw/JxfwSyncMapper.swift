@@ -193,7 +193,8 @@ public enum JxfwSyncMapper {
 
     /// Splits a title into vertical-text tokens (`(3)` and `<=3` ASCII runs stay upright as a single token).
     public static func tokenizeVerticalTitle(_ raw: String) -> [String] {
-        let norm = raw
+        let norm =
+            raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "（", with: "(")
             .replacingOccurrences(of: "）", with: ")")
@@ -383,7 +384,9 @@ public enum JxfwSyncMapper {
             for inst in instList {
                 guard let day = JxfwParse.dayOfWeek(inst.xq) else { continue }
                 let periods = JxfwParse.periods(inst.jcdm2)
-                guard !periods.isEmpty, !inst.kcmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                guard !periods.isEmpty, !inst.kcmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    continue
+                }
                 let slot = Slot(name: inst.kcmc, day: day, periods: periods)
                 if teachersBySlot[slot] == nil {
                     slots.append(slot)
@@ -410,7 +413,8 @@ public enum JxfwSyncMapper {
 
         // Aggregate regular weeks by (slot, teacher, room); split out official in-class exams & single-week exam remarks.
         let cal = SemesterCalendar(semester: effectiveSem)
-        var officialExamEntries = exams.map { buildOfficialExamEntries(term: term, semester: effectiveSem, exams: $0) } ?? []
+        var officialExamEntries =
+            exams.map { buildOfficialExamEntries(term: term, semester: effectiveSem, exams: $0) } ?? []
         var orderedKeys: [AssignmentKey] = []
         var weeksByKey: [AssignmentKey: Set<Int>] = [:]
         var remarksByKey: [AssignmentKey: [Int: String]] = [:]
@@ -418,7 +422,9 @@ public enum JxfwSyncMapper {
         for lesson in lessons {
             guard let day = JxfwParse.dayOfWeek(lesson.xq) else { continue }
             let periods = JxfwParse.periods(lesson.jcdm2)
-            guard !periods.isEmpty, !lesson.kcmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            guard !periods.isEmpty, !lesson.kcmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
             let slot = Slot(name: lesson.kcmc, day: day, periods: periods)
             let baseTeacher = cleanTeacher(lesson.teaxms)
             let baseRoom = parseRoomsOrdered(lesson.jxcdmcs).joined(separator: ",")
@@ -480,7 +486,9 @@ public enum JxfwSyncMapper {
         var liveImportedByName: [String: Course] = [:]
         let termCoursePrefix = "\(coursePrefix)\(term)/"
         for c in snapshot.courses
-        where c.deletedAt == nil && c.semesterId == effectiveSem.id && c.source == .IMPORT && c.id.hasPrefix(termCoursePrefix) {
+        where c.deletedAt == nil && c.semesterId == effectiveSem.id && c.source == .IMPORT
+            && c.id.hasPrefix(termCoursePrefix)
+        {
             liveImportedByName[c.name] = c
         }
 
@@ -501,10 +509,10 @@ public enum JxfwSyncMapper {
 
             let existing = snapshot.courses.first(where: { $0.id == id })
             if let existing, existing.deletedAt != nil {
-                continue // Never resurrect user-deleted tombstones.
+                continue  // Never resurrect user-deleted tombstones.
             }
             if let existing, existing.userModified {
-                continue // Preserve user-actively-adjusted courses.
+                continue  // Preserve user-actively-adjusted courses.
             }
             let template = existing ?? liveImportedByName[key.slot.name]
             let importedNote = formatCourseRemarks(weeks: weeks, remarksByWeek: remarksByKey[key] ?? [:])
@@ -615,7 +623,7 @@ public enum JxfwSyncMapper {
             week = cal.weekOf(date)
             dayOfWeek = date.dayOfWeek
         } else if let zc = Int(exam.zc.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  let dow = JxfwParse.dayOfWeek(exam.xq)
+            let dow = JxfwParse.dayOfWeek(exam.xq)
         {
             week = zc
             dayOfWeek = dow
@@ -649,7 +657,8 @@ public enum JxfwSyncMapper {
             endTime = nil
         }
 
-        let kindLabel = exam.ksaplxmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let kindLabel =
+            exam.ksaplxmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? exam.kslbmc
             : exam.ksaplxmc
         let seat = exam.zwh.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -710,7 +719,8 @@ public enum JxfwSyncMapper {
             let c = entry.course
             guard c.weeks.contains(week), slot.day == c.dayOfWeek else { return false }
             let entryKcbh = entry.raw.kcbh.trimmingCharacters(in: .whitespacesAndNewlines)
-            let sameCourse = (!entryKcbh.isEmpty && !trimmedKcbh.isEmpty && entryKcbh == trimmedKcbh)
+            let sameCourse =
+                (!entryKcbh.isEmpty && !trimmedKcbh.isEmpty && entryKcbh == trimmedKcbh)
                 || isSameCourseForExam(entry.raw.kcmc, slot.name)
             guard sameCourse else { return false }
             if !entry.hasExplicitTimeOrPeriods { return true }
@@ -737,12 +747,12 @@ public enum JxfwSyncMapper {
             entry.hasExplicitTimeOrPeriods = true
         }
         if entry.course.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             entry.course.room = room
         }
         if entry.course.teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           !teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             entry.course.teacher = teacher
         }
@@ -779,10 +789,10 @@ public enum JxfwSyncMapper {
             expected.insert(want.id)
             let existing = snapshot.courses.first(where: { $0.id == want.id })
             if let existing, existing.deletedAt != nil {
-                continue // Never resurrect tombstones.
+                continue  // Never resurrect tombstones.
             }
             if let existing, existing.userModified {
-                continue // Preserve user-actively-adjusted exams.
+                continue  // Preserve user-actively-adjusted exams.
             }
             if let existing {
                 var merged = existing
@@ -808,7 +818,9 @@ public enum JxfwSyncMapper {
 
         var removedIds: Set<String> = []
         for course in snapshot.courses
-        where course.deletedAt == nil && !course.userModified && course.source == .IMPORT && course.semesterId == semester.id {
+        where course.deletedAt == nil && !course.userModified && course.source == .IMPORT
+            && course.semesterId == semester.id
+        {
             let isStaleScoped = course.id.hasPrefix(scopePrefix) && !expected.contains(course.id)
             let isLegacyCourseExam = legacyCoursePrefix.map { course.id.hasPrefix($0) } ?? false
             if isStaleScoped || isLegacyCourseExam {
@@ -899,8 +911,8 @@ public enum JxfwSyncMapper {
             if !isOfficial {
                 let parts = String(task.id.dropFirst(courseExamPrefix.count)).split(separator: "/").map(String.init)
                 if parts.count >= 4,
-                   let w = Int(parts[1]),
-                   let d = Int(parts[2]), (1...7).contains(d)
+                    let w = Int(parts[1]),
+                    let d = Int(parts[2]), (1...7).contains(d)
                 {
                     let ps = parts[3]
                         .split { $0 == "-" || $0 == "_" }
@@ -996,7 +1008,8 @@ public enum JxfwSyncMapper {
         let start = range.map { LocalDateTime(date: date, time: $0.0) }
         let end = range.map { LocalDateTime(date: date, time: $0.1) }
 
-        let kindLabel = exam.ksaplxmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let kindLabel =
+            exam.ksaplxmc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? exam.kslbmc
             : exam.ksaplxmc
         let baseNote = [exam.xqmc, kindLabel, exam.kscdmc]
@@ -1054,7 +1067,7 @@ public enum JxfwSyncMapper {
             expected.insert(want.id)
             let existing = snapshot.tasks.first(where: { $0.id == want.id })
             if let existing, existing.deletedAt != nil {
-                continue // Never resurrect tombstones.
+                continue  // Never resurrect tombstones.
             }
             if let existing {
                 var merged = existing
@@ -1098,7 +1111,8 @@ public enum JxfwSyncMapper {
         var changes: [Change] = []
         let termCoursePrefix = "\(coursePrefix)\(term)/"
         let imported = snapshot.courses.filter {
-            $0.deletedAt == nil && $0.source == .IMPORT && $0.semesterId == semester.id && $0.id.hasPrefix(termCoursePrefix)
+            $0.deletedAt == nil && $0.source == .IMPORT && $0.semesterId == semester.id
+                && $0.id.hasPrefix(termCoursePrefix)
         }
 
         func slotOf(_ course: Course) -> Slot {
@@ -1116,7 +1130,8 @@ public enum JxfwSyncMapper {
         }
 
         let cal = SemesterCalendar(semester: semester)
-        var officialExamEntries = exams.map { buildOfficialExamEntries(term: term, semester: semester, exams: $0) } ?? []
+        var officialExamEntries =
+            exams.map { buildOfficialExamEntries(term: term, semester: semester, exams: $0) } ?? []
 
         var actualOrder: [Slot] = []
         var actualRooms: [Slot: [String]] = [:]
@@ -1202,7 +1217,9 @@ public enum JxfwSyncMapper {
 
         // Same slot: compare room (subset equality) and merge weekly remark.
         for slot in predictedOrder where !examCancelledSlots.contains(slot) {
-            guard let course = predicted[slot], !course.userModified, let actualRoomList = actualRooms[slot] else { continue }
+            guard let course = predicted[slot], !course.userModified, let actualRoomList = actualRooms[slot] else {
+                continue
+            }
             let actualSet = Set(actualRoomList)
             if !sameRoom(Set(parseRoomsOrdered(course.room)), actualSet) {
                 let id = exceptionId(courseId: course.id, week: week)
@@ -1246,7 +1263,9 @@ public enum JxfwSyncMapper {
             let instRemark = (actualRemarks[slot] ?? []).joined(separator: " · ")
 
             // Pair with an unmatched predicted slot of the same course name -> RESCHEDULE.
-            if let pairIdx = unmatchedPredicted.firstIndex(where: { $0.name == slot.name && predicted[$0]?.userModified != true }) {
+            if let pairIdx = unmatchedPredicted.firstIndex(where: {
+                $0.name == slot.name && predicted[$0]?.userModified != true
+            }) {
                 let pairedSlot = unmatchedPredicted.remove(at: pairIdx)
                 if let course = predicted[pairedSlot] {
                     let id = exceptionId(courseId: course.id, week: week)
@@ -1316,10 +1335,11 @@ public enum JxfwSyncMapper {
             )
             let existing = snapshot.courses.first(where: { $0.id == id })
             if let existing, existing.deletedAt != nil {
-                continue // Never resurrect tombstones.
+                continue  // Never resurrect tombstones.
             }
             if existing == nil {
-                let color = snapshot.courses.first(where: { $0.name == slot.name && $0.deletedAt == nil })?.colorIndex
+                let color =
+                    snapshot.courses.first(where: { $0.name == slot.name && $0.deletedAt == nil })?.colorIndex
                     ?? ((imported.map(\.colorIndex).max().map { $0 + 1 }) ?? 0) % paletteSize
                 let added = Course(
                     id: id,
@@ -1491,7 +1511,8 @@ public enum JxfwSyncMapper {
         let formattedLine = singleWeek ? imp : "第\(week)周：\(imp)"
         if cur.isEmpty { return formattedLine }
         if cur == imp { return existingNote }
-        var lines = cur
+        var lines =
+            cur
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -1533,7 +1554,8 @@ public enum JxfwSyncMapper {
         if imp.isEmpty { return existingNote }
         if cur.isEmpty { return imp }
         if cur == imp || cur.contains(imp) { return existingNote }
-        let curLines = cur
+        let curLines =
+            cur
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

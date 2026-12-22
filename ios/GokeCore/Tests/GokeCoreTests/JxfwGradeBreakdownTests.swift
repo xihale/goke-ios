@@ -84,19 +84,19 @@ struct JxfwGradeBreakdownTests {
     @Test("旧版 JxfwGrade JSON（无 breakdown/unevaluated 键）无缝解码且新版往返无损")
     func legacyJsonDecodesWithoutBreakdown() throws {
         let legacyJSON = """
-        {
-          "term": "202601",
-          "code": "TMP5799",
-          "name": "西方哲学导论",
-          "credit": 1.5,
-          "score": "91",
-          "gpa": 4.1,
-          "category": "公共选修课",
-          "studyMode": "选修",
-          "examType": "正常考试",
-          "status": ""
-        }
-        """
+            {
+              "term": "202601",
+              "code": "TMP5799",
+              "name": "西方哲学导论",
+              "credit": 1.5,
+              "score": "91",
+              "gpa": 4.1,
+              "category": "公共选修课",
+              "studyMode": "选修",
+              "examType": "正常考试",
+              "status": ""
+            }
+            """
         let decoded = try MintJSON.makeDecoder().decode(JxfwGrade.self, from: Data(legacyJSON.utf8))
         #expect(decoded.name == "西方哲学导论")
         #expect(decoded.unevaluated == false)
@@ -409,7 +409,7 @@ struct JxfwGradeBreakdownTests {
                 credit: 1.5,
                 score: "91",
                 gpa: 4.1
-            ),
+            )
         ]
         let merged = JxfwParse.mergeTranscript(transcript, into: existing)
         #expect(merged[0].breakdown == breakdown)

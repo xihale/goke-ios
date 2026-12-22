@@ -4,7 +4,7 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Shared Campus Cache Keys & Helpers
@@ -214,7 +214,7 @@ public struct JxfwImportView: View {
 
                                 Button {
                                     #if canImport(UIKit)
-                                    UIPasteboard.general.string = errorMessage
+                                        UIPasteboard.general.string = errorMessage
                                     #endif
                                     actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                 } label: {
@@ -278,8 +278,8 @@ public struct JxfwImportView: View {
         .gokeKeyboardDoneToolbar()
         .navigationTitle("教务系统")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
             TextField("如 202601", text: $customTermInput)
@@ -386,12 +386,14 @@ public struct JxfwImportView: View {
 
         Toggle("同时同步考试", isOn: $includeExams)
 
-        Toggle(isOn: Binding(
-            get: { container.settingsStore.settings.autoGradeCheckEnabled },
-            set: { enabled in
-                container.settingsStore.update { $0.autoGradeCheckEnabled = enabled }
-            }
-        )) {
+        Toggle(
+            isOn: Binding(
+                get: { container.settingsStore.settings.autoGradeCheckEnabled },
+                set: { enabled in
+                    container.settingsStore.update { $0.autoGradeCheckEnabled = enabled }
+                }
+            )
+        ) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("考后自动查成绩")
                     .font(.body)
@@ -569,7 +571,8 @@ public struct JxfwImportView: View {
             hasSavedCredentials = false
         }
         if let savedTerm = container.appGroup.userDefaults.string(forKey: CampusStorageKeys.lastJxfwTerm),
-           !savedTerm.isEmpty {
+            !savedTerm.isEmpty
+        {
             termCode = savedTerm
         }
         if let sem = currentSemester {
@@ -926,7 +929,8 @@ public struct GradesView: View {
     /// 学期筛选与搜索对「计入」与「不计入」两段同样生效。
     private func searchScoped(_ list: [JxfwGrade]) -> [JxfwGrade] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = query.isEmpty
+        let filtered =
+            query.isEmpty
             ? list
             : list.filter {
                 $0.name.localizedCaseInsensitiveContains(query)
@@ -1073,7 +1077,7 @@ public struct GradesView: View {
                                     if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
                                         Button("复制报错信息") {
                                             #if canImport(UIKit)
-                                            UIPasteboard.general.string = errorMessage
+                                                UIPasteboard.general.string = errorMessage
                                             #endif
                                             actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                         }
@@ -1107,7 +1111,7 @@ public struct GradesView: View {
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
+                .gokeRootScreen(background: .grouped)
                 .searchable(text: $searchText, prompt: "搜索课程名、代码或类别")
                 .refreshable {
                     await refreshGrades(allowPrompt: true)
@@ -1117,8 +1121,8 @@ public struct GradesView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("成绩与绩点")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1289,18 +1293,20 @@ public struct GradesView: View {
             if isSimulatorMode && !categories.isEmpty {
                 DisclosureGroup("按类别排除（已排除 \(excludedCategories.count)）") {
                     ForEach(categories, id: \.self) { cat in
-                        Toggle(cat, isOn: Binding(
-                            get: { !excludedCategories.contains(cat) },
-                            set: { included in
-                                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                    if included {
-                                        excludedCategories.remove(cat)
-                                    } else {
-                                        excludedCategories.insert(cat)
+                        Toggle(
+                            cat,
+                            isOn: Binding(
+                                get: { !excludedCategories.contains(cat) },
+                                set: { included in
+                                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                        if included {
+                                            excludedCategories.remove(cat)
+                                        } else {
+                                            excludedCategories.insert(cat)
+                                        }
                                     }
                                 }
-                            }
-                        ))
+                            ))
                     }
                 }
             }
@@ -1496,115 +1502,118 @@ public struct GradesView: View {
     @ViewBuilder
     private func gradeRow(_ item: IdentifiableGrade, appliesCategoryExclusion: Bool = true) -> some View {
         let grade = item.grade
-        let isExcluded = excludedKeys.contains(grade.filterKey)
+        let isExcluded =
+            excludedKeys.contains(grade.filterKey)
             || (appliesCategoryExclusion
                 && (excludedCategories.contains(grade.category) || excludedCategories.contains(grade.studyMode)))
         let isDeferred = JxfwParse.isDeferredGrade(grade)
-            let isUngraded = JxfwParse.isUngradedGrade(grade)
-            let isUnevaluated = grade.unevaluated
-            let isSuperseded = supersededKeys.contains(grade.filterKey)
-            let passed = JxfwParse.isPassedGrade(grade)
-            let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
-            let numericScore = Double(trimmedScore)
-            let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
-            let isFailed = !isDeferred && !isUngraded && !isSuperseded
-                && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
-            let scoreText = isUnevaluated
-                ? "未评教"
-                : (isDeferred ? "缓考" : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore)))
-            let scoreColor: Color = {
-                if isExcluded || isDeferred || isUngraded || isSuperseded || isUnevaluated {
-                    return theme.muted
-                }
-                if isFailed {
-                    return theme.error
-                }
-                if let score = numericScore {
-                    if score >= 90.0 { return theme.success }
-                    if score >= 80.0 { return theme.accent }
-                    return theme.ink
-                }
-                if trimmedScore.contains("优") { return theme.success }
-                if trimmedScore.contains("良") { return theme.accent }
+        let isUngraded = JxfwParse.isUngradedGrade(grade)
+        let isUnevaluated = grade.unevaluated
+        let isSuperseded = supersededKeys.contains(grade.filterKey)
+        let passed = JxfwParse.isPassedGrade(grade)
+        let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
+        let numericScore = Double(trimmedScore)
+        let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
+        let isFailed =
+            !isDeferred && !isUngraded && !isSuperseded
+            && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
+        let scoreText =
+            isUnevaluated
+            ? "未评教"
+            : (isDeferred ? "缓考" : (isUngraded ? "—" : (trimmedScore.isEmpty ? "—" : trimmedScore)))
+        let scoreColor: Color = {
+            if isExcluded || isDeferred || isUngraded || isSuperseded || isUnevaluated {
+                return theme.muted
+            }
+            if isFailed {
+                return theme.error
+            }
+            if let score = numericScore {
+                if score >= 90.0 { return theme.success }
+                if score >= 80.0 { return theme.accent }
                 return theme.ink
-            }()
+            }
+            if trimmedScore.contains("优") { return theme.success }
+            if trimmedScore.contains("良") { return theme.accent }
+            return theme.ink
+        }()
 
-            HStack(alignment: .center, spacing: GokeSpacing.md) {
-                Button {
-                    if isSimulatorMode {
-                        withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
-                            if excludedKeys.contains(grade.filterKey) {
-                                excludedKeys.remove(grade.filterKey)
-                            } else {
-                                excludedKeys.insert(grade.filterKey)
-                            }
+        HStack(alignment: .center, spacing: GokeSpacing.md) {
+            Button {
+                if isSimulatorMode {
+                    withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
+                        if excludedKeys.contains(grade.filterKey) {
+                            excludedKeys.remove(grade.filterKey)
+                        } else {
+                            excludedKeys.insert(grade.filterKey)
                         }
-                    } else {
-                        inspectedGrade = item
                     }
-                } label: {
-                    HStack(alignment: .center, spacing: GokeSpacing.md) {
-                        if isSimulatorMode {
-                            Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
-                                .foregroundStyle(isExcluded ? theme.muted : theme.accent)
-                                .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
-                        }
+                } else {
+                    inspectedGrade = item
+                }
+            } label: {
+                HStack(alignment: .center, spacing: GokeSpacing.md) {
+                    if isSimulatorMode {
+                        Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
+                            .foregroundStyle(isExcluded ? theme.muted : theme.accent)
+                            .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
+                    }
 
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(grade.name)
-                                .font(.body)
-                                .foregroundStyle(theme.ink)
-                                .strikethrough(isExcluded || isSuperseded)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(grade.name)
+                            .font(.body)
+                            .foregroundStyle(theme.ink)
+                            .strikethrough(isExcluded || isSuperseded)
+                            .lineLimit(2)
+
+                        let subtitle = gradeRowSubtitle(grade)
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.muted)
                                 .lineLimit(2)
-
-                            let subtitle = gradeRowSubtitle(grade)
-                            if !subtitle.isEmpty {
-                                Text(subtitle)
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.muted)
-                                    .lineLimit(2)
-                            }
                         }
+                    }
 
-                        Spacer(minLength: GokeSpacing.sm)
+                    Spacer(minLength: GokeSpacing.sm)
 
-                        if !isUnevaluated {
-                            gradeScoreColumn(
-                                scoreText: scoreText,
-                                scoreColor: scoreColor,
-                                isSuperseded: isSuperseded,
-                                isDeferred: isDeferred,
-                                isUngraded: isUngraded,
-                                gpa: grade.gpa
-                            )
-                        }
+                    if !isUnevaluated {
+                        gradeScoreColumn(
+                            scoreText: scoreText,
+                            scoreColor: scoreColor,
+                            isSuperseded: isSuperseded,
+                            isDeferred: isDeferred,
+                            isUngraded: isUngraded,
+                            gpa: grade.gpa
+                        )
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(theme.ink)
+
+            if isUnevaluated {
+                // 未评教：分数位显示「未评教」，绩点位换成主色「去评教」；
+                // 独立按钮（不嵌在行按钮里），点击后经 AppRouter 进教评页。
+                Button {
+                    router.push(.evaluation(courseName: grade.name))
+                } label: {
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text(scoreText)
+                            .font(.headline)
+                            .foregroundStyle(scoreColor)
+                        Text("去评教")
+                            .font(.caption)
+                            .foregroundStyle(theme.accent)
                     }
                     .contentShape(Rectangle())
                 }
-                .foregroundStyle(theme.ink)
-
-                if isUnevaluated {
-                    // 未评教：分数位显示「未评教」，绩点位换成主色「去评教」；
-                    // 独立按钮（不嵌在行按钮里），点击后经 AppRouter 进教评页。
-                    Button {
-                        router.push(.evaluation(courseName: grade.name))
-                    } label: {
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text(scoreText)
-                                .font(.headline)
-                                .foregroundStyle(scoreColor)
-                            Text("去评教")
-                                .font(.caption)
-                                .foregroundStyle(theme.accent)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("去评教：\(grade.name)")
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("去评教：\(grade.name)")
             }
-            .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
+        }
+        .opacity(isExcluded ? 0.45 : ((isSuperseded || isDeferred) ? 0.62 : 1.0))
     }
 
     private var casLoginSheet: some View {
@@ -1760,12 +1769,12 @@ public struct GradesView: View {
                     if breakdown.hasMetadata {
                         Section("录入信息") {
                             if let recordedBy = breakdown.recordedBy?.trimmingCharacters(in: .whitespacesAndNewlines),
-                               !recordedBy.isEmpty
+                                !recordedBy.isEmpty
                             {
                                 LabeledContent("录入教师", value: recordedBy)
                             }
                             if let recordedAt = breakdown.recordedAt?.trimmingCharacters(in: .whitespacesAndNewlines),
-                               !recordedAt.isEmpty
+                                !recordedAt.isEmpty
                             {
                                 LabeledContent("录入时间") {
                                     Text(recordedAt).monospacedDigit()
@@ -1781,7 +1790,7 @@ public struct GradesView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("成绩详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1802,7 +1811,8 @@ public struct GradesView: View {
     private func loadCachedGrades() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
-           let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data) {
+            let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
+        {
             grades = decoded
         }
         let ts = defaults.object(forKey: CampusStorageKeys.gradesUpdatedAt) as? Int64
@@ -1867,7 +1877,7 @@ public struct GradesView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("成绩单直查")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -2175,7 +2185,7 @@ public struct PhysicalTestView: View {
 
                                 Button {
                                     #if canImport(UIKit)
-                                    UIPasteboard.general.string = errorMessage
+                                        UIPasteboard.general.string = errorMessage
                                     #endif
                                     actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                 } label: {
@@ -2228,8 +2238,8 @@ public struct PhysicalTestView: View {
         }
         .navigationTitle("体测成绩")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -2354,22 +2364,22 @@ public struct PhysicalTestView: View {
     @ViewBuilder
     private func captchaImageView(data: Data) -> some View {
         #if canImport(UIKit)
-        if let uiImage = UIImage(data: data) {
-            Image(uiImage: uiImage)
-                .resizable()
-                .interpolation(.none)
-                .scaledToFit()
-                .frame(width: 104, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous))
-        } else {
-            Text("加载失败")
-                .font(.caption2)
-                .foregroundStyle(theme.error)
-        }
+            if let uiImage = UIImage(data: data) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .frame(width: 104, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous))
+            } else {
+                Text("加载失败")
+                    .font(.caption2)
+                    .foregroundStyle(theme.error)
+            }
         #else
-        Text("已获取")
-            .font(.caption2)
-            .foregroundStyle(theme.muted)
+            Text("已获取")
+                .font(.caption2)
+                .foregroundStyle(theme.muted)
         #endif
     }
 
@@ -2536,13 +2546,15 @@ public struct PhysicalTestView: View {
     private static func formatRawValue(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.contains("分.秒") else { return trimmed }
-        let numericPart = trimmed
+        let numericPart =
+            trimmed
             .replacingOccurrences(of: "分.秒", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = numericPart.split(separator: ".", maxSplits: 1)
         if parts.count == 2,
-           let mins = Int(parts[0]),
-           let secs = Int(parts[1]) {
+            let mins = Int(parts[0]),
+            let secs = Int(parts[1])
+        {
             return String(format: "%d分%02d秒", mins, secs)
         }
         return trimmed
@@ -2566,7 +2578,8 @@ public struct PhysicalTestView: View {
     private func loadCachedReports() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.tzcsCache),
-           let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data) {
+            let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data)
+        {
             reports = decoded
             selectedYear = TzcsParse.summarizeReports(decoded).latestReport?.year
         }
@@ -2591,7 +2604,8 @@ public struct PhysicalTestView: View {
             password = pwd
         }
         if let rawCookies = (try? await container.keychain.get(CampusStorageKeys.tzcsCookiesKey)) ?? nil,
-           !rawCookies.isEmpty {
+            !rawCookies.isEmpty
+        {
             _ = await container.tzcsClient.importCookies(rawCookies)
         }
     }
@@ -2849,7 +2863,7 @@ public struct EmptyClassroomsView: View {
                             if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
                                 Button("复制报错信息") {
                                     #if canImport(UIKit)
-                                    UIPasteboard.general.string = errorMessage
+                                        UIPasteboard.general.string = errorMessage
                                     #endif
                                     actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                 }
@@ -2883,8 +2897,8 @@ public struct EmptyClassroomsView: View {
         }
         .navigationTitle("空教室")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -2911,10 +2925,12 @@ public struct EmptyClassroomsView: View {
             casLoginSheet
                 .gokeSheet(detents: [.medium, .large])
         }
-        .sheet(item: Binding(
-            get: { inspectedRoom.map(InspectedRoomItem.init) },
-            set: { inspectedRoom = $0?.room }
-        )) { item in
+        .sheet(
+            item: Binding(
+                get: { inspectedRoom.map(InspectedRoomItem.init) },
+                set: { inspectedRoom = $0?.room }
+            )
+        ) { item in
             roomDetailSheet(room: item.room)
                 .gokeSheet(detents: [.medium, .large])
         }
@@ -2943,7 +2959,7 @@ public struct EmptyClassroomsView: View {
             .gokeKeyboardDoneToolbar()
             .navigationTitle("登录教务")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -3385,7 +3401,7 @@ public struct EmptyClassroomsView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle(room.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

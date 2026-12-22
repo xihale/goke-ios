@@ -135,8 +135,8 @@ public actor RepositoryActor {
             return nil
         }
         if let previousPayload,
-           previousPayload.contentEquals(payload),
-           FileManager.default.fileExists(atPath: url.path)
+            previousPayload.contentEquals(payload),
+            FileManager.default.fileExists(atPath: url.path)
         {
             return previousPayload
         }
@@ -203,7 +203,7 @@ public actor RepositoryActor {
             op = nil
         }
 
-        var trimKeep: Int? = nil
+        var trimKeep: Int?
         if op != nil {
             commitsSinceTrim += 1
             if commitsSinceTrim >= Self.trimOpsInterval {
@@ -228,8 +228,8 @@ public actor RepositoryActor {
     public func undo(opId: String) async throws -> Bool {
         let recent = try await store.ops(limit: 100)
         guard let op = recent.first(where: { $0.id == opId && $0.undoneAt == nil }),
-              let cs = op.decodedChangeSet(),
-              snapshot.canUndo(cs)
+            let cs = op.decodedChangeSet(),
+            snapshot.canUndo(cs)
         else { return false }
 
         let now = clock()
@@ -252,8 +252,8 @@ public actor RepositoryActor {
     public func redo(opId: String) async throws -> Bool {
         let recent = try await store.ops(limit: 100)
         guard let op = recent.first(where: { $0.id == opId && $0.undoneAt != nil }),
-              let cs = op.decodedChangeSet(),
-              snapshot.canRedo(cs)
+            let cs = op.decodedChangeSet(),
+            snapshot.canRedo(cs)
         else { return false }
 
         let now = clock()

@@ -116,11 +116,13 @@ public enum TzcsGraduationEstimator {
         }
 
         var slots: [Double?] = [nil, nil, nil, nil]
-        let resolvedNo = studentNo ?? reports.first {
-            !$0.studentNo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }?.studentNo
+        let resolvedNo =
+            studentNo
+            ?? reports.first {
+                !$0.studentNo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }?.studentNo
         if let entryYear = inferEntryYear(resolvedNo),
-           valid.allSatisfy({ (0...3).contains($0.year - entryYear) })
+            valid.allSatisfy({ (0...3).contains($0.year - entryYear) })
         {
             for (y, score) in valid {
                 slots[y - entryYear] = score
@@ -149,13 +151,13 @@ public enum TzcsGraduationEstimator {
         let recordedCount = recordedLower.count + (senior != nil ? 1 : 0)
         let remainingLowerCount = 3 - recordedLower.count
         let remainingCount = 4 - recordedCount
-        let lowerAvg: Double? = recordedLower.isEmpty
+        let lowerAvg: Double? =
+            recordedLower.isEmpty
             ? nil
             : round1(recordedLower.reduce(0.0, +) / Double(recordedLower.count))
 
         let securedRaw =
-            0.5 * (recordedLower.reduce(0.0, +) / 3.0) +
-            (senior.map { 0.5 * $0 } ?? 0.0)
+            0.5 * (recordedLower.reduce(0.0, +) / 3.0) + (senior.map { 0.5 * $0 } ?? 0.0)
         let currentWeightedProgress = round1(securedRaw)
 
         if recordedCount == 0 {
@@ -207,8 +209,7 @@ public enum TzcsGraduationEstimator {
         }
 
         let remainingWeight =
-            0.5 * (Double(remainingLowerCount) / 3.0) +
-            (senior == nil ? 0.5 : 0.0)
+            0.5 * (Double(remainingLowerCount) / 3.0) + (senior == nil ? 0.5 : 0.0)
 
         let neededGrad: Double
         if securedRaw >= graduationThreshold - 1e-9 {
@@ -268,9 +269,9 @@ public enum TzcsGraduationEstimator {
     public static func inferEntryYear(_ studentNo: String?) -> Int? {
         let cleaned = studentNo?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard cleaned.count == 10,
-              cleaned.allSatisfy(\.isASCII),
-              cleaned.allSatisfy(\.isNumber),
-              cleaned.hasPrefix("31") || cleaned.hasPrefix("32")
+            cleaned.allSatisfy(\.isASCII),
+            cleaned.allSatisfy(\.isNumber),
+            cleaned.hasPrefix("31") || cleaned.hasPrefix("32")
         else {
             return nil
         }

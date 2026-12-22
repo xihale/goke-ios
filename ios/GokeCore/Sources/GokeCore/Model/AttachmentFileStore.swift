@@ -30,10 +30,8 @@ public enum AttachmentFileStore {
         return await Task.detached(priority: .utility) {
             var existing = Set<String>()
             existing.reserveCapacity(attachments.count)
-            for attachment in attachments {
-                if fileExists(for: attachment, in: directoryURL) {
-                    existing.insert(attachment.file)
-                }
+            for attachment in attachments where fileExists(for: attachment, in: directoryURL) {
+                existing.insert(attachment.file)
             }
             return existing
         }.value
@@ -98,12 +96,12 @@ public enum AttachmentFileStore {
         mimeResolver: ((String) -> String?)? = nil
     ) -> Attachment? {
         #if canImport(Darwin)
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                url.stopAccessingSecurityScopedResource()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    url.stopAccessingSecurityScopedResource()
+                }
             }
-        }
         #endif
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
         let ext = url.pathExtension.isEmpty ? "bin" : url.pathExtension.lowercased()

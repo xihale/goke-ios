@@ -30,7 +30,7 @@ import plistlib
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +80,7 @@ def load_bundle_metadata() -> tuple[str, dict[str, Any]]:
     if ENTITLEMENTS_PATH.is_file():
         with ENTITLEMENTS_PATH.open("rb") as f:
             ent = plistlib.load(f)
-        entitlements = sorted(str(k) for k in ent.keys())
+        entitlements = sorted(str(k) for k in ent)
 
     return bundle_id, {
         "entitlements": entitlements,
@@ -168,7 +168,7 @@ def fetch_github_ios_releases(repo: str) -> list[dict[str, Any]]:
             continue
         published_at = rel.get("published_at") or rel.get("created_at") or ""
         if not published_at:
-            published_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            published_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             entry = build_version_entry(
                 tag=tag,
@@ -344,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.notes_file is not None and args.notes_file.is_file():
             notes = args.notes_file.read_text(encoding="utf-8")
 
-        release_date = args.date or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        release_date = args.date or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         versions.append(
             build_version_entry(
                 tag=args.tag,

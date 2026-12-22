@@ -90,11 +90,19 @@ struct AppGroupMigrationTests {
         #expect(loaded.tasks.map(\.title) == ["高等数学作业"])
 
         // Verify companion files & subdirectories copied
-        #expect(FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent(LaunchTimetableCache.defaultFileName).path))
-        #expect(FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent(HotWaterWidgetSnapshot.defaultFileName).path))
-        #expect(FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent("todo_attachments/pic1.jpg").path))
+        #expect(
+            FileManager.default.fileExists(
+                atPath: appGroupDir.appendingPathComponent(LaunchTimetableCache.defaultFileName).path))
+        #expect(
+            FileManager.default.fileExists(
+                atPath: appGroupDir.appendingPathComponent(HotWaterWidgetSnapshot.defaultFileName).path))
+        #expect(
+            FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent("todo_attachments/pic1.jpg").path)
+        )
         #expect(FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent("Backups/auto.json").path))
-        #expect(FileManager.default.fileExists(atPath: appGroupDir.appendingPathComponent(AppGroupStorageMigrator.fileMigrationMarkerName).path))
+        #expect(
+            FileManager.default.fileExists(
+                atPath: appGroupDir.appendingPathComponent(AppGroupStorageMigrator.fileMigrationMarkerName).path))
 
         // Verify fallback stays intact as backup
         #expect(FileManager.default.fileExists(atPath: fallbackDB.path))
@@ -124,7 +132,9 @@ struct AppGroupMigrationTests {
         #expect(dstDefaults.integer(forKey: "app.goke.ios.hotwater.canUseAmount.v1") == 9999)
     }
 
-    @Test("Replaces empty schema-only or zero-byte App Group DB with populated fallback DB, never overwrites populated App Group DB")
+    @Test(
+        "Replaces empty schema-only or zero-byte App Group DB with populated fallback DB, never overwrites populated App Group DB"
+    )
     func handlesEmptySchemaAndPopulatedTargets() async throws {
         let root = try makeTempDir("states")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -151,7 +161,8 @@ struct AppGroupMigrationTests {
             isExtension: false
         )
         #expect(emptyReport.migratedDatabase == true)
-        let recoveredStore = try SQLiteStore(path: emptySchemaGroupDir.appendingPathComponent("goke.db").path, deferOpen: false)
+        let recoveredStore = try SQLiteStore(
+            path: emptySchemaGroupDir.appendingPathComponent("goke.db").path, deferOpen: false)
         let recovered = try await recoveredStore.loadSnapshot()
         #expect(recovered.tasks.map(\.title) == ["原始真实数据"])
 
@@ -178,7 +189,8 @@ struct AppGroupMigrationTests {
             isExtension: false
         )
         #expect(populatedReport.migratedDatabase == false)
-        let existingStore = try SQLiteStore(path: populatedGroupDir.appendingPathComponent("goke.db").path, deferOpen: false)
+        let existingStore = try SQLiteStore(
+            path: populatedGroupDir.appendingPathComponent("goke.db").path, deferOpen: false)
         let existing = try await existingStore.loadSnapshot()
         #expect(existing.tasks.map(\.title) == ["AppGroup现有数据"])
     }

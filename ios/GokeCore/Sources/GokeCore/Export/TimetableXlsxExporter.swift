@@ -166,7 +166,8 @@ public enum TimetableXlsxExporter {
                     grid[rIdx][dow] = CellSpec(style: styleEmpty, sharedIdx: nil)
                     rIdx += 1
                 } else if list.count > 1 {
-                    let text = list.map { formatOccurrence($0, includeTeacher: includeTeacher) }.joined(separator: "\n───\n")
+                    let text = list.map { formatOccurrence($0, includeTeacher: includeTeacher) }.joined(
+                        separator: "\n───\n")
                     grid[rIdx][dow] = CellSpec(style: styleConflict, sharedIdx: intern(text))
                     rIdx += 1
                 } else {
@@ -178,7 +179,8 @@ public enum TimetableXlsxExporter {
                     {
                         endRIdx += 1
                     }
-                    let colorIdx = ((occ.course.colorIndex % courseColors.count) + courseColors.count) % courseColors.count
+                    let colorIdx =
+                        ((occ.course.colorIndex % courseColors.count) + courseColors.count) % courseColors.count
                     let style = styleCourseBase + colorIdx
                     let textIdx = intern(formatOccurrence(occ, includeTeacher: includeTeacher))
                     grid[rIdx][dow] = CellSpec(style: style, sharedIdx: textIdx)
@@ -198,7 +200,9 @@ public enum TimetableXlsxExporter {
         for (pIdx, p) in periods.enumerated() {
             let row = pIdx + 2
             rowsSb += "<row r=\"\(row)\" ht=\"44\" customHeight=\"1\">"
-            rowsSb += strCell(row: row, col: 1, style: styleHeader, sharedIdx: intern("\(p.index)\n\(p.start.description)-\(p.end.description)"))
+            rowsSb += strCell(
+                row: row, col: 1, style: styleHeader,
+                sharedIdx: intern("\(p.index)\n\(p.start.description)-\(p.end.description)"))
             for dow in 1...7 {
                 let spec = grid[pIdx][dow] ?? CellSpec(style: styleEmpty, sharedIdx: nil)
                 if let sharedIdx = spec.sharedIdx {
@@ -269,11 +273,15 @@ public enum TimetableXlsxExporter {
         sb += "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
         sb += "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
         sb += "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
-        sb += "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
-        sb += "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
-        sb += "<Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml\"/>"
+        sb +=
+            "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+        sb +=
+            "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
+        sb +=
+            "<Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml\"/>"
         for i in 1...sheetCount {
-            sb += "<Override PartName=\"/xl/worksheets/sheet\(i).xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            sb +=
+                "<Override PartName=\"/xl/worksheets/sheet\(i).xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
         }
         sb += "</Types>"
         return sb
@@ -296,17 +304,21 @@ public enum TimetableXlsxExporter {
         var sb = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
         sb += "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
         for i in 1...sheetCount {
-            sb += "<Relationship Id=\"rId\(i)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(i).xml\"/>"
+            sb +=
+                "<Relationship Id=\"rId\(i)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(i).xml\"/>"
         }
-        sb += "<Relationship Id=\"rId\(sheetCount + 1)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
-        sb += "<Relationship Id=\"rId\(sheetCount + 2)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/>"
+        sb +=
+            "<Relationship Id=\"rId\(sheetCount + 1)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+        sb +=
+            "<Relationship Id=\"rId\(sheetCount + 2)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/>"
         sb += "</Relationships>"
         return sb
     }
 
     private static func buildSharedStringsXml(strings: [String]) -> String {
         var sb = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-        sb += "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"\(strings.count)\" uniqueCount=\"\(strings.count)\">"
+        sb +=
+            "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"\(strings.count)\" uniqueCount=\"\(strings.count)\">"
         for s in strings {
             sb += "<si><t xml:space=\"preserve\">\(escapeXml(s))</t></si>"
         }
@@ -350,16 +362,20 @@ public enum TimetableXlsxExporter {
         sb += "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
 
         sb += "<cellXfs count=\"\(3 + courseColors.count)\">"
-        sb += "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
-        sb += "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
+        sb +=
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
+        sb +=
+            "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
         for i in 0..<courseColors.count {
             let fontId = 2 + i
             let fillId = 3 + i
-            sb += "<xf numFmtId=\"0\" fontId=\"\(fontId)\" fillId=\"\(fillId)\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
+            sb +=
+                "<xf numFmtId=\"0\" fontId=\"\(fontId)\" fillId=\"\(fillId)\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
         }
         let conflictFontId = 2 + courseColors.count
         let conflictFillId = 3 + courseColors.count
-        sb += "<xf numFmtId=\"0\" fontId=\"\(conflictFontId)\" fillId=\"\(conflictFillId)\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
+        sb +=
+            "<xf numFmtId=\"0\" fontId=\"\(conflictFontId)\" fillId=\"\(conflictFillId)\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>"
         sb += "</cellXfs>"
         sb += "</styleSheet>"
         return sb
@@ -426,36 +442,36 @@ private enum MiniZipWriter {
 
             // Local file header (30 bytes + name + payload)
             appendUInt32(0x0403_4B50, to: &out)
-            appendUInt16(20, to: &out)          // version needed: 2.0
-            appendUInt16(0x0800, to: &out)      // UTF-8 filename flag
-            appendUInt16(0, to: &out)           // method 0 (STORE)
-            appendUInt16(0, to: &out)           // mod time
-            appendUInt16(0x0021, to: &out)      // mod date (1980-01-01)
+            appendUInt16(20, to: &out)  // version needed: 2.0
+            appendUInt16(0x0800, to: &out)  // UTF-8 filename flag
+            appendUInt16(0, to: &out)  // method 0 (STORE)
+            appendUInt16(0, to: &out)  // mod time
+            appendUInt16(0x0021, to: &out)  // mod date (1980-01-01)
             appendUInt32(crc, to: &out)
             appendUInt32(size, to: &out)
             appendUInt32(size, to: &out)
             appendUInt16(nameLen, to: &out)
-            appendUInt16(0, to: &out)           // extra field length
+            appendUInt16(0, to: &out)  // extra field length
             out.append(nameData)
             out.append(content)
 
             // Central directory header (46 bytes + name)
             appendUInt32(0x0201_4B50, to: &centralDir)
-            appendUInt16(20, to: &centralDir)   // version made by
-            appendUInt16(20, to: &centralDir)   // version needed
+            appendUInt16(20, to: &centralDir)  // version made by
+            appendUInt16(20, to: &centralDir)  // version needed
             appendUInt16(0x0800, to: &centralDir)
-            appendUInt16(0, to: &centralDir)    // STORE
+            appendUInt16(0, to: &centralDir)  // STORE
             appendUInt16(0, to: &centralDir)
             appendUInt16(0x0021, to: &centralDir)
             appendUInt32(crc, to: &centralDir)
             appendUInt32(size, to: &centralDir)
             appendUInt32(size, to: &centralDir)
             appendUInt16(nameLen, to: &centralDir)
-            appendUInt16(0, to: &centralDir)    // extra length
-            appendUInt16(0, to: &centralDir)    // comment length
-            appendUInt16(0, to: &centralDir)    // disk number
-            appendUInt16(0, to: &centralDir)    // internal attrs
-            appendUInt32(0, to: &centralDir)    // external attrs
+            appendUInt16(0, to: &centralDir)  // extra length
+            appendUInt16(0, to: &centralDir)  // comment length
+            appendUInt16(0, to: &centralDir)  // disk number
+            appendUInt16(0, to: &centralDir)  // internal attrs
+            appendUInt32(0, to: &centralDir)  // external attrs
             appendUInt32(localOffset, to: &centralDir)
             centralDir.append(nameData)
         }

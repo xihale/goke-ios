@@ -1,7 +1,7 @@
 import Foundation
 import GokeCoreModel
 #if canImport(ActivityKit)
-import ActivityKit
+    import ActivityKit
 #endif
 
 /// Lifecycle phase of a Live Activity tracking the day's class session.
@@ -114,39 +114,39 @@ public struct GokeClassActivityState: Codable, Hashable, Sendable {
 }
 
 #if canImport(ActivityKit)
-/// Day-session ActivityKit attributes for Goke's class Live Activity.
-/// Immutable fields are intentionally limited to day-session identity so background updates
-/// can transition across every class and inter-class break of the day in place.
-public struct GokeClassActivityAttributes: ActivityAttributes, Sendable, Hashable {
-    public typealias ContentState = GokeClassActivityState
+    /// Day-session ActivityKit attributes for Goke's class Live Activity.
+    /// Immutable fields are intentionally limited to day-session identity so background updates
+    /// can transition across every class and inter-class break of the day in place.
+    public struct GokeClassActivityAttributes: ActivityAttributes, Sendable, Hashable {
+        public typealias ContentState = GokeClassActivityState
 
-    /// ISO date (`YYYY-MM-DD`) of this day-session Activity.
-    public let sessionDate: String
-    public let weekNumber: Int
+        /// ISO date (`YYYY-MM-DD`) of this day-session Activity.
+        public let sessionDate: String
+        public let weekNumber: Int
 
-    public init(
-        sessionDate: String,
-        weekNumber: Int
-    ) {
-        self.sessionDate = sessionDate
-        self.weekNumber = weekNumber
+        public init(
+            sessionDate: String,
+            weekNumber: Int
+        ) {
+            self.sessionDate = sessionDate
+            self.weekNumber = weekNumber
+        }
     }
-}
 #else
-/// Non-ActivityKit fallback definition so shared models parse cleanly on platforms without ActivityKit.
-public struct GokeClassActivityAttributes: Codable, Hashable, Sendable {
-    public typealias ContentState = GokeClassActivityState
+    /// Non-ActivityKit fallback definition so shared models parse cleanly on platforms without ActivityKit.
+    public struct GokeClassActivityAttributes: Codable, Hashable, Sendable {
+        public typealias ContentState = GokeClassActivityState
 
-    /// ISO date (`YYYY-MM-DD`) of this day-session Activity.
-    public let sessionDate: String
-    public let weekNumber: Int
+        /// ISO date (`YYYY-MM-DD`) of this day-session Activity.
+        public let sessionDate: String
+        public let weekNumber: Int
 
-    public init(
-        sessionDate: String,
-        weekNumber: Int
-    ) {
-        self.sessionDate = sessionDate
-        self.weekNumber = weekNumber
+        public init(
+            sessionDate: String,
+            weekNumber: Int
+        ) {
+            self.sessionDate = sessionDate
+            self.weekNumber = weekNumber
+        }
     }
-}
 #endif

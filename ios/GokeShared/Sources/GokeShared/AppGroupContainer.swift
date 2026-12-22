@@ -1,7 +1,7 @@
 import Foundation
 import GokeCoreModel
 #if canImport(WidgetKit)
-import WidgetKit
+    import WidgetKit
 #endif
 
 /// Compact JSON payload shared between `GokeApp` and `GokeWidgetExtension` via App Group container.
@@ -176,11 +176,12 @@ public final class AppGroupContainer: Sendable {
     /// Extracts `Entitlements["com.apple.security.application-groups"]` from `embedded.mobileprovision` if present.
     public static func provisioningAppGroupIdentifiers(in bundle: Bundle = .main) -> [String] {
         guard let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let xmlData = extractEmbeddedPlistData(from: data),
-              let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
-              let entitlements = plist["Entitlements"] as? [String: Any],
-              let groups = entitlements["com.apple.security.application-groups"] as? [String]
+            let data = try? Data(contentsOf: url),
+            let xmlData = extractEmbeddedPlistData(from: data),
+            let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil)
+                as? [String: Any],
+            let entitlements = plist["Entitlements"] as? [String: Any],
+            let groups = entitlements["com.apple.security.application-groups"] as? [String]
         else {
             return []
         }
@@ -191,7 +192,7 @@ public final class AppGroupContainer: Sendable {
     /// extracts `com.apple.security.application-groups` from the executable's embedded Mach-O `CSMAGIC_EMBEDDED_ENTITLEMENTS` (`0xFADE7171`).
     public static func embeddedMachOAppGroupIdentifiers(in bundle: Bundle = .main) -> [String] {
         guard let execURL = bundle.executableURL,
-              let data = try? Data(contentsOf: execURL, options: .mappedIfSafe)
+            let data = try? Data(contentsOf: execURL, options: .mappedIfSafe)
         else {
             return []
         }
@@ -211,8 +212,10 @@ public final class AppGroupContainer: Sendable {
         let payloadEnd = magicRange.lowerBound + length
         guard length > 8, payloadEnd <= data.endIndex else { return [] }
         let xmlData = data.subdata(in: payloadStart..<payloadEnd)
-        guard let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
-              let groups = plist["com.apple.security.application-groups"] as? [String]
+        guard
+            let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil)
+                as? [String: Any],
+            let groups = plist["com.apple.security.application-groups"] as? [String]
         else {
             return []
         }
@@ -223,7 +226,7 @@ public final class AppGroupContainer: Sendable {
         let startMarker = Data("<plist".utf8)
         let endMarker = Data("</plist>".utf8)
         guard let startRange = profileData.range(of: startMarker),
-              let endRange = profileData.range(of: endMarker, in: startRange.lowerBound..<profileData.endIndex)
+            let endRange = profileData.range(of: endMarker, in: startRange.lowerBound..<profileData.endIndex)
         else {
             return nil
         }
@@ -386,7 +389,7 @@ public final class AppGroupContainer: Sendable {
     /// so widgets and AppIntents immediately see theme/display changes even before `widget-snapshot.json` flushes.
     public func readAppSettings(fallback: @autoclosure () -> AppSettings = .default) -> AppSettings {
         guard let data = cachedUserDefaults.data(forKey: Self.settingsStorageKey),
-              let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
         else {
             return fallback()
         }
@@ -407,8 +410,8 @@ public final class AppGroupContainer: Sendable {
     /// Returns the latest cross-process mutation timestamp recorded by widgets or extensions (`0` if none).
     public func externalMutationMillis() -> Int64 {
         guard let data = try? Data(contentsOf: cachedExternalMutationURL),
-              let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let value = Int64(raw)
+            let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            let value = Int64(raw)
         else {
             return 0
         }
@@ -459,14 +462,14 @@ public final class AppGroupContainer: Sendable {
     /// Triggers WidgetKit to refresh only `HotWaterWidget` without burning budget on schedule widgets.
     public func reloadHotWaterWidget() {
         #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadTimelines(ofKind: HotWaterWidgetSnapshot.widgetKind)
+            WidgetCenter.shared.reloadTimelines(ofKind: HotWaterWidgetSnapshot.widgetKind)
         #endif
     }
 
     /// Triggers WidgetKit to refresh all registered Goke widgets.
     public func reloadAllWidgets() {
         #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
+            WidgetCenter.shared.reloadAllTimelines()
         #endif
     }
 

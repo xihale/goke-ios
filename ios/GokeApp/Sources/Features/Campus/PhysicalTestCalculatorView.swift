@@ -37,8 +37,8 @@ public struct PhysicalTestHubView: View {
         }
         .navigationTitle("体测成绩")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
     }
 }
@@ -153,10 +153,12 @@ public struct PhysicalTestCalculatorView: View {
                     }
                 }
 
-                Text("标准分 \(Self.formatDecimal(result.standardScore)) · 附加分 +\(result.bonusScore) · 已填 \(result.completedCount) / 7 项")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                Text(
+                    "标准分 \(Self.formatDecimal(result.standardScore)) · 附加分 +\(result.bonusScore) · 已填 \(result.completedCount) / 7 项"
+                )
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(theme.muted)
 
                 if let report = latestReport, TzcsParse.hasRecordedScores(report) {
                     Button {
@@ -267,7 +269,7 @@ public struct PhysicalTestCalculatorView: View {
             TextField(placeholder, text: text)
                 .multilineTextAlignment(.trailing)
                 #if os(iOS)
-                .keyboardType(decimal ? .decimalPad : .numberPad)
+                    .keyboardType(decimal ? .decimalPad : .numberPad)
                 #endif
         }
     }
@@ -286,7 +288,7 @@ public struct PhysicalTestCalculatorView: View {
                 TextField(placeholder, text: text)
                     .multilineTextAlignment(.trailing)
                     #if os(iOS)
-                    .keyboardType(useNumericPad ? (decimal ? .decimalPad : .numberPad) : .numbersAndPunctuation)
+                        .keyboardType(useNumericPad ? (decimal ? .decimalPad : .numberPad) : .numbersAndPunctuation)
                     #endif
             }
             if let item, item.score != nil {
@@ -324,7 +326,7 @@ public struct PhysicalTestCalculatorView: View {
     private func loadLatestCachedReport() {
         let defaults = container.appGroup.userDefaults
         guard let data = defaults.data(forKey: CampusStorageKeys.tzcsCache),
-              let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data)
         else {
             return
         }
@@ -424,7 +426,9 @@ struct TzcsGraduationBannerSection: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(theme.surfaceHighest.opacity(0.65), in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                        .background(
+                            theme.surfaceHighest.opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
                     }
                 }
 
@@ -480,15 +484,18 @@ struct TzcsGraduationBannerSection: View {
             if estimate.neededPerRemainingForPass <= 0 {
                 return "当前加权分已同时满足 50 分毕业线与 60 分及格线，剩余 \(estimate.remainingCount) 年按期参加即可。"
             }
-            return "当前加权分已锁定 50 分毕业线；若冲刺 60 分及格线，剩余 \(estimate.remainingCount) 年均分需 ≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分。"
+            return
+                "当前加权分已锁定 50 分毕业线；若冲刺 60 分及格线，剩余 \(estimate.remainingCount) 年均分需 ≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分。"
         }
         if estimate.isOnlySeniorRemaining {
-            return "仅剩大四体测（占 50%）：大四需 ≥ \(Self.formatScore(estimate.neededPerRemainingForGrad)) 分达毕业线，≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分及格。"
+            return
+                "仅剩大四体测（占 50%）：大四需 ≥ \(Self.formatScore(estimate.neededPerRemainingForGrad)) 分达毕业线，≥ \(Self.formatScore(estimate.neededPerRemainingForPass)) 分及格。"
         }
         let gradNeed = Self.formatScore(estimate.neededPerRemainingForGrad)
         let passNeed = Self.formatScore(estimate.neededPerRemainingForPass)
         if let keepPace = estimate.neededSeniorIfKeepPaceForGrad {
-            return "剩余 \(estimate.remainingCount) 年均分需 ≥ \(gradNeed) 分毕业（≥ \(passNeed) 分及格）；若保持当前低年级均分，大四需 ≥ \(Self.formatScore(keepPace)) 分。"
+            return
+                "剩余 \(estimate.remainingCount) 年均分需 ≥ \(gradNeed) 分毕业（≥ \(passNeed) 分及格）；若保持当前低年级均分，大四需 ≥ \(Self.formatScore(keepPace)) 分。"
         }
         return "剩余 \(estimate.remainingCount) 年均分需 ≥ \(gradNeed) 分达毕业线，≥ \(passNeed) 分达及格线。"
     }

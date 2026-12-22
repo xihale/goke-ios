@@ -17,10 +17,11 @@ struct ShowParserTests {
         #expect(info != nil)
         #expect(info?.title == "秀动演出")
         #expect(
-            info?.start == LocalDateTime(
-                date: LocalDate(year: 2026, month: 12, day: 25),
-                time: LocalTime(hour: 20, minute: 30)
-            )
+            info?.start
+                == LocalDateTime(
+                    date: LocalDate(year: 2026, month: 12, day: 25),
+                    time: LocalTime(hour: 20, minute: 30)
+                )
         )
         #expect(info?.platform == "秀动")
         #expect(info?.venue == "")
@@ -33,10 +34,11 @@ struct ShowParserTests {
         let info = ShowParser.parse(sms, now: now)
         #expect(info != nil)
         #expect(
-            info?.start == LocalDateTime(
-                date: LocalDate(year: 2027, month: 1, day: 5),
-                time: LocalTime(hour: 20, minute: 0)
-            )
+            info?.start
+                == LocalDateTime(
+                    date: LocalDate(year: 2027, month: 1, day: 5),
+                    time: LocalTime(hour: 20, minute: 0)
+                )
         )
     }
 
@@ -47,10 +49,11 @@ struct ShowParserTests {
         #expect(info != nil)
         #expect(info?.title == "2026巡回演唱会广州站")
         #expect(
-            info?.start == LocalDateTime(
-                date: LocalDate(year: 2026, month: 12, day: 28),
-                time: LocalTime(hour: 19, minute: 30)
-            )
+            info?.start
+                == LocalDateTime(
+                    date: LocalDate(year: 2026, month: 12, day: 28),
+                    time: LocalTime(hour: 19, minute: 30)
+                )
         )
         #expect(info?.platform == "大麦")
         #expect(info?.venue == "广州奥体中心体育场")
@@ -63,10 +66,11 @@ struct ShowParserTests {
         #expect(info != nil)
         #expect(info?.title == "声音玩具2026巡演")
         #expect(
-            info?.start == LocalDateTime(
-                date: LocalDate(year: 2026, month: 12, day: 25),
-                time: LocalTime(hour: 20, minute: 0)
-            )
+            info?.start
+                == LocalDateTime(
+                    date: LocalDate(year: 2026, month: 12, day: 25),
+                    time: LocalTime(hour: 20, minute: 0)
+                )
         )
         #expect(info?.venue == "MAOLivehouse广州")
     }
@@ -79,10 +83,11 @@ struct ShowParserTests {
         #expect(info1?.platform == "票星球")
         #expect(info1?.venue == "广州长隆音乐节广场")
         #expect(
-            info1?.start == LocalDateTime(
-                date: LocalDate(year: 2026, month: 12, day: 26),
-                time: LocalTime(hour: 15, minute: 0)
-            )
+            info1?.start
+                == LocalDateTime(
+                    date: LocalDate(year: 2026, month: 12, day: 26),
+                    time: LocalTime(hour: 15, minute: 0)
+                )
         )
 
         let sms2 = "【摩天轮票务】【落日飞车广州专场】将于12.29 20:00在声音共和Livehouse开演"
@@ -139,24 +144,24 @@ struct ShowParserTests {
     @Test("Task and Event important flag is backward-compatible with legacy JSON")
     func importantFlagBackwardCompatibleCodable() throws {
         let legacyTaskJSON = """
-        {"_t":"task","id":"t1","title":"Legacy Task","extra":{}}
-        """
+            {"_t":"task","id":"t1","title":"Legacy Task","extra":{}}
+            """
         let decodedTask = try MintJSON.decodeFromString(GokeTask.self, from: legacyTaskJSON)
         #expect(decodedTask.important == false)
         #expect(decodedTask.isImportant == false)
         #expect(decodedTask.isShow == false)
 
         let androidShowTaskJSON = """
-        {"_t":"task","id":"t2","title":"Android Show","extra":{"kind":"SHOW","important":"true"}}
-        """
+            {"_t":"task","id":"t2","title":"Android Show","extra":{"kind":"SHOW","important":"true"}}
+            """
         let decodedAndroidShow = try MintJSON.decodeFromString(GokeTask.self, from: androidShowTaskJSON)
         #expect(decodedAndroidShow.important == false)
         #expect(decodedAndroidShow.isShow == true)
         #expect(decodedAndroidShow.isImportant == true)
 
         let legacyEventJSON = """
-        {"_t":"event","id":"e1","title":"Legacy Event","start":"2026-12-25T20:00","end":"2026-12-25T22:00"}
-        """
+            {"_t":"event","id":"e1","title":"Legacy Event","start":"2026-12-25T20:00","end":"2026-12-25T22:00"}
+            """
         let decodedEvent = try MintJSON.decodeFromString(Event.self, from: legacyEventJSON)
         #expect(decodedEvent.important == false)
         #expect(decodedEvent.isImportant == false)

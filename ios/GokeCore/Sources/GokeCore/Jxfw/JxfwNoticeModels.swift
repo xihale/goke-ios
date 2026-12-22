@@ -86,16 +86,15 @@ public enum JxfwNoticeDiff {
             dedupedIncoming.append(item)
         }
 
-        let newOnes: [JxfwNotice] = isInitialBaseline
+        let newOnes: [JxfwNotice] =
+            isInitialBaseline
             ? []
             : dedupedIncoming.filter { !seenSet.contains($0.id) }
 
         var merged: [String] = []
         var mergedSet = Set<String>()
-        for item in dedupedIncoming {
-            if mergedSet.insert(item.id).inserted {
-                merged.append(item.id)
-            }
+        for item in dedupedIncoming where mergedSet.insert(item.id).inserted {
+            merged.append(item.id)
         }
         for id in seenIds {
             if !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, mergedSet.insert(id).inserted {
@@ -121,13 +120,15 @@ public enum JxfwNoticeDiff {
         result.reserveCapacity(min(maxItems, internalNotices.count + publicNotices.count))
         for item in internalNotices {
             guard !item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  seen.insert(item.id).inserted else { continue }
+                seen.insert(item.id).inserted
+            else { continue }
             result.append(item)
             if result.count >= maxItems { return result }
         }
         for item in publicNotices {
             guard !item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  seen.insert(item.id).inserted else { continue }
+                seen.insert(item.id).inserted
+            else { continue }
             result.append(item)
             if result.count >= maxItems { return result }
         }

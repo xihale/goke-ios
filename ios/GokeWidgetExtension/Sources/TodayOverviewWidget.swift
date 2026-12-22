@@ -99,7 +99,8 @@ private struct TodayOverviewWidgetView: View {
                     let inProgress = entry.isInProgress(occ)
                     let isExam = occ.course.isExam
                     let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
-                    let venueLine = isExam
+                    let venueLine =
+                        isExam
                         ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                         : occ.room
 
@@ -109,14 +110,16 @@ private struct TodayOverviewWidgetView: View {
                                 .fill(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor))
                                 .frame(width: 6, height: 6)
                                 .widgetAccentable()
-                            Text(inProgress
-                                ? (isExam ? "考试中" : "上课中")
-                                : (occ.date == entry.localNow.date
-                                    ? WidgetFormat.hhmm(occ.start.time)
-                                    : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date)))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground))
+                            Text(
+                                inProgress
+                                    ? (isExam ? "考试中" : "上课中")
+                                    : (occ.date == entry.localNow.date
+                                        ? WidgetFormat.hhmm(occ.start.time)
+                                        : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: occ.date))
+                            )
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(isAccented ? Color.primary : (isExam ? theme.tertiary : pair.foreground))
                             Spacer(minLength: 0)
                         }
 
@@ -154,7 +157,8 @@ private struct TodayOverviewWidgetView: View {
                 // Bottom quiet agenda line: top today task or calm count text
                 if let topTask = entry.todayTasks.first {
                     let overdue = entry.isOverdue(topTask)
-                    let boxColor = isAccented
+                    let boxColor =
+                        isAccented
                         ? (overdue ? Color.primary : Color.secondary)
                         : (overdue ? theme.error : (theme.priorityColor(topTask.priority) ?? theme.outline))
                     HStack(spacing: 6) {
@@ -385,7 +389,8 @@ private struct TodayOverviewWidgetView: View {
             let isOngoing = entry.isInProgress(occ)
             let isExam = occ.course.isExam
             let examDisplay = isExam ? WidgetFormat.splitExamDisplay(occ.course.name) : nil
-            let venueLine = isExam
+            let venueLine =
+                isExam
                 ? WidgetFormat.examLocationLine(room: occ.room, note: occ.course.note)
                 : occ.room
             let barColor = isAccented ? Color.primary : (isExam ? theme.tertiary : pair.barColor)
@@ -552,7 +557,8 @@ private struct TodayOverviewWidgetView: View {
                     Spacer(minLength: 4)
                     if let due = resolvedDue {
                         let hasTime = task.dueHasTime || task.dueBeforeNextClass
-                        let label = hasTime && due.date == entry.localNow.date
+                        let label =
+                            hasTime && due.date == entry.localNow.date
                             ? WidgetFormat.hhmm(due.time)
                             : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
                         Text(label)

@@ -205,7 +205,7 @@ public struct RepairOrder: Sendable, Hashable, Codable, Identifiable {
 
         let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         guard let datePart = parts.first,
-              let date = LocalDate.parse(String(datePart))
+            let date = LocalDate.parse(String(datePart))
         else {
             return nil
         }

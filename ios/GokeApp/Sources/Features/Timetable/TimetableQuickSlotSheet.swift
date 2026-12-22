@@ -231,7 +231,9 @@ struct TimetableQuickSlotSheet: View {
                     .pickerStyle(.segmented)
                     .onChange(of: kind) { prev, next in
                         onKindChanged(next)
-                        if next == .shift, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !fallbackShiftTitle.isEmpty {
+                        if next == .shift, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            !fallbackShiftTitle.isEmpty
+                        {
                             title = fallbackShiftTitle
                             if roomOrNote.isEmpty, let recentRoom = recentShifts.first?.room {
                                 roomOrNote = recentRoom
@@ -319,7 +321,9 @@ struct TimetableQuickSlotSheet: View {
                     Section {
                         Button {
                             let brushTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let resolved = brushTitle.isEmpty ? (fallbackShiftTitle.isEmpty ? "排班" : fallbackShiftTitle) : brushTitle
+                            let resolved =
+                                brushTitle.isEmpty
+                                ? (fallbackShiftTitle.isEmpty ? "排班" : fallbackShiftTitle) : brushTitle
                             onStartBrush(
                                 QuickShiftBrush(
                                     title: resolved,
@@ -417,12 +421,14 @@ struct TimetableQuickSlotSheet: View {
             }
 
         case .shift, .course, .exam:
-            let eventKind: EventKind = switch kind {
-            case .shift: .SHIFT
-            case .exam: .EXAM
-            default: .NORMAL
-            }
-            let weeks: Set<Int> = kind == .exam
+            let eventKind: EventKind =
+                switch kind {
+                case .shift: .SHIFT
+                case .exam: .EXAM
+                default: .NORMAL
+                }
+            let weeks: Set<Int> =
+                kind == .exam
                 ? [min(max(1, draft.week), max(1, semester.totalWeeks))]
                 : weekScope.resolveWeeks(currentWeek: draft.week, totalWeeks: semester.totalWeeks)
             let colorIdx = kind == .shift ? shiftColorIndex : ((container.liveSnapshot.courses.count + 1) % 8)
@@ -447,7 +453,8 @@ struct TimetableQuickSlotSheet: View {
             }
         }
 
-        let label = changes.count > 1
+        let label =
+            changes.count > 1
             ? "已添加 \(changes.count) 条「\(trimmedTitle)」"
             : "已添加「\(trimmedTitle)」"
         let cs = ChangeSet(
@@ -485,9 +492,11 @@ struct CourseDragConfirmSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("调整「\(pending.occurrence.course.name)」")
                             .font(.headline)
-                        Text("目标时间：第 \(pending.targetWeek) 周 · \(TodayFormatters.weekdayLabel(pending.targetDayOfWeek)) \(periodSummary)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            "目标时间：第 \(pending.targetWeek) 周 · \(TodayFormatters.weekdayLabel(pending.targetDayOfWeek)) \(periodSummary)"
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 4)
                 }

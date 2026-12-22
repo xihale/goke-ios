@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// 演出短信识别页：粘贴或一键读取剪贴板中的演出开演提醒短信，实时解析并一键创建带 1 天 / 3 小时 / 1.5 小时重要提醒的演出日程。
@@ -158,23 +158,24 @@ struct ShowSmsView: View {
         .gokeRootScreen(background: .grouped)
         .navigationTitle("演出短信识别")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
     private func pasteFromClipboard() {
         #if canImport(UIKit)
-        guard let raw = UIPasteboard.general.string?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty
-        else {
-            actions.showToast(message: "剪贴板为空")
-            return
-        }
-        smsText = raw
-        isInputFocused = false
+            guard
+                let raw = UIPasteboard.general.string?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                !raw.isEmpty
+            else {
+                actions.showToast(message: "剪贴板为空")
+                return
+            }
+            smsText = raw
+            isInputFocused = false
         #else
-        actions.showToast(message: "当前平台不支持读取剪贴板")
+            actions.showToast(message: "当前平台不支持读取剪贴板")
         #endif
     }
 

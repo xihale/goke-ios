@@ -145,33 +145,34 @@ public struct LaunchTimetableCache: Codable, Sendable, Equatable {
     /// from `embedded.mobileprovision`, and falling back to `Application Support/GokeData`).
     public static func defaultURL(fileManager: FileManager = .default) -> URL {
         #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        if let groupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-            return groupURL.appendingPathComponent(defaultFileName, isDirectory: false)
-        }
-        if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-           let data = try? Data(contentsOf: profileURL),
-           let start = data.range(of: Data("<plist".utf8)),
-           let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
-           let plist = try? PropertyListSerialization.propertyList(
-               from: data.subdata(in: start.lowerBound..<end.upperBound),
-               options: [],
-               format: nil
-           ) as? [String: Any],
-           let entitlements = plist["Entitlements"] as? [String: Any],
-           let groups = entitlements["com.apple.security.application-groups"] as? [String]
-        {
-            for groupId in groups where !groupId.isEmpty && groupId != appGroupIdentifier {
-                if let groupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: groupId) {
-                    return groupURL.appendingPathComponent(defaultFileName, isDirectory: false)
+            if let groupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
+                return groupURL.appendingPathComponent(defaultFileName, isDirectory: false)
+            }
+            if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+                let data = try? Data(contentsOf: profileURL),
+                let start = data.range(of: Data("<plist".utf8)),
+                let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+                let plist = try? PropertyListSerialization.propertyList(
+                    from: data.subdata(in: start.lowerBound..<end.upperBound),
+                    options: [],
+                    format: nil
+                ) as? [String: Any],
+                let entitlements = plist["Entitlements"] as? [String: Any],
+                let groups = entitlements["com.apple.security.application-groups"] as? [String]
+            {
+                for groupId in groups where !groupId.isEmpty && groupId != appGroupIdentifier {
+                    if let groupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: groupId) {
+                        return groupURL.appendingPathComponent(defaultFileName, isDirectory: false)
+                    }
                 }
             }
-        }
         #endif
         let fallbackBase =
             fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
-        return fallbackBase
+        return
+            fallbackBase
             .appendingPathComponent("GokeData", isDirectory: true)
             .appendingPathComponent(defaultFileName, isDirectory: false)
     }
@@ -199,8 +200,8 @@ public struct LaunchTimetableCache: Codable, Sendable, Equatable {
             return nil
         }
         guard let payload = try? decodeBinary(data),
-              payload.schemaVersion == currentSchemaVersion,
-              !payload.isExpired(now: now, maxAgeMillis: maxAgeMillis)
+            payload.schemaVersion == currentSchemaVersion,
+            !payload.isExpired(now: now, maxAgeMillis: maxAgeMillis)
         else {
             return nil
         }
@@ -215,7 +216,7 @@ public struct LaunchTimetableCache: Codable, Sendable, Equatable {
         maxAgeMillis: Int64 = LaunchTimetableCache.defaultMaxAgeMillis
     ) -> AppSnapshot? {
         guard let payload = loadPayloadSync(from: url, now: now, maxAgeMillis: maxAgeMillis),
-              payload.activeSemester != nil
+            payload.activeSemester != nil
         else {
             return nil
         }

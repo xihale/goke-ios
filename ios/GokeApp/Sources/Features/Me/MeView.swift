@@ -194,7 +194,7 @@ struct MeView: View {
         .gokeRootScreen(background: .grouped)
         .navigationTitle("我的")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
         #endif
         .searchable(
             text: $searchQuery,
@@ -277,8 +277,8 @@ struct MeView: View {
         case "校园工具":
             GokeIconTint.campusTool.color(in: theme)
         case "设置", "偏好设置", "显示与交互", "提醒与通知",
-             "数据与连接", "同步与数据", "数据与备份",
-             "关于", "更多":
+            "数据与连接", "同步与数据", "数据与备份",
+            "关于", "更多":
             GokeIconTint.neutral.color(in: theme)
         default:
             GokeIconTint.neutral.color(in: theme)
@@ -287,7 +287,8 @@ struct MeView: View {
 
     private func highlightedText(_ text: String, query: String) -> AttributedString {
         var attributed = AttributedString(text)
-        let tokens = query
+        let tokens =
+            query
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)
             .filter { !$0.isEmpty }
@@ -295,7 +296,9 @@ struct MeView: View {
 
         for token in tokens {
             var searchRange = attributed.startIndex..<attributed.endIndex
-            while let range = attributed[searchRange].range(of: token, options: [.caseInsensitive, .diacriticInsensitive]) {
+            while let range = attributed[searchRange].range(
+                of: token, options: [.caseInsensitive, .diacriticInsensitive])
+            {
                 attributed[range].foregroundColor = theme.accent
                 attributed[range].inlinePresentationIntent = .stronglyEmphasized
                 if range.upperBound < attributed.endIndex {
@@ -615,20 +618,23 @@ struct MeView: View {
         let repairStateData = defaults.data(forKey: RepairStorageKeys.stateCache)
         let repairPrefsData = defaults.data(forKey: RepairStorageKeys.quickDraftPrefs)
         let savedIds = defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []
-        let calendarSyncFlag: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
-            defaults.bool(forKey: Self.calendarSyncEnabledKey)
-        } else {
-            !savedIds.isEmpty
-        }
+        let calendarSyncFlag: Bool =
+            if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
+                defaults.bool(forKey: Self.calendarSyncEnabledKey)
+            } else {
+                !savedIds.isEmpty
+            }
 
         // 与成绩页同一口径：有培养方案时只汇总方案命中的课程，抓不到方案时保持全课程。
         let planCodes = container.jxfwClient.cachedStudyPlan()?.courseCodes ?? []
-        let needsGradesDecode = !campusSummaryCache.hasDecodedGrades
+        let needsGradesDecode =
+            !campusSummaryCache.hasDecodedGrades
             || campusSummaryCache.lastGradesData != gradesData
             || campusSummaryCache.lastPlanCodes != planCodes
         let needsTzcsDecode = !campusSummaryCache.hasDecodedTzcs || campusSummaryCache.lastTzcsData != tzcsData
         let needsErkeDecode = !campusSummaryCache.hasDecodedErke || campusSummaryCache.lastErkeData != erkeData
-        let needsRepairDecode = !campusSummaryCache.hasDecodedRepair
+        let needsRepairDecode =
+            !campusSummaryCache.hasDecodedRepair
             || campusSummaryCache.lastRepairStateData != repairStateData
             || campusSummaryCache.lastRepairPrefsData != repairPrefsData
         let existingGpa = campusSummaryCache.weightedGpa
@@ -643,8 +649,9 @@ struct MeView: View {
                 if needsGradesDecode {
                     gpa = nil
                     if let data = gradesData,
-                       let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data),
-                       !decoded.isEmpty {
+                        let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data),
+                        !decoded.isEmpty
+                    {
                         let counted: [JxfwGrade]
                         if planCodes.isEmpty {
                             counted = decoded
@@ -656,26 +663,30 @@ struct MeView: View {
                     }
                 }
 
-                let score: String? = if needsTzcsDecode {
-                    if let data = tzcsData,
-                       let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data),
-                       let latest = TzcsParse.summarizeReports(decoded).latestReport,
-                       !latest.totalScore.isEmpty {
-                        latest.totalScore
+                let score: String? =
+                    if needsTzcsDecode {
+                        if let data = tzcsData,
+                            let decoded = try? MintJSON.makeDecoder().decode([TzcsYearReport].self, from: data),
+                            let latest = TzcsParse.summarizeReports(decoded).latestReport,
+                            !latest.totalScore.isEmpty
+                        {
+                            latest.totalScore
+                        } else {
+                            nil
+                        }
                     } else {
-                        nil
+                        existingPhysicalScore
                     }
-                } else {
-                    existingPhysicalScore
-                }
 
                 var erkeHours: String? = existingErkeHours
                 if needsErkeDecode {
                     erkeHours = nil
                     if let data = erkeData,
-                       let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data),
-                       let overview = decoded.overview {
-                        erkeHours = overview.totalPeriods.rounded() == overview.totalPeriods
+                        let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data),
+                        let overview = decoded.overview
+                    {
+                        erkeHours =
+                            overview.totalPeriods.rounded() == overview.totalPeriods
                             ? String(format: "%.0f 学时", overview.totalPeriods)
                             : String(format: "%.1f 学时", overview.totalPeriods)
                     }
@@ -685,11 +696,14 @@ struct MeView: View {
                 if needsRepairDecode {
                     repairCount = 0
                     if let stateData = repairStateData,
-                       let decodedState = try? MintJSON.makeDecoder().decode(RepairState.self, from: stateData) {
-                        let localIds: Set<String> = repairPrefsData
+                        let decodedState = try? MintJSON.makeDecoder().decode(RepairState.self, from: stateData)
+                    {
+                        let localIds: Set<String> =
+                            repairPrefsData
                             .flatMap { try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: $0) }?
                             .locallyCompletedOrderIds ?? []
-                        repairCount = decodedState.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: localIds) }.count
+                        repairCount =
+                            decodedState.orders.filter { $0.isEffectivelyActive(locallyCompletedIds: localIds) }.count
                     }
                 }
 
@@ -773,7 +787,8 @@ private struct MeSettingsSearchItem: Identifiable {
 
 private enum MeSettingsSearchCatalog {
     static func search(query: String) -> [MeSettingsSearchItem] {
-        let tokens = query
+        let tokens =
+            query
             .lowercased()
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)
@@ -808,7 +823,8 @@ private enum MeSettingsSearchCatalog {
             return (item, totalScore)
         }
 
-        return scored
+        return
+            scored
             .sorted { lhs, rhs in
                 if lhs.score != rhs.score { return lhs.score > rhs.score }
                 return lhs.item.title < rhs.item.title
@@ -973,7 +989,10 @@ private enum MeSettingsSearchCatalog {
             title: "显示与交互",
             section: "设置",
             subtitle: "外观、课表、手势与流畅度",
-            keywords: ["显示与交互", "通用偏好", "偏好", "设置", "外观", "深色", "浅色", "暗黑", "教师", "周一", "时间块", "手势", "震动", "音效", "流畅", "省电", "preferences", "appearance"],
+            keywords: [
+                "显示与交互", "通用偏好", "偏好", "设置", "外观", "深色", "浅色", "暗黑", "教师", "周一", "时间块", "手势", "震动", "音效", "流畅", "省电",
+                "preferences", "appearance",
+            ],
             systemImage: "slider.horizontal.3",
             route: .preferences,
             isTopLevel: true

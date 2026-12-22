@@ -55,7 +55,7 @@ struct JxfwTests {
                 xqmc: "大学城校区",
                 ksaplxmc: "学院停课考",
                 zwh: "18"
-            ),
+            )
         ]
 
         let plan1 = JxfwSyncMapper.fullImport(
@@ -104,7 +104,8 @@ struct JxfwTests {
         let migrateCS = try #require(JxfwSyncMapper.migrateExamTasksToCourses(snapshot: legacySnap, now: 1500))
         let migratedSnap = legacySnap.applying(migrateCS, at: 1500)
         #expect(migratedSnap.live().tasks.isEmpty)
-        let migratedCourse = try #require(migratedSnap.live().courses.first(where: { $0.id == "jxfw-exam-course/202601/EX001" }))
+        let migratedCourse = try #require(
+            migratedSnap.live().courses.first(where: { $0.id == "jxfw-exam-course/202601/EX001" }))
         #expect(migratedCourse.isExam)
         #expect(migratedCourse.startTime == "14:00")
         #expect(migratedCourse.endTime == "16:00")
@@ -266,7 +267,7 @@ struct JxfwTests {
             JxfwLesson(kcmc: "软件工程", jcdm2: "03,04", zcs: "1,2", xq: "2", sknrjj: "第七章 软件测试"),
         ]
         let weekInstances: [Int: [JxfwInstance]] = [
-            16: [JxfwInstance(kcmc: "数字逻辑", jcdm2: "03,04", xq: "4", jxcdmc: "教1-201", sknrjj: "期末考试")],
+            16: [JxfwInstance(kcmc: "数字逻辑", jcdm2: "03,04", xq: "4", jxcdmc: "教1-201", sknrjj: "期末考试")]
         ]
         let plan = JxfwSyncMapper.fullImport(
             snapshot: initial,
@@ -278,7 +279,8 @@ struct JxfwTests {
         )
         let snap = initial.applying(plan.changeSet, at: 100)
 
-        let logicRegular = try #require(snap.live().courses.first(where: { $0.id.hasPrefix(JxfwSyncMapper.coursePrefix) && $0.name == "数字逻辑" }))
+        let logicRegular = try #require(
+            snap.live().courses.first(where: { $0.id.hasPrefix(JxfwSyncMapper.coursePrefix) && $0.name == "数字逻辑" }))
         #expect(logicRegular.kind == .NORMAL)
         #expect(!logicRegular.isExam)
         #expect(logicRegular.weeks == Set(1...16))
@@ -295,16 +297,16 @@ struct JxfwTests {
     @Test("Course Codable decodes legacy JSON without startTime/endTime/remindPersistent and round-trips new fields")
     func courseCodableBackwardCompatibility() throws {
         let legacyJSON = """
-        {
-          "id": "c-legacy",
-          "semesterId": "sem-1",
-          "name": "概率论",
-          "dayOfWeek": 1,
-          "startPeriod": 1,
-          "endPeriod": 2,
-          "weeks": [1, 2, 3]
-        }
-        """
+            {
+              "id": "c-legacy",
+              "semesterId": "sem-1",
+              "name": "概率论",
+              "dayOfWeek": 1,
+              "startPeriod": 1,
+              "endPeriod": 2,
+              "weeks": [1, 2, 3]
+            }
+            """
         let decodedLegacy = try MintJSON.makeDecoder().decode(Course.self, from: Data(legacyJSON.utf8))
         #expect(decodedLegacy.startTime == nil)
         #expect(decodedLegacy.endTime == nil)
@@ -349,8 +351,12 @@ struct JxfwTests {
 
         let item = XkCourseItem(kcrwdm: "TASK1", name: "音乐鉴赏", capacity: 60, enrolledCount: 55)
         let slots = [
-            XkSessionSlot(kcrwdm: "TASK1", week: 1, dayOfWeek: 2, periods: [3, 4], room: "教2-101(城)", roomCode: "0102", teacher: "王老师"),
-            XkSessionSlot(kcrwdm: "TASK1", week: 2, dayOfWeek: 2, periods: [3, 4], room: "教2-101(城)", roomCode: "0102", teacher: "王老师"),
+            XkSessionSlot(
+                kcrwdm: "TASK1", week: 1, dayOfWeek: 2, periods: [3, 4], room: "教2-101(城)", roomCode: "0102",
+                teacher: "王老师"),
+            XkSessionSlot(
+                kcrwdm: "TASK1", week: 2, dayOfWeek: 2, periods: [3, 4], room: "教2-101(城)", roomCode: "0102",
+                teacher: "王老师"),
         ]
         let merged = JxfwXkParse.mergeCourseData(
             items: [item],
@@ -395,7 +401,9 @@ struct JxfwTests {
         #expect(summary.bestScore == 88.0)
     }
 
-    @Test("Overwrite-by-default sync deletes removed courses/exams while preserving userModified items and produces structured TimetableDiff")
+    @Test(
+        "Overwrite-by-default sync deletes removed courses/exams while preserving userModified items and produces structured TimetableDiff"
+    )
     func overwriteSyncAndStructuredDiff() throws {
         let sem = Semester(
             id: "sem-1",

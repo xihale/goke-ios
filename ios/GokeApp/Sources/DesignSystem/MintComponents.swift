@@ -2,10 +2,10 @@ import SwiftUI
 import GokeCore
 import GokeShared
 #if canImport(AVFoundation)
-import AVFoundation
+    import AVFoundation
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Tactile Press Button Style (Zero Tap Haptics)
@@ -103,7 +103,7 @@ enum GokeHaptics {
         if data != cachedSettingsData {
             cachedSettingsData = data
             if let data,
-               let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
+                let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
             {
                 cachedHapticEnabled = decoded.hapticFeedback
             } else {
@@ -114,18 +114,18 @@ enum GokeHaptics {
     }
 
     #if canImport(UIKit)
-    private static let impactMedium = UIImpactFeedbackGenerator(style: .medium)
-    private static let impactLight = UIImpactFeedbackGenerator(style: .light)
-    private static let selection = UISelectionFeedbackGenerator()
-    private static let notification = UINotificationFeedbackGenerator()
+        private static let impactMedium = UIImpactFeedbackGenerator(style: .medium)
+        private static let impactLight = UIImpactFeedbackGenerator(style: .light)
+        private static let selection = UISelectionFeedbackGenerator()
+        private static let notification = UINotificationFeedbackGenerator()
     #endif
 
     /// Pre-warms the Taptic Engine before a drag/reorder session begins.
     static func prepareDragSession() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactMedium.prepare()
-        selection.prepare()
+            impactMedium.prepare()
+            selection.prepare()
         #endif
     }
 
@@ -133,8 +133,8 @@ enum GokeHaptics {
     static func prepareSwipeSession() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactLight.prepare()
-        notification.prepare()
+            impactLight.prepare()
+            notification.prepare()
         #endif
     }
 
@@ -143,8 +143,8 @@ enum GokeHaptics {
     static func longPressStarted() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactMedium.impactOccurred(intensity: 0.65)
-        selection.prepare()
+            impactMedium.impactOccurred(intensity: 0.65)
+            selection.prepare()
         #endif
     }
 
@@ -152,8 +152,8 @@ enum GokeHaptics {
     static func dragSnap() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        selection.selectionChanged()
-        selection.prepare()
+            selection.selectionChanged()
+            selection.prepare()
         #endif
     }
 
@@ -161,7 +161,7 @@ enum GokeHaptics {
     static func swipeCommit() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        impactLight.impactOccurred(intensity: 0.55)
+            impactLight.impactOccurred(intensity: 0.55)
         #endif
     }
 
@@ -169,8 +169,8 @@ enum GokeHaptics {
     static func wheelTick() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        selection.selectionChanged()
-        selection.prepare()
+            selection.selectionChanged()
+            selection.prepare()
         #endif
     }
 
@@ -178,7 +178,7 @@ enum GokeHaptics {
     static func destructiveConfirm() {
         guard isEnabled else { return }
         #if canImport(UIKit)
-        notification.notificationOccurred(.warning)
+            notification.notificationOccurred(.warning)
         #endif
     }
 }
@@ -232,7 +232,7 @@ enum GokeFeedback {
         if data != cachedSoundSettingsData {
             cachedSoundSettingsData = data
             if let data,
-               let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
+                let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
             {
                 cachedSoundEnabled = decoded.soundFeedback
             } else {
@@ -243,15 +243,15 @@ enum GokeFeedback {
     }
 
     #if canImport(UIKit)
-    private static let impactLight = UIImpactFeedbackGenerator(style: .light)
-    private static let impactMedium = UIImpactFeedbackGenerator(style: .medium)
-    private static let selection = UISelectionFeedbackGenerator()
-    private static let notification = UINotificationFeedbackGenerator()
+        private static let impactLight = UIImpactFeedbackGenerator(style: .light)
+        private static let impactMedium = UIImpactFeedbackGenerator(style: .medium)
+        private static let selection = UISelectionFeedbackGenerator()
+        private static let notification = UINotificationFeedbackGenerator()
     #endif
 
     #if canImport(AVFoundation)
-    private static var audioSessionConfigured: Bool = false
-    private static var players: [String: AVAudioPlayer] = [:]
+        private static var audioSessionConfigured: Bool = false
+        private static var players: [String: AVAudioPlayer] = [:]
     #endif
 
     /// Plays both haptic and sound feedback for `event`, respecting user preferences.
@@ -309,20 +309,20 @@ enum GokeFeedback {
 
     private static func emitHaptic(for event: Event) {
         #if canImport(UIKit)
-        switch event {
-        case .taskComplete:
-            impactLight.impactOccurred(intensity: 0.65)
-        case .celebrate:
-            notification.notificationOccurred(.success)
-        case .success:
-            impactLight.impactOccurred(intensity: 0.5)
-        case .undo:
-            selection.selectionChanged()
-        case .softTick:
-            selection.selectionChanged()
-        case .delete:
-            impactMedium.impactOccurred(intensity: 0.45)
-        }
+            switch event {
+            case .taskComplete:
+                impactLight.impactOccurred(intensity: 0.65)
+            case .celebrate:
+                notification.notificationOccurred(.success)
+            case .success:
+                impactLight.impactOccurred(intensity: 0.5)
+            case .undo:
+                selection.selectionChanged()
+            case .softTick:
+                selection.selectionChanged()
+            case .delete:
+                impactMedium.impactOccurred(intensity: 0.45)
+            }
         #endif
     }
 
@@ -339,44 +339,44 @@ enum GokeFeedback {
     private static func emitSound(for event: Event) {
         guard let asset = soundAsset(for: event) else { return }
         #if canImport(AVFoundation)
-        configureAudioSessionIfNeeded()
-        guard let player = playerForSound(named: asset.name) else { return }
-        player.volume = asset.volume
-        player.currentTime = 0
-        player.play()
+            configureAudioSessionIfNeeded()
+            guard let player = playerForSound(named: asset.name) else { return }
+            player.volume = asset.volume
+            player.currentTime = 0
+            player.play()
         #endif
     }
 
     #if canImport(AVFoundation)
-    private static func configureAudioSessionIfNeeded() {
-        guard !audioSessionConfigured else { return }
-        audioSessionConfigured = true
-        #if os(iOS)
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-        } catch {
-            // Non-fatal: fall back to default session behavior.
+        private static func configureAudioSessionIfNeeded() {
+            guard !audioSessionConfigured else { return }
+            audioSessionConfigured = true
+            #if os(iOS)
+                do {
+                    try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                } catch {
+                    // Non-fatal: fall back to default session behavior.
+                }
+            #endif
         }
-        #endif
-    }
 
-    private static func playerForSound(named name: String) -> AVAudioPlayer? {
-        if let cached = players[name] {
-            return cached
+        private static func playerForSound(named name: String) -> AVAudioPlayer? {
+            if let cached = players[name] {
+                return cached
+            }
+            let url =
+                Bundle.main.url(forResource: name, withExtension: "caf", subdirectory: "Sounds")
+                ?? Bundle.main.url(forResource: name, withExtension: "caf")
+            guard let url else { return nil }
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.prepareToPlay()
+                players[name] = player
+                return player
+            } catch {
+                return nil
+            }
         }
-        let url =
-            Bundle.main.url(forResource: name, withExtension: "caf", subdirectory: "Sounds")
-            ?? Bundle.main.url(forResource: name, withExtension: "caf")
-        guard let url else { return nil }
-        do {
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.prepareToPlay()
-            players[name] = player
-            return player
-        } catch {
-            return nil
-        }
-    }
     #endif
 }
 
@@ -559,7 +559,8 @@ struct UndoToastBanner: View {
                             hasRequestedDismiss = true
                             onDismiss()
                         } else {
-                            let exitOffset: CGSize = shouldDismissHorizontal && !shouldDismissDown
+                            let exitOffset: CGSize =
+                                shouldDismissHorizontal && !shouldDismissDown
                                 ? CGSize(width: (dx >= 0 ? 1 : -1) * 160, height: 0)
                                 : CGSize(width: 0, height: 72)
                             withAnimation(GokeMotion.dismiss(reduceMotion: false)) {
@@ -610,16 +611,16 @@ struct GokeBrandMark: View {
 
         Group {
             #if canImport(UIKit)
-            if let icon = Self.bundledAppIcon {
-                Image(uiImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-            } else {
-                fallbackSymbol(cornerRadius: cornerRadius)
-            }
+                if let icon = Self.bundledAppIcon {
+                    Image(uiImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                } else {
+                    fallbackSymbol(cornerRadius: cornerRadius)
+                }
             #else
-            fallbackSymbol(cornerRadius: cornerRadius)
+                fallbackSymbol(cornerRadius: cornerRadius)
             #endif
         }
         .frame(width: size, height: size)
@@ -645,37 +646,37 @@ struct GokeBrandMark: View {
     }
 
     #if canImport(UIKit)
-    private static let bundledAppIcon: UIImage? = {
-        let info = Bundle.main.infoDictionary
-        if let icons = info?["CFBundleIcons"] as? [String: Any],
-           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any]
-        {
-            if let files = primary["CFBundleIconFiles"] as? [String] {
-                for name in files.reversed() {
-                    if let image = UIImage(named: name) {
-                        return image
+        private static let bundledAppIcon: UIImage? = {
+            let info = Bundle.main.infoDictionary
+            if let icons = info?["CFBundleIcons"] as? [String: Any],
+                let primary = icons["CFBundlePrimaryIcon"] as? [String: Any]
+            {
+                if let files = primary["CFBundleIconFiles"] as? [String] {
+                    for name in files.reversed() {
+                        if let image = UIImage(named: name) {
+                            return image
+                        }
                     }
                 }
+                if let iconName = primary["CFBundleIconName"] as? String,
+                    let image = UIImage(named: iconName)
+                {
+                    return image
+                }
             }
-            if let iconName = primary["CFBundleIconName"] as? String,
-               let image = UIImage(named: iconName)
+            if let iconFile = info?["CFBundleIconFile"] as? String,
+                let image = UIImage(named: iconFile)
             {
                 return image
             }
-        }
-        if let iconFile = info?["CFBundleIconFile"] as? String,
-           let image = UIImage(named: iconFile)
-        {
-            return image
-        }
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
-           let data = try? Data(contentsOf: url),
-           let image = UIImage(data: data)
-        {
-            return image
-        }
-        return UIImage(named: "AppIcon")
-    }()
+            if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+                let data = try? Data(contentsOf: url),
+                let image = UIImage(data: data)
+            {
+                return image
+            }
+            return UIImage(named: "AppIcon")
+        }()
     #endif
 }
 

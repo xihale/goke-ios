@@ -51,7 +51,9 @@ public struct UndoHistory: Sendable, Hashable {
     }
 
     /// Computes tombstones for physically purged `.add` records when sync purge tracking is enabled.
-    public static func purgeTombstones(forUndoing changeSet: ChangeSet, at timestamp: Int64, trackPurges: Bool) -> [Record] {
+    public static func purgeTombstones(forUndoing changeSet: ChangeSet, at timestamp: Int64, trackPurges: Bool)
+        -> [Record]
+    {
         guard trackPurges else { return [] }
         return changeSet.changes.compactMap { change in
             if case .add(let after) = change {

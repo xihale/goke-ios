@@ -44,10 +44,10 @@ PRE_RE = re.compile(r"^(alpha|beta|rc)[.-]?(\d+)?", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class IosVersion:
-    short_version: str      # CFBundleShortVersionString / MARKETING_VERSION (MAJOR.MINOR.PATCH)
-    build_number: str       # CFBundleVersion / CURRENT_PROJECT_VERSION (monotonic int)
-    display_version: str    # GokeDisplayVersion (full SemVer without -dirty clutter)
-    git_describe: str       # raw git describe output or explicit tag
+    short_version: str  # CFBundleShortVersionString / MARKETING_VERSION (MAJOR.MINOR.PATCH)
+    build_number: str  # CFBundleVersion / CURRENT_PROJECT_VERSION (monotonic int)
+    display_version: str  # GokeDisplayVersion (full SemVer without -dirty clutter)
+    git_describe: str  # raw git describe output or explicit tag
 
 
 def compute_version_code(
@@ -62,7 +62,7 @@ def compute_version_code(
     if not pre_release or not pre_release.strip():
         return base + 9_000 + max(0, min(commits_after, 999))
     pre_match = PRE_RE.match(pre_release)
-    stage_name = (pre_match.group(1).lower() if pre_match and pre_match.group(1) else "")
+    stage_name = pre_match.group(1).lower() if pre_match and pre_match.group(1) else ""
     stage = {"alpha": 1, "beta": 2, "rc": 3}.get(stage_name, 4)
     pre_num_raw = int(pre_match.group(2)) if pre_match and pre_match.group(2) else 0
     pre_num = max(0, min(pre_num_raw, 99))
@@ -117,9 +117,7 @@ def parse_version_string(
     short_version = f"{major}.{minor}.{patch}"
     base_display = f"{short_version}-{pre}" if pre else short_version
     display_version = (
-        f"{base_display}+{commits_after}"
-        if include_commits and commits_after > 0
-        else base_display
+        f"{base_display}+{commits_after}" if include_commits and commits_after > 0 else base_display
     )
     build_commits_after = commits_after if include_commits_in_build else 0
     code = compute_version_code(major, minor, patch, pre, build_commits_after)
@@ -229,9 +227,15 @@ def sync_project_yml(path: Path, ver: IosVersion, write: bool) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sync iOS version numbers from Git SemVer tags.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true", help="Write synced versions to files (default).")
-    mode.add_argument("--check", action="store_true", help="Check if files are in sync without modifying.")
-    mode.add_argument("--print", dest="print_only", action="store_true", help="Print resolved version as JSON.")
+    mode.add_argument(
+        "--write", action="store_true", help="Write synced versions to files (default)."
+    )
+    mode.add_argument(
+        "--check", action="store_true", help="Check if files are in sync without modifying."
+    )
+    mode.add_argument(
+        "--print", dest="print_only", action="store_true", help="Print resolved version as JSON."
+    )
     parser.add_argument(
         "--tag",
         default=None,

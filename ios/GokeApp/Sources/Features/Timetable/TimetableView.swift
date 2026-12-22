@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Drag / Selection / Sheet Draft Models
@@ -42,7 +42,9 @@ private struct BoxSelectState: Equatable {
 }
 
 private struct BoxSelectTodoDraft: Identifiable, Hashable {
-    var id: String { "\(dates.first?.description ?? ""):\(startTime.description)-\(endTime.description):\(dates.count)" }
+    var id: String {
+        "\(dates.first?.description ?? ""):\(startTime.description)-\(endTime.description):\(dates.count)"
+    }
     let dates: [LocalDate]
     let startTime: LocalTime
     let endTime: LocalTime
@@ -55,7 +57,9 @@ private struct DragSnapKey: Equatable {
 }
 
 private struct ReschedulePickDraft: Identifiable, Hashable {
-    var id: String { "\(course.id):\(sourceWeek)->\(targetWeek):\(targetDayOfWeek):\(targetStartPeriod)-\(targetEndPeriod)" }
+    var id: String {
+        "\(course.id):\(sourceWeek)->\(targetWeek):\(targetDayOfWeek):\(targetStartPeriod)-\(targetEndPeriod)"
+    }
     let course: Course
     let sourceWeek: Int
     let initialRoom: String
@@ -179,13 +183,14 @@ private final class WeekLayoutCacheBox {
         if let cached = layouts[week], cached.semesterId == semester.id {
             return cached
         }
-        let built = TimetableLayout.buildWeek(
-            snapshot: liveSnapshot,
-            semester: semester,
-            week: week,
-            defaultBlockMinutes: key.defaultBlockMinutes,
-            includeTimedEvents: key.includeTimedEvents
-        ) ?? Self.fallbackLayout(week: week, semester: semester)
+        let built =
+            TimetableLayout.buildWeek(
+                snapshot: liveSnapshot,
+                semester: semester,
+                week: week,
+                defaultBlockMinutes: key.defaultBlockMinutes,
+                includeTimedEvents: key.includeTimedEvents
+            ) ?? Self.fallbackLayout(week: week, semester: semester)
         layouts[week] = built
         return built
     }
@@ -299,7 +304,8 @@ struct TimetableView: View {
 
     private var viewedSemester: Semester? {
         if let id = viewedSemesterId,
-           let found = container.liveSnapshot.semesters.first(where: { $0.id == id }) {
+            let found = container.liveSnapshot.semesters.first(where: { $0.id == id })
+        {
             return found
         }
         return primarySemester ?? container.liveSnapshot.semesters.first
@@ -516,8 +522,8 @@ struct TimetableView: View {
                             if let firstConflict = session.conflicts.first {
                                 selectedWeekOverride = firstConflict.week
                             } else if let range = session.plan.dateRange,
-                                      let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
-                                      (1...totalWeeks).contains(week)
+                                let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
+                                (1...totalWeeks).contains(week)
                             {
                                 selectedWeekOverride = week
                             }
@@ -1029,7 +1035,9 @@ struct TimetableView: View {
                 .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if !hasSemesterCourses && !dismissedEmptyBanner && effectiveShiftPreview == nil && effectiveSyncDiffPreview == nil {
+            if !hasSemesterCourses && !dismissedEmptyBanner && effectiveShiftPreview == nil
+                && effectiveSyncDiffPreview == nil
+            {
                 emptyTimetableBanner
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -1057,7 +1065,8 @@ struct TimetableView: View {
                 reloadToken: reloadToken
             ) { week in
                 let layout = layoutForWeek(week, semester: semester)
-                let otherWeek = activeCardStyle.showOtherWeekCourses
+                let otherWeek =
+                    activeCardStyle.showOtherWeekCourses
                     ? otherWeekCourses(for: week, semester: semester, layout: layout)
                     : []
                 if week == currentWeek {
@@ -1095,45 +1104,52 @@ struct TimetableView: View {
                             let ep = min(period + 1, maxPeriod)
                             let date = layout.columns.first(where: { $0.dayOfWeek == dayOfWeek })?.date ?? currentToday
                             if let brush = quickShiftBrush {
-                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: [dayOfWeek], startPeriod: period, endPeriod: ep)
+                                commitQuickShiftBrush(
+                                    brush: brush, semester: semester, week: week, days: [dayOfWeek],
+                                    startPeriod: period, endPeriod: ep)
                             } else {
-                                activeSheet = .quickSlot(QuickSlotDraft(
-                                    week: week,
-                                    days: [dayOfWeek],
-                                    dates: [date],
-                                    startPeriod: period,
-                                    endPeriod: ep,
-                                    periods: layout.periods,
-                                    fromDrag: false
-                                ))
+                                activeSheet = .quickSlot(
+                                    QuickSlotDraft(
+                                        week: week,
+                                        days: [dayOfWeek],
+                                        dates: [date],
+                                        startPeriod: period,
+                                        endPeriod: ep,
+                                        periods: layout.periods,
+                                        fromDrag: false
+                                    ))
                             }
                         },
                         onBoxSelectCreate: { days, dates, startPeriod, endPeriod in
                             if let brush = quickShiftBrush {
-                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod, endPeriod: endPeriod)
+                                commitQuickShiftBrush(
+                                    brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod,
+                                    endPeriod: endPeriod)
                             } else {
-                                activeSheet = .quickSlot(QuickSlotDraft(
-                                    week: week,
-                                    days: days,
-                                    dates: dates,
-                                    startPeriod: startPeriod,
-                                    endPeriod: endPeriod,
-                                    periods: layout.periods,
-                                    fromDrag: true
-                                ))
+                                activeSheet = .quickSlot(
+                                    QuickSlotDraft(
+                                        week: week,
+                                        days: days,
+                                        dates: dates,
+                                        startPeriod: startPeriod,
+                                        endPeriod: endPeriod,
+                                        periods: layout.periods,
+                                        fromDrag: true
+                                    ))
                             }
                         },
                         onPickRescheduleSlot: { dayOfWeek, startPeriod, endPeriod in
                             guard let picking = reschedulePickingCourse else { return }
-                            activeSheet = .rescheduleConfirm(ReschedulePickDraft(
-                                course: picking,
-                                sourceWeek: rescheduleSourceWeek,
-                                initialRoom: rescheduleInitialRoom,
-                                targetWeek: week,
-                                targetDayOfWeek: dayOfWeek,
-                                targetStartPeriod: startPeriod,
-                                targetEndPeriod: endPeriod
-                            ))
+                            activeSheet = .rescheduleConfirm(
+                                ReschedulePickDraft(
+                                    course: picking,
+                                    sourceWeek: rescheduleSourceWeek,
+                                    initialRoom: rescheduleInitialRoom,
+                                    targetWeek: week,
+                                    targetDayOfWeek: dayOfWeek,
+                                    targetStartPeriod: startPeriod,
+                                    targetEndPeriod: endPeriod
+                                ))
                         },
                         onUpdateTaskBlock: { task, newStart, newMinutes in
                             updateTaskBlock(task, newStart: newStart, newMinutes: newMinutes)
@@ -1186,45 +1202,52 @@ struct TimetableView: View {
                             let ep = min(period + 1, maxPeriod)
                             let date = layout.columns.first(where: { $0.dayOfWeek == dayOfWeek })?.date ?? currentToday
                             if let brush = quickShiftBrush {
-                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: [dayOfWeek], startPeriod: period, endPeriod: ep)
+                                commitQuickShiftBrush(
+                                    brush: brush, semester: semester, week: week, days: [dayOfWeek],
+                                    startPeriod: period, endPeriod: ep)
                             } else {
-                                activeSheet = .quickSlot(QuickSlotDraft(
-                                    week: week,
-                                    days: [dayOfWeek],
-                                    dates: [date],
-                                    startPeriod: period,
-                                    endPeriod: ep,
-                                    periods: layout.periods,
-                                    fromDrag: false
-                                ))
+                                activeSheet = .quickSlot(
+                                    QuickSlotDraft(
+                                        week: week,
+                                        days: [dayOfWeek],
+                                        dates: [date],
+                                        startPeriod: period,
+                                        endPeriod: ep,
+                                        periods: layout.periods,
+                                        fromDrag: false
+                                    ))
                             }
                         },
                         onBoxSelectCreate: { days, dates, startPeriod, endPeriod in
                             if let brush = quickShiftBrush {
-                                commitQuickShiftBrush(brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod, endPeriod: endPeriod)
+                                commitQuickShiftBrush(
+                                    brush: brush, semester: semester, week: week, days: days, startPeriod: startPeriod,
+                                    endPeriod: endPeriod)
                             } else {
-                                activeSheet = .quickSlot(QuickSlotDraft(
-                                    week: week,
-                                    days: days,
-                                    dates: dates,
-                                    startPeriod: startPeriod,
-                                    endPeriod: endPeriod,
-                                    periods: layout.periods,
-                                    fromDrag: true
-                                ))
+                                activeSheet = .quickSlot(
+                                    QuickSlotDraft(
+                                        week: week,
+                                        days: days,
+                                        dates: dates,
+                                        startPeriod: startPeriod,
+                                        endPeriod: endPeriod,
+                                        periods: layout.periods,
+                                        fromDrag: true
+                                    ))
                             }
                         },
                         onPickRescheduleSlot: { dayOfWeek, startPeriod, endPeriod in
                             guard let picking = reschedulePickingCourse else { return }
-                            activeSheet = .rescheduleConfirm(ReschedulePickDraft(
-                                course: picking,
-                                sourceWeek: rescheduleSourceWeek,
-                                initialRoom: rescheduleInitialRoom,
-                                targetWeek: week,
-                                targetDayOfWeek: dayOfWeek,
-                                targetStartPeriod: startPeriod,
-                                targetEndPeriod: endPeriod
-                            ))
+                            activeSheet = .rescheduleConfirm(
+                                ReschedulePickDraft(
+                                    course: picking,
+                                    sourceWeek: rescheduleSourceWeek,
+                                    initialRoom: rescheduleInitialRoom,
+                                    targetWeek: week,
+                                    targetDayOfWeek: dayOfWeek,
+                                    targetStartPeriod: startPeriod,
+                                    targetEndPeriod: endPeriod
+                                ))
                         },
                         onUpdateTaskBlock: { task, newStart, newMinutes in
                             updateTaskBlock(task, newStart: newStart, newMinutes: newMinutes)
@@ -1563,7 +1586,8 @@ struct TimetableView: View {
         let monthStr = YearMonth.current().description
         let jobId = settingsStore.settings.workStudyJobId
         Task {
-            let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(
+                in: .whitespacesAndNewlines)
             let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
             guard !user.isEmpty, !pass.isEmpty else { return }
             do {
@@ -1588,9 +1612,8 @@ struct TimetableView: View {
                 } else {
                     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                     let toRename = container.liveSnapshot.live().courses.filter { c in
-                        c.semesterId == semester.id &&
-                            c.isShift &&
-                            (c.name == fallbackTitle || c.name == WorkStudyLogic.defaultCourseTitle)
+                        c.semesterId == semester.id && c.isShift
+                            && (c.name == fallbackTitle || c.name == WorkStudyLogic.defaultCourseTitle)
                     }
                     if !toRename.isEmpty {
                         let changes: [Change] = toRename.map { c in
@@ -1741,8 +1764,8 @@ struct TimetableView: View {
         )
         return effectiveLiveSnapshot.courses.filter { course in
             guard course.deletedAt == nil,
-                  course.semesterId == semester.id,
-                  !course.weeks.contains(week)
+                course.semesterId == semester.id,
+                !course.weeks.contains(week)
             else { return false }
             let daySlots = slotsByDow[course.dayOfWeek] ?? []
             return !daySlots.contains { slot in
@@ -1831,7 +1854,7 @@ struct TimetableView: View {
 
     private func consumePendingRescheduleIfNeeded() {
         guard let courseId = router.consumePendingRescheduleCourseId(),
-              let course = container.liveSnapshot.courses.first(where: { $0.id == courseId })
+            let course = container.liveSnapshot.courses.first(where: { $0.id == courseId })
         else { return }
         beginReschedulePicking(course: course, preferredSourceWeek: nil, initialRoom: course.room)
     }
@@ -1887,7 +1910,8 @@ struct TimetableView: View {
             )
             return .add(after: .course(course))
         }
-        let label = changes.count > 1
+        let label =
+            changes.count > 1
             ? "已添加 \(changes.count) 条「\(brush.title)」"
             : "已添加「\(brush.title)」"
         let cs = ChangeSet(
@@ -1909,7 +1933,8 @@ struct TimetableView: View {
         let existingEx = container.liveSnapshot.exceptions.first {
             $0.courseId == c.id && $0.week == origW
         }
-        let sameAsOriginal = pending.targetWeek == origW
+        let sameAsOriginal =
+            pending.targetWeek == origW
             && pending.targetDayOfWeek == c.dayOfWeek
             && pending.targetStartPeriod == c.startPeriod
             && pending.targetEndPeriod == c.endPeriod
@@ -1938,11 +1963,12 @@ struct TimetableView: View {
             newRoom: occ.room == c.room ? nil : occ.room,
             updatedAt: nowMillis
         )
-        let change: Change = if let existingEx {
-            .modify(before: .courseException(existingEx), after: .courseException(ex))
-        } else {
-            .add(after: .courseException(ex))
-        }
+        let change: Change =
+            if let existingEx {
+                .modify(before: .courseException(existingEx), after: .courseException(ex))
+            } else {
+                .add(after: .courseException(ex))
+            }
         let cs = ChangeSet(
             description: "调课「\(c.name)」",
             source: .MANUAL,
@@ -1970,7 +1996,9 @@ struct TimetableView: View {
         updated.userModified = true
         updated.updatedAt = nowMillis
         var changes: [Change] = [.modify(before: .course(c), after: .course(updated))]
-        if let oldEx = container.liveSnapshot.exceptions.first(where: { $0.courseId == c.id && $0.week == occ.originalWeek }) {
+        if let oldEx = container.liveSnapshot.exceptions.first(where: {
+            $0.courseId == c.id && $0.week == occ.originalWeek
+        }) {
             changes.append(.remove(before: .courseException(oldEx)))
         }
         let cs = ChangeSet(
@@ -1996,11 +2024,12 @@ struct TimetableView: View {
             type: .CANCEL,
             updatedAt: nowMillis
         )
-        let change: Change = if let existingEx {
-            .modify(before: .courseException(existingEx), after: .courseException(ex))
-        } else {
-            .add(after: .courseException(ex))
-        }
+        let change: Change =
+            if let existingEx {
+                .modify(before: .courseException(existingEx), after: .courseException(ex))
+            } else {
+                .add(after: .courseException(ex))
+            }
         let cs = ChangeSet(
             description: "第 \(occ.originalWeek) 周停课「\(occ.course.name)」",
             source: .MANUAL,
@@ -2013,9 +2042,11 @@ struct TimetableView: View {
     }
 
     private func restoreOriginalOccurrence(_ occ: CourseOccurrence) {
-        guard let existingEx = container.liveSnapshot.exceptions.first(where: {
-            $0.courseId == occ.course.id && $0.week == occ.originalWeek
-        }) else {
+        guard
+            let existingEx = container.liveSnapshot.exceptions.first(where: {
+                $0.courseId == occ.course.id && $0.week == occ.originalWeek
+            })
+        else {
             actions.showToast(message: "未找到调课记录")
             return
         }
@@ -2040,7 +2071,9 @@ struct TimetableView: View {
         let maxDuration = max(180, task.blockMinutes ?? 180)
         let clampedMinutes = max(15, min(maxDuration, newMinutes))
         let endDt = newStart.addingMinutes(clampedMinutes)
-        guard task.blockStart != newStart || task.blockMinutes != clampedMinutes || task.due != endDt || !task.dueHasTime else { return }
+        guard
+            task.blockStart != newStart || task.blockMinutes != clampedMinutes || task.due != endDt || !task.dueHasTime
+        else { return }
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         var updated = task
         updated.blockStart = newStart
@@ -2294,7 +2327,8 @@ private struct TimetableWeekPageView: View {
         let base = CGFloat(cardStyle.rowHeight)
         let dynamicScale = min(max(1.0, scaledBaseRow / 60.0), 1.35)
         let scaled = base * dynamicScale
-        return min(max(CGFloat(TimetableCardStyle.minRowHeight), scaled), CGFloat(TimetableCardStyle.maxRowHeight) * 1.2)
+        return min(
+            max(CGFloat(TimetableCardStyle.minRowHeight), scaled), CGFloat(TimetableCardStyle.maxRowHeight) * 1.2)
     }
 
     private func effectiveBlockCornerRadius(width: CGFloat, height: CGFloat) -> CGFloat {
@@ -2346,12 +2380,14 @@ private struct TimetableWeekPageView: View {
 
     private var nowTimeY: CGFloat? {
         guard layout.week == actualCurrentWeek, let now else { return nil }
-        guard let y = TimetableLayout.calcNowY(
-            periods: layout.periods,
-            time: now.time,
-            rowHeight: Double(rowHeight),
-            groupGap: Double(groupGap)
-        ) else { return nil }
+        guard
+            let y = TimetableLayout.calcNowY(
+                periods: layout.periods,
+                time: now.time,
+                rowHeight: Double(rowHeight),
+                groupGap: Double(groupGap)
+            )
+        else { return nil }
         return CGFloat(y)
     }
 
@@ -2666,7 +2702,8 @@ private struct TimetableWeekPageView: View {
 
     @ViewBuilder
     private func otherWeekGhostLayer(columns: [TimetableColumn], colWidth: CGFloat) -> some View {
-        let dayIndexByDow = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($0.element.dayOfWeek, $0.offset) })
+        let dayIndexByDow = Dictionary(
+            uniqueKeysWithValues: columns.enumerated().map { ($0.element.dayOfWeek, $0.offset) })
         let ghostAlpha = min(max(cardStyle.cardOpacity * 0.65, 0.18), 0.72)
         ForEach(otherWeekCourses, id: \.id) { course in
             if let colIndex = dayIndexByDow[course.dayOfWeek] {
@@ -2755,7 +2792,7 @@ private struct TimetableWeekPageView: View {
         TimetableGridTouchOverlay(
             onTap: { location in
                 guard !columns.isEmpty,
-                      let periodIdx = periodIndexHit(atY: location.y)
+                    let periodIdx = periodIndexHit(atY: location.y)
                 else { return }
                 let colIdx = min(max(0, Int(location.x / max(1, colWidth))), columns.count - 1)
                 let col = columns[colIdx]
@@ -2875,7 +2912,8 @@ private struct TimetableWeekPageView: View {
 
                 Button {
                     if let picking = reschedulePickingCourse {
-                        let snapped = snappedPickSlot(dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
+                        let snapped = snappedPickSlot(
+                            dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
                         onPickRescheduleSlot(snapped.dayOfWeek, snapped.startPeriod, snapped.endPeriod)
                     } else {
                         stackedClusterSlots = fullCluster
@@ -2896,7 +2934,10 @@ private struct TimetableWeekPageView: View {
             let hiddenCount = max(0, fullCluster.count - 1)
             let laneWidth = shouldStack ? colWidth : (colWidth / CGFloat(max(1, slot.laneCount)))
             let frontShiftX: CGFloat = (shouldStack && !flatten3D) ? (isLastColumn ? -2.0 : -1.0) : 0.0
-            let baseX = max(0, CGFloat(colIndex) * colWidth + (shouldStack ? 0 : CGFloat(slot.laneIndex) * laneWidth) + cardOuterInset + frontShiftX)
+            let baseX = max(
+                0,
+                CGFloat(colIndex) * colWidth + (shouldStack ? 0 : CGFloat(slot.laneIndex) * laneWidth) + cardOuterInset
+                    + frontShiftX)
             let baseY = bounds.top + cardVerticalInset
             let width = max(20, min(laneWidth - cardOuterInset * 2, dayAreaWidth - baseX - 0.5))
             let height = max(24, bounds.height - cardVerticalInset * 2)
@@ -2928,7 +2969,8 @@ private struct TimetableWeekPageView: View {
                     }
                 }
                 if isBeingDraggedCourse, let drag = activeCourseDrag {
-                    let targetBounds = slotVerticalBounds(startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
+                    let targetBounds = slotVerticalBounds(
+                        startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
                     return (targetBounds.top + cardVerticalInset) - baseY
                 }
                 return 0
@@ -2946,13 +2988,15 @@ private struct TimetableWeekPageView: View {
                     }
                 }
                 if isBeingDraggedCourse, let drag = activeCourseDrag {
-                    let targetBounds = slotVerticalBounds(startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
+                    let targetBounds = slotVerticalBounds(
+                        startPeriod: drag.targetStartPeriod, endPeriod: drag.targetEndPeriod)
                     return max(24, targetBounds.height - cardVerticalInset * 2)
                 }
                 return height
             }()
 
-            let openStackedCluster: (() -> Void)? = shouldStack && fullCluster.count > 1
+            let openStackedCluster: (() -> Void)? =
+                shouldStack && fullCluster.count > 1
                 ? { stackedClusterSlots = fullCluster }
                 : nil
 
@@ -3010,7 +3054,8 @@ private struct TimetableWeekPageView: View {
                             let pair = theme.courseColor(index: slot.listColorIndex ?? 1)
                             return CourseProgressStyle.foreground(
                                 activeFg: pair.foreground,
-                                phase: phaseForBlock(start: start, end: end, done: task.done, cardTop: baseY, cardHeight: height),
+                                phase: phaseForBlock(
+                                    start: start, end: end, done: task.done, cardTop: baseY, cardHeight: height),
                                 theme: theme
                             )
                         }
@@ -3041,7 +3086,9 @@ private struct TimetableWeekPageView: View {
         }
     }
 
-    private func stackBackColor(for slot: TimetableSlotFrame, depth: Int, cardTop: CGFloat, cardHeight: CGFloat) -> Color {
+    private func stackBackColor(for slot: TimetableSlotFrame, depth: Int, cardTop: CGFloat, cardHeight: CGFloat)
+        -> Color
+    {
         let colorIndex: Int
         let finished: Bool
         switch slot.kind {
@@ -3050,13 +3097,18 @@ private struct TimetableWeekPageView: View {
             finished = phaseForCourse(occ, cardTop: cardTop, cardHeight: cardHeight).isFinished
         case .event(let ev):
             colorIndex = ev.event.colorIndex
-            finished = phaseForBlock(start: ev.start, end: ev.end, done: false, cardTop: cardTop, cardHeight: cardHeight).isFinished
+            finished =
+                phaseForBlock(start: ev.start, end: ev.end, done: false, cardTop: cardTop, cardHeight: cardHeight)
+                .isFinished
         case .taskBlock(let task, let start, let end):
             colorIndex = slot.listColorIndex ?? 1
-            finished = phaseForBlock(start: start, end: end, done: task.done, cardTop: cardTop, cardHeight: cardHeight).isFinished
+            finished =
+                phaseForBlock(start: start, end: end, done: task.done, cardTop: cardTop, cardHeight: cardHeight)
+                .isFinished
         }
         let pair = theme.courseColor(index: colorIndex)
-        let baseBg = finished ? CourseProgressStyle.mutedBackground(activeBg: pair.background, theme: theme) : pair.background
+        let baseBg =
+            finished ? CourseProgressStyle.mutedBackground(activeBg: pair.background, theme: theme) : pair.background
         if colorScheme == .dark {
             return CourseProgressStyle.lerp(baseBg, theme.surface, fraction: min(0.36, 0.16 * Double(depth)))
         } else {
@@ -3080,7 +3132,8 @@ private struct TimetableWeekPageView: View {
 
         return Button {
             if let picking = reschedulePickingCourse {
-                let snapped = snappedPickSlot(dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
+                let snapped = snappedPickSlot(
+                    dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
                 onPickRescheduleSlot(snapped.dayOfWeek, snapped.startPeriod, snapped.endPeriod)
             } else if let onTapStackedOverride {
                 onTapStackedOverride()
@@ -3225,7 +3278,9 @@ private struct TimetableWeekPageView: View {
         onTapStackedOverride: (() -> Void)?
     ) -> some View {
         let pair = theme.courseColor(index: slot.listColorIndex ?? 1)
-        let phase = isDragging ? .upcoming : phaseForBlock(start: start, end: end, done: task.done, cardTop: baseY, cardHeight: cardHeight)
+        let phase =
+            isDragging
+            ? .upcoming : phaseForBlock(start: start, end: end, done: task.done, cardTop: baseY, cardHeight: cardHeight)
         let inkColor = CourseProgressStyle.foreground(activeFg: pair.foreground, phase: phase, theme: theme)
         let minutes = max(15, Int(start.secondsUntil(end) / 60))
         let displayStart = isDragging ? (activeTaskDrag?.previewStart ?? start) : start
@@ -3289,7 +3344,8 @@ private struct TimetableWeekPageView: View {
                 return
             }
             if let picking = reschedulePickingCourse {
-                let snapped = snappedPickSlot(dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
+                let snapped = snappedPickSlot(
+                    dayOfWeek: slot.dayOfWeek, startPeriod: slot.startPeriod, picking: picking)
                 onPickRescheduleSlot(snapped.dayOfWeek, snapped.startPeriod, snapped.endPeriod)
             } else if let onTapStackedOverride {
                 onTapStackedOverride()
@@ -3458,7 +3514,8 @@ private struct TimetableWeekPageView: View {
         let availableTextWidth = max(24, cardWidth - leadingPad - trailingPad)
         let diffKind = syncDiffPreview?.diffKind(for: occ, week: layout.week)
         let isHighlighted = highlightedDiffTarget?.matches(occurrence: occ, week: layout.week) == true
-        let todoCount = sessionTodoCounts[CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)] ?? 0
+        let todoCount =
+            sessionTodoCounts[CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)] ?? 0
         let examDisplay = occ.course.isExam ? JxfwSyncMapper.splitExamDisplay(occ.course.name) : nil
         let examSeat = occ.course.isExam ? JxfwSyncMapper.extractExamSeat(from: occ.course.note).map { "\($0)座" } : nil
 
@@ -3479,7 +3536,8 @@ private struct TimetableWeekPageView: View {
             maxLines: titleMaxLines
         )
 
-        let rawRoomDisplay: String = cardStyle.showRoom
+        let rawRoomDisplay: String =
+            cardStyle.showRoom
             ? TimetableTextFitter.normalizeRoom(
                 examDisplay != nil ? TodayFormatters.smartFoldRoom(occ.room) : occ.room
             )
@@ -3568,7 +3626,8 @@ private struct TimetableWeekPageView: View {
                 return
             }
             if let picking = reschedulePickingCourse {
-                let snapped = snappedPickSlot(dayOfWeek: occ.date.dayOfWeek, startPeriod: occ.startPeriod, picking: picking)
+                let snapped = snappedPickSlot(
+                    dayOfWeek: occ.date.dayOfWeek, startPeriod: occ.startPeriod, picking: picking)
                 onPickRescheduleSlot(snapped.dayOfWeek, snapped.startPeriod, snapped.endPeriod)
             } else if let onTapStackedOverride {
                 onTapStackedOverride()
@@ -3597,15 +3656,15 @@ private struct TimetableWeekPageView: View {
                         }
                 }
 
-                    Text(fittedTitle.text)
-                        .font(.system(size: fittedTitle.fontSize, weight: .semibold))
-                        .tracking(0)
-                        .foregroundStyle(inkColor)
-                        .strikethrough(diffKind == .removed, color: theme.removed)
-                        .lineLimit(titleMaxLines)
-                        .minimumScaleFactor(0.84)
-                        .multilineTextAlignment(.leading)
-                        .layoutPriority(1)
+                Text(fittedTitle.text)
+                    .font(.system(size: fittedTitle.fontSize, weight: .semibold))
+                    .tracking(0)
+                    .foregroundStyle(inkColor)
+                    .strikethrough(diffKind == .removed, color: theme.removed)
+                    .lineLimit(titleMaxLines)
+                    .minimumScaleFactor(0.84)
+                    .multilineTextAlignment(.leading)
+                    .layoutPriority(1)
 
                 if !fittedRoom.text.isEmpty {
                     Text(fittedRoom.text)
@@ -3677,20 +3736,22 @@ private struct TimetableWeekPageView: View {
                 occ.course.name,
                 TodayFormatters.weekdayLabel(occ.date.dayOfWeek),
                 span > 1 ? "第\(occ.startPeriod)至\(occ.startPeriod + span - 1)节" : "第\(occ.startPeriod)节",
-                occ.room
+                occ.room,
             ].filter { !$0.isEmpty }.joined(separator: "，")
         )
 
-        return cardButton
+        return
+            cardButton
             .simultaneousGesture(dragGesture, isEnabled: allowDrag)
     }
 
     // MARK: - Current Time Line (Android 1.25pt Rounded Hairline, No Heavy Dot)
 
     @ViewBuilder
-    private func currentTimeIndicator(columns: [TimetableColumn], colWidth: CGFloat, dayAreaWidth: CGFloat) -> some View {
+    private func currentTimeIndicator(columns: [TimetableColumn], colWidth: CGFloat, dayAreaWidth: CGFloat) -> some View
+    {
         if let colIdx = columns.firstIndex(where: { $0.date == today }),
-           let yPos = nowTimeY
+            let yPos = nowTimeY
         {
             let yPosDouble = Double(yPos)
             let column = columns[colIdx]
@@ -3706,9 +3767,13 @@ private struct TimetableWeekPageView: View {
                 let laneWidth = shouldStack ? Double(colWidth) : (Double(colWidth) / Double(max(1, slot.laneCount)))
                 let frontShiftX = (shouldStack && !flatten3D) ? (isLastColumn ? -2.0 : -1.0) : 0.0
                 let bounds = slotVerticalBounds(startPeriod: slot.startPeriod, endPeriod: slot.endPeriod)
-                let left = max(0.0, colStartX + (shouldStack ? 0.0 : Double(slot.laneIndex) * laneWidth) + Double(cardOuterInset) + frontShiftX)
+                let left = max(
+                    0.0,
+                    colStartX + (shouldStack ? 0.0 : Double(slot.laneIndex) * laneWidth) + Double(cardOuterInset)
+                        + frontShiftX)
                 let top = Double(bounds.top) + Double(cardVerticalInset)
-                let right = left + max(20.0, min(laneWidth - Double(cardOuterInset) * 2.0, Double(dayAreaWidth) - left - 0.5))
+                let right =
+                    left + max(20.0, min(laneWidth - Double(cardOuterInset) * 2.0, Double(dayAreaWidth) - left - 0.5))
                 let bottom = top + max(24.0, Double(bounds.height) - Double(cardVerticalInset) * 2.0)
                 return TimetableNowBarBlock(
                     left: left,
@@ -3771,22 +3836,22 @@ private enum TimetableTextFitter {
     private static var roomCache: [RoomFitKey: FittedRoom] = [:]
 
     #if canImport(UIKit)
-    private struct FontKey: Hashable {
-        let sizeHalfPt: Int
-        let isBold: Bool
-    }
-
-    private static var fontCache: [FontKey: UIFont] = [:]
-
-    private static func cachedFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-        let key = FontKey(sizeHalfPt: Int((size * 2).rounded()), isBold: weight == .bold)
-        if let cached = fontCache[key] {
-            return cached
+        private struct FontKey: Hashable {
+            let sizeHalfPt: Int
+            let isBold: Bool
         }
-        let created = UIFont.systemFont(ofSize: size, weight: weight)
-        fontCache[key] = created
-        return created
-    }
+
+        private static var fontCache: [FontKey: UIFont] = [:]
+
+        private static func cachedFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+            let key = FontKey(sizeHalfPt: Int((size * 2).rounded()), isBold: weight == .bold)
+            if let cached = fontCache[key] {
+                return cached
+            }
+            let created = UIFont.systemFont(ofSize: size, weight: weight)
+            fontCache[key] = created
+            return created
+        }
     #endif
 
     /// Replaces leading single-char prefix + ASCII space (e.g. `"实 4-407A"` -> `"实\u{202F}4-407A"`)
@@ -3809,7 +3874,8 @@ private enum TimetableTextFitter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let separators = CharacterSet(charactersIn: ",，;；、/")
-        let parts = trimmed
+        let parts =
+            trimmed
             .components(separatedBy: separators)
             .map { glueLeadingSingleChar($0) }
             .filter { !$0.isEmpty }
@@ -3826,8 +3892,9 @@ private enum TimetableTextFitter {
         let widthRounded = (maxWidth * 2).rounded()
         let sizeRounded = (baseSize * 2).rounded()
         guard widthRounded.isFinite, sizeRounded.isFinite,
-              widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
-              sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max) else {
+            widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
+            sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max)
+        else {
             return FittedRoom(text: glueLeadingSingleChar(text), fontSize: baseSize)
         }
         let key = RoomFitKey(
@@ -3841,21 +3908,21 @@ private enum TimetableTextFitter {
         let glued = glueLeadingSingleChar(text)
         let result: FittedRoom
         #if canImport(UIKit)
-        if !glued.isEmpty && !glued.contains(" / ") {
-            var matched: FittedRoom?
-            for step in stride(from: baseSize, through: max(8.0, baseSize - 1.5), by: -0.5) {
-                let w = measureSingleLineWidth(glued, fontSize: step, weight: .regular)
-                if w <= maxWidth {
-                    matched = FittedRoom(text: glued, fontSize: step)
-                    break
+            if !glued.isEmpty && !glued.contains(" / ") {
+                var matched: FittedRoom?
+                for step in stride(from: baseSize, through: max(8.0, baseSize - 1.5), by: -0.5) {
+                    let w = measureSingleLineWidth(glued, fontSize: step, weight: .regular)
+                    if w <= maxWidth {
+                        matched = FittedRoom(text: glued, fontSize: step)
+                        break
+                    }
                 }
+                result = matched ?? FittedRoom(text: glued, fontSize: max(8.0, baseSize - 1.5))
+            } else {
+                result = FittedRoom(text: glued, fontSize: baseSize)
             }
-            result = matched ?? FittedRoom(text: glued, fontSize: max(8.0, baseSize - 1.5))
-        } else {
-            result = FittedRoom(text: glued, fontSize: baseSize)
-        }
         #else
-        result = FittedRoom(text: glued, fontSize: baseSize)
+            result = FittedRoom(text: glued, fontSize: baseSize)
         #endif
         if roomCache.count >= maxCacheEntries {
             roomCache.removeAll(keepingCapacity: true)
@@ -3866,14 +3933,16 @@ private enum TimetableTextFitter {
 
     static func fitTitle(_ raw: String, maxWidth: CGFloat, baseSize: CGFloat, maxLines: Int) -> FittedTitle {
         guard !raw.isEmpty, maxWidth.isFinite, maxWidth > 0, baseSize.isFinite, baseSize > 0 else {
-            return FittedTitle(text: glueLeadingSingleChar(raw), fontSize: baseSize.isFinite ? baseSize : 11, estimatedLines: 1)
+            return FittedTitle(
+                text: glueLeadingSingleChar(raw), fontSize: baseSize.isFinite ? baseSize : 11, estimatedLines: 1)
         }
         let safeMaxLines = max(1, maxLines)
         let widthRounded = (maxWidth * 2).rounded()
         let sizeRounded = (baseSize * 2).rounded()
         guard widthRounded.isFinite, sizeRounded.isFinite,
-              widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
-              sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max) else {
+            widthRounded >= CGFloat(Int.min), widthRounded < CGFloat(Int.max),
+            sizeRounded >= CGFloat(Int.min), sizeRounded < CGFloat(Int.max)
+        else {
             return FittedTitle(text: glueLeadingSingleChar(raw), fontSize: baseSize, estimatedLines: 1)
         }
         let key = TitleFitKey(
@@ -3909,63 +3978,66 @@ private enum TimetableTextFitter {
             return FittedTitle(text: normalized, fontSize: baseSize, estimatedLines: 1)
         }
         #if canImport(UIKit)
-        // Step 1: Try fitting cleanly on 1 line by stepping down up to 1.5pt (e.g. `劳动教育` on 42pt -> 10pt fits 1 line!).
-        for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5) {
-            if measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
-                return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
-            }
-        }
-        // Step 2: Multi-line fitting — try baseSize down to 9.0pt without truncation or 1-char trailing orphan.
-        for step in stride(from: baseSize, through: max(9.0, baseSize - 2.0), by: -0.5) {
-            let lines = estimateWrappedLineCount(normalized, fontSize: step, weight: .bold, maxWidth: maxWidth)
-            if lines <= safeMaxLines {
-                // Balance 4-char CJK titles (e.g. `劳动教育` -> `劳动\n教育`) when 3+1 would orphan the last char.
-                if lines == 2 && normalized.count == 4 && normalized.allSatisfy({ $0.isLetter }) {
-                    let mid = normalized.index(normalized.startIndex, offsetBy: 2)
-                    let left = String(normalized[..<mid])
-                    let right = String(normalized[mid...])
-                    if measureSingleLineWidth(left, fontSize: step, weight: .bold) <= maxWidth,
-                       measureSingleLineWidth(right, fontSize: step, weight: .bold) <= maxWidth
-                    {
-                        return FittedTitle(text: "\(left)\n\(right)", fontSize: step, estimatedLines: 2)
-                    }
+            // Step 1: Try fitting cleanly on 1 line by stepping down up to 1.5pt (e.g. `劳动教育` on 42pt -> 10pt fits 1 line!).
+            for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5) {
+                if measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
+                    return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
                 }
-                return FittedTitle(text: normalized, fontSize: step, estimatedLines: lines)
             }
-        }
-        let fallbackSize = max(9.0, baseSize - 2.0)
-        return FittedTitle(
-            text: normalized,
-            fontSize: fallbackSize,
-            estimatedLines: min(safeMaxLines, estimateWrappedLineCount(normalized, fontSize: fallbackSize, weight: .bold, maxWidth: maxWidth))
-        )
+            // Step 2: Multi-line fitting — try baseSize down to 9.0pt without truncation or 1-char trailing orphan.
+            for step in stride(from: baseSize, through: max(9.0, baseSize - 2.0), by: -0.5) {
+                let lines = estimateWrappedLineCount(normalized, fontSize: step, weight: .bold, maxWidth: maxWidth)
+                if lines <= safeMaxLines {
+                    // Balance 4-char CJK titles (e.g. `劳动教育` -> `劳动\n教育`) when 3+1 would orphan the last char.
+                    if lines == 2 && normalized.count == 4 && normalized.allSatisfy({ $0.isLetter }) {
+                        let mid = normalized.index(normalized.startIndex, offsetBy: 2)
+                        let left = String(normalized[..<mid])
+                        let right = String(normalized[mid...])
+                        if measureSingleLineWidth(left, fontSize: step, weight: .bold) <= maxWidth,
+                            measureSingleLineWidth(right, fontSize: step, weight: .bold) <= maxWidth
+                        {
+                            return FittedTitle(text: "\(left)\n\(right)", fontSize: step, estimatedLines: 2)
+                        }
+                    }
+                    return FittedTitle(text: normalized, fontSize: step, estimatedLines: lines)
+                }
+            }
+            let fallbackSize = max(9.0, baseSize - 2.0)
+            return FittedTitle(
+                text: normalized,
+                fontSize: fallbackSize,
+                estimatedLines: min(
+                    safeMaxLines,
+                    estimateWrappedLineCount(normalized, fontSize: fallbackSize, weight: .bold, maxWidth: maxWidth))
+            )
         #else
-        return FittedTitle(text: normalized, fontSize: baseSize, estimatedLines: normalized.count > 4 ? 2 : 1)
+            return FittedTitle(text: normalized, fontSize: baseSize, estimatedLines: normalized.count > 4 ? 2 : 1)
         #endif
     }
 
     #if canImport(UIKit)
-    private static func measureSingleLineWidth(_ text: String, fontSize: CGFloat, weight: UIFont.Weight) -> CGFloat {
-        let font = cachedFont(size: fontSize, weight: weight)
-        let size = (text as NSString).size(withAttributes: [.font: font])
-        return ceil(size.width)
-    }
+        private static func measureSingleLineWidth(_ text: String, fontSize: CGFloat, weight: UIFont.Weight) -> CGFloat
+        {
+            let font = cachedFont(size: fontSize, weight: weight)
+            let size = (text as NSString).size(withAttributes: [.font: font])
+            return ceil(size.width)
+        }
 
-    private static func estimateWrappedLineCount(
-        _ text: String,
-        fontSize: CGFloat,
-        weight: UIFont.Weight,
-        maxWidth: CGFloat
-    ) -> Int {
-        let font = cachedFont(size: fontSize, weight: weight)
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font],
-            context: nil
-        )
-        return max(1, Int(ceil(rect.height / max(1, font.lineHeight))))
-    }
+        private static func estimateWrappedLineCount(
+            _ text: String,
+            fontSize: CGFloat,
+            weight: UIFont.Weight,
+            maxWidth: CGFloat
+        ) -> Int {
+            let font = cachedFont(size: fontSize, weight: weight)
+            let rect = (text as NSString).boundingRect(
+                with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font],
+                context: nil
+            )
+            return max(1, Int(ceil(rect.height / max(1, font.lineHeight))))
+        }
     #endif
 }
 
@@ -4034,7 +4106,8 @@ private struct CourseQuickPreviewSheet: View {
     private var bindableTasks: [GokeTask] {
         let all = TaskLogic.topLevel(live.tasks).filter { !$0.done && $0.source != .PARCEL }
         let q = bindSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = q.isEmpty
+        let filtered =
+            q.isEmpty
             ? all
             : all.filter { $0.title.lowercased().contains(q) || $0.note.lowercased().contains(q) }
         return filtered.sorted { lhs, rhs in
@@ -4124,10 +4197,12 @@ private struct CourseQuickPreviewSheet: View {
 
     private var previewContentView: some View {
         let examDisplay = currentCourse.isExam ? JxfwSyncMapper.splitExamDisplay(currentCourse.name) : nil
-        let periodRangeText = occurrence.startPeriod == occurrence.endPeriod
+        let periodRangeText =
+            occurrence.startPeriod == occurrence.endPeriod
             ? "第\(occurrence.startPeriod)节"
             : "第\(occurrence.startPeriod)–\(occurrence.endPeriod)节"
-        let timeSummary = "\(TodayFormatters.weekdayLabel(occurrence.date.dayOfWeek)) \(occurrence.start.time.description)–\(occurrence.end.time.description) · \(periodRangeText)"
+        let timeSummary =
+            "\(TodayFormatters.weekdayLabel(occurrence.date.dayOfWeek)) \(occurrence.start.time.description)–\(occurrence.end.time.description) · \(periodRangeText)"
         let maxW = semester?.totalWeeks ?? CourseNotes.defaultMaxWeeks
         let primaryNotes = CourseNotes.parse(currentCourse.note, week: occurrence.originalWeek, maxWeeks: maxW)
         let parsedNotes: CourseNotes.Parsed = {
@@ -4166,13 +4241,16 @@ private struct CourseQuickPreviewSheet: View {
                         .monospacedDigit()
 
                     if occurrence.rescheduled {
-                        let origSpan = currentCourse.startPeriod == currentCourse.endPeriod
+                        let origSpan =
+                            currentCourse.startPeriod == currentCourse.endPeriod
                             ? "第\(currentCourse.startPeriod)节"
                             : "第\(currentCourse.startPeriod)–\(currentCourse.endPeriod)节"
-                        Text("原安排：第 \(occurrence.originalWeek) 周 \(TodayFormatters.weekdayLabel(currentCourse.dayOfWeek)) \(origSpan)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(theme.accent)
-                            .monospacedDigit()
+                        Text(
+                            "原安排：第 \(occurrence.originalWeek) 周 \(TodayFormatters.weekdayLabel(currentCourse.dayOfWeek)) \(origSpan)"
+                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.accent)
+                        .monospacedDigit()
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -4411,7 +4489,7 @@ private struct CourseQuickPreviewSheet: View {
 
     private func copyCourseNote(_ noteText: String) {
         #if canImport(UIKit)
-        UIPasteboard.general.string = noteText
+            UIPasteboard.general.string = noteText
         #endif
         copiedNoteToast = true
         actions.showToast(message: "已复制课程备注")
@@ -4505,7 +4583,8 @@ private struct CourseQuickPreviewSheet: View {
             updated = task.withCourseLink(courseId: nil, courseWeek: nil, dueBeforeNextClass: false)
         }
         updated.updatedAt = nowMillis
-        let desc = bind
+        let desc =
+            bind
             ? "关联待办「\(task.title)」到第 \(occurrence.originalWeek) 周「\(currentCourse.name)」"
             : "取消关联待办「\(task.title)」"
         let cs = ChangeSet(
@@ -4603,7 +4682,8 @@ private struct BoxSelectTimedTaskSheet: View {
             )
             changes.append(.add(after: .task(task)))
         }
-        let label = draft.dates.count > 1
+        let label =
+            draft.dates.count > 1
             ? "已创建 \(draft.dates.count) 个时间块「\(trimmedTitle)」"
             : "已创建「\(trimmedTitle)」"
         let cs = ChangeSet(
@@ -4769,14 +4849,18 @@ private struct ReschedulePickConfirmSheet: View {
     private var clashes: [CourseOccurrence] {
         guard let sem = semester else { return [] }
         let live = container.liveSnapshot
-        return CourseExpander
-            .occurrencesInWeek(semester: sem, courses: live.courses, exceptions: live.exceptions, week: draft.targetWeek)
+        return
+            CourseExpander
+            .occurrencesInWeek(
+                semester: sem, courses: live.courses, exceptions: live.exceptions, week: draft.targetWeek
+            )
             .filter { other in
                 other.date.dayOfWeek == draft.targetDayOfWeek
                     && other.startPeriod <= draft.targetEndPeriod
                     && other.endPeriod >= draft.targetStartPeriod
                     && !(other.course.id == draft.course.id && other.originalWeek == sourceWeek)
-                    && !(draft.course.isExam && !other.course.isExam && JxfwSyncMapper.isSameCourseForExam(draft.course.name, other.course.name))
+                    && !(draft.course.isExam && !other.course.isExam
+                        && JxfwSyncMapper.isSameCourseForExam(draft.course.name, other.course.name))
             }
     }
 
@@ -4801,17 +4885,20 @@ private struct ReschedulePickConfirmSheet: View {
                     Button(action: onPickOnGrid) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("第 \(draft.targetWeek) 周 · \(TodayFormatters.weekdayLabel(draft.targetDayOfWeek)) \(targetDateText)")
-                                    .font(.headline)
-                                    .foregroundStyle(theme.accent)
-                                    .monospacedDigit()
+                                Text(
+                                    "第 \(draft.targetWeek) 周 · \(TodayFormatters.weekdayLabel(draft.targetDayOfWeek)) \(targetDateText)"
+                                )
+                                .font(.headline)
+                                .foregroundStyle(theme.accent)
+                                .monospacedDigit()
                                 Spacer()
                                 Label("重选格", systemImage: "square.grid.2x2")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(theme.accent)
                             }
 
-                            let spanText = draft.targetStartPeriod == draft.targetEndPeriod
+                            let spanText =
+                                draft.targetStartPeriod == draft.targetEndPeriod
                                 ? "第\(draft.targetStartPeriod)节"
                                 : "第\(draft.targetStartPeriod)–\(draft.targetEndPeriod)节"
                             Text(targetClockText.isEmpty ? spanText : "\(spanText) · \(targetClockText)")
@@ -4820,13 +4907,16 @@ private struct ReschedulePickConfirmSheet: View {
                                 .monospacedDigit()
 
                             if !sameSlotAsOriginal {
-                                let origSpan = draft.course.startPeriod == draft.course.endPeriod
+                                let origSpan =
+                                    draft.course.startPeriod == draft.course.endPeriod
                                     ? "第\(draft.course.startPeriod)节"
                                     : "第\(draft.course.startPeriod)–\(draft.course.endPeriod)节"
-                                Text("原安排：第 \(sourceWeek) 周 \(TodayFormatters.weekdayLabel(draft.course.dayOfWeek)) \(origSpan)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
+                                Text(
+                                    "原安排：第 \(sourceWeek) 周 \(TodayFormatters.weekdayLabel(draft.course.dayOfWeek)) \(origSpan)"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                             }
                         }
                         .padding(.vertical, 2)
@@ -4850,7 +4940,8 @@ private struct ReschedulePickConfirmSheet: View {
                 if !clashes.isEmpty {
                     Section {
                         ForEach(clashes.prefix(4)) { other in
-                            let otherSpan = other.startPeriod == other.endPeriod
+                            let otherSpan =
+                                other.startPeriod == other.endPeriod
                                 ? "第\(other.startPeriod)节"
                                 : "第\(other.startPeriod)–\(other.endPeriod)节"
                             Text("\(other.course.name)（\(otherSpan)）")
@@ -4940,12 +5031,14 @@ private struct ReschedulePickConfirmSheet: View {
             newRoom: trimmedRoom.isEmpty || trimmedRoom == draft.course.room ? nil : trimmedRoom,
             updatedAt: nowMillis
         )
-        let change: Change = if let existing {
-            .modify(before: .courseException(existing), after: .courseException(ex))
-        } else {
-            .add(after: .courseException(ex))
-        }
-        let summary = "第 \(draft.targetWeek) 周 \(TodayFormatters.weekdayLabel(draft.targetDayOfWeek)) 第\(draft.targetStartPeriod)–\(draft.targetEndPeriod)节"
+        let change: Change =
+            if let existing {
+                .modify(before: .courseException(existing), after: .courseException(ex))
+            } else {
+                .add(after: .courseException(ex))
+            }
+        let summary =
+            "第 \(draft.targetWeek) 周 \(TodayFormatters.weekdayLabel(draft.targetDayOfWeek)) 第\(draft.targetStartPeriod)–\(draft.targetEndPeriod)节"
         let cs = ChangeSet(
             description: "跨周调课「\(draft.course.name)」至\(summary)",
             source: .MANUAL,
@@ -5042,10 +5135,12 @@ private struct TimetableStackedClusterSheet: View {
                                             .font(.body.weight(.semibold))
                                             .foregroundStyle(.primary)
                                     }
-                                    Text("\(occ.start.time.description)–\(occ.end.time.description) · \(kindLabel)\(occ.room.isEmpty ? "" : " · \(occ.room)")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
+                                    Text(
+                                        "\(occ.start.time.description)–\(occ.end.time.description) · \(kindLabel)\(occ.room.isEmpty ? "" : " · \(occ.room)")"
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                                 }
                             }
                         }
@@ -5064,10 +5159,12 @@ private struct TimetableStackedClusterSheet: View {
                                     Text(ev.event.title)
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(.primary)
-                                    Text("\(ev.start.time.description)–\(ev.end.time.description) · 日程\(ev.event.location.isEmpty ? "" : " · \(ev.event.location)")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
+                                    Text(
+                                        "\(ev.start.time.description)–\(ev.end.time.description) · 日程\(ev.event.location.isEmpty ? "" : " · \(ev.event.location)")"
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
                                 }
                             }
                         }
@@ -5416,7 +5513,9 @@ private struct TimetableSwitcherSheet: View {
         let isPrimary = sem.id == primarySemesterId && !sem.isReference
         let isViewed = sem.id == viewedSemesterId
         let count = courseCount(for: sem.id)
-        let dotColor = sem.accentColorIndex.map { theme.courseColor(index: $0).foreground } ?? (sem.isReference ? theme.muted : theme.accent)
+        let dotColor =
+            sem.accentColorIndex.map { theme.courseColor(index: $0).foreground }
+            ?? (sem.isReference ? theme.muted : theme.accent)
 
         return HStack(spacing: GokeSpacing.sm) {
             Button {

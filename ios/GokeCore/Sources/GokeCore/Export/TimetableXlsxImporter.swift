@@ -1,10 +1,10 @@
 import Foundation
 import GokeCoreModel
 #if canImport(FoundationXML)
-import FoundationXML
+    import FoundationXML
 #endif
 #if canImport(Compression)
-import Compression
+    import Compression
 #endif
 
 // MARK: - OOXML Worksheet Models
@@ -132,11 +132,11 @@ public enum XlsxReader {
         var hasLetters = false
         while idx < trimmed.endIndex {
             let scalar = trimmed[idx].unicodeScalars.first?.value ?? 0
-            if scalar >= 65 && scalar <= 90 { // A-Z
+            if scalar >= 65 && scalar <= 90 {  // A-Z
                 col = col * 26 + Int(scalar - 64)
                 hasLetters = true
                 idx = trimmed.index(after: idx)
-            } else if scalar >= 97 && scalar <= 122 { // a-z
+            } else if scalar >= 97 && scalar <= 122 {  // a-z
                 col = col * 26 + Int(scalar - 96)
                 hasLetters = true
                 idx = trimmed.index(after: idx)
@@ -145,7 +145,8 @@ public enum XlsxReader {
             }
         }
         guard hasLetters, idx < trimmed.endIndex,
-              let row = Int(trimmed[idx...]), row > 0, col > 0 else {
+            let row = Int(trimmed[idx...]), row > 0, col > 0
+        else {
             return nil
         }
         return XlsxCellCoord(row: row, col: col)
@@ -250,8 +251,9 @@ public enum XlsxReader {
             attributes attributeDict: [String: String]
         ) {
             if localName(elementName) == "Relationship",
-               let id = attributeDict["Id"],
-               let target = attributeDict["Target"] {
+                let id = attributeDict["Id"],
+                let target = attributeDict["Target"]
+            {
                 rels[id] = target
             }
         }
@@ -401,7 +403,8 @@ public enum XlsxReader {
                     switch currentType {
                     case "s":
                         if let idx = Int(valueBuffer.trimmingCharacters(in: .whitespacesAndNewlines)),
-                           idx >= 0 && idx < shared.count {
+                            idx >= 0 && idx < shared.count
+                        {
                             rawText = shared[idx]
                         } else {
                             rawText = ""
@@ -411,7 +414,8 @@ public enum XlsxReader {
                     default:
                         rawText = valueBuffer
                     }
-                    let normalized = rawText
+                    let normalized =
+                        rawText
                         .replacingOccurrences(of: "\r\n", with: "\n")
                         .replacingOccurrences(of: "\r", with: "\n")
                     if !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -518,7 +522,8 @@ public enum TimetableXlsxImporter {
                     let text = sheet.text(row: r, col: col).trimmingCharacters(in: .whitespacesAndNewlines)
                     if text.isEmpty { continue }
                     if let merge = sheet.mergeAt(row: r, col: col),
-                       merge.r1 != r || merge.c1 != col {
+                        merge.r1 != r || merge.c1 != col
+                    {
                         continue
                     }
                     let r2 = sheet.mergeAt(row: r, col: col)?.r2 ?? r
@@ -528,19 +533,36 @@ public enum TimetableXlsxImporter {
                     // Split Goke conflict cells joined with "\n───\n"
                     let blocks = splitConflictBlocks(text)
                     for block in blocks {
-                        let lines = block
+                        let lines =
+                            block
                             .split(separator: "\n", omittingEmptySubsequences: true)
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .filter { !$0.isEmpty }
                         guard let name = lines.first else { continue }
 
                         if isSingleUnnumberedSheet,
-                           let parsed = extractInlineWeeks(from: Array(lines.dropFirst())) {
+                            let parsed = extractInlineWeeks(from: Array(lines.dropFirst()))
+                        {
                             let room = parsed.remainingLines.first ?? ""
                             let teacher = parsed.remainingLines.count > 1 ? parsed.remainingLines[1] : ""
                             for w in parsed.weeks {
-                                raw.append(RawCell(
-                                    week: w,
+                                raw.append(
+                                    RawCell(
+                                        week: w,
+                                        dow: dow,
+                                        sp: sp,
+                                        ep: ep,
+                                        name: name,
+                                        room: room,
+                                        teacher: teacher
+                                    ))
+                            }
+                        } else {
+                            let room = lines.count > 1 ? lines[1] : ""
+                            let teacher = lines.count > 2 ? lines[2] : ""
+                            raw.append(
+                                RawCell(
+                                    week: sheetWeek,
                                     dow: dow,
                                     sp: sp,
                                     ep: ep,
@@ -548,19 +570,6 @@ public enum TimetableXlsxImporter {
                                     room: room,
                                     teacher: teacher
                                 ))
-                            }
-                        } else {
-                            let room = lines.count > 1 ? lines[1] : ""
-                            let teacher = lines.count > 2 ? lines[2] : ""
-                            raw.append(RawCell(
-                                week: sheetWeek,
-                                dow: dow,
-                                sp: sp,
-                                ep: ep,
-                                name: name,
-                                room: room,
-                                teacher: teacher
-                            ))
                         }
                     }
                 }
@@ -582,7 +591,8 @@ public enum TimetableXlsxImporter {
         var grouped: [MergeGroupKey: [RawCell]] = [:]
         var groupOrder: [MergeGroupKey] = []
         for cell in raw {
-            let key = MergeGroupKey(week: cell.week, dow: cell.dow, name: cell.name, room: cell.room, teacher: cell.teacher)
+            let key = MergeGroupKey(
+                week: cell.week, dow: cell.dow, name: cell.name, room: cell.room, teacher: cell.teacher)
             if grouped[key] == nil {
                 groupOrder.append(key)
             }
@@ -676,7 +686,9 @@ public enum TimetableXlsxImporter {
     private static func matchDayOfWeek(_ text: String) -> Int? {
         for (idx, zh) in dayNames.enumerated() {
             let alt = zh.replacingOccurrences(of: "周", with: "星期")
-            if text == zh || text == alt || text.hasPrefix(zh) || text.hasPrefix(alt) || text.hasSuffix(zh) || text.hasSuffix(alt) {
+            if text == zh || text == alt || text.hasPrefix(zh) || text.hasPrefix(alt) || text.hasSuffix(zh)
+                || text.hasSuffix(alt)
+            {
                 return idx + 1
             }
         }
@@ -724,7 +736,8 @@ public enum TimetableXlsxImporter {
 
     private static func parseWeekSpec(_ raw: String) -> Set<Int>? {
         guard raw.contains("周") else { return nil }
-        var cleaned = raw
+        var cleaned =
+            raw
             .replacingOccurrences(of: "（", with: "(")
             .replacingOccurrences(of: "）", with: ")")
             .replacingOccurrences(of: "，", with: ",")
@@ -736,7 +749,8 @@ public enum TimetableXlsxImporter {
 
         let oddOnly = cleaned.contains("单")
         let evenOnly = cleaned.contains("双")
-        cleaned = cleaned
+        cleaned =
+            cleaned
             .replacingOccurrences(of: "单周", with: "")
             .replacingOccurrences(of: "双周", with: "")
             .replacingOccurrences(of: "(单)", with: "")
@@ -755,9 +769,10 @@ public enum TimetableXlsxImporter {
             if token.contains("-") {
                 let bounds = token.split(separator: "-", maxSplits: 1)
                 guard bounds.count == 2,
-                      let a = Int(bounds[0].trimmingCharacters(in: .whitespaces)),
-                      let b = Int(bounds[1].trimmingCharacters(in: .whitespaces)),
-                      a >= 1, b >= a, b <= 60 else {
+                    let a = Int(bounds[0].trimmingCharacters(in: .whitespaces)),
+                    let b = Int(bounds[1].trimmingCharacters(in: .whitespaces)),
+                    a >= 1, b >= a, b <= 60
+                else {
                     return nil
                 }
                 for w in a...b {
@@ -820,7 +835,8 @@ enum MiniZipReader {
         var cursor = cdOffset
         for _ in 0..<totalEntries {
             guard cursor + 46 <= bytes.count,
-                  readUInt32(bytes, at: cursor) == centralDirSig else {
+                readUInt32(bytes, at: cursor) == centralDirSig
+            else {
                 return nil
             }
             let method = readUInt16(bytes, at: cursor + 10)
@@ -843,7 +859,8 @@ enum MiniZipReader {
             }
 
             guard localOffset + 30 <= bytes.count,
-                  readUInt32(bytes, at: localOffset) == localHeaderSig else {
+                readUInt32(bytes, at: localOffset) == localHeaderSig
+            else {
                 return nil
             }
             let localNameLen = Int(readUInt16(bytes, at: localOffset + 26))
@@ -856,18 +873,20 @@ enum MiniZipReader {
             let entryLimit = min(maxEntryBytes, remainingBytes)
 
             switch method {
-            case 0: // STORE
+            case 0:  // STORE
                 guard compressedSize <= entryLimit else { return nil }
                 let payload = Data(bytes[payloadStart..<payloadEnd])
                 totalDecodedBytes += payload.count
                 result[name] = payload
-            case 8: // DEFLATE (RFC 1951 raw stream)
+            case 8:  // DEFLATE (RFC 1951 raw stream)
                 let payload = Data(bytes[payloadStart..<payloadEnd])
-                guard let inflated = decompressDeflate(
-                    payload,
-                    expectedSize: uncompressedSize,
-                    maxOutputBytes: entryLimit
-                ), inflated.count <= entryLimit else {
+                guard
+                    let inflated = decompressDeflate(
+                        payload,
+                        expectedSize: uncompressedSize,
+                        maxOutputBytes: entryLimit
+                    ), inflated.count <= entryLimit
+                else {
                     return nil
                 }
                 totalDecodedBytes += inflated.count
@@ -886,43 +905,43 @@ enum MiniZipReader {
     ) -> Data? {
         guard maxOutputBytes >= 0 else { return nil }
         #if canImport(Compression)
-        if data.isEmpty { return Data() }
-        if maxOutputBytes == 0 {
-            return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: 0)
-        }
-        let hardCap = maxOutputBytes + 1
-        let hinted = min(max(expectedSize, 0), max(data.count * 16, 65536))
-        var dstCapacity = min(max(hinted, data.count * 4, 4096), hardCap)
-        while true {
-            var dst = [UInt8](repeating: 0, count: dstCapacity)
-            let decodedSize = data.withUnsafeBytes { srcBuf -> Int in
-                guard let srcPtr = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                    return 0
+            if data.isEmpty { return Data() }
+            if maxOutputBytes == 0 {
+                return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: 0)
+            }
+            let hardCap = maxOutputBytes + 1
+            let hinted = min(max(expectedSize, 0), max(data.count * 16, 65536))
+            var dstCapacity = min(max(hinted, data.count * 4, 4096), hardCap)
+            while true {
+                var dst = [UInt8](repeating: 0, count: dstCapacity)
+                let decodedSize = data.withUnsafeBytes { srcBuf -> Int in
+                    guard let srcPtr = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                        return 0
+                    }
+                    return compression_decode_buffer(
+                        &dst,
+                        dstCapacity,
+                        srcPtr,
+                        data.count,
+                        nil,
+                        COMPRESSION_ZLIB
+                    )
                 }
-                return compression_decode_buffer(
-                    &dst,
-                    dstCapacity,
-                    srcPtr,
-                    data.count,
-                    nil,
-                    COMPRESSION_ZLIB
-                )
-            }
-            if decodedSize > 0 && decodedSize < dstCapacity {
-                return decodedSize <= maxOutputBytes ? Data(dst.prefix(decodedSize)) : nil
-            }
-            if decodedSize == dstCapacity {
-                if dstCapacity >= hardCap {
-                    return nil
+                if decodedSize > 0 && decodedSize < dstCapacity {
+                    return decodedSize <= maxOutputBytes ? Data(dst.prefix(decodedSize)) : nil
                 }
-                dstCapacity = min(dstCapacity * 2, hardCap)
-                continue
+                if decodedSize == dstCapacity {
+                    if dstCapacity >= hardCap {
+                        return nil
+                    }
+                    dstCapacity = min(dstCapacity * 2, hardCap)
+                    continue
+                }
+                break
             }
-            break
-        }
-        return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
+            return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
         #else
-        return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
+            return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
         #endif
     }
 
@@ -1083,38 +1102,43 @@ enum RawDeflateInflater {
         var isFinal = false
         while !isFinal {
             guard let bfinal = reader.readBits(1),
-                  let btype = reader.readBits(2) else {
+                let btype = reader.readBits(2)
+            else {
                 return nil
             }
             isFinal = (bfinal == 1)
 
             switch btype {
-            case 0: // Stored block
+            case 0:  // Stored block
                 guard let header = reader.readAlignedBytes(4) else { return nil }
                 let len = Int(header[0]) | (Int(header[1]) << 8)
                 let nlen = Int(header[2]) | (Int(header[3]) << 8)
                 guard (len ^ 0xFFFF) == nlen,
-                      out.count + len <= maxOutputBytes,
-                      let literal = reader.readAlignedBytes(len) else {
+                    out.count + len <= maxOutputBytes,
+                    let literal = reader.readAlignedBytes(len)
+                else {
                     return nil
                 }
                 out.append(contentsOf: literal)
 
-            case 1: // Fixed Huffman
-                guard decodeBlock(
-                    reader: &reader,
-                    litTree: fixedLitTree,
-                    distTree: fixedDistTree,
-                    maxOutputBytes: maxOutputBytes,
-                    out: &out
-                ) else {
+            case 1:  // Fixed Huffman
+                guard
+                    decodeBlock(
+                        reader: &reader,
+                        litTree: fixedLitTree,
+                        distTree: fixedDistTree,
+                        maxOutputBytes: maxOutputBytes,
+                        out: &out
+                    )
+                else {
                     return nil
                 }
 
-            case 2: // Dynamic Huffman
+            case 2:  // Dynamic Huffman
                 guard let hlitRaw = reader.readBits(5),
-                      let hdistRaw = reader.readBits(5),
-                      let hclenRaw = reader.readBits(4) else {
+                    let hdistRaw = reader.readBits(5),
+                    let hclenRaw = reader.readBits(4)
+                else {
                     return nil
                 }
                 let hlit = hlitRaw + 257
@@ -1135,7 +1159,8 @@ enum RawDeflateInflater {
                         allLengths.append(sym)
                     } else if sym == 16 {
                         guard let prev = allLengths.last,
-                              let extra = reader.readBits(2) else { return nil }
+                            let extra = reader.readBits(2)
+                        else { return nil }
                         allLengths.append(contentsOf: repeatElement(prev, count: 3 + extra))
                     } else if sym == 17 {
                         guard let extra = reader.readBits(3) else { return nil }
@@ -1148,17 +1173,20 @@ enum RawDeflateInflater {
                     }
                 }
                 guard allLengths.count == hlit + hdist,
-                      let litTree = HuffmanTree(lengths: Array(allLengths[0..<hlit])),
-                      let distTree = HuffmanTree(lengths: Array(allLengths[hlit..<(hlit + hdist)])) else {
+                    let litTree = HuffmanTree(lengths: Array(allLengths[0..<hlit])),
+                    let distTree = HuffmanTree(lengths: Array(allLengths[hlit..<(hlit + hdist)]))
+                else {
                     return nil
                 }
-                guard decodeBlock(
-                    reader: &reader,
-                    litTree: litTree,
-                    distTree: distTree,
-                    maxOutputBytes: maxOutputBytes,
-                    out: &out
-                ) else {
+                guard
+                    decodeBlock(
+                        reader: &reader,
+                        litTree: litTree,
+                        distTree: distTree,
+                        maxOutputBytes: maxOutputBytes,
+                        out: &out
+                    )
+                else {
                     return nil
                 }
 
@@ -1186,13 +1214,15 @@ enum RawDeflateInflater {
             } else {
                 let lenIdx = sym - 257
                 guard lenIdx >= 0 && lenIdx < lengthBase.count,
-                      let lenEx = reader.readBits(lengthExtra[lenIdx]) else {
+                    let lenEx = reader.readBits(lengthExtra[lenIdx])
+                else {
                     return false
                 }
                 let length = lengthBase[lenIdx] + lenEx
                 guard let distSym = distTree.decode(&reader),
-                      distSym >= 0 && distSym < distBase.count,
-                      let distEx = reader.readBits(distExtra[distSym]) else {
+                    distSym >= 0 && distSym < distBase.count,
+                    let distEx = reader.readBits(distExtra[distSym])
+                else {
                     return false
                 }
                 let distance = distBase[distSym] + distEx

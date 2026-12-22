@@ -2,7 +2,7 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - RootTabView
@@ -185,19 +185,22 @@ struct RootTabView: View {
                         bootstrapErrorBanner(message: bootstrapError)
                     }
                 }
-            .sheet(item: router.sheetBinding, onDismiss: {
-                if let draft = pendingQuickAddHandoffDraft {
-                    pendingQuickAddHandoffDraft = nil
-                    quickAddHandoffDraft = draft
+                .sheet(
+                    item: router.sheetBinding,
+                    onDismiss: {
+                        if let draft = pendingQuickAddHandoffDraft {
+                            pendingQuickAddHandoffDraft = nil
+                            quickAddHandoffDraft = draft
+                        }
+                    }
+                ) { sheet in
+                    sheetContent(for: sheet)
                 }
-            }) { sheet in
-                sheetContent(for: sheet)
-            }
-            .sheet(item: $quickAddHandoffDraft) { draft in
-                TodoEditView(draft: draft, isSheet: true)
-                    .gokeSheet(detents: [.large])
-                    .gokeToastHost()
-            }
+                .sheet(item: $quickAddHandoffDraft) { draft in
+                    TodoEditView(draft: draft, isSheet: true)
+                        .gokeSheet(detents: [.large])
+                        .gokeToastHost()
+                }
         }
         .onAppear {
             visitedTabs.insert(router.selectedTab)
@@ -327,15 +330,15 @@ private struct GokeTabNavigationHost<Root: View>: View {
         }
         .toolbar(shouldHideTabBar ? .hidden : .visible, for: .tabBar)
         #if canImport(UIKit)
-        .background {
-            if #unavailable(iOS 18.0) {
-                GokeTabBarVisibilityBridge(
-                    isActiveTab: isSelectedTab,
-                    isTabBarHidden: shouldHideTabBar
-                )
-                .allowsHitTesting(false)
+            .background {
+                if #unavailable(iOS 18.0) {
+                    GokeTabBarVisibilityBridge(
+                        isActiveTab: isSelectedTab,
+                        isTabBarHidden: shouldHideTabBar
+                    )
+                    .allowsHitTesting(false)
+                }
             }
-        }
         #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if isTelemetryBannerVisible {
@@ -397,131 +400,132 @@ private struct TelemetryNoticeBanner: View {
 }
 
 #if canImport(UIKit)
-/// Guarantees `UITabBar.isHidden` tracks pushed `NavigationPath` state on iOS 17.x where
-/// SwiftUI's `.toolbar(.hidden, for: .tabBar)` can be ignored during programmatic pushes.
-private struct GokeTabBarVisibilityBridge: UIViewControllerRepresentable {
-    let isActiveTab: Bool
-    let isTabBarHidden: Bool
+    /// Guarantees `UITabBar.isHidden` tracks pushed `NavigationPath` state on iOS 17.x where
+    /// SwiftUI's `.toolbar(.hidden, for: .tabBar)` can be ignored during programmatic pushes.
+    private struct GokeTabBarVisibilityBridge: UIViewControllerRepresentable {
+        let isActiveTab: Bool
+        let isTabBarHidden: Bool
 
-    func makeUIViewController(context: Context) -> TabBarVisibilityController {
-        let controller = TabBarVisibilityController()
-        controller.update(isActiveTab: isActiveTab, isTabBarHidden: isTabBarHidden)
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: TabBarVisibilityController, context: Context) {
-        uiViewController.update(isActiveTab: isActiveTab, isTabBarHidden: isTabBarHidden)
-    }
-
-    final class TabBarVisibilityController: UIViewController {
-        private var isActiveTab: Bool = false
-        private var isTabBarHidden: Bool = false
-        private var hasPendingAsyncApply: Bool = false
-        private weak var cachedTabBarController: UITabBarController?
-
-        override func loadView() {
-            let v = UIView(frame: .zero)
-            v.isUserInteractionEnabled = false
-            v.backgroundColor = .clear
-            self.view = v
+        func makeUIViewController(context: Context) -> TabBarVisibilityController {
+            let controller = TabBarVisibilityController()
+            controller.update(isActiveTab: isActiveTab, isTabBarHidden: isTabBarHidden)
+            return controller
         }
 
-        func update(isActiveTab: Bool, isTabBarHidden: Bool) {
-            let stateChanged = self.isActiveTab != isActiveTab || self.isTabBarHidden != isTabBarHidden
-            self.isActiveTab = isActiveTab
-            self.isTabBarHidden = isTabBarHidden
+        func updateUIViewController(_ uiViewController: TabBarVisibilityController, context: Context) {
+            uiViewController.update(isActiveTab: isActiveTab, isTabBarHidden: isTabBarHidden)
+        }
 
-            guard isActiveTab else { return }
+        final class TabBarVisibilityController: UIViewController {
+            private var isActiveTab: Bool = false
+            private var isTabBarHidden: Bool = false
+            private var hasPendingAsyncApply: Bool = false
+            private weak var cachedTabBarController: UITabBarController?
 
-            if let tbc = resolvedTabBarController() {
-                let needsChange = tbc.tabBar.isHidden != isTabBarHidden
-                if needsChange {
+            override func loadView() {
+                let v = UIView(frame: .zero)
+                v.isUserInteractionEnabled = false
+                v.backgroundColor = .clear
+                self.view = v
+            }
+
+            func update(isActiveTab: Bool, isTabBarHidden: Bool) {
+                let stateChanged = self.isActiveTab != isActiveTab || self.isTabBarHidden != isTabBarHidden
+                self.isActiveTab = isActiveTab
+                self.isTabBarHidden = isTabBarHidden
+
+                guard isActiveTab else { return }
+
+                if let tbc = resolvedTabBarController() {
+                    let needsChange = tbc.tabBar.isHidden != isTabBarHidden
+                    if needsChange {
+                        tbc.tabBar.isHidden = isTabBarHidden
+                    }
+                    guard stateChanged || needsChange else { return }
+                } else if !stateChanged {
+                    return
+                }
+
+                if !hasPendingAsyncApply {
+                    hasPendingAsyncApply = true
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.hasPendingAsyncApply = false
+                        self.applyIfActive()
+                    }
+                }
+            }
+
+            override func didMove(toParent parent: UIViewController?) {
+                super.didMove(toParent: parent)
+                cachedTabBarController = nil
+                applyIfActive()
+            }
+
+            override func viewWillAppear(_ animated: Bool) {
+                super.viewWillAppear(animated)
+                applyIfActive()
+            }
+
+            override func viewDidAppear(_ animated: Bool) {
+                super.viewDidAppear(animated)
+                applyIfActive()
+            }
+
+            override func viewDidLayoutSubviews() {
+                super.viewDidLayoutSubviews()
+                applyIfActive()
+            }
+
+            private func applyIfActive() {
+                guard isActiveTab else { return }
+                guard let tbc = resolvedTabBarController() else { return }
+                if tbc.tabBar.isHidden != isTabBarHidden {
                     tbc.tabBar.isHidden = isTabBarHidden
                 }
-                guard stateChanged || needsChange else { return }
-            } else if !stateChanged {
-                return
             }
 
-            if !hasPendingAsyncApply {
-                hasPendingAsyncApply = true
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.hasPendingAsyncApply = false
-                    self.applyIfActive()
+            private func resolvedTabBarController() -> UITabBarController? {
+                if let cached = cachedTabBarController {
+                    return cached
                 }
-            }
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            cachedTabBarController = nil
-            applyIfActive()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            applyIfActive()
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            applyIfActive()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            applyIfActive()
-        }
-
-        private func applyIfActive() {
-            guard isActiveTab else { return }
-            guard let tbc = resolvedTabBarController() else { return }
-            if tbc.tabBar.isHidden != isTabBarHidden {
-                tbc.tabBar.isHidden = isTabBarHidden
-            }
-        }
-
-        private func resolvedTabBarController() -> UITabBarController? {
-            if let cached = cachedTabBarController {
-                return cached
-            }
-            if let direct = tabBarController {
-                cachedTabBarController = direct
-                return direct
-            }
-            var current: UIViewController? = parent
-            while let vc = current {
-                if let tbc = vc as? UITabBarController {
-                    cachedTabBarController = tbc
-                    return tbc
+                if let direct = tabBarController {
+                    cachedTabBarController = direct
+                    return direct
                 }
-                if let tbc = vc.tabBarController {
-                    cachedTabBarController = tbc
-                    return tbc
+                var current: UIViewController? = parent
+                while let vc = current {
+                    if let tbc = vc as? UITabBarController {
+                        cachedTabBarController = tbc
+                        return tbc
+                    }
+                    if let tbc = vc.tabBarController {
+                        cachedTabBarController = tbc
+                        return tbc
+                    }
+                    current = vc.parent
                 }
-                current = vc.parent
-            }
-            if let root = view.window?.rootViewController,
-               let found = Self.findTabBarController(in: root) {
-                cachedTabBarController = found
-                return found
-            }
-            return nil
-        }
-
-        private static func findTabBarController(in vc: UIViewController) -> UITabBarController? {
-            if let tbc = vc as? UITabBarController {
-                return tbc
-            }
-            for child in vc.children {
-                if let found = findTabBarController(in: child) {
+                if let root = view.window?.rootViewController,
+                    let found = Self.findTabBarController(in: root)
+                {
+                    cachedTabBarController = found
                     return found
                 }
+                return nil
             }
-            return nil
+
+            private static func findTabBarController(in vc: UIViewController) -> UITabBarController? {
+                if let tbc = vc as? UITabBarController {
+                    return tbc
+                }
+                for child in vc.children {
+                    if let found = findTabBarController(in: child) {
+                        return found
+                    }
+                }
+                return nil
+            }
         }
     }
-}
 
 #endif

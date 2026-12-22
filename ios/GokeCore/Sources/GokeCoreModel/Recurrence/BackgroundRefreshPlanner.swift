@@ -68,10 +68,12 @@ public enum BackgroundRefreshPlanner {
         isLowPowerOrThrottled: Bool = false,
         consecutiveFailures: Int = 0
     ) -> BackgroundRefreshPlan {
-        let effectiveMinInterval: TimeInterval = isLowPowerOrThrottled
+        let effectiveMinInterval: TimeInterval =
+            isLowPowerOrThrottled
             ? max(30 * 60, policy.minIntervalSeconds * policy.lowPowerMultiplier)
             : policy.minIntervalSeconds
-        let capInterval: TimeInterval = isLowPowerOrThrottled
+        let capInterval: TimeInterval =
+            isLowPowerOrThrottled
             ? policy.idleIntervalSeconds * policy.lowPowerMultiplier
             : policy.idleIntervalSeconds
 

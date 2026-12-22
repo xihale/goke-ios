@@ -108,7 +108,7 @@ public struct CourseSelectionView: View {
 
     private var visibleEnrolled: [XkCourseItem] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, (window?.isOpen != true || activeTab == .enrolled) else {
+        guard !query.isEmpty, window?.isOpen != true || activeTab == .enrolled else {
             return enrolled
         }
         return enrolled.filter { item in
@@ -196,7 +196,7 @@ public struct CourseSelectionView: View {
                                     if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
                                         Button("复制报错信息") {
                                             #if canImport(UIKit)
-                                            UIPasteboard.general.string = errorMessage
+                                                UIPasteboard.general.string = errorMessage
                                             #endif
                                             actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                         }
@@ -261,8 +261,8 @@ public struct CourseSelectionView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("选课")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -501,12 +501,14 @@ public struct CourseSelectionView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(theme.ink)
                 Spacer(minLength: GokeSpacing.sm)
-                Text("可用 \(Self.formatCompactNumber(wallet.availableCredits)) · 已用 \(Self.formatCompactNumber(wallet.usedCredits)) / \(Self.formatCompactNumber(wallet.totalCredits))")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: wallet)
-                    .foregroundStyle(theme.accent)
+                Text(
+                    "可用 \(Self.formatCompactNumber(wallet.availableCredits)) · 已用 \(Self.formatCompactNumber(wallet.usedCredits)) / \(Self.formatCompactNumber(wallet.totalCredits))"
+                )
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: wallet)
+                .foregroundStyle(theme.accent)
             }
 
             ProgressView(value: ratio, total: 1.0)
@@ -729,7 +731,9 @@ public struct CourseSelectionView: View {
     }
 
     private var casLoginSheet: some View {
-        let effectivePassword = loginPassword.isEmpty && hasCredentials && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username ? password : loginPassword
+        let effectivePassword =
+            loginPassword.isEmpty && hasCredentials
+                && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username ? password : loginPassword
         return NavigationStack {
             Form {
                 Section("教务账号") {
@@ -772,7 +776,9 @@ public struct CourseSelectionView: View {
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .disabled(loginUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || effectivePassword.isEmpty)
+                    .disabled(
+                        loginUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || effectivePassword.isEmpty)
                 }
                 .listRowBackground(theme.surface)
             }
@@ -782,7 +788,7 @@ public struct CourseSelectionView: View {
             .gokeKeyboardDoneToolbar()
             .navigationTitle("登录教务")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -890,7 +896,8 @@ public struct CourseSelectionView: View {
             if !baseWindow.isOpen {
                 let term = Self.sanitizedTermCode(baseWindow.xnxqdm) ?? JxfwParse.currentTerm(today: .today())
                 async let plansTask = try? client.fetchXkOpenPlans(term: term)
-                async let walletTask: XkCreditWallet? = baseWindow.isCreditWallet ? (try? client.fetchXkCreditWallet()) : nil
+                async let walletTask: XkCreditWallet? =
+                    baseWindow.isCreditWallet ? (try? client.fetchXkCreditWallet()) : nil
                 async let enrolledTask = try? client.fetchXkEnrolledCourses(page: 1, rows: 100)
 
                 let (plans, fetchedWallet, enrolledPage) = await (plansTask, walletTask, enrolledTask)
@@ -919,13 +926,16 @@ public struct CourseSelectionView: View {
                 searchKey: activeSearchKey,
                 searchValue: query
             )
-            async let enrolledTask: (total: Int, items: [XkCourseItem])? = isRefresh
+            async let enrolledTask: (total: Int, items: [XkCourseItem])? =
+                isRefresh
                 ? (try await client.fetchXkEnrolledCourses(page: 1, rows: 100))
                 : nil
-            async let walletTask: XkCreditWallet? = (isRefresh && baseWindow.isCreditWallet)
+            async let walletTask: XkCreditWallet? =
+                (isRefresh && baseWindow.isCreditWallet)
                 ? (try? client.fetchXkCreditWallet())
                 : nil
-            async let schedTask: [XkOccupiedSlot]? = (isRefresh && !baseWindow.xnxqdm.isEmpty)
+            async let schedTask: [XkOccupiedSlot]? =
+                (isRefresh && !baseWindow.xnxqdm.isEmpty)
                 ? (try? client.fetchXkStudentSchedule(term: baseWindow.xnxqdm))
                 : nil
 
@@ -945,7 +955,8 @@ public struct CourseSelectionView: View {
                 idsToEnrich.append(contentsOf: rawEnrolled.map(\.kcrwdm))
             }
             let uniqueIds = Array(Set(idsToEnrich))
-            let batchSlots = uniqueIds.isEmpty ? [] : ((try? await client.fetchXkBatchSchedule(kcrwdms: uniqueIds)) ?? [])
+            let batchSlots =
+                uniqueIds.isEmpty ? [] : ((try? await client.fetchXkBatchSchedule(kcrwdms: uniqueIds)) ?? [])
             guard gen == loadGeneration else { return }
             let slotsByTask = Dictionary(grouping: batchSlots, by: \.kcrwdm)
 
@@ -968,7 +979,8 @@ public struct CourseSelectionView: View {
                 jxfwOccupied: jxfwOccupied,
                 localOccupied: localOccupied
             )
-            let mergedEnrolled = isRefresh
+            let mergedEnrolled =
+                isRefresh
                 ? JxfwXkParse.mergeCourseData(
                     items: rawEnrolled,
                     enrolledIds: enrolledIds,
@@ -990,9 +1002,11 @@ public struct CourseSelectionView: View {
                 combinedAvailable = next
             }
 
-            let didReachEnd = isRefresh
+            let didReachEnd =
+                isRefresh
                 ? (mergedAvailable.isEmpty || combinedAvailable.count >= total)
-                : (mergedAvailable.isEmpty || combinedAvailable.count <= available.count || combinedAvailable.count >= total)
+                : (mergedAvailable.isEmpty || combinedAvailable.count <= available.count
+                    || combinedAvailable.count >= total)
 
             withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
                 self.window = baseWindow
@@ -1034,7 +1048,8 @@ public struct CourseSelectionView: View {
                 return (try? await client.fetchXkTeachingCalendar(kcrwdm: item.kcrwdm)) ?? []
             }()
 
-            async let extraMap: [String: XkExtraMeta] = (try? await client.fetchXkTaskMetadata(term: term, courseName: item.name)) ?? [:]
+            async let extraMap: [String: XkExtraMeta] =
+                (try? await client.fetchXkTaskMetadata(term: term, courseName: item.name)) ?? [:]
 
             let ((zh, en), calendar, extras) = await (syllabusPair, calendarSlots, extraMap)
             return XkCourseDetail(
@@ -1156,7 +1171,8 @@ public struct CourseSelectionView: View {
                 text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
             }
         }
-        let collapsed = text
+        let collapsed =
+            text
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -1297,7 +1313,9 @@ private struct XkCourseDetailSheet: View {
                                     .monospacedDigit()
                                     .foregroundStyle(theme.accent)
                             }
-                            let code = (detail?.extra?.courseCode.isEmpty == false ? detail?.extra?.courseCode : nil) ?? item.kcdm
+                            let code =
+                                (detail?.extra?.courseCode.isEmpty == false ? detail?.extra?.courseCode : nil)
+                                ?? item.kcdm
                             if !code.isEmpty {
                                 Text(code)
                                     .font(.caption2.weight(.semibold))
@@ -1318,11 +1336,15 @@ private struct XkCourseDetailSheet: View {
                     if !item.teacher.isEmpty {
                         LabeledContent("任课教师", value: item.teacher)
                     }
-                    let classGroup = (detail?.extra?.classGroup.isEmpty == false ? detail?.extra?.classGroup : nil) ?? item.classGroup
+                    let classGroup =
+                        (detail?.extra?.classGroup.isEmpty == false ? detail?.extra?.classGroup : nil)
+                        ?? item.classGroup
                     if !classGroup.isEmpty {
                         LabeledContent("教学班", value: classGroup)
                     }
-                    let platform = (detail?.extra?.platformName.isEmpty == false ? detail?.extra?.platformName : nil) ?? item.category
+                    let platform =
+                        (detail?.extra?.platformName.isEmpty == false ? detail?.extra?.platformName : nil)
+                        ?? item.category
                     if !platform.isEmpty {
                         LabeledContent("课程归属", value: platform)
                     }
@@ -1434,10 +1456,10 @@ private struct XkCourseDetailSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-                .gokeRootScreen(background: .grouped)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("课程详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

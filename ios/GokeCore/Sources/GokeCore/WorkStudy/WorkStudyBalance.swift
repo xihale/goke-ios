@@ -277,7 +277,7 @@ public enum WorkStudyBalancePlanner {
     public static func encodeCarryovers(_ records: [WorkStudyCarryoverRecord]) -> String {
         guard !records.isEmpty else { return "" }
         guard let data = try? JSONEncoder().encode(records),
-              let string = String(data: data, encoding: .utf8)
+            let string = String(data: data, encoding: .utf8)
         else {
             return ""
         }
@@ -287,13 +287,16 @@ public enum WorkStudyBalancePlanner {
     public static func decodeCarryovers(_ raw: String) -> [WorkStudyCarryoverRecord] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let data = trimmed.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([WorkStudyCarryoverRecord].self, from: data)
+            let data = trimmed.data(using: .utf8),
+            let decoded = try? JSONDecoder().decode([WorkStudyCarryoverRecord].self, from: data)
         else {
             return []
         }
-        return decoded
-            .filter { YearMonth.parse($0.sourceMonth) != nil && YearMonth.parse($0.targetMonth) != nil && $0.minutes >= 0 }
+        return
+            decoded
+            .filter {
+                YearMonth.parse($0.sourceMonth) != nil && YearMonth.parse($0.targetMonth) != nil && $0.minutes >= 0
+            }
             .sorted { $0.sourceMonth < $1.sourceMonth }
     }
 
@@ -335,7 +338,10 @@ public enum WorkStudyBalancePlanner {
 
         if let rec = recordedBySource[prevMonth.description] {
             return rec.minutes > 0
-                ? [WorkStudyCarryInInfo(sourceMonth: prevMonth, minutes: rec.minutes, isRecorded: true, sourceKind: rec.source)]
+                ? [
+                    WorkStudyCarryInInfo(
+                        sourceMonth: prevMonth, minutes: rec.minutes, isRecorded: true, sourceKind: rec.source)
+                ]
                 : []
         }
 
@@ -442,7 +448,9 @@ public enum WorkStudyBalancePlanner {
             excludedDates: [],
             maxDate: maxDate
         )
-        let inScopeActualMinutes = inScopeAllByDate.values.reduce(0) { acc, list in acc + list.reduce(0) { $0 + $1.length } }
+        let inScopeActualMinutes = inScopeAllByDate.values.reduce(0) { acc, list in
+            acc + list.reduce(0) { $0 + $1.length }
+        }
         let weeks = monthWeekSegments(month)
 
         if !policy.enabled {
@@ -582,7 +590,8 @@ public enum WorkStudyBalancePlanner {
         }
 
         // 3. Split pool into fill budget and carry-out
-        let carryInTokens = carryIn
+        let carryInTokens =
+            carryIn
             .filter { $0.minutes > 0 }
             .map { OverflowToken(minutes: $0.minutes, sourceDate: nil, sourceMonth: $0.sourceMonth) }
         let totalPoolMin = carryInTotalMin + weeklyOverflowTokens.reduce(0) { $0 + $1.minutes }
@@ -703,7 +712,8 @@ public enum WorkStudyBalancePlanner {
             )
         }
 
-        let suggestedRecord: WorkStudyCarryoverRecord? = actualCarryOutMin > 0
+        let suggestedRecord: WorkStudyCarryoverRecord? =
+            actualCarryOutMin > 0
             ? WorkStudyCarryoverRecord(
                 sourceMonth: month.description,
                 targetMonth: targetNextMonth.description,
@@ -772,11 +782,13 @@ public enum WorkStudyBalancePlanner {
                     let dayRoom = max(0, dayCap - curDayMin)
                     if dayRoom <= 0 { continue }
                     let existingRanges = mutableByDate[date]?.ranges ?? []
-                    guard let freeSlot = findFreeSlot(
-                        desiredMinutes: min(remaining, min(weekRoom, dayRoom)),
-                        existingShifts: existingRanges,
-                        classBusy: classBusyByDate[date] ?? []
-                    ) else { continue }
+                    guard
+                        let freeSlot = findFreeSlot(
+                            desiredMinutes: min(remaining, min(weekRoom, dayRoom)),
+                            existingShifts: existingRanges,
+                            classBusy: classBusyByDate[date] ?? []
+                        )
+                    else { continue }
                     let slotLen = freeSlot.length
                     if slotLen <= 0 { continue }
                     if slotLen < minFillChunkMin && remaining >= minFillChunkMin { continue }
@@ -861,7 +873,9 @@ public enum WorkStudyBalancePlanner {
                 return slot
             }
         }
-        if let slot = firstGapInWindow(fallbackDayStartMin, fallbackDayEndMin, busy: combinedBusy, desiredMinutes: desiredMinutes) {
+        if let slot = firstGapInWindow(
+            fallbackDayStartMin, fallbackDayEndMin, busy: combinedBusy, desiredMinutes: desiredMinutes)
+        {
             return slot
         }
         for (wStart, wEnd) in preferredWindows {
@@ -869,7 +883,9 @@ public enum WorkStudyBalancePlanner {
                 return slot
             }
         }
-        if let slot = firstGapInWindow(fallbackDayStartMin, fallbackDayEndMin, busy: shiftBusy, desiredMinutes: desiredMinutes) {
+        if let slot = firstGapInWindow(
+            fallbackDayStartMin, fallbackDayEndMin, busy: shiftBusy, desiredMinutes: desiredMinutes)
+        {
             return slot
         }
         return firstGapInWindow(0, dayMaxMin, busy: shiftBusy, desiredMinutes: desiredMinutes)
@@ -997,7 +1013,7 @@ public enum WorkStudyBalancePlanner {
         var out: [LocalDate: Int] = [:]
         for item in remoteItems {
             guard let date = LocalDate.parse(item.workDate.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  YearMonth.from(date) == month
+                YearMonth.from(date) == month
             else { continue }
             let mins: Int
             if item.workingHours > 0.0 {
@@ -1015,8 +1031,8 @@ public enum WorkStudyBalancePlanner {
         for raw in timeSequence {
             let parts = raw.split(whereSeparator: { $0 == "-" || $0 == "–" || $0 == "—" })
             guard parts.count == 2,
-                  let s = LocalTime.parse(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)),
-                  let e = LocalTime.parse(parts[1].trimmingCharacters(in: .whitespacesAndNewlines))
+                let s = LocalTime.parse(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)),
+                let e = LocalTime.parse(parts[1].trimmingCharacters(in: .whitespacesAndNewlines))
             else { continue }
             let diff = e.totalMinutes - s.totalMinutes
             if diff > 0 { total += diff }

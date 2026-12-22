@@ -3,23 +3,23 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(CoreImage)
-import CoreImage
-import CoreImage.CIFilterBuiltins
+    import CoreImage
+    import CoreImage.CIFilterBuiltins
 #endif
 #if canImport(PhotosUI)
-import PhotosUI
+    import PhotosUI
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 #if canImport(UniformTypeIdentifiers)
-import UniformTypeIdentifiers
+    import UniformTypeIdentifiers
 #endif
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 #if canImport(os)
-import os
+    import os
 #endif
 
 // MARK: - Shared native sub-screen primitives
@@ -97,27 +97,27 @@ private enum NotificationPermissionState: Sendable, Equatable {
 private enum SettingsUIHelpers {
     static func openAppSettings() {
         #if canImport(UIKit)
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
-        }
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
         #endif
     }
 
     static func notificationPermissionState() async -> NotificationPermissionState {
         #if canImport(UserNotifications)
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        switch settings.authorizationStatus {
-        case .notDetermined:
-            return .notDetermined
-        case .denied:
-            return .denied
-        case .authorized, .provisional, .ephemeral:
-            return .authorized
-        @unknown default:
-            return .denied
-        }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                return .notDetermined
+            case .denied:
+                return .denied
+            case .authorized, .provisional, .ephemeral:
+                return .authorized
+            @unknown default:
+                return .denied
+            }
         #else
-        return .notDetermined
+            return .notDetermined
         #endif
     }
 
@@ -197,7 +197,8 @@ public struct PreferencesSettingsView: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(GokePerformanceMode.userDefaultsKey) private var performanceModeRaw: String = GokePerformanceMode.auto.rawValue
+    @AppStorage(GokePerformanceMode.userDefaultsKey) private var performanceModeRaw: String = GokePerformanceMode.auto
+        .rawValue
 
     private let blockDurationPresets = [15, 20, 25, 30, 45, 60, 90, 120]
 
@@ -417,7 +418,8 @@ public struct ReminderSettingsView: View {
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(ReminderChime.userDefaultsKey) private var selectedChimeRaw: String = ReminderChime.systemDefault.rawValue
+    @AppStorage(ReminderChime.userDefaultsKey) private var selectedChimeRaw: String = ReminderChime.systemDefault
+        .rawValue
 
     @State private var authSnapshot: ReminderAuthorizationSnapshot = .denied
     @State private var notificationPermState: NotificationPermissionState = .notDetermined
@@ -682,7 +684,8 @@ public struct ReminderSettingsView: View {
                     text: Binding(
                         get: { settingsStore.settings.quickRemindKeyword },
                         set: { raw in
-                            let cleaned = raw
+                            let cleaned =
+                                raw
                                 .replacingOccurrences(of: #"[\s!！#@/]"#, with: "", options: .regularExpression)
                             let limited = String(cleaned.prefix(8))
                             settingsStore.update { $0.quickRemindKeyword = limited }
@@ -873,18 +876,18 @@ public struct ReminderSettingsView: View {
 
     private var backgroundRefreshStatusText: (label: String, isAvailable: Bool) {
         #if canImport(UIKit)
-        switch UIApplication.shared.backgroundRefreshStatus {
-        case .available:
-            return ("已开启", true)
-        case .denied:
-            return ("已关闭", false)
-        case .restricted:
-            return ("受系统限制", false)
-        @unknown default:
-            return ("未知", false)
-        }
+            switch UIApplication.shared.backgroundRefreshStatus {
+            case .available:
+                return ("已开启", true)
+            case .denied:
+                return ("已关闭", false)
+            case .restricted:
+                return ("受系统限制", false)
+            @unknown default:
+                return ("未知", false)
+            }
         #else
-        return ("不可用", false)
+            return ("不可用", false)
         #endif
     }
 
@@ -951,8 +954,8 @@ public struct ReminderSettingsView: View {
                         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
                         if let errorMessage = await LiveActivityReconciler.shared.lastError {
                             #if canImport(os)
-                            Logger(subsystem: "app.goke.ios", category: "LiveActivity")
-                                .error("Manual Live Activity check failed: \(errorMessage, privacy: .public)")
+                                Logger(subsystem: "app.goke.ios", category: "LiveActivity")
+                                    .error("Manual Live Activity check failed: \(errorMessage, privacy: .public)")
                             #endif
                             actions.showToast(message: "实时活动启动失败：\(errorMessage)")
                         } else {
@@ -1516,15 +1519,18 @@ public struct DataManagementView: View {
 
     private func reloadBackupFiles() {
         let dir = container.appGroup.backupsDirectoryURL
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let urls = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             backupFiles = []
             return
         }
-        backupFiles = urls
+        backupFiles =
+            urls
             .filter { $0.pathExtension.lowercased() == "json" }
             .map { url in
                 let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
@@ -1663,7 +1669,8 @@ public struct ImportFileView: View {
                     case .ics(let calendar, let filename, let warnings):
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
                     case .xlsx(let imported, let filename, let warnings, let autoSemester):
-                        xlsxSections(imported: imported, filename: filename, warnings: warnings, autoSemester: autoSemester)
+                        xlsxSections(
+                            imported: imported, filename: filename, warnings: warnings, autoSemester: autoSemester)
                     case .wakeup(let imported, let filename, let warnings):
                         wakeupSections(imported: imported, filename: filename, warnings: warnings)
                     }
@@ -1699,27 +1706,27 @@ public struct ImportFileView: View {
             }
         }
         #if canImport(UniformTypeIdentifiers)
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [
-                .json,
-                UTType(filenameExtension: "ics") ?? .calendarEvent,
-                UTType(filenameExtension: "xlsx") ?? .data,
-                UTType(filenameExtension: "wakeup_schedule") ?? .data,
-                .plainText,
-                .data,
-            ],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    loadFile(at: url)
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [
+                    .json,
+                    UTType(filenameExtension: "ics") ?? .calendarEvent,
+                    UTType(filenameExtension: "xlsx") ?? .data,
+                    UTType(filenameExtension: "wakeup_schedule") ?? .data,
+                    .plainText,
+                    .data,
+                ],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        loadFile(at: url)
+                    }
+                case .failure(let error):
+                    errorMessage = error.localizedDescription
                 }
-            case .failure(let error):
-                errorMessage = error.localizedDescription
             }
-        }
         #endif
         .confirmationDialog(
             "确认完全覆盖本地数据？",
@@ -1881,7 +1888,9 @@ public struct ImportFileView: View {
     }
 
     @ViewBuilder
-    private func xlsxSections(imported: TimetableImport, filename: String, warnings: [String], autoSemester: Semester?) -> some View {
+    private func xlsxSections(imported: TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
+        -> some View
+    {
         Section("文件信息") {
             LabeledContent("文件名", value: filename)
             LabeledContent("类型", value: "Excel 课表 (.xlsx)")
@@ -2079,7 +2088,8 @@ public struct ImportFileView: View {
         let maxBytes = Self.maxImportBytes
 
         Task {
-            let outcome: Result<(ParsedPayload, IcsImportMode?), Error> = await Task.detached(priority: .userInitiated) {
+            let outcome: Result<(ParsedPayload, IcsImportMode?), Error> = await Task.detached(priority: .userInitiated)
+            {
                 let didAccess = url.startAccessingSecurityScopedResource()
                 defer {
                     if didAccess {
@@ -2088,8 +2098,9 @@ public struct ImportFileView: View {
                 }
 
                 if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                   let size = attrs[.size] as? NSNumber,
-                   size.intValue > maxBytes {
+                    let size = attrs[.size] as? NSNumber,
+                    size.intValue > maxBytes
+                {
                     return .failure(TimetableShareError("文件过大（超过 10 MB），无法导入。"))
                 }
 
@@ -2105,7 +2116,8 @@ public struct ImportFileView: View {
 
                 let name = url.lastPathComponent
                 let ext = url.pathExtension.lowercased()
-                let isZipMagic = data.count >= 4
+                let isZipMagic =
+                    data.count >= 4
                     && data[data.startIndex] == 0x50
                     && data[data.startIndex + 1] == 0x4B
                     && data[data.startIndex + 2] == 0x03
@@ -2114,10 +2126,12 @@ public struct ImportFileView: View {
                 if ext == "xlsx" || isZipMagic {
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
                     let existingSemester = container.liveSnapshot.currentSemester
-                    let targetSemester = existingSemester ?? Semester.autoCreatedForImport(
-                        week1Monday: LocalDate.today().startOfWeekMonday,
-                        now: now
-                    )
+                    let targetSemester =
+                        existingSemester
+                        ?? Semester.autoCreatedForImport(
+                            week1Monday: LocalDate.today().startOfWeekMonday,
+                            now: now
+                        )
                     let res = TimetableXlsxImporter.import(data: data, semester: targetSemester, now: now)
                     if let imported = res.value {
                         var autoSemester: Semester?
@@ -2339,7 +2353,8 @@ public struct ImportFileView: View {
                 let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
                 let baseSem = container.liveSnapshot.currentSemester
-                let monday = (updateWeek1Monday ? suggestedMonday : nil)
+                let monday =
+                    (updateWeek1Monday ? suggestedMonday : nil)
                     ?? suggestedMonday
                     ?? baseSem?.week1Monday
                     ?? LocalDate.today().startOfWeekMonday
@@ -2458,7 +2473,7 @@ public struct ShareImportView: View {
     @State private var applySemesterMetadata: Bool = false
     @State private var didAutoFetchInitial: Bool = false
     #if canImport(PhotosUI)
-    @State private var selectedQRPhoto: PhotosPickerItem?
+        @State private var selectedQRPhoto: PhotosPickerItem?
     #endif
 
     public init(initialInput: String? = nil) {
@@ -2475,27 +2490,28 @@ public struct ShareImportView: View {
 
                 HStack(spacing: 12) {
                     #if canImport(UIKit)
-                    Button {
-                        if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !clip.isEmpty {
-                            inputText = clip
-                            errorMessage = nil
-                        } else {
-                            actions.showToast(message: "剪贴板为空")
+                        Button {
+                            if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                !clip.isEmpty
+                            {
+                                inputText = clip
+                                errorMessage = nil
+                            } else {
+                                actions.showToast(message: "剪贴板为空")
+                            }
+                        } label: {
+                            Label("粘贴", systemImage: "doc.on.clipboard")
                         }
-                    } label: {
-                        Label("粘贴", systemImage: "doc.on.clipboard")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     #endif
 
                     #if canImport(PhotosUI)
-                    PhotosPicker(selection: $selectedQRPhoto, matching: .images) {
-                        Label("识别二维码图片", systemImage: "qrcode.viewfinder")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                        PhotosPicker(selection: $selectedQRPhoto, matching: .images) {
+                            Label("识别二维码图片", systemImage: "qrcode.viewfinder")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     #endif
                 }
 
@@ -2618,13 +2634,15 @@ public struct ShareImportView: View {
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "分享链接导入")
         #if canImport(PhotosUI)
-        .onChange(of: selectedQRPhoto) { _, newItem in
-            guard let newItem else { return }
-            Task { await decodeQRPhoto(newItem) }
-        }
+            .onChange(of: selectedQRPhoto) { _, newItem in
+                guard let newItem else { return }
+                Task { await decodeQRPhoto(newItem) }
+            }
         #endif
         .task {
-            if !didAutoFetchInitial, let initial = initialInput?.trimmingCharacters(in: .whitespacesAndNewlines), !initial.isEmpty {
+            if !didAutoFetchInitial, let initial = initialInput?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !initial.isEmpty
+            {
                 didAutoFetchInitial = true
                 inputText = initial
                 await fetchShare()
@@ -2645,28 +2663,28 @@ public struct ShareImportView: View {
     }
 
     #if canImport(PhotosUI)
-    private func decodeQRPhoto(_ item: PhotosPickerItem) async {
-        errorMessage = nil
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                errorMessage = "无法读取所选图片。"
-                return
+        private func decodeQRPhoto(_ item: PhotosPickerItem) async {
+            errorMessage = nil
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    errorMessage = "无法读取所选图片。"
+                    return
+                }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    TimetableQRCodeDecoder.decodeFirstQRString(from: data)
+                }.value
+                selectedQRPhoto = nil
+                guard let decoded, !decoded.isEmpty else {
+                    errorMessage = "未在图片中识别到二维码。"
+                    return
+                }
+                inputText = decoded
+                await fetchShare()
+            } catch {
+                selectedQRPhoto = nil
+                errorMessage = "读取二维码图片失败：\(error.localizedDescription)"
             }
-            let decoded = await Task.detached(priority: .userInitiated) {
-                TimetableQRCodeDecoder.decodeFirstQRString(from: data)
-            }.value
-            selectedQRPhoto = nil
-            guard let decoded, !decoded.isEmpty else {
-                errorMessage = "未在图片中识别到二维码。"
-                return
-            }
-            inputText = decoded
-            await fetchShare()
-        } catch {
-            selectedQRPhoto = nil
-            errorMessage = "读取二维码图片失败：\(error.localizedDescription)"
         }
-    }
     #endif
 
     private func fetchShare() async {
@@ -2686,10 +2704,12 @@ public struct ShareImportView: View {
         }
 
         let configured = TimetableShareStorage.loadCustomServerURL()
-        guard let allowedServer = TimetableShareClient.resolveAllowedServer(
-            parsedServerURL: parsed.serverURL,
-            configuredServerURL: configured.isEmpty ? nil : configured
-        ) else {
+        guard
+            let allowedServer = TimetableShareClient.resolveAllowedServer(
+                parsedServerURL: parsed.serverURL,
+                configuredServerURL: configured.isEmpty ? nil : configured
+            )
+        else {
             errorMessage = "该分享链接指向未受信任的服务器；如需使用自建服务，请先在「导出与分享」中配置自定义服务器地址。"
             return
         }
@@ -3025,10 +3045,12 @@ public struct ChangeHistoryView: View {
                                                 .multilineTextAlignment(.leading)
 
                                             if let cs {
-                                                Text("+\(cs.addCount) 新增 · ~\(cs.modifyCount) 修改 · -\(cs.removeCount) 删除")
-                                                    .font(.caption)
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(.secondary)
+                                                Text(
+                                                    "+\(cs.addCount) 新增 · ~\(cs.modifyCount) 修改 · -\(cs.removeCount) 删除"
+                                                )
+                                                .font(.caption)
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
                                             }
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3323,10 +3345,12 @@ public struct ReliabilityView: View {
         let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && !hasBootstrapError
         let iconName = healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
         let iconColor = healthy ? theme.success : (hasBootstrapError ? theme.error : theme.modified)
-        let titleText = healthy
+        let titleText =
+            healthy
             ? "核心服务运行正常"
             : (hasBootstrapError ? "本地数据库加载失败" : "部分权限待开启")
-        let subtitleText = healthy
+        let subtitleText =
+            healthy
             ? "已就绪"
             : (bootstrapError ?? "请检查下方未授权项")
 
@@ -3366,28 +3390,31 @@ public struct ReliabilityView: View {
     }
 
     private var permissionsSection: some View {
-        let notifActionTitle: String = if reminderAuth.isAuthorized {
-            "校准"
-        } else if notificationPermState == .notDetermined {
-            "开启"
-        } else {
-            "去设置"
-        }
+        let notifActionTitle: String =
+            if reminderAuth.isAuthorized {
+                "校准"
+            } else if notificationPermState == .notDetermined {
+                "开启"
+            } else {
+                "去设置"
+            }
 
-        let calendarDetail: String = switch eventKitAuth {
-        case .fullAccess: "已开启完全访问"
-        case .writeOnly: "仅写入，需升级为完全访问"
-        case .denied: "已拒绝，需在系统设置开启"
-        case .restricted: "受系统策略限制，无法修改"
-        case .notDetermined: "未开启"
-        case .unavailable: "当前设备不可用"
-        }
+        let calendarDetail: String =
+            switch eventKitAuth {
+            case .fullAccess: "已开启完全访问"
+            case .writeOnly: "仅写入，需升级为完全访问"
+            case .denied: "已拒绝，需在系统设置开启"
+            case .restricted: "受系统策略限制，无法修改"
+            case .notDetermined: "未开启"
+            case .unavailable: "当前设备不可用"
+            }
 
-        let calendarActionTitle: String? = switch eventKitAuth {
-        case .fullAccess, .restricted, .unavailable: nil
-        case .notDetermined: "授权"
-        case .denied, .writeOnly: "去设置"
-        }
+        let calendarActionTitle: String? =
+            switch eventKitAuth {
+            case .fullAccess, .restricted, .unavailable: nil
+            case .notDetermined: "授权"
+            case .denied, .writeOnly: "去设置"
+            }
 
         return Section("系统权限") {
             diagnosticRow(
@@ -3658,7 +3685,7 @@ public struct ReliabilityView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("诊断报告")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -3694,7 +3721,7 @@ public struct ReliabilityView: View {
 
     private func copyDiagnosticReport() {
         #if canImport(UIKit)
-        UIPasteboard.general.string = diagnosticReportText
+            UIPasteboard.general.string = diagnosticReportText
         #endif
         copiedDiagnosticReport = true
         Task { @MainActor in
@@ -3751,23 +3778,24 @@ public struct ReliabilityView: View {
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
         let submitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         #if canImport(UIKit)
-        switch UIApplication.shared.backgroundRefreshStatus {
-        case .available:
-            bgRefreshState = submitDenied ? .taskNotPermitted : .available
-        case .denied:
-            bgRefreshState = .denied
-        case .restricted:
-            bgRefreshState = .restricted
-        @unknown default:
-            bgRefreshState = .unknown
-        }
+            switch UIApplication.shared.backgroundRefreshStatus {
+            case .available:
+                bgRefreshState = submitDenied ? .taskNotPermitted : .available
+            case .denied:
+                bgRefreshState = .denied
+            case .restricted:
+                bgRefreshState = .restricted
+            @unknown default:
+                bgRefreshState = .unknown
+            }
         #else
-        bgRefreshState = submitDenied ? .taskNotPermitted : .available
+            bgRefreshState = submitDenied ? .taskNotPermitted : .available
         #endif
-        plannedReminderCount = container.reminderScheduler.planReminders(
-            snapshot: container.snapshot,
-            settings: settingsStore.settings
-        ).count
+        plannedReminderCount =
+            container.reminderScheduler.planReminders(
+                snapshot: container.snapshot,
+                settings: settingsStore.settings
+            ).count
         widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
         await container.refreshErrorLog()
         diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
@@ -3796,9 +3824,12 @@ public struct AboutView: View {
 
     private static let ossLibraries: [OssLibraryItem] = [
         OssLibraryItem(id: "goke", name: "工课 · Goke", license: "Goke-NC-SA-2.0", url: "https://github.com/xihale/goke"),
-        OssLibraryItem(id: "swift", name: "Swift & SwiftUI", license: "Apache-2.0 / Apple SDK", url: "https://swift.org"),
+        OssLibraryItem(
+            id: "swift", name: "Swift & SwiftUI", license: "Apache-2.0 / Apple SDK", url: "https://swift.org"),
         OssLibraryItem(id: "sqlite", name: "SQLite", license: "Public Domain", url: "https://sqlite.org"),
-        OssLibraryItem(id: "material-kolor", name: "Material Kolor (色板灵感)", license: "MIT", url: "https://github.com/jordond/material-kolor"),
+        OssLibraryItem(
+            id: "material-kolor", name: "Material Kolor (色板灵感)", license: "MIT",
+            url: "https://github.com/jordond/material-kolor"),
     ]
 
     @Environment(AppContainer.self) private var container
@@ -3906,7 +3937,7 @@ public struct AboutView: View {
             .contextMenu {
                 Button {
                     #if canImport(UIKit)
-                    UIPasteboard.general.string = GokeAppVersion.fullLabel
+                        UIPasteboard.general.string = GokeAppVersion.fullLabel
                     #endif
                     actions.showToast(message: "已复制版本号")
                 } label: {
@@ -4192,7 +4223,7 @@ public struct AboutView: View {
                                         Spacer()
                                         Button {
                                             #if canImport(UIKit)
-                                            UIPasteboard.general.string = entry.uploadedCode
+                                                UIPasteboard.general.string = entry.uploadedCode
                                             #endif
                                             copiedErrorCodeId = entry.id
                                             actions.showToast(message: "已复制排查识别码")
@@ -4239,7 +4270,8 @@ public struct AboutView: View {
 
                                     Button {
                                         #if canImport(UIKit)
-                                        UIPasteboard.general.string = entry.detail.isEmpty ? entry.summary : entry.detail
+                                            UIPasteboard.general.string =
+                                                entry.detail.isEmpty ? entry.summary : entry.detail
                                         #endif
                                         actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
                                     } label: {
@@ -4264,10 +4296,10 @@ public struct AboutView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("异常日志（\(errorLogs.count)）")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -4279,7 +4311,7 @@ public struct AboutView: View {
                             Task {
                                 let report = await container.errorLog.formattedDiagnosticReport()
                                 #if canImport(UIKit)
-                                UIPasteboard.general.string = report
+                                    UIPasteboard.general.string = report
                                 #endif
                                 actions.showToast(message: "已复制诊断日志报告")
                             }
@@ -4345,10 +4377,10 @@ public struct AboutView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("开源致谢")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -4387,7 +4419,7 @@ public struct AboutView: View {
                 Section {
                     Button {
                         #if canImport(UIKit)
-                        UIPasteboard.general.string = Self.qqGroupNumber
+                            UIPasteboard.general.string = Self.qqGroupNumber
                         #endif
                         actions.showToast(message: "已复制 QQ 群号")
                     } label: {
@@ -4415,10 +4447,10 @@ public struct AboutView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
+            .gokeRootScreen(background: .grouped)
             .navigationTitle("QQ 交流群")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -4432,43 +4464,43 @@ public struct AboutView: View {
     @ViewBuilder
     private func qrCodeView(payload: String) -> some View {
         #if canImport(CoreImage) && canImport(UIKit)
-        if let image = Self.generateQRCodeImage(from: payload) {
-            Image(uiImage: image)
-                .resizable()
-                .interpolation(.none)
-                .scaledToFit()
-        } else {
+            if let image = Self.generateQRCodeImage(from: payload) {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+            } else {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.secondary)
+            }
+        #else
             Image(systemName: "qrcode")
                 .font(.system(size: 72))
                 .foregroundStyle(.secondary)
-        }
-        #else
-        Image(systemName: "qrcode")
-            .font(.system(size: 72))
-            .foregroundStyle(.secondary)
         #endif
     }
 
     #if canImport(CoreImage) && canImport(UIKit)
-    private static let qrCIContext = CIContext()
-    private static let cachedQqGroupQRImage: UIImage? = renderQRCodeImage(from: qqGroupURLString)
+        private static let qrCIContext = CIContext()
+        private static let cachedQqGroupQRImage: UIImage? = renderQRCodeImage(from: qqGroupURLString)
 
-    private static func generateQRCodeImage(from string: String) -> UIImage? {
-        if string == qqGroupURLString {
-            return cachedQqGroupQRImage
+        private static func generateQRCodeImage(from string: String) -> UIImage? {
+            if string == qqGroupURLString {
+                return cachedQqGroupQRImage
+            }
+            return renderQRCodeImage(from: string)
         }
-        return renderQRCodeImage(from: string)
-    }
 
-    private static func renderQRCodeImage(from string: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
-        guard let outputImage = filter.outputImage else { return nil }
-        let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        guard let cgImage = qrCIContext.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
-    }
+        private static func renderQRCodeImage(from string: String) -> UIImage? {
+            let filter = CIFilter.qrCodeGenerator()
+            filter.message = Data(string.utf8)
+            filter.correctionLevel = "M"
+            guard let outputImage = filter.outputImage else { return nil }
+            let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+            guard let cgImage = qrCIContext.createCGImage(scaled, from: scaled.extent) else { return nil }
+            return UIImage(cgImage: cgImage)
+        }
     #endif
 
     private var licenseSheet: some View {
@@ -4484,7 +4516,7 @@ public struct AboutView: View {
             .background(Color(.systemBackground).ignoresSafeArea())
             .navigationTitle("Goke-NC-SA-2.0")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -4493,7 +4525,7 @@ public struct AboutView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         #if canImport(UIKit)
-                        UIPasteboard.general.string = Self.gokeLicenseText
+                            UIPasteboard.general.string = Self.gokeLicenseText
                         #endif
                         copiedLicenseText = true
                         Task { @MainActor in
@@ -4514,190 +4546,190 @@ public struct AboutView: View {
     }
 
     private static let gokeLicenseText = """
-    Goke Noncommercial Share-Alike License 2.0 (Goke-NC-SA-2.0)
-    Adapted from PolyForm Noncommercial License 1.0.0
+        Goke Noncommercial Share-Alike License 2.0 (Goke-NC-SA-2.0)
+        Adapted from PolyForm Noncommercial License 1.0.0
 
-    Copyright (c) 2025-2026 xihale (https://github.com/xihale/goke)
-    Required Notice: Copyright (c) xihale — Goke (https://github.com/xihale/goke)
+        Copyright (c) 2025-2026 xihale (https://github.com/xihale/goke)
+        Required Notice: Copyright (c) xihale — Goke (https://github.com/xihale/goke)
 
-    Notice on Adaptation:
-    This license is adapted from the PolyForm Noncommercial License 1.0.0
-    (https://polyformproject.org/licenses/noncommercial/1.0.0), adding Share-Alike
-    and Corresponding Source Availability terms for derivative works and network
-    services. Because this document modifies the standard PolyForm text, it is not
-    an unmodified PolyForm license and is not an OSI-approved Open Source license.
+        Notice on Adaptation:
+        This license is adapted from the PolyForm Noncommercial License 1.0.0
+        (https://polyformproject.org/licenses/noncommercial/1.0.0), adding Share-Alike
+        and Corresponding Source Availability terms for derivative works and network
+        services. Because this document modifies the standard PolyForm text, it is not
+        an unmodified PolyForm license and is not an OSI-approved Open Source license.
 
-    ================================================================================
+        ================================================================================
 
-    1. Acceptance
+        1. Acceptance
 
-    In order to get any license under these terms, you must agree to them as both
-    strict obligations and conditions to all your licenses.
+        In order to get any license under these terms, you must agree to them as both
+        strict obligations and conditions to all your licenses.
 
-    2. Copyright License
+        2. Copyright License
 
-    The licensor grants you a copyright license to use the software for any
-    permitted purpose.
+        The licensor grants you a copyright license to use the software for any
+        permitted purpose.
 
-    3. Distribution License and Network Use
+        3. Distribution License and Network Use
 
-    The licensor grants you an additional copyright license to distribute copies
-    of the software and to make the software accessible to others over a computer
-    network, for a permitted purpose, provided that you comply with all conditions
-    of Sections 4, 5, and 6.
+        The licensor grants you an additional copyright license to distribute copies
+        of the software and to make the software accessible to others over a computer
+        network, for a permitted purpose, provided that you comply with all conditions
+        of Sections 4, 5, and 6.
 
-    4. Changes, Derivative Works, and Share-Alike Source Availability
+        4. Changes, Derivative Works, and Share-Alike Source Availability
 
-    The licensor grants you an additional copyright license to make changes and
-    new works based on the software—including forks, modified builds, plugins,
-    wrappers, companion tools, and bundled distributions—for a permitted purpose,
-    conditioned upon all of the following:
+        The licensor grants you an additional copyright license to make changes and
+        new works based on the software—including forks, modified builds, plugins,
+        wrappers, companion tools, and bundled distributions—for a permitted purpose,
+        conditioned upon all of the following:
 
-      a) Share-Alike: Any modified version, new work, or derivative suite that you
-         distribute or make publicly accessible (including over a network) must be
-         licensed as a whole under this same License (Goke-NC-SA-2.0). You may not
-         add commercial permissions or remove, weaken, or bypass any noncommercial
-         or source-availability restriction.
+          a) Share-Alike: Any modified version, new work, or derivative suite that you
+             distribute or make publicly accessible (including over a network) must be
+             licensed as a whole under this same License (Goke-NC-SA-2.0). You may not
+             add commercial permissions or remove, weaken, or bypass any noncommercial
+             or source-availability restriction.
 
-      b) Corresponding Source Availability: If you distribute any binary, build,
-         package, container image, or derivative suite, or make any modified or
-         unmodified version accessible to external users over a network, you must
-         simultaneously make the complete corresponding source code (including all
-         modifications, build instructions, and configuration scripts) publicly and
-         freely available to every recipient and network user without charge.
+          b) Corresponding Source Availability: If you distribute any binary, build,
+             package, container image, or derivative suite, or make any modified or
+             unmodified version accessible to external users over a network, you must
+             simultaneously make the complete corresponding source code (including all
+             modifications, build instructions, and configuration scripts) publicly and
+             freely available to every recipient and network user without charge.
 
-      c) Modification Notices: You must retain all original attribution and
-         clearly state in modified files and documentation that you changed the
-         software and the date of your changes.
+          c) Modification Notices: You must retain all original attribution and
+             clearly state in modified files and documentation that you changed the
+             software and the date of your changes.
 
-    5. Noncommercial Use Restriction
+        5. Noncommercial Use Restriction
 
-    No license is granted under these terms for commercial activity using either
-    the software itself or any modified version, fork, plugin, bundle, service, or
-    derivative suite based on the software. Unless you obtain separate written
-    permission from the licensor, the following are not permitted:
+        No license is granted under these terms for commercial activity using either
+        the software itself or any modified version, fork, plugin, bundle, service, or
+        derivative suite based on the software. Unless you obtain separate written
+        permission from the licensor, the following are not permitted:
 
-      a) Commercial Distribution and Bundling: Selling, charging fees for,
-         monetizing downloads of, offering paid app-store or package listings for,
-         selling pre-installed hardware or images containing, or bundling the
-         software or any derivative suite with any commercial product or service.
+          a) Commercial Distribution and Bundling: Selling, charging fees for,
+             monetizing downloads of, offering paid app-store or package listings for,
+             selling pre-installed hardware or images containing, or bundling the
+             software or any derivative suite with any commercial product or service.
 
-      b) Commercial Services: Providing paid consulting, paid deployment, paid
-         installation, paid customization, paid integration, paid technical
-         support, or paid training services centered around the software or any
-         derivative suite.
+          b) Commercial Services: Providing paid consulting, paid deployment, paid
+             installation, paid customization, paid integration, paid technical
+             support, or paid training services centered around the software or any
+             derivative suite.
 
-      c) Advertising and Monetization: Injecting, displaying, or operating
-         advertisements, ad networks, sponsored placements, affiliate links,
-         paywalls, paid memberships, paid feature unlocks, or user-data / traffic
-         monetization in or alongside the software, its clients, servers, web
-         interfaces, or any derivative suite.
+          c) Advertising and Monetization: Injecting, displaying, or operating
+             advertisements, ad networks, sponsored placements, affiliate links,
+             paywalls, paid memberships, paid feature unlocks, or user-data / traffic
+             monetization in or alongside the software, its clients, servers, web
+             interfaces, or any derivative suite.
 
-      d) Commercial Hosting and Business Operations: Operating the software or any
-         derivative suite as a paid or commercial SaaS/hosted service, or using it
-         within or on behalf of any for-profit business or revenue-generating
-         activities.
+          d) Commercial Hosting and Business Operations: Operating the software or any
+             derivative suite as a paid or commercial SaaS/hosted service, or using it
+             within or on behalf of any for-profit business or revenue-generating
+             activities.
 
-    6. Notices
+        6. Notices
 
-    You must ensure that anyone who gets a copy of any part of the software or any
-    derivative suite from you also gets a copy of these terms, together with the
-    full text of all lines above starting with "Required Notice:" and all original
-    copyright notices. You may not imply endorsement by or official affiliation
-    with the licensor without prior written consent.
+        You must ensure that anyone who gets a copy of any part of the software or any
+        derivative suite from you also gets a copy of these terms, together with the
+        full text of all lines above starting with "Required Notice:" and all original
+        copyright notices. You may not imply endorsement by or official affiliation
+        with the licensor without prior written consent.
 
-    7. Patent License and Patent Defense
+        7. Patent License and Patent Defense
 
-    The licensor grants you a patent license to the software, covering patent
-    claims the licensor can license, or becomes able to license, that you would
-    infringe by using the software, for a permitted purpose.
+        The licensor grants you a patent license to the software, covering patent
+        claims the licensor can license, or becomes able to license, that you would
+        infringe by using the software, for a permitted purpose.
 
-    If you make any written claim that the software infringes or contributes to
-    infringement of any patent, your patent license for the software granted under
-    these terms ends immediately. If your company makes such a claim, your patent
-    license ends immediately for work on behalf of your company.
+        If you make any written claim that the software infringes or contributes to
+        infringement of any patent, your patent license for the software granted under
+        these terms ends immediately. If your company makes such a claim, your patent
+        license ends immediately for work on behalf of your company.
 
-    8. Fair Use and No Other Rights
+        8. Fair Use and No Other Rights
 
-    You may have "fair use" or equivalent statutory rights for the software under
-    applicable law. These terms do not limit them. These terms do not grant any
-    trademark rights or any other rights not expressly stated.
+        You may have "fair use" or equivalent statutory rights for the software under
+        applicable law. These terms do not limit them. These terms do not grant any
+        trademark rights or any other rights not expressly stated.
 
-    9. Violations
+        9. Violations
 
-    Any intentional violation of Section 4 (Share-Alike and Source Availability)
-    or Section 5 (Noncommercial Use Restriction) terminates your licenses under
-    these terms immediately.
+        Any intentional violation of Section 4 (Share-Alike and Source Availability)
+        or Section 5 (Noncommercial Use Restriction) terminates your licenses under
+        these terms immediately.
 
-    For any other first-time inadvertent violation, the first time you are notified
-    in writing that you have violated any of these terms, or done anything with
-    the software not covered by your licenses, your licenses can nonetheless
-    continue if you come into full compliance with these terms, and take practical
-    steps to correct past violations, within 32 days of receiving notice. Otherwise,
-    all your licenses end immediately.
+        For any other first-time inadvertent violation, the first time you are notified
+        in writing that you have violated any of these terms, or done anything with
+        the software not covered by your licenses, your licenses can nonetheless
+        continue if you come into full compliance with these terms, and take practical
+        steps to correct past violations, within 32 days of receiving notice. Otherwise,
+        all your licenses end immediately.
 
-    10. No Liability
+        10. No Liability
 
-    ***As far as the law allows, the software comes as is, without any warranty or
-    condition, and the licensor will not be liable to you for any damages arising
-    out of these terms or the use or nature of the software, under any kind of
-    legal claim.***
+        ***As far as the law allows, the software comes as is, without any warranty or
+        condition, and the licensor will not be liable to you for any damages arising
+        out of these terms or the use or nature of the software, under any kind of
+        legal claim.***
 
-    11. Definitions
+        11. Definitions
 
-    "Licensor" means xihale and the respective copyright holders offering these
-    terms.
+        "Licensor" means xihale and the respective copyright holders offering these
+        terms.
 
-    "Software" means the publicly released source code, binaries, web interfaces,
-    landing pages, and documentation of Goke (工课) made available by the licensor
-    under these terms (excluding separate private third-party protocol adapters
-    withheld from public source release to prevent protocol abuse).
+        "Software" means the publicly released source code, binaries, web interfaces,
+        landing pages, and documentation of Goke (工课) made available by the licensor
+        under these terms (excluding separate private third-party protocol adapters
+        withheld from public source release to prevent protocol abuse).
 
-    "Derivative Suites" means any modified version, fork, repackaged build,
-    plugin, extension, companion app, wrapper service, container bundle, or
-    combined software suite based on, incorporating, or derived from any
-    copyrightable portion of the software.
+        "Derivative Suites" means any modified version, fork, repackaged build,
+        plugin, extension, companion app, wrapper service, container bundle, or
+        combined software suite based on, incorporating, or derived from any
+        copyrightable portion of the software.
 
-    "Permitted Purpose" means noncommercial personal use, personal study, private
-    entertainment, hobbyist use, academic or public-interest research,
-    experimentation, and testing for public knowledge, or noncommercial use by
-    noncommercial educational or charitable organizations without direct or
-    indirect commercial advantage.
+        "Permitted Purpose" means noncommercial personal use, personal study, private
+        entertainment, hobbyist use, academic or public-interest research,
+        experimentation, and testing for public knowledge, or noncommercial use by
+        noncommercial educational or charitable organizations without direct or
+        indirect commercial advantage.
 
-    "Commercial Activity" means any activity intended for or directed toward
-    commercial advantage, monetary compensation, advertising revenue, paid service
-    delivery, or business monetization, whether direct or indirect.
+        "Commercial Activity" means any activity intended for or directed toward
+        commercial advantage, monetary compensation, advertising revenue, paid service
+        delivery, or business monetization, whether direct or indirect.
 
-    "You" means the individual or entity agreeing to these terms.
+        "You" means the individual or entity agreeing to these terms.
 
-    "Your company" means any legal entity, sole proprietorship, or other kind of
-    organization that you work for, plus all organizations that have control over,
-    are under the control of, or are under common control with that organization.
+        "Your company" means any legal entity, sole proprietorship, or other kind of
+        organization that you work for, plus all organizations that have control over,
+        are under the control of, or are under common control with that organization.
 
-    "Control" means ownership of substantially all the assets of an entity, or the
-    power to direct its management and policies by vote, contract, or otherwise.
-    Control can be direct or indirect.
+        "Control" means ownership of substantially all the assets of an entity, or the
+        power to direct its management and policies by vote, contract, or otherwise.
+        Control can be direct or indirect.
 
-    "Your licenses" means all the licenses granted to you for the software under
-    these terms.
+        "Your licenses" means all the licenses granted to you for the software under
+        these terms.
 
-    "Use" means anything you do with the software requiring one of your licenses.
+        "Use" means anything you do with the software requiring one of your licenses.
 
-    ================================================================================
+        ================================================================================
 
-    12. 中文说明（非正式参考译文，如有歧义以英文正文为准）
+        12. 中文说明（非正式参考译文，如有歧义以英文正文为准）
 
-    本协议为《Goke 非商业共享协议 2.0》（Goke-NC-SA-2.0），基于 PolyForm
-    Noncommercial License 1.0.0 修订，补充了衍生作品同协议共享与源码公开要求：
+        本协议为《Goke 非商业共享协议 2.0》（Goke-NC-SA-2.0），基于 PolyForm
+        Noncommercial License 1.0.0 修订，补充了衍生作品同协议共享与源码公开要求：
 
-    1. 非商业用途：允许用于个人日常使用、学习研究、兴趣探索及非营利学术/公益场景。
-    2. 商业限制：未经著作权人书面许可，不得将本软件及其衍生版本用于商业分发、付费
-       服务、广告变现、商业 SaaS 托管或营利性机构业务。
-    3. 衍生同协议共享（Share-Alike）：基于本软件的修改、衍生版本或对外提供的网络
-       服务，须继续沿用本协议（Goke-NC-SA-2.0）发布，向接收方与网络用户公开对应
-       的源代码，并保留原作者版权声明。
-    4. 违约与免责：故意违反非商业条款或同协议共享义务的，授权立即终止；其余首次
-       非故意违约在收到书面通知后 32 日内纠正的，许可可继续有效。本软件按“现状”
-       提供，不承担任何明示或默示担保及赔偿责任。
-    """
+        1. 非商业用途：允许用于个人日常使用、学习研究、兴趣探索及非营利学术/公益场景。
+        2. 商业限制：未经著作权人书面许可，不得将本软件及其衍生版本用于商业分发、付费
+           服务、广告变现、商业 SaaS 托管或营利性机构业务。
+        3. 衍生同协议共享（Share-Alike）：基于本软件的修改、衍生版本或对外提供的网络
+           服务，须继续沿用本协议（Goke-NC-SA-2.0）发布，向接收方与网络用户公开对应
+           的源代码，并保留原作者版权声明。
+        4. 违约与免责：故意违反非商业条款或同协议共享义务的，授权立即终止；其余首次
+           非故意违约在收到书面通知后 32 日内纠正的，许可可继续有效。本软件按“现状”
+           提供，不承担任何明示或默示担保及赔偿责任。
+        """
 }

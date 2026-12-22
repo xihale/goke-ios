@@ -3,10 +3,10 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(PhotosUI)
-import PhotosUI
+    import PhotosUI
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Repair Local Cache Keys
@@ -428,12 +428,12 @@ public struct RepairView: View {
     private func loadLocalCache() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: RepairStorageKeys.stateCache),
-           let decoded = try? MintJSON.makeDecoder().decode(RepairState.self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode(RepairState.self, from: data)
         {
             state = decoded
         }
         if let data = defaults.data(forKey: RepairStorageKeys.quickDraftPrefs),
-           let decoded = try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode(RepairQuickDraftPrefs.self, from: data)
         {
             prefs = decoded
         }
@@ -471,7 +471,7 @@ public struct RepairView: View {
         guard isSupported else { return }
         let creds = await container.repairCredentials()
         if let account = creds.account, let password = creds.password,
-           !account.isEmpty, !password.isEmpty
+            !account.isEmpty, !password.isEmpty
         {
             pendingConsentOpenSubmit = openSubmitAfter
             showCleartextConsentAlert = true
@@ -487,7 +487,7 @@ public struct RepairView: View {
         pendingConsentOpenSubmit = false
         let creds = await container.repairCredentials()
         guard let account = creds.account, let password = creds.password,
-              !account.isEmpty, !password.isEmpty
+            !account.isEmpty, !password.isEmpty
         else {
             showLoginSheet = true
             return
@@ -618,7 +618,7 @@ private struct RepairLoginSheet: View {
             }
             .navigationTitle("登录校园报修")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -703,9 +703,11 @@ private struct RepairOrderDetailSheet: View {
                             Text(order.dateCreated).monospacedDigit()
                         }
                     }
-                    let address = detail?.repairAddress.isEmpty == false
+                    let address =
+                        detail?.repairAddress.isEmpty == false
                         ? detail!.repairAddress
-                        : [order.schoolName, order.buildingName, order.address].filter { !$0.isEmpty }.joined(separator: " ")
+                        : [order.schoolName, order.buildingName, order.address].filter { !$0.isEmpty }.joined(
+                            separator: " ")
                     if !address.isEmpty {
                         LabeledContent("报修地点", value: address)
                     }
@@ -865,7 +867,7 @@ private struct RepairOrderDetailSheet: View {
             .listStyle(.insetGrouped)
             .navigationTitle("工单详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -922,7 +924,8 @@ private struct RepairOrderDetailSheet: View {
     private func submitRating() async {
         isSubmittingAction = true
         defer { isSubmittingAction = false }
-        let memo = String(ratingMemo.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxRatingMemoLength))
+        let memo = String(
+            ratingMemo.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxRatingMemoLength))
         do {
             let msg = try await container.repairClient.submitRating(
                 orderId: order.id,
@@ -976,7 +979,7 @@ private struct RepairSubmitSheet: View {
     @State private var formError: String?
 
     #if canImport(PhotosUI)
-    @State private var pickedPhotoItem: PhotosPickerItem?
+        @State private var pickedPhotoItem: PhotosPickerItem?
     #endif
 
     private var currentBuildings: [RepairBuilding] {
@@ -1018,11 +1021,13 @@ private struct RepairSubmitSheet: View {
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 6)
                                             .background(
-                                                (prefs.activePresetId == preset.id ? theme.accent : theme.surfaceHighest)
+                                                (prefs.activePresetId == preset.id
+                                                    ? theme.accent : theme.surfaceHighest)
                                                     .opacity(prefs.activePresetId == preset.id ? 0.18 : 1.0),
                                                 in: Capsule()
                                             )
-                                            .foregroundStyle(prefs.activePresetId == preset.id ? theme.accent : .primary)
+                                            .foregroundStyle(
+                                                prefs.activePresetId == preset.id ? theme.accent : .primary)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1090,7 +1095,8 @@ private struct RepairSubmitSheet: View {
                             Text("\(content.count)/\(RepairConstants.maxContentLength)")
                                 .font(.caption2)
                                 .monospacedDigit()
-                                .foregroundStyle(content.count > RepairConstants.maxContentLength ? theme.error : .secondary)
+                                .foregroundStyle(
+                                    content.count > RepairConstants.maxContentLength ? theme.error : .secondary)
                         }
                     }
                 }
@@ -1100,7 +1106,7 @@ private struct RepairSubmitSheet: View {
                         TextField("便于师傅联系", text: $phone)
                             .multilineTextAlignment(.trailing)
                             #if os(iOS)
-                            .keyboardType(.phonePad)
+                                .keyboardType(.phonePad)
                             #endif
                     }
                     LabeledContent("预约时段") {
@@ -1123,7 +1129,7 @@ private struct RepairSubmitSheet: View {
             .gokeKeyboardDoneToolbar()
             .navigationTitle("新建报修")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1164,11 +1170,11 @@ private struct RepairSubmitSheet: View {
                 }
             }
             #if canImport(PhotosUI)
-            .onChange(of: pickedPhotoItem) { _, newItem in
-                guard let newItem else { return }
-                pickedPhotoItem = nil
-                Task { await handlePickedPhoto(newItem) }
-            }
+                .onChange(of: pickedPhotoItem) { _, newItem in
+                    guard let newItem else { return }
+                    pickedPhotoItem = nil
+                    Task { await handlePickedPhoto(newItem) }
+                }
             #endif
             .task {
                 await container.repairClient.resetPendingPhotos()
@@ -1187,17 +1193,18 @@ private struct RepairSubmitSheet: View {
                         ForEach(uploadedPhotos) { item in
                             ZStack(alignment: .topTrailing) {
                                 #if canImport(UIKit)
-                                if let uiImage = UIImage(data: item.jpegData) {
-                                    Image(uiImage: uiImage)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 72, height: 72)
-                                        .clipShape(RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
-                                }
+                                    if let uiImage = UIImage(data: item.jpegData) {
+                                        Image(uiImage: uiImage)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 72, height: 72)
+                                            .clipShape(
+                                                RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                                    }
                                 #else
-                                RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
-                                    .fill(theme.surfaceHighest)
-                                    .frame(width: 72, height: 72)
+                                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                                        .fill(theme.surfaceHighest)
+                                        .frame(width: 72, height: 72)
                                 #endif
 
                                 Button {
@@ -1218,25 +1225,26 @@ private struct RepairSubmitSheet: View {
             }
 
             #if canImport(PhotosUI)
-            if uploadedPhotos.count < RepairConstants.maxPhotos {
-                PhotosPicker(
-                    selection: $pickedPhotoItem,
-                    matching: .images,
-                    photoLibrary: .shared()
-                ) {
-                    HStack {
-                        Label(
-                            isUploadingPhoto ? "上传照片中…" : "添加现场照片（\(uploadedPhotos.count)/\(RepairConstants.maxPhotos)）",
-                            systemImage: "photo.badge.plus"
-                        )
-                        if isUploadingPhoto {
-                            Spacer()
-                            ProgressView().controlSize(.small)
+                if uploadedPhotos.count < RepairConstants.maxPhotos {
+                    PhotosPicker(
+                        selection: $pickedPhotoItem,
+                        matching: .images,
+                        photoLibrary: .shared()
+                    ) {
+                        HStack {
+                            Label(
+                                isUploadingPhoto
+                                    ? "上传照片中…" : "添加现场照片（\(uploadedPhotos.count)/\(RepairConstants.maxPhotos)）",
+                                systemImage: "photo.badge.plus"
+                            )
+                            if isUploadingPhoto {
+                                Spacer()
+                                ProgressView().controlSize(.small)
+                            }
                         }
                     }
+                    .disabled(isUploadingPhoto || !container.repairClient.isSupported)
                 }
-                .disabled(isUploadingPhoto || !container.repairClient.isSupported)
-            }
             #endif
         } header: {
             Text("现场照片（选填）")
@@ -1282,7 +1290,7 @@ private struct RepairSubmitSheet: View {
 
     private func prefillFromPresetOrHistory() {
         if let activeId = prefs.activePresetId,
-           let preset = prefs.presets.first(where: { $0.id == activeId })
+            let preset = prefs.presets.first(where: { $0.id == activeId })
         {
             applyPreset(preset)
         } else if let first = prefs.presets.first {
@@ -1309,36 +1317,36 @@ private struct RepairSubmitSheet: View {
     }
 
     #if canImport(PhotosUI)
-    private func handlePickedPhoto(_ item: PhotosPickerItem) async {
-        isUploadingPhoto = true
-        formError = nil
-        defer { isUploadingPhoto = false }
-        do {
-            guard let rawData = try await item.loadTransferable(type: Data.self) else {
-                return
-            }
-            let jpegData: Data
-            #if canImport(UIKit)
-            if let img = UIImage(data: rawData),
-               let compressed = img.jpegData(compressionQuality: 0.72)
-            {
-                jpegData = compressed
-            } else {
-                jpegData = rawData
-            }
-            #else
-            jpegData = rawData
-            #endif
+        private func handlePickedPhoto(_ item: PhotosPickerItem) async {
+            isUploadingPhoto = true
+            formError = nil
+            defer { isUploadingPhoto = false }
+            do {
+                guard let rawData = try await item.loadTransferable(type: Data.self) else {
+                    return
+                }
+                let jpegData: Data
+                #if canImport(UIKit)
+                    if let img = UIImage(data: rawData),
+                        let compressed = img.jpegData(compressionQuality: 0.72)
+                    {
+                        jpegData = compressed
+                    } else {
+                        jpegData = rawData
+                    }
+                #else
+                    jpegData = rawData
+                #endif
 
-            let index = try await container.repairClient.uploadPhoto(
-                jpegData: jpegData,
-                fileName: "repair-\(uploadedPhotos.count + 1).jpg"
-            )
-            uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
-        } catch {
-            formError = "上传照片失败：\(CampusHelpers.campusErrorMessage(error))"
+                let index = try await container.repairClient.uploadPhoto(
+                    jpegData: jpegData,
+                    fileName: "repair-\(uploadedPhotos.count + 1).jpg"
+                )
+                uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
+            } catch {
+                formError = "上传照片失败：\(CampusHelpers.campusErrorMessage(error))"
+            }
         }
-    }
     #endif
 
     private func removePhoto(_ item: UploadedPhotoItem) async {
@@ -1351,9 +1359,12 @@ private struct RepairSubmitSheet: View {
     }
 
     private func submitRepair() async {
-        let trimmedAddress = String(address.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxAddressLength))
-        let trimmedPhone = String(phone.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxPhoneLength))
-        let trimmedContent = String(content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxContentLength))
+        let trimmedAddress = String(
+            address.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxAddressLength))
+        let trimmedPhone = String(
+            phone.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxPhoneLength))
+        let trimmedContent = String(
+            content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(RepairConstants.maxContentLength))
         let ktBrand = selectedFaultType?.requiresAcBrand == true ? selectedAcBrand : ""
 
         let request = RepairSubmitRequest(

@@ -21,17 +21,17 @@ struct WorkStudyAndShiftTests {
     func parsesMultiWeekCsvAndMergesConsecutive() throws {
         let sem = sampleSemester()
         let csv = """
-        节次,9月7日 周一,9月8日 周二
-        1,张三,李四
-        2,张三,
-        3-4,张三/王五,李四
-        节次,9月14日 周一,9月15日 周二
-        5,张三,王五
-        """
+            节次,9月7日 周一,9月8日 周二
+            1,张三,李四
+            2,张三,
+            3-4,张三/王五,李四
+            节次,9月14日 周一,9月15日 周二
+            5,张三,王五
+            """
         #expect(ShiftScheduleImporter.looksLikeShiftCsv(csv))
         let parsed = try #require(ShiftScheduleImporter.parse(text: csv, semester: sem))
         #expect(parsed.people.first == "张三")
-        #expect(parsed.shiftCounts["张三"] == 2) // 9/7 (1-4 merged) + 9/14 (5)
+        #expect(parsed.shiftCounts["张三"] == 2)  // 9/7 (1-4 merged) + 9/14 (5)
 
         let zhangEntries = parsed.entries.filter { $0.person == "张三" }
         #expect(zhangEntries.count == 2)
@@ -47,8 +47,10 @@ struct WorkStudyAndShiftTests {
     func parsesXlsxSheetsWithMergedCellsAndSerialDates() throws {
         let sem = sampleSemester()
         // 2026-09-07 is Excel serial 46272 (days from 1899-12-30)
-        let serialMon = String(LocalDate(year: 1899, month: 12, day: 30).daysUntil(LocalDate(year: 2026, month: 9, day: 7)))
-        let serialTue = String(LocalDate(year: 1899, month: 12, day: 30).daysUntil(LocalDate(year: 2026, month: 9, day: 8)))
+        let serialMon = String(
+            LocalDate(year: 1899, month: 12, day: 30).daysUntil(LocalDate(year: 2026, month: 9, day: 7)))
+        let serialTue = String(
+            LocalDate(year: 1899, month: 12, day: 30).daysUntil(LocalDate(year: 2026, month: 9, day: 8)))
 
         let sheet = XlsxSheet(
             name: "第1周",
@@ -77,9 +79,13 @@ struct WorkStudyAndShiftTests {
     @Test("Person matching respects remembered > shareName > onlyOne and title resolution priority")
     func personMatchingAndTitleResolution() {
         let people = ["张三", "李四", "王五"]
-        #expect(ShiftScheduleImporter.matchPerson(people: people, remembered: "李四", shareDisplayName: "张三")?.source == .remembered)
-        #expect(ShiftScheduleImporter.matchPerson(people: people, remembered: "", shareDisplayName: "王五同学")?.name == "王五")
-        #expect(ShiftScheduleImporter.matchPerson(people: ["唯一"], remembered: "", shareDisplayName: "")?.source == .onlyOne)
+        #expect(
+            ShiftScheduleImporter.matchPerson(people: people, remembered: "李四", shareDisplayName: "张三")?.source
+                == .remembered)
+        #expect(
+            ShiftScheduleImporter.matchPerson(people: people, remembered: "", shareDisplayName: "王五同学")?.name == "王五")
+        #expect(
+            ShiftScheduleImporter.matchPerson(people: ["唯一"], remembered: "", shareDisplayName: "")?.source == .onlyOne)
         #expect(ShiftScheduleImporter.matchPerson(people: people, remembered: "", shareDisplayName: "") == nil)
 
         #expect(ShiftScheduleImporter.resolveShiftTitle(jobName: "图书馆助理", fileName: "9月排班.xlsx") == "图书馆助理")
@@ -102,10 +108,10 @@ struct WorkStudyAndShiftTests {
         )
         let snapshot = AppSnapshot(semesters: [sem], courses: [existingCourse])
         let csv = """
-        节次,9月7日,9月8日
-        1-2,张三,
-        3-4,,张三
-        """
+            节次,9月7日,9月8日
+            1-2,张三,
+            3-4,,张三
+            """
         let schedule = try #require(ShiftScheduleImporter.parse(text: csv, semester: sem))
         let plan = ShiftScheduleImporter.planForPerson(
             schedule: schedule,

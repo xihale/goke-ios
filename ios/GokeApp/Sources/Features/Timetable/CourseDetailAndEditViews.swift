@@ -3,7 +3,7 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - 1. CourseDetailView
@@ -170,10 +170,12 @@ struct CourseDetailView: View {
                         }
                     }
 
-                    Text("\(TodayFormatters.weekdayLabel(course.dayOfWeek)) \(periodSummary)\(weeksSummary.isEmpty ? "" : " · \(weeksSummary)周")")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(pair.foreground.opacity(0.86))
+                    Text(
+                        "\(TodayFormatters.weekdayLabel(course.dayOfWeek)) \(periodSummary)\(weeksSummary.isEmpty ? "" : " · \(weeksSummary)周")"
+                    )
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(pair.foreground.opacity(0.86))
 
                     if !roomLocations.isEmpty {
                         if roomLocations.count > 2 {
@@ -183,7 +185,9 @@ struct CourseDetailView: View {
                                 }
                             } label: {
                                 Label(
-                                    isRoomExpanded ? "收起全部 \(roomLocations.count) 处地点" : "\(roomLocations[0]) 等 \(roomLocations.count) 处",
+                                    isRoomExpanded
+                                        ? "收起全部 \(roomLocations.count) 处地点"
+                                        : "\(roomLocations[0]) 等 \(roomLocations.count) 处",
                                     systemImage: isRoomExpanded ? "chevron.up" : "mappin.and.ellipse"
                                 )
                                 .monospacedDigit()
@@ -311,10 +315,12 @@ struct CourseDetailView: View {
                                         .font(.footnote)
                                         .foregroundStyle(theme.accent)
                                 } else if let due = task.due {
-                                    Text("截止 \(due.date.month)/\(due.date.day)\(task.dueHasTime ? " \(due.time.description)" : "")")
-                                        .font(.footnote)
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
+                                    Text(
+                                        "截止 \(due.date.month)/\(due.date.day)\(task.dueHasTime ? " \(due.time.description)" : "")"
+                                    )
+                                    .font(.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,7 +330,10 @@ struct CourseDetailView: View {
                     .opacity(task.done ? 0.5 : 1.0)
                     .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: task.done)
                     .contextMenu {
-                        Button(task.done ? "标为未完成" : "标为已完成", systemImage: task.done ? "arrow.uturn.backward" : "checkmark.circle") {
+                        Button(
+                            task.done ? "标为未完成" : "标为已完成",
+                            systemImage: task.done ? "arrow.uturn.backward" : "checkmark.circle"
+                        ) {
                             toggleTask(task)
                         }
                         Button("改期", systemImage: "calendar.badge.clock") {
@@ -666,11 +675,12 @@ private struct CourseExceptionSheet: View {
             newRoom: exceptionType == .RESCHEDULE && !trimmedRoom.isEmpty ? trimmedRoom : nil,
             updatedAt: nowMillis
         )
-        let change: Change = if let existing {
-            .modify(before: .courseException(existing), after: .courseException(record))
-        } else {
-            .add(after: .courseException(record))
-        }
+        let change: Change =
+            if let existing {
+                .modify(before: .courseException(existing), after: .courseException(record))
+            } else {
+                .add(after: .courseException(record))
+            }
         let cs = ChangeSet(
             description: exceptionType == .CANCEL
                 ? "第 \(sourceWeek) 周停课「\(course.name)」"
@@ -849,18 +859,19 @@ struct CourseEditView: View {
             let slotEnd = max(slot.startPeriod, slot.endPeriod)
             for other in otherCourses {
                 guard other.dayOfWeek == slot.dayOfWeek,
-                      other.startPeriod <= slotEnd,
-                      other.endPeriod >= slot.startPeriod
+                    other.startPeriod <= slotEnd,
+                    other.endPeriod >= slot.startPeriod
                 else { continue }
                 let overlapWeeks = other.weeks.intersection(slot.weeks)
                 guard !overlapWeeks.isEmpty else { continue }
                 if kind == .EXAM, !other.isExam,
-                   !trimmedName.isEmpty,
-                   JxfwSyncMapper.isSameCourseForExam(trimmedName, other.name)
+                    !trimmedName.isEmpty,
+                    JxfwSyncMapper.isSameCourseForExam(trimmedName, other.name)
                 {
                     continue
                 }
-                let spanText = other.startPeriod == other.endPeriod
+                let spanText =
+                    other.startPeriod == other.endPeriod
                     ? "第\(other.startPeriod)节"
                     : "第\(other.startPeriod)–\(other.endPeriod)节"
                 let weekText = WeekSets.format(overlapWeeks)
@@ -878,8 +889,8 @@ struct CourseEditView: View {
                     let otherSlot = slots[otherIdx]
                     let otherEnd = max(otherSlot.startPeriod, otherSlot.endPeriod)
                     guard otherSlot.dayOfWeek == slot.dayOfWeek,
-                          otherSlot.startPeriod <= slotEnd,
-                          otherEnd >= slot.startPeriod
+                        otherSlot.startPeriod <= slotEnd,
+                        otherEnd >= slot.startPeriod
                     else { continue }
                     let overlapWeeks = otherSlot.weeks.intersection(slot.weeks)
                     guard !overlapWeeks.isEmpty else { continue }
@@ -961,15 +972,18 @@ struct CourseEditView: View {
 
                 TextField("教师（选填）", text: $teacher)
 
-                Toggle("标记为考试", isOn: Binding(
-                    get: { kind == .EXAM },
-                    set: { isExam in
-                        kind = isExam ? .EXAM : .NORMAL
-                        if isExam {
-                            remindPersistent = true
+                Toggle(
+                    "标记为考试",
+                    isOn: Binding(
+                        get: { kind == .EXAM },
+                        set: { isExam in
+                            kind = isExam ? .EXAM : .NORMAL
+                            if isExam {
+                                remindPersistent = true
+                            }
                         }
-                    }
-                ))
+                    )
+                )
                 .tint(theme.accent)
 
                 if kind == .EXAM {
@@ -992,7 +1006,8 @@ struct CourseEditView: View {
                     Section("上课时段（共 \(slots.count) 个）") {
                         ForEach(Array(slots.enumerated()), id: \.element.id) { sIdx, slot in
                             let isSelected = sIdx == idx
-                            let span = slot.startPeriod == slot.endPeriod
+                            let span =
+                                slot.startPeriod == slot.endPeriod
                                 ? "第\(slot.startPeriod)节"
                                 : "第\(slot.startPeriod)–\(slot.endPeriod)节"
                             let weekStr = slot.weeks.isEmpty ? "未选周次" : "第 \(WeekSets.format(slot.weeks)) 周"
@@ -1005,10 +1020,12 @@ struct CourseEditView: View {
                                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(isSelected ? theme.accent : .secondary)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text("\(TodayFormatters.weekdayLabel(slot.dayOfWeek)) \(span)\(slot.room.isEmpty ? "" : " · \(slot.room)")")
-                                                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                                .foregroundStyle(.primary)
-                                                .monospacedDigit()
+                                            Text(
+                                                "\(TodayFormatters.weekdayLabel(slot.dayOfWeek)) \(span)\(slot.room.isEmpty ? "" : " · \(slot.room)")"
+                                            )
+                                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                            .monospacedDigit()
                                             Text(weekStr)
                                                 .font(.caption)
                                                 .foregroundStyle(slot.weeks.isEmpty ? theme.error : .secondary)
@@ -1060,13 +1077,14 @@ struct CourseEditView: View {
 
                     let currentReminders = slotReminderBinding(at: idx).wrappedValue
                     let isSuppressed = slots[idx].suppressReminder
-                    let reminderSummary: String = if isSuppressed {
-                        "不提醒"
-                    } else if currentReminders.isEmpty {
-                        "跟随全局"
-                    } else {
-                        currentReminders.sorted().map { "课前 \($0) 分钟" }.joined(separator: "、")
-                    }
+                    let reminderSummary: String =
+                        if isSuppressed {
+                            "不提醒"
+                        } else if currentReminders.isEmpty {
+                            "跟随全局"
+                        } else {
+                            currentReminders.sorted().map { "课前 \($0) 分钟" }.joined(separator: "、")
+                        }
                     LabeledContent("课前提醒") {
                         Menu {
                             Button {
@@ -1899,13 +1917,15 @@ struct EditTimetableView: View {
                         .foregroundStyle(.primary)
                     if let current = live.currentSemester {
                         let curWeek = SemesterCalendar(semester: current).currentWeek(today: .today())
-                        Text(jxfwAccount.isEmpty
-                             ? "\(current.name) · 第 \(curWeek) 周"
-                             : "学号 \(jxfwAccount) · \(current.name)")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        Text(
+                            jxfwAccount.isEmpty
+                                ? "\(current.name) · 第 \(curWeek) 周"
+                                : "学号 \(jxfwAccount) · \(current.name)"
+                        )
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     } else {
                         Text(jxfwAccount.isEmpty ? "导入课表与考试" : "学号 \(jxfwAccount)")
                             .font(.caption)
@@ -2099,7 +2119,8 @@ struct EditTimetableView: View {
 
     private func courseRow(_ course: Course) -> some View {
         let pair = theme.courseColor(index: course.colorIndex)
-        let periodText = course.startPeriod == course.endPeriod
+        let periodText =
+            course.startPeriod == course.endPeriod
             ? "第\(course.startPeriod)节"
             : "第\(course.startPeriod)–\(course.endPeriod)节"
         var metaParts = ["\(TodayFormatters.weekdayLabel(course.dayOfWeek)) \(periodText)"]
@@ -2611,10 +2632,8 @@ struct PeriodsEditView: View {
     private var overlappingPeriodPairs: [(Int, Int)] {
         guard periods.count >= 2 else { return [] }
         var pairs: [(Int, Int)] = []
-        for idx in 1..<periods.count {
-            if periods[idx].start < periods[idx - 1].end {
-                pairs.append((idx, idx + 1))
-            }
+        for idx in 1..<periods.count where periods[idx].start < periods[idx - 1].end {
+            pairs.append((idx, idx + 1))
         }
         return pairs
     }
@@ -2959,7 +2978,7 @@ struct TimetableExportSheet: View {
     @State private var confirmDeleteShare: Bool = false
 
     #if canImport(UIKit)
-    @State private var previewImage: UIImage?
+        @State private var previewImage: UIImage?
     #endif
 
     private struct RenderKey: Equatable {
@@ -3077,7 +3096,7 @@ struct TimetableExportSheet: View {
                     }
                 }
                 if let jxfwAcc = try? await KeychainStore.shared.get(.jxfwAccount),
-                   !jxfwAcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    !jxfwAcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
                     let trimmed = jxfwAcc.trimmingCharacters(in: .whitespacesAndNewlines)
                     boundJxfwStudentId = trimmed
@@ -3145,7 +3164,7 @@ struct TimetableExportSheet: View {
                     HStack(spacing: GokeSpacing.sm) {
                         Button {
                             #if canImport(UIKit)
-                            UIPasteboard.general.string = rec.shareUrl
+                                UIPasteboard.general.string = rec.shareUrl
                             #endif
                             GokeFeedback.play(.success)
                             shareToast = "已复制分享链接"
@@ -3182,21 +3201,23 @@ struct TimetableExportSheet: View {
                     .padding(.vertical, 2)
 
                     #if canImport(UIKit) && canImport(CoreImage)
-                    if showShareQR, let qrImage = TimetableQRCodeGenerator.makeUIImage(from: rec.shareUrl) {
-                        HStack {
-                            Spacer()
-                            Image(uiImage: qrImage)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 168, height: 168)
-                                .padding(10)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
-                            Spacer()
+                        if showShareQR, let qrImage = TimetableQRCodeGenerator.makeUIImage(from: rec.shareUrl) {
+                            HStack {
+                                Spacer()
+                                Image(uiImage: qrImage)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 168, height: 168)
+                                    .padding(10)
+                                    .background(
+                                        Color.white,
+                                        in: RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous))
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                            .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                         }
-                        .padding(.vertical, 4)
-                        .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
-                    }
                     #endif
                 }
                 .listRowBackground(theme.surface)
@@ -3297,10 +3318,12 @@ struct TimetableExportSheet: View {
 
     private var shareServerDisplayHost: String {
         let trimmed = shareServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL {
+        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL
+        {
             return "默认"
         }
-        return trimmed
+        return
+            trimmed
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
     }
@@ -3315,7 +3338,9 @@ struct TimetableExportSheet: View {
             .listRowBackground(theme.surface)
 
             Section {
-                if exportedPNGURL == nil && exportedXLSXURL == nil && exportedICSURL == nil && exportedJSONURL == nil && exportError == nil {
+                if exportedPNGURL == nil && exportedXLSXURL == nil && exportedICSURL == nil && exportedJSONURL == nil
+                    && exportError == nil
+                {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         Text("正在生成导出文件…")
@@ -3412,11 +3437,13 @@ struct TimetableExportSheet: View {
             shareError = "请先填写学号"
             return
         }
-        let targetURL = shareServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let targetURL =
+            shareServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? TimetableShareClient.defaultServerURL
             : shareServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let chosenExpiry = expiryPresets.first(where: { $0.key == selectedExpiryKey })?.expiresAt
+        let chosenExpiry =
+            expiryPresets.first(where: { $0.key == selectedExpiryKey })?.expiresAt
             ?? ShareExpiry.maxMillis(semester)
 
         shareBusy = true
@@ -3465,8 +3492,8 @@ struct TimetableExportSheet: View {
 
     private func refreshShareStatus() async {
         guard let rec = activeShare,
-              let token = await TimetableShareStorage.loadManageToken(),
-              !token.isEmpty
+            let token = await TimetableShareStorage.loadManageToken(),
+            !token.isEmpty
         else { return }
         let targetURL = rec.serverUrl.isEmpty ? TimetableShareClient.defaultServerURL : rec.serverUrl
         guard let client = try? TimetableShareClient(baseURL: targetURL) else { return }
@@ -3500,8 +3527,8 @@ struct TimetableExportSheet: View {
 
         let targetURL = rec.serverUrl.isEmpty ? TimetableShareClient.defaultServerURL : rec.serverUrl
         if let token = await TimetableShareStorage.loadManageToken(),
-           !token.isEmpty,
-           let client = try? TimetableShareClient(baseURL: targetURL)
+            !token.isEmpty,
+            let client = try? TimetableShareClient(baseURL: targetURL)
         {
             do {
                 _ = try await client.delete(DeleteShareRequest(studentId: rec.boundStudentId, manageToken: token))
@@ -3526,20 +3553,20 @@ struct TimetableExportSheet: View {
     private var previewContainer: some View {
         VStack(spacing: GokeSpacing.xs) {
             #if canImport(UIKit)
-            if let image = previewImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(.rect(cornerRadius: GokeRadius.md))
-            } else {
-                ProgressView("正在渲染高清课表…")
-                    .frame(maxWidth: .infinity, minHeight: 220)
-            }
+                if let image = previewImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(.rect(cornerRadius: GokeRadius.md))
+                } else {
+                    ProgressView("正在渲染高清课表…")
+                        .frame(maxWidth: .infinity, minHeight: 220)
+                }
             #else
-            Text("课表图片预览仅在 iOS 设备可用")
-                .font(.subheadline)
-                .foregroundStyle(theme.muted)
-                .frame(maxWidth: .infinity, minHeight: 160)
+                Text("课表图片预览仅在 iOS 设备可用")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 160)
             #endif
         }
         .frame(maxWidth: .infinity)
@@ -3551,25 +3578,27 @@ struct TimetableExportSheet: View {
         var exportErrors: [String] = []
         let live = container.liveSnapshot
 
-        guard let layout = TimetableLayout.buildWeek(
-            snapshot: live,
-            semester: sem,
-            week: selectedWeek,
-            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            includeTimedEvents: true
-        ) else {
+        guard
+            let layout = TimetableLayout.buildWeek(
+                snapshot: live,
+                semester: sem,
+                week: selectedWeek,
+                defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                includeTimedEvents: true
+            )
+        else {
             exportError = "当前周次无法生成课表布局。"
             return
         }
 
         let opts = exportOptions
         #if canImport(UIKit)
-        previewImage = TimetableImageExporter.renderUIImage(
-            layout: layout,
-            semesterName: sem.name,
-            theme: theme,
-            options: opts
-        )
+            previewImage = TimetableImageExporter.renderUIImage(
+                layout: layout,
+                semesterName: sem.name,
+                theme: theme,
+                options: opts
+            )
         #endif
 
         let safeName = sem.name
@@ -3603,7 +3632,7 @@ struct TimetableExportSheet: View {
         }
 
         if let icsString = ICSCodec.writeTimetable(snapshot: live),
-           let data = icsString.data(using: .utf8)
+            let data = icsString.data(using: .utf8)
         {
             let icsURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("Goke_\(safeName)_timetable.ics")

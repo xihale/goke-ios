@@ -125,8 +125,10 @@ struct StorageUndoTests {
         let thirtyOneDaysMs: Int64 = 31 * 24 * 3_600_000
         let fiveDaysMs: Int64 = 5 * 24 * 3_600_000
 
-        let expired = GokeTask(id: "t-old", title: "Expired", updatedAt: now - thirtyOneDaysMs, deletedAt: now - thirtyOneDaysMs)
-        let recentTrash = GokeTask(id: "t-recent", title: "Recent Trash", updatedAt: now - fiveDaysMs, deletedAt: now - fiveDaysMs)
+        let expired = GokeTask(
+            id: "t-old", title: "Expired", updatedAt: now - thirtyOneDaysMs, deletedAt: now - thirtyOneDaysMs)
+        let recentTrash = GokeTask(
+            id: "t-recent", title: "Recent Trash", updatedAt: now - fiveDaysMs, deletedAt: now - fiveDaysMs)
         let liveTask = GokeTask(id: "t-live", title: "Local V2", updatedAt: now - 1000)
         try await store.write(upserts: [.task(expired), .task(recentTrash), .task(liveTask)])
 
@@ -176,7 +178,9 @@ struct StorageUndoTests {
         try await repo.load()
 
         let batch: [Record] = (1...20).map { i in
-            .task(GokeTask(id: "bt-\(i)", title: "Batch \(i)", updatedAt: Int64(2000 + i), deletedAt: i <= 3 ? 2500 : nil))
+            .task(
+                GokeTask(id: "bt-\(i)", title: "Batch \(i)", updatedAt: Int64(2000 + i), deletedAt: i <= 3 ? 2500 : nil)
+            )
         }
         let applied = try await repo.applyRemote(batch)
         #expect(applied == 20)
@@ -187,7 +191,9 @@ struct StorageUndoTests {
 
         // Verify in-transaction trimOpsKeep prunes oplog down to `keep` rows.
         for i in 1...5 {
-            let op = OpRow(id: "op-\(i)", createdAt: Int64(3000 + i), description: "d\(i)", source: "USER", json: "{}", undoneAt: nil)
+            let op = OpRow(
+                id: "op-\(i)", createdAt: Int64(3000 + i), description: "d\(i)", source: "USER", json: "{}",
+                undoneAt: nil)
             try await store.write(op: op, trimOpsKeep: i == 5 ? 2 : nil)
         }
         let remainingOps = try await store.ops(limit: 10)
@@ -206,9 +212,12 @@ struct StorageUndoTests {
         #expect(!FileManager.default.fileExists(atPath: path))
 
         let sem = Semester(id: "sem-1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 9, day: 7))
-        let course = Course(id: "c-1", semesterId: "sem-1", name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2, 3])
+        let course = Course(
+            id: "c-1", semesterId: "sem-1", name: "高等数学", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2, 3])
         let exc = CourseException(id: "ex-1", courseId: "c-1", week: 2, type: .CANCEL)
-        let ev = Event(id: "ev-1", title: "讲座", start: LocalDateTime(year: 2026, month: 9, day: 10, hour: 19, minute: 0), end: LocalDateTime(year: 2026, month: 9, day: 10, hour: 21, minute: 0))
+        let ev = Event(
+            id: "ev-1", title: "讲座", start: LocalDateTime(year: 2026, month: 9, day: 10, hour: 19, minute: 0),
+            end: LocalDateTime(year: 2026, month: 9, day: 10, hour: 21, minute: 0))
         let list = TaskList(id: "l-1", name: "学习", colorIndex: 2)
         let liveTask = GokeTask(id: "t-1", title: "作业", listId: "l-1", updatedAt: 5000)
         let expiredTask = GokeTask(id: "t-expired", title: "旧垃圾", updatedAt: 1000, deletedAt: 1000)
@@ -243,7 +252,8 @@ struct StorageUndoTests {
         #expect(try Record.decodeDirect(kind: "unknown_legacy", from: encodedCourse) == .course(course))
     }
 
-    @Test("LaunchTimetableCache binary plist round-trip filters active timetable window and RepositoryActor refreshes it")
+    @Test(
+        "LaunchTimetableCache binary plist round-trip filters active timetable window and RepositoryActor refreshes it")
     func launchTimetableCacheRoundTripAndRepositoryAutoRefresh() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("goke-launch-cache-tests-\(UUID().uuidString)", isDirectory: true)
@@ -252,8 +262,10 @@ struct StorageUndoTests {
         let cacheURL = dir.appendingPathComponent(LaunchTimetableCache.defaultFileName)
         let nowDate = LocalDate(year: 2026, month: 9, day: 15).atTime(hour: 10, minute: 0).toDate(in: .current)
 
-        let activeSem = Semester(id: "sem-active", name: "当前学期", week1Monday: LocalDate(year: 2026, month: 9, day: 7), isCurrent: true)
-        let oldSem = Semester(id: "sem-old", name: "旧学期", week1Monday: LocalDate(year: 2026, month: 3, day: 2), isCurrent: false)
+        let activeSem = Semester(
+            id: "sem-active", name: "当前学期", week1Monday: LocalDate(year: 2026, month: 9, day: 7), isCurrent: true)
+        let oldSem = Semester(
+            id: "sem-old", name: "旧学期", week1Monday: LocalDate(year: 2026, month: 3, day: 2), isCurrent: false)
         let activeCourse = Course(
             id: "c-active",
             semesterId: "sem-active",
@@ -267,8 +279,11 @@ struct StorageUndoTests {
             startTime: "10:25",
             endTime: "12:00"
         )
-        let oldCourse = Course(id: "c-old", semesterId: "sem-old", name: "旧课程", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1])
-        let activeExc = CourseException(id: "ex-active", courseId: "c-active", week: 2, type: .RESCHEDULE, newWeek: 3, newDayOfWeek: 4, newStartPeriod: 5, newEndPeriod: 6, newRoom: "实验楼301")
+        let oldCourse = Course(
+            id: "c-old", semesterId: "sem-old", name: "旧课程", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1])
+        let activeExc = CourseException(
+            id: "ex-active", courseId: "c-active", week: 2, type: .RESCHEDULE, newWeek: 3, newDayOfWeek: 4,
+            newStartPeriod: 5, newEndPeriod: 6, newRoom: "实验楼301")
         let oldExc = CourseException(id: "ex-old", courseId: "c-old", week: 1, type: .CANCEL)
 
         let nearbyEvent = Event(
@@ -328,7 +343,9 @@ struct StorageUndoTests {
             source: .PARCEL,
             extra: ["code": "12-3-4567", "place": "南区菜鸟"]
         )
-        let deletedCourse = Course(id: "c-deleted", semesterId: "sem-active", name: "已删课程", dayOfWeek: 5, startPeriod: 1, endPeriod: 2, weeks: [1], deletedAt: 100)
+        let deletedCourse = Course(
+            id: "c-deleted", semesterId: "sem-active", name: "已删课程", dayOfWeek: 5, startPeriod: 1, endPeriod: 2,
+            weeks: [1], deletedAt: 100)
         let studyList = TaskList(id: "list-study", name: "学习", colorIndex: 3)
 
         let fullSnapshot = AppSnapshot(
@@ -385,8 +402,10 @@ struct StorageUndoTests {
         #expect(cachedAfterLoad.currentSemester?.id == derived.live.currentSemester?.id)
 
         let semId = try #require(derived.live.currentSemester?.id)
-        let newCourse = Course(id: "c-repo", semesterId: semId, name: "操作系统", dayOfWeek: 3, startPeriod: 1, endPeriod: 2, weeks: [1, 2])
-        try await repo.commit(ChangeSet(id: "op-c", description: "Add course", changes: [.add(after: .course(newCourse))]))
+        let newCourse = Course(
+            id: "c-repo", semesterId: semId, name: "操作系统", dayOfWeek: 3, startPeriod: 1, endPeriod: 2, weeks: [1, 2])
+        try await repo.commit(
+            ChangeSet(id: "op-c", description: "Add course", changes: [.add(after: .course(newCourse))]))
         await repo.flushLaunchCacheNow()
 
         let cachedAfterCommit = try #require(LaunchTimetableCache.loadSync(from: repoCacheURL, now: nowDate))

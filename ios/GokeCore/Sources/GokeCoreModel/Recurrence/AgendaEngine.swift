@@ -166,7 +166,8 @@ public enum TaskLogic {
         case .OVERDUE:
             list = top.filter { isOverdue($0.task, due: $0.due, now: now) }
         }
-        return list
+        return
+            list
             .sorted { lhs, rhs in
                 if lhs.task.done != rhs.task.done { return !lhs.task.done }
                 if (lhs.due == nil) != (rhs.due == nil) { return lhs.due != nil }
@@ -251,11 +252,13 @@ public enum TaskLogic {
             guard let list = groups[bucket], !list.isEmpty else { return nil }
             let sorted: [GokeTask]
             if bucket == .DONE {
-                sorted = list
+                sorted =
+                    list
                     .sorted { ($0.task.doneAt ?? 0) > ($1.task.doneAt ?? 0) }
                     .map(\.task)
             } else {
-                sorted = list
+                sorted =
+                    list
                     .sorted { lhs, rhs in
                         let ld = lhs.due
                         let rd = rhs.due
@@ -490,13 +493,15 @@ public enum TaskLogic {
         if let cw = task.courseWeek {
             return cid == occ.course.id && cw == occ.originalWeek
         }
-        guard let target = targetOccurrence(
-            task: task,
-            semester: semester,
-            courses: courses,
-            exceptions: exceptions,
-            now: now
-        ) else {
+        guard
+            let target = targetOccurrence(
+                task: task,
+                semester: semester,
+                courses: courses,
+                exceptions: exceptions,
+                now: now
+            )
+        else {
             return false
         }
         return target.course.id == occ.course.id && target.originalWeek == occ.originalWeek
@@ -798,9 +803,11 @@ public enum AgendaEngine {
             if let due {
                 let sameDayBlockCoversDue: Bool
                 if let block = emittedBlocks?[due.date] {
-                    sameDayBlockCoversDue = !(t.dueHasTime || t.dueBeforeNextClass) || due == block.start || due == block.end
+                    sameDayBlockCoversDue =
+                        !(t.dueHasTime || t.dueBeforeNextClass) || due == block.start || due == block.end
                 } else if let blockStart = t.blockStart, due.date == blockStart.date {
-                    sameDayBlockCoversDue = !(t.dueHasTime || t.dueBeforeNextClass) || due == blockStart || due == blockEnd
+                    sameDayBlockCoversDue =
+                        !(t.dueHasTime || t.dueBeforeNextClass) || due == blockStart || due == blockEnd
                 } else {
                     sameDayBlockCoversDue = false
                 }
@@ -911,15 +918,17 @@ public enum NextUps {
         let s = snapshot.live()
         guard let sem = s.currentSemester else { return nil }
         let from = now.date
-        guard let occ = CourseExpander
-            .occurrences(
-                semester: sem,
-                courses: s.courses,
-                exceptions: s.exceptions,
-                from: from,
-                to: from.addingDays(horizonDays)
-            )
-            .first(where: { $0.end > now })
+        guard
+            let occ =
+                CourseExpander
+                .occurrences(
+                    semester: sem,
+                    courses: s.courses,
+                    exceptions: s.exceptions,
+                    from: from,
+                    to: from.addingDays(horizonDays)
+                )
+                .first(where: { $0.end > now })
         else { return nil }
 
         let related = TaskLogic.forOccurrence(
@@ -959,7 +968,7 @@ public enum TodoSearch {
         var words: [String] = []
         var lists: [String] = []
         var tags: [String] = []
-        var priority: Int? = nil
+        var priority: Int?
 
         let tokens = input.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { $0.isWhitespace })
@@ -999,10 +1008,8 @@ public enum TodoSearch {
             }
         }
         if !query.tags.isEmpty {
-            for tag in query.tags {
-                if !task.tags.contains(where: { $0.lowercased().contains(tag) }) {
-                    return false
-                }
+            for tag in query.tags where !task.tags.contains(where: { $0.lowercased().contains(tag) }) {
+                return false
             }
         }
         if let p = query.priority, task.priority != p {

@@ -1,7 +1,7 @@
 import SwiftUI
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// Visual style for Goke's adaptive Liquid Glass surface adapter.
@@ -31,15 +31,15 @@ public struct GokeGlassContainer<Content: View>: View {
     @ViewBuilder
     public var body: some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *), !performance.shouldDisableGlassAndBlur, !reduceTransparency {
-            GlassEffectContainer(spacing: spacing) {
+            if #available(iOS 26, *), !performance.shouldDisableGlassAndBlur, !reduceTransparency {
+                GlassEffectContainer(spacing: spacing) {
+                    content
+                }
+            } else {
                 content
             }
-        } else {
-            content
-        }
         #else
-        content
+            content
         #endif
     }
 }
@@ -75,30 +75,31 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
             degradedFlatSurface(content)
         } else {
             #if compiler(>=6.2)
-            if #available(iOS 26, *) {
-                content.glassEffect(resolvedGlass, in: shape)
-            } else {
-                fallbackSurface(content)
-            }
+                if #available(iOS 26, *) {
+                    content.glassEffect(resolvedGlass, in: shape)
+                } else {
+                    fallbackSurface(content)
+                }
             #else
-            fallbackSurface(content)
+                fallbackSurface(content)
             #endif
         }
     }
 
     #if compiler(>=6.2)
-    @available(iOS 26, *)
-    private var resolvedGlass: Glass {
-        let base: Glass = switch style {
-        case .regular: .regular
-        case .clear: .clear
-        case .interactive: .regular.interactive()
+        @available(iOS 26, *)
+        private var resolvedGlass: Glass {
+            let base: Glass =
+                switch style {
+                case .regular: .regular
+                case .clear: .clear
+                case .interactive: .regular.interactive()
+                }
+            if let tint {
+                return base.tint(tint)
+            }
+            return base
         }
-        if let tint {
-            return base.tint(tint)
-        }
-        return base
-    }
     #endif
 
     private func fallbackSurface(_ content: Content) -> some View {
@@ -123,7 +124,8 @@ public struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     /// neutral iOS semantic surface with hairline separator and subtle Light Mode lift.
     private func degradedFlatSurface(_ content: Content) -> some View {
         let baseFill = colorScheme == .dark ? theme.tertiarySystemBackground : theme.groupedSurface
-        return content
+        return
+            content
             .background {
                 ZStack {
                     shape.fill(baseFill)
@@ -177,13 +179,13 @@ public extension View {
     @ViewBuilder
     func gokeAdaptiveTabBarMinimize() -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            self.tabBarMinimizeBehavior(.onScrollDown)
-        } else {
-            self
-        }
+            if #available(iOS 26, *) {
+                self.tabBarMinimizeBehavior(.onScrollDown)
+            } else {
+                self
+            }
         #else
-        self
+            self
         #endif
     }
 }
@@ -209,9 +211,10 @@ public struct GokeZoomSourceModifier: ViewModifier {
     @ViewBuilder
     public func body(content: Content) -> some View {
         if #available(iOS 18.0, *),
-           let zoomNamespace,
-           !reduceMotion,
-           !performance.shouldDisableZoomTransitions {
+            let zoomNamespace,
+            !reduceMotion,
+            !performance.shouldDisableZoomTransitions
+        {
             content.matchedTransitionSource(id: id, in: zoomNamespace) { configuration in
                 configuration.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
@@ -252,15 +255,15 @@ public extension View {
     @ViewBuilder
     func gokeScrollEdge() -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            self
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-        } else {
-            self
-        }
+            if #available(iOS 26, *) {
+                self
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .scrollEdgeEffectStyle(.soft, for: .bottom)
+            } else {
+                self
+            }
         #else
-        self
+            self
         #endif
     }
 

@@ -3,9 +3,9 @@ import Testing
 @testable import GokeCore
 
 #if canImport(SQLite3)
-import SQLite3
+    import SQLite3
 #else
-import CSQLite
+    import CSQLite
 #endif
 
 @Suite("Windowed Widget Projection & Targeted SQLite Intent Path")
@@ -324,7 +324,7 @@ struct WidgetProjectionAndTargetedSQLiteTests {
 
     @Test("AppSnapshot.widgetProjected retains only active semester, ±14-day window, and open non-parcel tasks")
     func widgetProjectedFiltering() {
-        let today = LocalDate(year: 2026, month: 10, day: 14) // Wednesday
+        let today = LocalDate(year: 2026, month: 10, day: 14)  // Wednesday
         let nowDate = makeDate(year: 2026, month: 10, day: 14, hour: 10, minute: 0)
         let full = buildSyntheticMultiSemesterSnapshot(
             referenceDate: today,
@@ -370,9 +370,10 @@ struct WidgetProjectionAndTargetedSQLiteTests {
         #expect(!projected.lists.contains { $0.id == "list-deleted" })
     }
 
-    @Test("All 5 widget scopes produce identical outputs from windowed snapshot and full snapshot across dates in window")
+    @Test(
+        "All 5 widget scopes produce identical outputs from windowed snapshot and full snapshot across dates in window")
     func allFiveWidgetScopesEquivalent() {
-        let today = LocalDate(year: 2026, month: 10, day: 14) // Wednesday
+        let today = LocalDate(year: 2026, month: 10, day: 14)  // Wednesday
         let nowDate = makeDate(year: 2026, month: 10, day: 14, hour: 10, minute: 0)
         // Build dataset without open parcel on timetable day (parcels are excluded by Requirement 2)
         var full = buildSyntheticMultiSemesterSnapshot(
@@ -511,11 +512,13 @@ struct WidgetProjectionAndTargetedSQLiteTests {
         let indexes = queryStrings("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='records';")
         #expect(indexes.contains("idx_records_kind_deleted"))
 
-        let pkPlan = queryStrings("EXPLAIN QUERY PLAN SELECT kind, json FROM records WHERE id = 't-idx-1' AND deleted_at IS NULL LIMIT 1;")
+        let pkPlan = queryStrings(
+            "EXPLAIN QUERY PLAN SELECT kind, json FROM records WHERE id = 't-idx-1' AND deleted_at IS NULL LIMIT 1;")
         #expect(pkPlan.contains { $0.contains("SEARCH records USING INDEX") })
         #expect(!pkPlan.contains { $0.contains("SCAN records") })
 
-        let kindPlan = queryStrings("EXPLAIN QUERY PLAN SELECT kind, json FROM records WHERE kind IN ('Task', 'task') AND deleted_at IS NULL;")
+        let kindPlan = queryStrings(
+            "EXPLAIN QUERY PLAN SELECT kind, json FROM records WHERE kind IN ('Task', 'task') AND deleted_at IS NULL;")
         #expect(kindPlan.contains { $0.contains("idx_records_kind_deleted") })
         #expect(!kindPlan.contains { $0.contains("SCAN records") })
     }
@@ -628,7 +631,8 @@ struct WidgetProjectionAndTargetedSQLiteTests {
         #expect(afterUndoSnap.find(id: "t-recurring-next") == nil)
     }
 
-    @Test("Benchmark: 5-year multi-semester dataset shows reduced widget JSON size, faster encoding, and targeted lookup")
+    @Test(
+        "Benchmark: 5-year multi-semester dataset shows reduced widget JSON size, faster encoding, and targeted lookup")
     func multiSemesterBenchmark() async throws {
         let today = LocalDate(year: 2026, month: 10, day: 14)
         let nowDate = makeDate(year: 2026, month: 10, day: 14, hour: 10, minute: 0)
@@ -692,7 +696,7 @@ struct WidgetProjectionAndTargetedSQLiteTests {
         )
 
         // Strict assertions verifying dramatic improvement
-        #expect(windowedBytes * 5 < baselineBytes) // >80% reduction in payload size
+        #expect(windowedBytes * 5 < baselineBytes)  // >80% reduction in payload size
         #expect(windowedDuration < baselineDuration)
         #expect(targetedLoadDuration < fullLoadDuration)
     }

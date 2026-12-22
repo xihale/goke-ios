@@ -618,19 +618,19 @@ public enum TzcsCalculator {
 
         // 匹配整分形式：4' / 4分 / 4分整
         if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分]\s*整?$"#),
-           m.count == 1,
-           let minVal = Int(m[0]),
-           (1...15).contains(minVal)
+            m.count == 1,
+            let minVal = Int(m[0]),
+            (1...15).contains(minVal)
         {
             return minVal * 60
         }
 
         // 匹配 m'ss" / m:ss / m分ss.x秒（小数秒按国家标准向上取整）
         if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分:：]\s*(\d{1,2}(?:\.\d+)?)\s*["″”秒sS]?$"#),
-           m.count == 2,
-           let minVal = Int(m[0]),
-           let secDouble = Double(m[1]),
-           secDouble.isFinite
+            m.count == 2,
+            let minVal = Int(m[0]),
+            let secDouble = Double(m[1]),
+            secDouble.isFinite
         {
             let secVal = Int(ceil(secDouble - 1e-9))
             if (0...59).contains(secVal), (1...15).contains(minVal) {
@@ -644,9 +644,9 @@ public enum TzcsCalculator {
 
         // 匹配 3.45 形式
         if let m = matchGroups(text, pattern: #"^(\d{1,2})\.(\d{1,2})$"#),
-           m.count == 2,
-           let minVal = Int(m[0]),
-           let secParsed = Int(m[1])
+            m.count == 2,
+            let minVal = Int(m[0]),
+            let secParsed = Int(m[1])
         {
             let secVal = m[1].count == 1 ? secParsed * 10 : secParsed
             if (0...59).contains(secVal), (1...15).contains(minVal) {
@@ -702,7 +702,9 @@ public enum TzcsCalculator {
                 if let v = extractNumber(raw) {
                     heightCm = normalizeHeightCm(v)
                 }
-            } else if name.contains("体重") && !name.contains("身高") && !name.contains("指数") && !name.uppercased().contains("BMI") {
+            } else if name.contains("体重") && !name.contains("身高") && !name.contains("指数")
+                && !name.uppercased().contains("BMI")
+            {
                 if let v = extractNumber(raw) { weightKg = v }
             } else if name.contains("肺活量") {
                 if let v = extractNumber(raw) { vitalCapacityMl = v }
@@ -757,15 +759,15 @@ public enum TzcsCalculator {
     }
 
     private static func scoreHigherBetter(_ value: Double, table: [Step]) -> Int {
-        for step in table {
-            if value >= step.threshold - 1e-9 { return step.score }
+        for step in table where value >= step.threshold - 1e-9 {
+            return step.score
         }
         return 0
     }
 
     private static func scoreLowerBetter(_ value: Double, table: [Step]) -> Int {
-        for step in table {
-            if value <= step.threshold + 1e-9 { return step.score }
+        for step in table where value <= step.threshold + 1e-9 {
+            return step.score
         }
         return 0
     }
@@ -812,8 +814,8 @@ public enum TzcsCalculator {
             switch ch {
             case "０"..."９":
                 if let scalar = ch.unicodeScalars.first,
-                   let zeroScalar = UnicodeScalar("０").value as UInt32?,
-                   let asciiZero = UnicodeScalar(48 + (scalar.value - zeroScalar))
+                    let zeroScalar = UnicodeScalar("０").value as UInt32?,
+                    let asciiZero = UnicodeScalar(48 + (scalar.value - zeroScalar))
                 {
                     result.append(Character(asciiZero))
                 } else {

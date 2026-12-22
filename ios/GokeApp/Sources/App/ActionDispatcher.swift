@@ -261,10 +261,11 @@ final class ActionDispatcher {
             changes.append(.remove(before: .courseException(exception)))
         }
         if target.isCurrent && !target.isReference,
-           let nextCurrent = live.semesters
-               .filter({ $0.id != target.id && !$0.isReference })
-               .max(by: { $0.week1Monday < $1.week1Monday }),
-           !nextCurrent.isCurrent {
+            let nextCurrent = live.semesters
+                .filter({ $0.id != target.id && !$0.isReference })
+                .max(by: { $0.week1Monday < $1.week1Monday }),
+            !nextCurrent.isCurrent
+        {
             var promoted = nextCurrent
             promoted.isCurrent = true
             promoted.updatedAt = nowMillis

@@ -6,7 +6,9 @@ import Testing
 struct HotWaterTests {
     @Test("HotWaterMetrics duration, cost, liters, and +/-5s local record matching")
     func metricsCalculationAndOrderMatching() {
-        #expect(HotWaterMetrics.durationSecondsBetween(startTime: "2026-11-25 18:10:05", endTime: "2026-11-25 18:15:30") == 325)
+        #expect(
+            HotWaterMetrics.durationSecondsBetween(startTime: "2026-11-25 18:10:05", endTime: "2026-11-25 18:15:30")
+                == 325)
         #expect(HotWaterMetrics.estimateCostYuan(useAmount: 100) == 2.45)
         #expect(HotWaterMetrics.estimateLiters(useAmount: 50, costYuan: 1.23) == 50.0)
 
@@ -60,7 +62,8 @@ struct HotWaterTests {
 
     @Test("HotWaterWidgetSnapshot decodes legacy/partial JSON and round-trips via file")
     func widgetSnapshotBackwardCompatibleDecodeAndFileRoundTrip() throws {
-        let partialJSON = Data(#"{"isBound":true,"dormLabel":"西三 408","canUseAmount":1850,"phase":"FUTURE_PHASE"}"#.utf8)
+        let partialJSON = Data(
+            #"{"isBound":true,"dormLabel":"西三 408","canUseAmount":1850,"phase":"FUTURE_PHASE"}"#.utf8)
         let decoded = try JSONDecoder().decode(HotWaterWidgetSnapshot.self, from: partialJSON)
         #expect(decoded.isBound == true)
         #expect(decoded.dormLabel == "西三 408")

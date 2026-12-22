@@ -55,7 +55,7 @@ enum WorkStudyPreferencesCache {
 
     private static func loadAllMonths(defaults: UserDefaults) -> [String: WorkStudyCachedMonth] {
         guard let data = defaults.data(forKey: monthsKey),
-              let decoded = try? JSONDecoder().decode([String: WorkStudyCachedMonth].self, from: data)
+            let decoded = try? JSONDecoder().decode([String: WorkStudyCachedMonth].self, from: data)
         else {
             return [:]
         }
@@ -216,7 +216,9 @@ struct WorkStudyView: View {
             }
         } message: {
             if let shift = shiftToCancel {
-                Text("将通过课表例外取消 \(formatShortDate(shift.date))（第 \(shift.startPeriod)–\(shift.endPeriod) 节）排班，之后可在撤销提示中恢复。")
+                Text(
+                    "将通过课表例外取消 \(formatShortDate(shift.date))（第 \(shift.startPeriod)–\(shift.endPeriod) 节）排班，之后可在撤销提示中恢复。"
+                )
             }
         }
         .task(id: selectedMonth) {
@@ -594,7 +596,8 @@ struct WorkStudyView: View {
     private func refreshRemote(silent: Bool) async {
         guard container.workStudyClient.isSupported else { return }
         let targetMonth = selectedMonth.description
-        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(
+            in: .whitespacesAndNewlines)
         let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         hasSavedCasCredentials = !user.isEmpty && !pass.isEmpty
         guard !user.isEmpty, !pass.isEmpty else {
@@ -844,7 +847,8 @@ private struct WorkStudyPushSheet: View {
             bannerError = MappedGokeError(message: "当前构建未包含勤工俭学适配器")
             return
         }
-        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(
+            in: .whitespacesAndNewlines)
         let pass = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
         guard !user.isEmpty, !pass.isEmpty else {
             lastFailedAction = .fetchRemote

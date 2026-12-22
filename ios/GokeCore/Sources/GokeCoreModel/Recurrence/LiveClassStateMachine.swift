@@ -277,8 +277,8 @@ public enum LiveClassStateMachine {
         let isExam = occurrence.course.isExam || ExamTextHelper.isExamRemark(occurrence.course.name)
         guard isExam else { return baseRoom }
         if ExamTextHelper.extractExamSeat(from: baseRoom) == nil,
-           let seat = ExamTextHelper.extractExamSeat(from: occurrence.course.note),
-           !seat.isEmpty
+            let seat = ExamTextHelper.extractExamSeat(from: occurrence.course.note),
+            !seat.isEmpty
         {
             return baseRoom.isEmpty ? "座位 \(seat)" : "\(baseRoom) · 座位 \(seat)"
         }
@@ -304,7 +304,8 @@ public enum LiveClassStateMachine {
         dismissalAt: LocalDateTime?,
         relevanceScore: Double
     ) -> LiveClassResolvedState {
-        let periodRangeText = occurrence.startPeriod == occurrence.endPeriod
+        let periodRangeText =
+            occurrence.startPeriod == occurrence.endPeriod
             ? "第\(occurrence.startPeriod)节"
             : "第\(occurrence.startPeriod)-\(occurrence.endPeriod)节"
         let nextTimeText: String? = following.map { occ in

@@ -182,11 +182,13 @@ private final class TodoDerivedCacheBox {
 
         switch selectedFilter {
         case .timeline:
-            let visibleRaw = showCompleted
+            let visibleRaw =
+                showCompleted
                 ? rawTimelineSections
                 : rawTimelineSections.filter { $0.bucket != .DONE }
             timelineSections = visibleRaw.map { section in
-                let ordered = (section.bucket == .DONE || sortMode == .standard)
+                let ordered =
+                    (section.bucket == .DONE || sortMode == .standard)
                     ? section.tasks
                     : Self.sortTasks(section.tasks, sortMode: sortMode, dueOf: dueLookup)
                 return TodoSortedTimelineSection(bucket: section.bucket, tasks: ordered)
@@ -204,7 +206,8 @@ private final class TodoDerivedCacheBox {
                 index: courseIndex,
                 now: nowMinute
             )
-            smartTasks = (smartList == .DONE || sortMode == .standard)
+            smartTasks =
+                (smartList == .DONE || sortMode == .standard)
                 ? rawFiltered
                 : Self.sortTasks(rawFiltered, sortMode: sortMode, dueOf: dueLookup)
             listTasks = []
@@ -225,11 +228,13 @@ private final class TodoDerivedCacheBox {
             timelineSections = []
             smartTasks = []
             listTasks = []
-            let scopedTasks: [GokeTask] = if let target = indices.coursesById[courseId] {
-                TaskLogic.forCourse(filteredTasks, courses: live.courses, target: target, includeDone: showCompleted)
-            } else {
-                TaskLogic.topLevel(filteredTasks).filter { $0.courseId == courseId && (showCompleted || !$0.done) }
-            }
+            let scopedTasks: [GokeTask] =
+                if let target = indices.coursesById[courseId] {
+                    TaskLogic.forCourse(
+                        filteredTasks, courses: live.courses, target: target, includeDone: showCompleted)
+                } else {
+                    TaskLogic.topLevel(filteredTasks).filter { $0.courseId == courseId && (showCompleted || !$0.done) }
+                }
             courseTasks = Self.sortTasks(scopedTasks, sortMode: sortMode, dueOf: dueLookup)
             visibleTopTasks = courseTasks
         }
@@ -338,7 +343,7 @@ struct TodoView: View {
     @State private var clockTick: Int = 0
 
     @State private var selectedFilter: TodoFilter = .timeline
-    @State private var selectedPriority: Int? = nil
+    @State private var selectedPriority: Int?
     @State private var sortMode: TodoSortMode = .standard
     @State private var showCompleted: Bool = true
     @State private var isSearching: Bool = false
@@ -382,6 +387,7 @@ struct TodoView: View {
     }
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let
         let _ = clockTick
         let now = LocalDateTime.now()
         let nowMinute = LocalDateTime(
@@ -405,16 +411,18 @@ struct TodoView: View {
         let coursesById = derived.indices.coursesById
         let listsById = derived.indices.listsById
         let visibleTopTasks = derived.visibleTopTasks
-        let visibleSelectedTasks = isSelecting
+        let visibleSelectedTasks =
+            isSelecting
             ? visibleTopTasks.filter { selectedIds.contains($0.id) }
             : []
         let simplifyMotion = GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
         let hasSelection = !visibleSelectedTasks.isEmpty
-        let navTitle: String = if isSelecting {
-            "已选 \(visibleSelectedTasks.count) 项"
-        } else {
-            activeFilterTitle(listsById: listsById, coursesById: coursesById)
-        }
+        let navTitle: String =
+            if isSelecting {
+                "已选 \(visibleSelectedTasks.count) 项"
+            } else {
+                activeFilterTitle(listsById: listsById, coursesById: coursesById)
+            }
 
         todoList(
             derived: derived,
@@ -446,9 +454,11 @@ struct TodoView: View {
             if isSelecting {
                 ToolbarItem(placement: .topBarLeading) {
                     let hasUndone = visibleTopTasks.contains { !$0.done }
-                    let allSelected = !visibleTopTasks.isEmpty && visibleTopTasks.allSatisfy {
-                        (hasUndone && $0.done) || selectedIds.contains($0.id)
-                    }
+                    let allSelected =
+                        !visibleTopTasks.isEmpty
+                        && visibleTopTasks.allSatisfy {
+                            (hasUndone && $0.done) || selectedIds.contains($0.id)
+                        }
                     Button(allSelected ? "取消全选" : "全选") {
                         for task in visibleTopTasks where !hasUndone || !task.done {
                             if allSelected {
@@ -582,12 +592,14 @@ struct TodoView: View {
     private func moreMenu(listCount: Int, listsById: [String: TaskList]) -> some View {
         Menu {
             Section("筛选与排序") {
-                Picker(selection: Binding(
-                    get: { sortMode },
-                    set: { next in
-                        withAnimation(GokeMotion.snappy(policy: performance)) { sortMode = next }
-                    }
-                )) {
+                Picker(
+                    selection: Binding(
+                        get: { sortMode },
+                        set: { next in
+                            withAnimation(GokeMotion.snappy(policy: performance)) { sortMode = next }
+                        }
+                    )
+                ) {
                     ForEach(TodoSortMode.allCases, id: \.self) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -596,12 +608,14 @@ struct TodoView: View {
                 }
                 .pickerStyle(.menu)
 
-                Picker(selection: Binding(
-                    get: { selectedPriority },
-                    set: { next in
-                        withAnimation(GokeMotion.snappy(policy: performance)) { selectedPriority = next }
-                    }
-                )) {
+                Picker(
+                    selection: Binding(
+                        get: { selectedPriority },
+                        set: { next in
+                            withAnimation(GokeMotion.snappy(policy: performance)) { selectedPriority = next }
+                        }
+                    )
+                ) {
                     Text("全部优先级").tag(Int?.none)
                     Text("高").tag(Int?.some(3))
                     Text("中").tag(Int?.some(2))
@@ -612,12 +626,14 @@ struct TodoView: View {
                 .pickerStyle(.menu)
 
                 if supportsShowCompletedToggle {
-                    Toggle(isOn: Binding(
-                        get: { showCompleted },
-                        set: { next in
-                            withAnimation(GokeMotion.snappy(policy: performance)) { showCompleted = next }
-                        }
-                    )) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { showCompleted },
+                            set: { next in
+                                withAnimation(GokeMotion.snappy(policy: performance)) { showCompleted = next }
+                            }
+                        )
+                    ) {
                         Label("显示已完成", systemImage: "checkmark.circle")
                     }
                 }
@@ -844,7 +860,8 @@ struct TodoView: View {
     ) -> some View {
         let isCollapsed = collapsedBuckets.contains(section.bucket)
         let orderedTasks = section.tasks
-        let displayTasks = section.bucket == .DONE
+        let displayTasks =
+            section.bucket == .DONE
             ? Array(orderedTasks.prefix(Self.maxDoneVisible))
             : orderedTasks
 
@@ -980,15 +997,17 @@ struct TodoView: View {
                     router.present(.todoEdit(taskId: task.id))
                 }
             },
-            onToggleExpandSubtasks: subtasks.isEmpty ? nil : {
-                withAnimation(GokeMotion.snappy(policy: performance)) {
-                    if isExpanded {
-                        expandedSubtaskParents.remove(task.id)
-                    } else {
-                        expandedSubtaskParents.insert(task.id)
+            onToggleExpandSubtasks: subtasks.isEmpty
+                ? nil
+                : {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        if isExpanded {
+                            expandedSubtaskParents.remove(task.id)
+                        } else {
+                            expandedSubtaskParents.insert(task.id)
+                        }
                     }
                 }
-            }
         )
         .gokeZoomSource(id: "todo-\(task.id)")
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -1164,7 +1183,8 @@ struct TodoView: View {
 
     @ViewBuilder
     private func emptyStateView(focus: GokeFocusFilterConfiguration) -> some View {
-        let hasFocusFilter = focus.hideNonAcademicTasks
+        let hasFocusFilter =
+            focus.hideNonAcademicTasks
             || (focus.focusTag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ContentUnavailableView.search(text: searchText)
@@ -1427,7 +1447,8 @@ struct TodoView: View {
         let todayRemaining = allVisible.filter {
             !$0.done && !undoneIds.contains($0.id) && ($0.due?.date == now.date || $0.startDate == now.date)
         }
-        let clearedToday = todayRemaining.isEmpty
+        let clearedToday =
+            todayRemaining.isEmpty
             && undone.contains(where: { $0.due?.date == now.date || $0.startDate == now.date })
         let label = clearedToday ? "今日待办已全部完成！" : "已完成 \(undone.count) 项待办"
 
@@ -1788,7 +1809,8 @@ private struct TodoTaskRow: View {
         if !bangs.isEmpty {
             result = Text("\(Text(bangs).foregroundStyle(Color.accentColor)) \(result)")
         }
-        return result
+        return
+            result
             .font(.body)
             .foregroundStyle(task.done ? Color.secondary : Color.primary)
             .strikethrough(task.done, color: .secondary)
@@ -1819,7 +1841,8 @@ private struct TodoTaskRow: View {
             parts.append(Text("\(Image(systemName: symbol)) \(task.attachments.count)").monospacedDigit())
         }
         if let blockStart = task.blockStart {
-            parts.append(Text("\(Image(systemName: "clock")) \(TodoDateFormatter.hhmm(blockStart.time))").monospacedDigit())
+            parts.append(
+                Text("\(Image(systemName: "clock")) \(TodoDateFormatter.hhmm(blockStart.time))").monospacedDigit())
         }
         if let firstTag = task.tags.first { parts.append(Text("@\(firstTag)")) }
 
@@ -1828,4 +1851,3 @@ private struct TodoTaskRow: View {
         return result
     }
 }
-

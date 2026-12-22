@@ -38,9 +38,11 @@ struct JxfwGradeCheckTests {
                 examEvent(
                     id: "jxfw-exam/202601/1001",
                     title: "考试：数据结构",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
-                ),
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                )
             ]
         )
         // 已有 3 门无统一考试课程的成绩（总数 3 > 考试数 1），但「数据结构」仍未出分
@@ -65,22 +67,28 @@ struct JxfwGradeCheckTests {
                 examEvent(
                     id: "jxfw-exam/202601/2001",
                     title: "考试：操作系统",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 9, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 11, minute: 0))
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 14), time: LocalTime(hour: 11, minute: 0))
                 ),
                 // 恰好满 7 天 -> 触发
                 examEvent(
                     id: "jxfw-exam/202601/2002",
                     title: "考试：计算机网络",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 8, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 10, minute: 0))
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 8, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 13), time: LocalTime(hour: 10, minute: 0))
                 ),
                 // 超过 90 天止损 -> 不触发
                 examEvent(
                     id: "jxfw-exam/202601/2003",
                     title: "考试：过旧考试",
-                    start: LocalDateTime(date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 8, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 10, minute: 0))
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 8, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2026, month: 10, day: 1), time: LocalTime(hour: 10, minute: 0))
                 ),
             ]
         )
@@ -98,14 +106,18 @@ struct JxfwGradeCheckTests {
                 examEvent(
                     id: "jxfw-exam/202601/3001",
                     title: "考试：数据结构",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
                 ),
                 examEvent(
                     id: "jxfw-exam/202601/3002",
                     title: "考试：复变函数",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 9, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 11, minute: 0))
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 11), time: LocalTime(hour: 11, minute: 0))
                 ),
             ]
         )
@@ -128,13 +140,16 @@ struct JxfwGradeCheckTests {
                 examEvent(
                     id: "jxfw-exam/202601/4001",
                     title: "考试：西方哲学导论",
-                    start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
-                    end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
-                ),
+                    start: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 9, minute: 0)),
+                    end: LocalDateTime(
+                        date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 11, minute: 0))
+                )
             ]
         )
         let grades = [
-            JxfwGrade(term: "202601", code: "TMP5799", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true),
+            JxfwGrade(
+                term: "202601", code: "TMP5799", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true)
         ]
 
         let pending = JxfwGradeCheck.pendingExamsForGradeCheck(snapshot: snap, now: now, grades: grades)
@@ -144,7 +159,8 @@ struct JxfwGradeCheckTests {
     @Test("diffNewlyReleasedGrades handles baseline, new, unlocked, and no change")
     func diffNewlyReleasedGradesHandlesBaselineNewUnlockedAndNoChange() {
         let g1 = JxfwGrade(term: "202601", code: "A", name: "高等数学", credit: 4.0, score: "88", gpa: 3.8)
-        let g2Hidden = JxfwGrade(term: "202601", code: "B", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true)
+        let g2Hidden = JxfwGrade(
+            term: "202601", code: "B", name: "西方哲学导论", credit: 1.5, score: "", gpa: nil, unevaluated: true)
         var g2Unlocked = g2Hidden
         g2Unlocked.score = "91"
         g2Unlocked.gpa = 4.1

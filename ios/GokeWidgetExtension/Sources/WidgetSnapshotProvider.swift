@@ -12,12 +12,12 @@ import GokeShared
 struct WidgetTimelineScope: OptionSet, Sendable {
     let rawValue: Int
 
-    static let nextUp         = WidgetTimelineScope(rawValue: 1 << 0)
-    static let todayAgenda    = WidgetTimelineScope(rawValue: 1 << 1)
+    static let nextUp = WidgetTimelineScope(rawValue: 1 << 0)
+    static let todayAgenda = WidgetTimelineScope(rawValue: 1 << 1)
     static let checklistTasks = WidgetTimelineScope(rawValue: 1 << 2)
-    static let weekLayout     = WidgetTimelineScope(rawValue: 1 << 3)
-    static let intraDayTicks  = WidgetTimelineScope(rawValue: 1 << 4)
-    static let examCountdown  = WidgetTimelineScope(rawValue: 1 << 5)
+    static let weekLayout = WidgetTimelineScope(rawValue: 1 << 3)
+    static let intraDayTicks = WidgetTimelineScope(rawValue: 1 << 4)
+    static let examCountdown = WidgetTimelineScope(rawValue: 1 << 5)
 
     static let all: WidgetTimelineScope = [
         .nextUp,
@@ -117,7 +117,8 @@ private final class WidgetTimelineBuilder {
 
         let weekDateRangeText: String?
         if let firstDate = weekLayout?.columns.first?.date,
-           let lastDate = weekLayout?.columns.last?.date {
+            let lastDate = weekLayout?.columns.last?.date
+        {
             weekDateRangeText = "\(firstDate.month)/\(firstDate.day)–\(lastDate.month)/\(lastDate.day)"
         } else {
             weekDateRangeText = nil
@@ -337,7 +338,8 @@ private final class WidgetTimelineBuilder {
             let allWeeks = semExamCourses.flatMap(\.weeks)
             let minWeek = min(allWeeks.min() ?? 1, 1)
             let maxWeek = max(allWeeks.max() ?? sem.totalWeeks, sem.totalWeeks)
-            let occs = CourseExpander
+            let occs =
+                CourseExpander
                 .occurrences(
                     semester: sem,
                     courses: semExamCourses,
@@ -741,17 +743,20 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
         // Timed task deadlines today so tasks flip to overdue immediately when due passes.
         if scope.contains(.checklistTasks) || scope.contains(.todayAgenda) {
-            let resolvedCourseIndex: CourseOccurrenceIndex? = courseIndex ?? snapshot.currentSemester.map {
-                CourseOccurrenceIndex(semester: $0, courses: snapshot.courses, exceptions: snapshot.exceptions)
-            }
-            for task in snapshot.tasks where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
+            let resolvedCourseIndex: CourseOccurrenceIndex? =
+                courseIndex
+                ?? snapshot.currentSemester.map {
+                    CourseOccurrenceIndex(semester: $0, courses: snapshot.courses, exceptions: snapshot.exceptions)
+                }
+            for task in snapshot.tasks
+            where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
                 guard task.dueHasTime || task.dueBeforeNextClass,
-                      let resolvedDue = TaskLogic.effectiveDue(
-                          task: task,
-                          index: resolvedCourseIndex,
-                          now: localNow
-                      ),
-                      resolvedDue.date == localNow.date
+                    let resolvedDue = TaskLogic.effectiveDue(
+                        task: task,
+                        index: resolvedCourseIndex,
+                        now: localNow
+                    ),
+                    resolvedDue.date == localNow.date
                 else { continue }
                 let dueDate = resolvedDue.toDate(in: timeZone)
                 if dueDate > now && dueDate < tomorrowStart {
@@ -1136,11 +1141,12 @@ struct WidgetMintCheckButton: View {
     let isAccented: Bool
 
     var body: some View {
-        let strokeColor: Color = if isAccented {
-            overdue ? Color.primary : Color.secondary
-        } else {
-            overdue ? theme.error : (theme.priorityColor(task.priority) ?? theme.outline)
-        }
+        let strokeColor: Color =
+            if isAccented {
+                overdue ? Color.primary : Color.secondary
+            } else {
+                overdue ? theme.error : (theme.priorityColor(task.priority) ?? theme.outline)
+            }
 
         Button(intent: ToggleWidgetTaskIntent(taskId: task.id)) {
             ZStack {

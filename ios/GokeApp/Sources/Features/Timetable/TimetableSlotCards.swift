@@ -140,7 +140,8 @@ struct TimetableBlockChrome: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let clampedOpacity = min(max(cardOpacity, TimetableCardStyle.minCardOpacity), TimetableCardStyle.maxCardOpacity)
-        let baseFill: Color = phase.isFinished
+        let baseFill: Color =
+            phase.isFinished
             ? CourseProgressStyle.finishedBackground(activeBg: pair.background, theme: theme)
             : pair.background
 

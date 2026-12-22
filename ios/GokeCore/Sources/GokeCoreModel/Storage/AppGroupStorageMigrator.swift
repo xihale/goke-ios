@@ -190,11 +190,13 @@ public enum AppGroupStorageMigrator: Sendable {
         overwriteDerivedCaches: Bool,
         fileManager: FileManager
     ) -> Int {
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: sourceDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let entries = try? fileManager.contentsOfDirectory(
+                at: sourceDir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return 0
         }
 
@@ -244,11 +246,13 @@ public enum AppGroupStorageMigrator: Sendable {
             }
         }
 
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: sourceDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let entries = try? fileManager.contentsOfDirectory(
+                at: sourceDir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return 0
         }
 
@@ -269,8 +273,8 @@ public enum AppGroupStorageMigrator: Sendable {
 
     private static func fileSizeBytes(at url: URL, fileManager: FileManager) -> Int64 {
         guard fileManager.fileExists(atPath: url.path),
-              let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value
+            let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+            let size = (attrs[.size] as? NSNumber)?.int64Value
         else {
             return 0
         }
@@ -293,8 +297,8 @@ public enum AppGroupStorageMigrator: Sendable {
         replacedEmptyDB: Bool
     ) -> Int {
         guard let source = sourceDefaults,
-              let target = targetDefaults,
-              source !== target
+            let target = targetDefaults,
+            source !== target
         else {
             return 0
         }

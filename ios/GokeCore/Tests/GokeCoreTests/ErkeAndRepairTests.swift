@@ -14,7 +14,8 @@ struct ErkeAndRepairTests {
         #expect(lastPage.hasMore == false)
 
         let state = ErkeState(
-            overview: ErkeOverview(studentName: "张三", campusId: 1, entryYear: 2023, totalPeriods: 18.5, activitiesCount: 6),
+            overview: ErkeOverview(
+                studentName: "张三", campusId: 1, entryYear: 2023, totalPeriods: 18.5, activitiesCount: 6),
             modules: [ErkeModuleProgress(id: 1, name: "思想成长", minPeriods: 8.0, earnedPeriods: 6.0)],
             myActivities: [activity],
             phase: .idle
@@ -47,10 +48,15 @@ struct ErkeAndRepairTests {
 
     @Test("ErkeActivityVisualState classifies ongoing, upcoming, and ended activities")
     func erkeActivityVisualStateClassification() {
-        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 1, name: "A", activityStatus: "ongoing")) == .ongoing)
+        #expect(
+            ErkeActivityVisualState.resolve(for: ErkeActivity(id: 1, name: "A", activityStatus: "ongoing")) == .ongoing)
         #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 2, name: "B", activityStatus: "ended")) == .ended)
-        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 3, name: "C", applyStatus: "报名中", activityStatus: "未开始")) == .ongoing)
-        #expect(ErkeActivityVisualState.resolve(for: ErkeActivity(id: 4, name: "D", activityStatus: "not_started")) == .upcoming)
+        #expect(
+            ErkeActivityVisualState.resolve(
+                for: ErkeActivity(id: 3, name: "C", applyStatus: "报名中", activityStatus: "未开始")) == .ongoing)
+        #expect(
+            ErkeActivityVisualState.resolve(for: ErkeActivity(id: 4, name: "D", activityStatus: "not_started"))
+                == .upcoming)
     }
 
     @Test("RepairOrder 14-day auto-complete and local completion rules")

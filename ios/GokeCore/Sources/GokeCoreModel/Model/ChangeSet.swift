@@ -97,9 +97,21 @@ public struct ChangeSet: Sendable, Hashable, Codable, Identifiable {
     }
 
     public var isEmpty: Bool { changes.isEmpty }
-    public var addCount: Int { changes.filter { if case .add = $0 { return true }; return false }.count }
-    public var modifyCount: Int { changes.filter { if case .modify = $0 { return true }; return false }.count }
-    public var removeCount: Int { changes.filter { if case .remove = $0 { return true }; return false }.count }
+    public var addCount: Int {
+        changes.filter {
+            if case .add = $0 { return true }; return false
+        }.count
+    }
+    public var modifyCount: Int {
+        changes.filter {
+            if case .modify = $0 { return true }; return false
+        }.count
+    }
+    public var removeCount: Int {
+        changes.filter {
+            if case .remove = $0 { return true }; return false
+        }.count
+    }
 
     public func toJSON() throws -> String {
         try MintJSON.encodeToString(self)

@@ -1,9 +1,9 @@
 import Foundation
 #if canImport(FoundationNetworking)
-import FoundationNetworking
+    import FoundationNetworking
 #endif
 #if canImport(Security)
-import Security
+    import Security
 #endif
 
 public struct HTTPHeader: Sendable, Hashable, Codable {
@@ -103,26 +103,27 @@ public protocol HTTPTransport: Sendable {
 }
 
 #if canImport(Security)
-/// Optional handler for `URLSessionDelegate` TLS/authentication challenges on Apple platforms.
-public typealias TLSChallengeHandler = @Sendable (
-    URLAuthenticationChallenge,
-    @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-) -> Void
+    /// Optional handler for `URLSessionDelegate` TLS/authentication challenges on Apple platforms.
+    public typealias TLSChallengeHandler =
+        @Sendable (
+            URLAuthenticationChallenge,
+            @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        ) -> Void
 #endif
 
 private final class TransportSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let allowRedirects: Bool
     #if canImport(Security)
-    private let tlsChallengeHandler: TLSChallengeHandler?
+        private let tlsChallengeHandler: TLSChallengeHandler?
 
-    init(allowRedirects: Bool, tlsChallengeHandler: TLSChallengeHandler? = nil) {
-        self.allowRedirects = allowRedirects
-        self.tlsChallengeHandler = tlsChallengeHandler
-    }
+        init(allowRedirects: Bool, tlsChallengeHandler: TLSChallengeHandler? = nil) {
+            self.allowRedirects = allowRedirects
+            self.tlsChallengeHandler = tlsChallengeHandler
+        }
     #else
-    init(allowRedirects: Bool) {
-        self.allowRedirects = allowRedirects
-    }
+        init(allowRedirects: Bool) {
+            self.allowRedirects = allowRedirects
+        }
     #endif
 
     func urlSession(
@@ -136,17 +137,17 @@ private final class TransportSessionDelegate: NSObject, URLSessionTaskDelegate, 
     }
 
     #if canImport(Security)
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        if let tlsChallengeHandler {
-            tlsChallengeHandler(challenge, completionHandler)
-        } else {
-            completionHandler(.performDefaultHandling, nil)
+        func urlSession(
+            _ session: URLSession,
+            didReceive challenge: URLAuthenticationChallenge,
+            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        ) {
+            if let tlsChallengeHandler {
+                tlsChallengeHandler(challenge, completionHandler)
+            } else {
+                completionHandler(.performDefaultHandling, nil)
+            }
         }
-    }
     #endif
 }
 
@@ -158,46 +159,48 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
     private let noRedirectDelegate: TransportSessionDelegate
 
     #if canImport(Security)
-    public init(
-        configuration: URLSessionConfiguration = .ephemeral,
-        tlsChallengeHandler: TLSChallengeHandler? = nil
-    ) {
-        let redirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        redirectConfig.httpShouldSetCookies = false
-        redirectConfig.httpCookieAcceptPolicy = .never
-        let redirectDel = TransportSessionDelegate(
-            allowRedirects: true,
-            tlsChallengeHandler: tlsChallengeHandler
-        )
-        self.redirectDelegate = redirectDel
-        self.redirectSession = URLSession(configuration: redirectConfig, delegate: redirectDel, delegateQueue: nil)
+        public init(
+            configuration: URLSessionConfiguration = .ephemeral,
+            tlsChallengeHandler: TLSChallengeHandler? = nil
+        ) {
+            let redirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+            redirectConfig.httpShouldSetCookies = false
+            redirectConfig.httpCookieAcceptPolicy = .never
+            let redirectDel = TransportSessionDelegate(
+                allowRedirects: true,
+                tlsChallengeHandler: tlsChallengeHandler
+            )
+            self.redirectDelegate = redirectDel
+            self.redirectSession = URLSession(configuration: redirectConfig, delegate: redirectDel, delegateQueue: nil)
 
-        let noRedirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        noRedirectConfig.httpShouldSetCookies = false
-        noRedirectConfig.httpCookieAcceptPolicy = .never
-        let noRedirectDel = TransportSessionDelegate(
-            allowRedirects: false,
-            tlsChallengeHandler: tlsChallengeHandler
-        )
-        self.noRedirectDelegate = noRedirectDel
-        self.noRedirectSession = URLSession(configuration: noRedirectConfig, delegate: noRedirectDel, delegateQueue: nil)
-    }
+            let noRedirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+            noRedirectConfig.httpShouldSetCookies = false
+            noRedirectConfig.httpCookieAcceptPolicy = .never
+            let noRedirectDel = TransportSessionDelegate(
+                allowRedirects: false,
+                tlsChallengeHandler: tlsChallengeHandler
+            )
+            self.noRedirectDelegate = noRedirectDel
+            self.noRedirectSession = URLSession(
+                configuration: noRedirectConfig, delegate: noRedirectDel, delegateQueue: nil)
+        }
     #else
-    public init(configuration: URLSessionConfiguration = .ephemeral) {
-        let redirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        redirectConfig.httpShouldSetCookies = false
-        redirectConfig.httpCookieAcceptPolicy = .never
-        let redirectDel = TransportSessionDelegate(allowRedirects: true)
-        self.redirectDelegate = redirectDel
-        self.redirectSession = URLSession(configuration: redirectConfig, delegate: redirectDel, delegateQueue: nil)
+        public init(configuration: URLSessionConfiguration = .ephemeral) {
+            let redirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+            redirectConfig.httpShouldSetCookies = false
+            redirectConfig.httpCookieAcceptPolicy = .never
+            let redirectDel = TransportSessionDelegate(allowRedirects: true)
+            self.redirectDelegate = redirectDel
+            self.redirectSession = URLSession(configuration: redirectConfig, delegate: redirectDel, delegateQueue: nil)
 
-        let noRedirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        noRedirectConfig.httpShouldSetCookies = false
-        noRedirectConfig.httpCookieAcceptPolicy = .never
-        let noRedirectDel = TransportSessionDelegate(allowRedirects: false)
-        self.noRedirectDelegate = noRedirectDel
-        self.noRedirectSession = URLSession(configuration: noRedirectConfig, delegate: noRedirectDel, delegateQueue: nil)
-    }
+            let noRedirectConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+            noRedirectConfig.httpShouldSetCookies = false
+            noRedirectConfig.httpCookieAcceptPolicy = .never
+            let noRedirectDel = TransportSessionDelegate(allowRedirects: false)
+            self.noRedirectDelegate = noRedirectDel
+            self.noRedirectSession = URLSession(
+                configuration: noRedirectConfig, delegate: noRedirectDel, delegateQueue: nil)
+        }
     #endif
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {

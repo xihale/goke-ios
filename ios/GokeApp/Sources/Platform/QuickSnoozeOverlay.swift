@@ -4,10 +4,10 @@ import GokeShared
 import SwiftUI
 import UserNotifications
 #if canImport(Combine)
-import Combine
+    import Combine
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Adaptive Snooze Planner (Parity with Android SnoozePlanner)
@@ -186,12 +186,12 @@ public struct QuickSnoozeOverlayView: View {
     private var live: AppSnapshot { container.liveSnapshot }
 
     private var linkedTask: GokeTask? {
-        guard (payload.category == .task || payload.category == .exam), !payload.entityId.isEmpty else { return nil }
+        guard payload.category == .task || payload.category == .exam, !payload.entityId.isEmpty else { return nil }
         return live.tasks.first(where: { $0.id == payload.entityId })
     }
 
     private var linkedCourse: Course? {
-        guard (payload.category == .course || payload.category == .exam), !payload.entityId.isEmpty else { return nil }
+        guard payload.category == .course || payload.category == .exam, !payload.entityId.isEmpty else { return nil }
         return live.courses.first(where: { $0.id == payload.entityId })
     }
 
@@ -201,7 +201,8 @@ public struct QuickSnoozeOverlayView: View {
 
     private var customMinutes: Int? {
         guard let value = Int(customMinutesText.trimmingCharacters(in: .whitespacesAndNewlines)),
-              (1...GokeSnoozePlanner.maxCustomMinutes).contains(value) else {
+            (1...GokeSnoozePlanner.maxCustomMinutes).contains(value)
+        else {
             return nil
         }
         return value
@@ -497,7 +498,7 @@ public struct QuickSnoozeOverlayView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("输入延后分钟数 (1–1440)", text: $customMinutesText)
                         #if os(iOS)
-                        .keyboardType(.numberPad)
+                            .keyboardType(.numberPad)
                         #endif
                         .textFieldStyle(.roundedBorder)
                         .font(.body)
@@ -704,7 +705,8 @@ public struct QuickSnoozeOverlayView: View {
                 targetAt: payload.targetAt
             )
             GokeFeedback.play(.success)
-            actions.showToast(message: "已延后 \(GokeSnoozePlanner.formatSpan(minutes))（\(formatFireAt(fireAt, relativeTo: liveNow))）")
+            actions.showToast(
+                message: "已延后 \(GokeSnoozePlanner.formatSpan(minutes))（\(formatFireAt(fireAt, relativeTo: liveNow))）")
             isWorking = false
             onDismiss()
         }

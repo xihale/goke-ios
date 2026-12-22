@@ -124,6 +124,55 @@ jobs:
           echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
           echo "repo_checks=${REPO_CHECKS}" >> "$GITHUB_OUTPUT"
 
+  lint:
+    needs: gate
+    if: needs.gate.outputs.ios == 'true' || needs.gate.outputs.repo_checks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SWIFTLINT_VERSION: "0.65.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Swift
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
+        with:
+          swift-version: "6.2"
+
+      - name: Install SwiftLint
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/swiftlint"
+          curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" \
+            -o "$RUNNER_TEMP/swiftlint.zip"
+          unzip -q -o "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
+          chmod +x "$RUNNER_TEMP/swiftlint/swiftlint"
+          echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
+
+      - name: Lint Swift with swift format
+        run: swift format lint --strict --configuration .swift-format --recursive ios
+
+      - name: Lint Swift with SwiftLint
+        run: |
+          set -euo pipefail
+          SWIFT_LIB_DIR="$(dirname "$(dirname "$(command -v swift)")")/lib"
+          LD_LIBRARY_PATH="${SWIFT_LIB_DIR}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            swiftlint lint --strict --quiet ios
+
+      - name: Lint Python scripts with Ruff
+        uses: astral-sh/ruff-action@v4.1.0
+        with:
+          version: "0.17.6"
+          src: "scripts"
+          args: "check"
+
+      - name: Check Python script formatting with Ruff
+        uses: astral-sh/ruff-action@v4.1.0
+        with:
+          version: "0.17.6"
+          src: "scripts"
+          args: "format --check"
+
   repo-checks:
     needs: gate
     if: needs.gate.outputs.repo_checks == 'true'
@@ -354,7 +403,7 @@ jobs:
           retention-days: 7
 
   ios-ci-status:
-    needs: [gate, repo-checks, swift-tests, xcode-build]
+    needs: [gate, lint, repo-checks, swift-tests, xcode-build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -362,13 +411,14 @@ jobs:
       - name: Aggregate iOS CI job results
         env:
           GATE_RESULT: ${{ needs.gate.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
           REPO_CHECKS_RESULT: ${{ needs.repo-checks.result }}
           SWIFT_TESTS_RESULT: ${{ needs.swift-tests.result }}
           XCODE_BUILD_RESULT: ${{ needs.xcode-build.result }}
         run: |
           set -euo pipefail
-          echo "gate=${GATE_RESULT} repo-checks=${REPO_CHECKS_RESULT} swift-tests=${SWIFT_TESTS_RESULT} xcode-build=${XCODE_BUILD_RESULT}"
-          for result in "$GATE_RESULT" "$REPO_CHECKS_RESULT" "$SWIFT_TESTS_RESULT" "$XCODE_BUILD_RESULT"; do
+          echo "gate=${GATE_RESULT} lint=${LINT_RESULT} repo-checks=${REPO_CHECKS_RESULT} swift-tests=${SWIFT_TESTS_RESULT} xcode-build=${XCODE_BUILD_RESULT}"
+          for result in "$GATE_RESULT" "$LINT_RESULT" "$REPO_CHECKS_RESULT" "$SWIFT_TESTS_RESULT" "$XCODE_BUILD_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "::error::One or more required iOS CI jobs did not succeed."
               exit 1

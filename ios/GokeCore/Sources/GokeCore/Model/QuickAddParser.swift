@@ -102,7 +102,7 @@ public struct QuickAddResult: Sendable, Hashable {
         guard !trimmed.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
         }
-        return hasBodyText && !( !tokens.isEmpty && title == trimmed )
+        return hasBodyText && !(!tokens.isEmpty && title == trimmed)
     }
 }
 
@@ -258,7 +258,9 @@ public enum QuickAddParser {
     private static let regexCacheLock = NSLock()
     private nonisolated(unsafe) static var regexCache: [RegexCacheKey: NSRegularExpression] = [:]
 
-    private static func cachedRegex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+    private static func cachedRegex(_ pattern: String, options: NSRegularExpression.Options = [])
+        -> NSRegularExpression?
+    {
         let key = RegexCacheKey(pattern: pattern, optionsRawValue: options.rawValue)
         if let existing = regexCacheLock.withLock({ regexCache[key] }) {
             return existing
@@ -273,7 +275,9 @@ public enum QuickAddParser {
         return compiled
     }
 
-    private static func firstMatch(_ pattern: String, in text: String, options: NSRegularExpression.Options = [], fromUtf16Offset: Int = 0) -> NSTextCheckingResult? {
+    private static func firstMatch(
+        _ pattern: String, in text: String, options: NSRegularExpression.Options = [], fromUtf16Offset: Int = 0
+    ) -> NSTextCheckingResult? {
         guard let regex = cachedRegex(pattern, options: options) else { return nil }
         let nsText = text as NSString
         guard fromUtf16Offset <= nsText.length else { return nil }
@@ -281,7 +285,9 @@ public enum QuickAddParser {
         return regex.firstMatch(in: text, options: [], range: searchRange)
     }
 
-    private static func allMatches(_ pattern: String, in text: String, options: NSRegularExpression.Options = []) -> [NSTextCheckingResult] {
+    private static func allMatches(_ pattern: String, in text: String, options: NSRegularExpression.Options = [])
+        -> [NSTextCheckingResult]
+    {
         guard let regex = cachedRegex(pattern, options: options) else { return [] }
         let nsText = text as NSString
         return regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
@@ -329,22 +335,26 @@ public enum QuickAddParser {
             func isPersistentAlias(_ tokenText: String) -> Bool {
                 tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
             }
-            let prefixPattern = "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
-            let suffixPattern = "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
+            let prefixPattern =
+                "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
+            let suffixPattern =
+                "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
             let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
 
             func consumeOffsetPattern(_ pattern: String) {
                 var offset = 0
                 while offset <= (text as NSString).length {
-                    guard let m = firstMatch(pattern, in: text, options: [.caseInsensitive], fromUtf16Offset: offset) else {
+                    guard let m = firstMatch(pattern, in: text, options: [.caseInsensitive], fromUtf16Offset: offset)
+                    else {
                         break
                     }
                     let halfStr = group(m, 3, in: text)
-                    let mins: Int? = if halfStr == "半" {
-                        30
-                    } else {
-                        parseDurationMinutes(numStr: group(m, 4, in: text), unit: group(m, 5, in: text))
-                    }
+                    let mins: Int? =
+                        if halfStr == "半" {
+                            30
+                        } else {
+                            parseDurationMinutes(numStr: group(m, 4, in: text), unit: group(m, 5, in: text))
+                        }
                     let tokenRange = m.range(at: 2)
                     guard let validMins = mins else {
                         offset = tokenRange.location + tokenRange.length
@@ -538,7 +548,7 @@ public enum QuickAddParser {
         // 6. Dates
         // 「周末」 before 「周X」
         findDateToken("(下下|下|这|本)?周末") { m, snapshot in
-            var d = today.startOfWeekMonday.addingDays(5) // Saturday
+            var d = today.startOfWeekMonday.addingDays(5)  // Saturday
             if d < today { d = d.addingWeeks(1) }
             let mod = group(m, 1, in: snapshot)
             let offsetWeeks = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
@@ -597,8 +607,9 @@ public enum QuickAddParser {
 
         findDateToken("(\\d{1,2})月(\\d{1,2})[日号]?") { m, snapshot in
             if let mo = Int(group(m, 1, in: snapshot)),
-               let da = Int(group(m, 2, in: snapshot)),
-               var d = LocalDate(validatingYear: today.year, month: mo, day: da) {
+                let da = Int(group(m, 2, in: snapshot)),
+                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
+            {
                 if d < today { d = d.addingYears(1) }
                 date = d
             }
@@ -606,9 +617,10 @@ public enum QuickAddParser {
 
         findDateToken("(\\d{4})-(\\d{1,2})-(\\d{1,2})") { m, snapshot in
             if let y = Int(group(m, 1, in: snapshot)),
-               let mo = Int(group(m, 2, in: snapshot)),
-               let da = Int(group(m, 3, in: snapshot)),
-               let d = LocalDate(validatingYear: y, month: mo, day: da) {
+                let mo = Int(group(m, 2, in: snapshot)),
+                let da = Int(group(m, 3, in: snapshot)),
+                let d = LocalDate(validatingYear: y, month: mo, day: da)
+            {
                 date = d
             }
         }
@@ -616,8 +628,9 @@ public enum QuickAddParser {
         // M/D or M-D (after ISO YYYY-MM-DD)
         findDateToken("(\\d{1,2})[/-](\\d{1,2})") { m, snapshot in
             if let mo = Int(group(m, 1, in: snapshot)),
-               let da = Int(group(m, 2, in: snapshot)),
-               var d = LocalDate(validatingYear: today.year, month: mo, day: da) {
+                let da = Int(group(m, 2, in: snapshot)),
+                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
+            {
                 if d < today { d = d.addingYears(1) }
                 date = d
             }
@@ -631,7 +644,8 @@ public enum QuickAddParser {
                     break
                 }
                 guard let da = Int(group(m, 1, in: scan)),
-                      var d = LocalDate(validatingYear: today.year, month: today.month, day: da) else {
+                    var d = LocalDate(validatingYear: today.year, month: today.month, day: da)
+                else {
                     offset = m.range.location + m.range.length
                     continue
                 }
@@ -647,7 +661,8 @@ public enum QuickAddParser {
         // 7. Times: first 「差X分Y点」, then Chinese/mixed/colon time
         var parsedExplicitTime = false
         do {
-            let diffTimePattern = "\(periodPattern)?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*\(periodPattern)?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)"
+            let diffTimePattern =
+                "\(periodPattern)?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*\(periodPattern)?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)"
             var offset = 0
             while offset <= (scan as NSString).length {
                 guard let m = firstMatch(diffTimePattern, in: scan, fromUtf16Offset: offset) else {
@@ -657,12 +672,15 @@ public enum QuickAddParser {
                 let p3 = group(m, 3, in: scan)
                 let period = p1.isEmpty ? p3 : p1
                 let subStr = group(m, 2, in: scan)
-                let subMin: Int? = switch subStr {
-                case "一刻": 15
-                case "半": 30
-                default: cnNumber(subStr)
+                let subMin: Int? =
+                    switch subStr {
+                    case "一刻": 15
+                    case "半": 30
+                    default: cnNumber(subStr)
+                    }
+                let targetHour = cnNumber(group(m, 4, in: scan)).flatMap {
+                    adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
                 }
-                let targetHour = cnNumber(group(m, 4, in: scan)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
                 if let subMin, (1...59).contains(subMin), let targetHour {
                     if consumeToken(m.range, kind: .time) {
                         let total = ((targetHour * 60 - subMin) % 1440 + 1440) % 1440
@@ -676,14 +694,17 @@ public enum QuickAddParser {
         }
 
         if !parsedExplicitTime {
-            let stdTimePattern = "\(periodPattern)?\\s*\(hourPart)\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:\(minPart)\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)"
+            let stdTimePattern =
+                "\(periodPattern)?\\s*\(hourPart)\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:\(minPart)\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)"
             var offset = 0
             while offset <= (scan as NSString).length {
                 guard let m = firstMatch(stdTimePattern, in: scan, fromUtf16Offset: offset) else {
                     break
                 }
                 let period = group(m, 1, in: scan)
-                let hour = cnNumber(group(m, 2, in: scan)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
+                let hour = cnNumber(group(m, 2, in: scan)).flatMap {
+                    adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
+                }
                 let g3 = group(m, 3, in: scan)
                 let g4 = group(m, 4, in: scan)
                 let minStr = g3.isEmpty ? g4 : g3
@@ -735,7 +756,8 @@ public enum QuickAddParser {
 
         let finalRemind = Reminders.normalize(remindOffsets)
         let finalPersistent = remindPersistent && !finalRemind.isEmpty
-        let collapsed = text
+        let collapsed =
+            text
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let title = collapsed.isEmpty ? input.trimmingCharacters(in: .whitespacesAndNewlines) : collapsed
@@ -762,10 +784,12 @@ public enum QuickAddParser {
     private static let remindRightDelims: Set<Character> = Set(",，。.;；:：、)]】）#@/!！")
 
     private static func isRemindBoundaryMatch(chars: [Character], start: Int, end: Int) -> Bool {
-        let leftOk = start == 0
+        let leftOk =
+            start == 0
             || chars[start - 1].isWhitespace
             || remindLeftDelims.contains(chars[start - 1])
-        let rightOk = end == chars.count
+        let rightOk =
+            end == chars.count
             || chars[end].isWhitespace
             || remindRightDelims.contains(chars[end])
         return leftOk && rightOk
@@ -835,7 +859,8 @@ public enum QuickAddParser {
                         case .remind:
                             boundaryOk = isRemindBoundaryMatch(chars: chars, start: from, end: end)
                         case .repeat:
-                            boundaryOk = isRepeatBoundaryMatch(chars: chars, start: from, end: end, tokenText: token.text)
+                            boundaryOk = isRepeatBoundaryMatch(
+                                chars: chars, start: from, end: end, tokenText: token.text)
                         default:
                             boundaryOk = true
                         }
@@ -890,7 +915,8 @@ public enum QuickAddParser {
         }
         rebuilt.append(contentsOf: current[cursor..<current.endIndex])
 
-        let trimmed = rebuilt
+        let trimmed =
+            rebuilt
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -954,7 +980,8 @@ public enum QuickAddParser {
                 cursor = span.range.upperBound
             }
             rebuilt.append(contentsOf: current[cursor..<current.endIndex])
-            let cleaned = rebuilt
+            let cleaned =
+                rebuilt
                 .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return QuickFieldRewrite(text: cleaned, cursorUTF16: cleaned.utf16.count)
@@ -976,7 +1003,8 @@ public enum QuickAddParser {
             let indented = raw.hasPrefix(" ") || raw.hasPrefix("\t") || raw.hasPrefix("\u{3000}")
             let dash = firstMatch("^\\s*[-*]\\s+", in: raw) != nil
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let body = trimmed
+            let body =
+                trimmed
                 .replacingOccurrences(
                     of: "^([-*•·]|\\d{1,2}[.、)）])\\s*",
                     with: "",
@@ -985,7 +1013,9 @@ public enum QuickAddParser {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if body.isEmpty { continue }
             let parent = (indented || dash) ? lastTop : nil
-            out.append(QuickBatchItem(result: parse(body, now: now, config: config, ignoredTokens: ignoredTokens), parentIndex: parent))
+            out.append(
+                QuickBatchItem(
+                    result: parse(body, now: now, config: config, ignoredTokens: ignoredTokens), parentIndex: parent))
             if parent == nil {
                 lastTop = out.count - 1
             }
