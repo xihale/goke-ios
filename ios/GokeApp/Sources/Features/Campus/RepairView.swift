@@ -30,7 +30,7 @@ public struct RepairView: View {
     @State private var state: RepairState = RepairState()
     @State private var prefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs()
     @State private var isAuthenticatedSession: Bool = false
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
 
     @State private var showLoginSheet: Bool = false
     @State private var showLogoutConfirm: Bool = false
@@ -57,18 +57,19 @@ public struct RepairView: View {
                 unsupportedBannerSection
             }
 
-            if let errorMessage, !errorMessage.isEmpty {
-                Section {
-                    Label {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
-                    }
-                }
-                .listRowBackground(theme.errorContainer)
+            if let bannerError {
+                GokeErrorBannerSection(
+                    message: bannerError.message,
+                    retryTitle: "重试",
+                    onRetry: {
+                        Task { await refreshOrders(allowInteractiveLogin: true) }
+                    },
+                    retryDisabled: state.phase == .loading,
+                    secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
+                    onSecondaryAction: bannerError.suggestsRelogin ? { showLoginSheet = true } : nil,
+                    diagnosticSource: "Repair",
+                    diagnosticDetail: bannerError.diagnosticDetail
+                )
             }
 
             if state.orders.isEmpty {
@@ -404,7 +405,7 @@ public struct RepairView: View {
             await refreshOrders(allowInteractiveLogin: false)
         } catch {
             if state.orders.isEmpty {
-                errorMessage = error.localizedDescription
+                bannerError = GokeErrorMapper.map(error)
             }
         }
     }
@@ -420,7 +421,7 @@ public struct RepairView: View {
                     try await container.repairClient.login(username: account, password: password)
                     isAuthenticatedSession = true
                 } catch {
-                    errorMessage = error.localizedDescription
+                    bannerError = GokeErrorMapper.map(error)
                     if allowInteractiveLogin { showLoginSheet = true }
                     return
                 }
@@ -431,7 +432,7 @@ public struct RepairView: View {
         }
 
         state.phase = .loading
-        errorMessage = nil
+        bannerError = nil
         do {
             let orders = try await container.repairClient.fetchOrders()
             var updated = state
@@ -444,11 +445,11 @@ public struct RepairView: View {
         } catch let err as RepairError where err.kind == .session || err.kind == .credentials {
             isAuthenticatedSession = false
             state.phase = .error
-            errorMessage = err.localizedDescription
+            bannerError = GokeErrorMapper.map(err)
             if allowInteractiveLogin { showLoginSheet = true }
         } catch {
             state.phase = .error
-            errorMessage = error.localizedDescription
+            bannerError = GokeErrorMapper.map(error)
         }
     }
 
@@ -456,7 +457,7 @@ public struct RepairView: View {
         await container.clearRepairCredentials()
         isAuthenticatedSession = false
         state = RepairState()
-        errorMessage = nil
+        bannerError = nil
         container.appGroup.userDefaults.removeObject(forKey: RepairStorageKeys.stateCache)
         NotificationCenter.default.post(name: .gokeCampusRepairCacheDidChange, object: nil)
         actions.showToast(message: "已退出校园报修登录")

@@ -816,3 +816,103 @@ struct GokeShrinkWrappingScrollView<Content: View>: View {
         }
     }
 }
+
+// MARK: - GokeErrorBannerSection
+
+/// Reusable native `List`/`Form` error banner styled with `theme.errorContainer` and `theme.error`.
+/// Supports an inline retry button, optional secondary recovery action (e.g. re-login),
+/// and an optional diagnostic copy action backed by `GokeErrorLog`.
+struct GokeErrorBannerSection: View {
+    let message: String
+    var retryTitle: String = "重试"
+    var onRetry: (() -> Void)? = nil
+    var retryDisabled: Bool = false
+    var secondaryTitle: String? = nil
+    var onSecondaryAction: (() -> Void)? = nil
+    var diagnosticSource: String? = nil
+    var diagnosticDetail: String? = nil
+
+    @Environment(\.gokeTheme) private var theme
+    @State private var copiedDiagnostics: Bool = false
+
+    private var hasDiagnostics: Bool {
+        guard let detail = diagnosticDetail?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        return !detail.isEmpty
+    }
+
+    private var hasActions: Bool {
+        onRetry != nil
+            || (secondaryTitle != nil && onSecondaryAction != nil)
+            || hasDiagnostics
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                Label {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.error)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(theme.error)
+                }
+
+                if hasActions {
+                    HStack(spacing: GokeSpacing.sm) {
+                        if let onRetry {
+                            Button(retryTitle, action: onRetry)
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .tint(theme.error)
+                                .disabled(retryDisabled)
+                        }
+
+                        if let secondaryTitle, let onSecondaryAction {
+                            Button(secondaryTitle, action: onSecondaryAction)
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .tint(theme.error)
+                        }
+
+                        if hasDiagnostics {
+                            Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
+                                copyDiagnostics()
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .tint(theme.error)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(theme.errorContainer)
+        .onChange(of: message) { _, _ in
+            copiedDiagnostics = false
+        }
+    }
+
+    private func copyDiagnostics() {
+        let source = diagnosticSource ?? "GokeApp"
+        let detail = diagnosticDetail ?? ""
+        Task {
+            await GokeErrorLog.shared.record(
+                source: source,
+                summary: message,
+                detail: detail
+            )
+            let report = await GokeErrorLog.shared.formattedDiagnosticReport(limit: 5)
+            #if canImport(UIKit)
+            UIPasteboard.general.string = report
+            #endif
+            copiedDiagnostics = true
+        }
+    }
+}

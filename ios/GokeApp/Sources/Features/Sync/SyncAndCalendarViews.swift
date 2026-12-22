@@ -64,10 +64,18 @@ public struct CalendarSyncView: View {
     @State private var targetCalendarId: String?
     @State private var linkedCount: Int = 0
 
+    private enum FailedSyncAction {
+        case requestAccess
+        case ensureCalendar
+        case sync
+        case exportCourses
+    }
+
     @State private var isSyncing: Bool = false
     @State private var isExportingCourses: Bool = false
     @State private var lastSyncResult: EventKitSyncResult?
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
+    @State private var lastFailedAction: FailedSyncAction = .sync
     @State private var showResetLinksConfirm: Bool = false
 
     public init() {}
@@ -89,18 +97,28 @@ public struct CalendarSyncView: View {
 
     public var body: some View {
         Form {
-            if let errorMessage {
-                Section {
-                    Label {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
-                    }
-                }
-                .listRowBackground(theme.errorContainer)
+            if let bannerError {
+                GokeErrorBannerSection(
+                    message: bannerError.message,
+                    retryTitle: "重试",
+                    onRetry: {
+                        Task {
+                            switch lastFailedAction {
+                            case .requestAccess:
+                                await requestAccess()
+                            case .ensureCalendar:
+                                await ensureDedicatedGokeCalendar()
+                            case .sync:
+                                await runBidirectionalSync()
+                            case .exportCourses:
+                                await runExportCourses()
+                            }
+                        }
+                    },
+                    retryDisabled: isSyncing || isExportingCourses,
+                    diagnosticSource: "SystemCalendarSync",
+                    diagnosticDetail: bannerError.diagnosticDetail
+                )
             }
 
             permissionSection
@@ -486,17 +504,18 @@ public struct CalendarSyncView: View {
     }
 
     private func requestAccess() async {
-        errorMessage = nil
+        bannerError = nil
         do {
             _ = try await container.eventKitBridge.requestFullAccess()
             await reloadEventKitState()
         } catch {
-            errorMessage = error.localizedDescription
+            lastFailedAction = .requestAccess
+            bannerError = GokeErrorMapper.map(error, fallback: "获取系统日历权限失败，请稍后重试")
         }
     }
 
     private func ensureDedicatedGokeCalendar() async {
-        errorMessage = nil
+        bannerError = nil
         do {
             let created = try await container.eventKitBridge.ensureGokeCalendar(title: "Goke")
             await reloadEventKitState()
@@ -504,13 +523,14 @@ public struct CalendarSyncView: View {
             persistSelection()
             actions.showToast(message: "已就绪专属「\(created.title)」系统日历")
         } catch {
-            errorMessage = error.localizedDescription
+            lastFailedAction = .ensureCalendar
+            bannerError = GokeErrorMapper.map(error, fallback: "创建专属系统日历失败，请稍后重试")
         }
     }
 
     private func runBidirectionalSync() async {
         isSyncing = true
-        errorMessage = nil
+        bannerError = nil
         defer { isSyncing = false }
 
         do {
@@ -530,13 +550,14 @@ public struct CalendarSyncView: View {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            lastFailedAction = .sync
+            bannerError = GokeErrorMapper.map(error, fallback: "系统日历同步失败，请稍后重试")
         }
     }
 
     private func runExportCourses() async {
         isExportingCourses = true
-        errorMessage = nil
+        bannerError = nil
         defer { isExportingCourses = false }
 
         do {
@@ -548,7 +569,8 @@ public struct CalendarSyncView: View {
             linkedCount = await container.eventKitBridge.loadLinks().count
             actions.showToast(message: "已导出 \(count) 节课程到系统日历")
         } catch {
-            errorMessage = error.localizedDescription
+            lastFailedAction = .exportCourses
+            bannerError = GokeErrorMapper.map(error, fallback: "导出课程到系统日历失败，请稍后重试")
         }
     }
 }
