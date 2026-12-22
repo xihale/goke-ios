@@ -74,6 +74,119 @@ struct RecurrenceAgendaTests {
             ])
     }
 
+    @Test("RecurrenceEngine multi-year fast-forward matches full expansion across frequencies")
+    func recurrenceEngineMultiYearFastForward() {
+        let from = LocalDate(year: 2026, month: 9, day: 1)
+        let to = LocalDate(year: 2026, month: 10, day: 31)
+
+        // DAILY with interval > 1 and exDates (3+ years after anchor)
+        let dailyAnchor = LocalDate(year: 2023, month: 1, day: 1)
+        let dailyRule = Recurrence(
+            freq: .DAILY,
+            interval: 3,
+            exDates: [LocalDate(year: 2026, month: 9, day: 5)]
+        )
+        let dailyFull = RecurrenceEngine.dates(rule: dailyRule, anchor: dailyAnchor, from: dailyAnchor, to: to)
+            .filter { $0 >= from }
+        #expect(RecurrenceEngine.dates(rule: dailyRule, anchor: dailyAnchor, from: from, to: to) == dailyFull)
+
+        // WEEKLY with interval > 1, multiple byDays, until, and exDates (3+ years after anchor)
+        let weeklyAnchor = LocalDate(year: 2023, month: 1, day: 4)  // Wednesday
+        let weeklyRule = Recurrence(
+            freq: .WEEKLY,
+            interval: 2,
+            byDays: [1, 3, 5],
+            until: LocalDate(year: 2026, month: 10, day: 15),
+            exDates: [LocalDate(year: 2026, month: 9, day: 16)]
+        )
+        let weeklyFull = RecurrenceEngine.dates(rule: weeklyRule, anchor: weeklyAnchor, from: weeklyAnchor, to: to)
+            .filter { $0 >= from }
+        #expect(RecurrenceEngine.dates(rule: weeklyRule, anchor: weeklyAnchor, from: from, to: to) == weeklyFull)
+
+        // MONTHLY with interval > 1 and 31st skipping short months (4+ years after anchor)
+        let monthlyAnchor = LocalDate(year: 2022, month: 1, day: 31)
+        let monthlyRule = Recurrence(freq: .MONTHLY, interval: 2, byDays: [1, 31])
+        let monthlyFull = RecurrenceEngine.dates(rule: monthlyRule, anchor: monthlyAnchor, from: monthlyAnchor, to: to)
+            .filter { $0 >= from }
+        #expect(RecurrenceEngine.dates(rule: monthlyRule, anchor: monthlyAnchor, from: from, to: to) == monthlyFull)
+
+        // YEARLY with interval > 1, byMonths, byDays (6+ years after anchor)
+        let yearlyAnchor = LocalDate(year: 2020, month: 3, day: 5)
+        let yearlyRule = Recurrence(freq: .YEARLY, interval: 2, byDays: [5, 20], byMonths: [1, 9, 10])
+        let yearlyFull = RecurrenceEngine.dates(rule: yearlyRule, anchor: yearlyAnchor, from: yearlyAnchor, to: to)
+            .filter { $0 >= from }
+        #expect(RecurrenceEngine.dates(rule: yearlyRule, anchor: yearlyAnchor, from: from, to: to) == yearlyFull)
+    }
+
+    @Test("RecurrenceEngine bounded count and next() early exit respect exDates, until, and empty windows")
+    func recurrenceEngineCountAndNextEarlyExit() {
+        // Count tracks skipped short months and exDates from anchor
+        let monthlyAnchor = LocalDate(year: 2024, month: 1, day: 31)
+        let counted = Recurrence(
+            freq: .MONTHLY,
+            interval: 1,
+            count: 4,
+            exDates: [LocalDate(year: 2024, month: 5, day: 31)]
+        )
+        let boundedDates = RecurrenceEngine.dates(
+            rule: counted,
+            anchor: monthlyAnchor,
+            from: LocalDate(year: 2024, month: 4, day: 1),
+            to: LocalDate(year: 2024, month: 12, day: 31)
+        )
+        #expect(boundedDates == [LocalDate(year: 2024, month: 7, day: 31)])
+        #expect(
+            RecurrenceEngine.next(rule: counted, anchor: monthlyAnchor, after: LocalDate(year: 2024, month: 3, day: 31))
+                == LocalDate(year: 2024, month: 7, day: 31)
+        )
+        #expect(
+            RecurrenceEngine.next(rule: counted, anchor: monthlyAnchor, after: LocalDate(year: 2024, month: 7, day: 31))
+                == nil
+        )
+
+        // next() skips exDates and stops after first non-excluded match on multi-year anchor
+        let anchor = LocalDate(year: 2020, month: 1, day: 1)
+        let dailyEx = Recurrence(
+            freq: .DAILY,
+            interval: 1,
+            exDates: [LocalDate(year: 2026, month: 9, day: 2), LocalDate(year: 2026, month: 9, day: 3)]
+        )
+        #expect(
+            RecurrenceEngine.next(rule: dailyEx, anchor: anchor, after: LocalDate(year: 2026, month: 9, day: 1))
+                == LocalDate(year: 2026, month: 9, day: 4)
+        )
+        #expect(
+            RecurrenceEngine.next(rule: dailyEx, anchor: anchor, after: LocalDate(year: 2019, month: 12, day: 1))
+                == anchor
+        )
+
+        // Empty windows return empty immediately
+        #expect(
+            RecurrenceEngine.dates(
+                rule: dailyEx,
+                anchor: anchor,
+                from: LocalDate(year: 2026, month: 9, day: 10),
+                to: LocalDate(year: 2026, month: 9, day: 5)
+            ).isEmpty
+        )
+        #expect(
+            RecurrenceEngine.dates(
+                rule: dailyEx,
+                anchor: anchor,
+                from: LocalDate(year: 2019, month: 1, day: 1),
+                to: LocalDate(year: 2019, month: 12, day: 31)
+            ).isEmpty
+        )
+        #expect(
+            RecurrenceEngine.dates(
+                rule: Recurrence(freq: .DAILY, until: LocalDate(year: 2026, month: 9, day: 1)),
+                anchor: anchor,
+                from: LocalDate(year: 2026, month: 9, day: 2),
+                to: LocalDate(year: 2026, month: 9, day: 30)
+            ).isEmpty
+        )
+    }
+
     @Test("CourseExpander applies CANCEL and RESCHEDULE exceptions")
     func courseExpanderExceptions() {
         let sem = Semester(id: "s1", name: "Fall", week1Monday: LocalDate(year: 2026, month: 8, day: 31))

@@ -404,6 +404,7 @@ struct TodoEditView: View {
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var showFileImporter: Bool = false
     @State private var isImportingAttachments: Bool = false
+    @State private var existingFiles: Set<String> = []
 
     @FocusState private var focusedField: TodoEditFocusField?
 
@@ -687,19 +688,23 @@ struct TodoEditView: View {
             case .failure:
                 actions.showToast(message: "无法打开所选文件，请检查权限")
             case .success(let urls):
-                guard !urls.isEmpty else { return }
+                guard !urls.isEmpty, !isImportingAttachments else { return }
                 isImportingAttachments = true
                 Task {
+                    defer { isImportingAttachments = false }
                     var imported: [Attachment] = []
                     var failedCount = 0
                     for url in urls {
-                        if let att = TodoAttachmentStore.importFileURL(url) {
+                        if let att = await TodoAttachmentStore.importFileURLAsync(url) {
                             imported.append(att)
                         } else {
                             failedCount += 1
                         }
                     }
                     if !imported.isEmpty {
+                        for att in imported where !att.isImage {
+                            existingFiles.insert(att.file)
+                        }
                         withAnimation(GokeMotion.snappy(policy: performance)) {
                             attachments.append(contentsOf: imported)
                         }
@@ -711,7 +716,6 @@ struct TodoEditView: View {
                                 : "已导入 \(imported.count) 个附件，\(failedCount) 个失败"
                         )
                     }
-                    isImportingAttachments = false
                 }
             }
         }
@@ -719,14 +723,18 @@ struct TodoEditView: View {
             guard !newItems.isEmpty else { return }
             let itemsToLoad = newItems
             photoPickerItems = []
+            guard !isImportingAttachments else { return }
             isImportingAttachments = true
             Task {
+                defer { isImportingAttachments = false }
                 var imported: [Attachment] = []
                 var failedCount = 0
                 for item in itemsToLoad {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
-                        if let attachment = TodoAttachmentStore.importImageData(data, contentType: contentType) {
+                        if let attachment = await TodoAttachmentStore.importImageDataAsync(
+                            data, contentType: contentType)
+                        {
                             imported.append(attachment)
                         } else {
                             failedCount += 1
@@ -747,7 +755,6 @@ struct TodoEditView: View {
                             : "已导入 \(imported.count) 张图片，\(failedCount) 张失败"
                     )
                 }
-                isImportingAttachments = false
             }
         }
         .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
@@ -826,6 +833,16 @@ struct TodoEditView: View {
                 cachedCourseSessions = []
                 courseWeek = nil
             }
+        }
+        .task(id: attachments.filter { !$0.isImage }.map(\.file)) {
+            let currentFiles = attachments.filter { !$0.isImage }
+            guard !currentFiles.isEmpty else {
+                existingFiles = []
+                return
+            }
+            let resolved = await TodoAttachmentStore.existingFilesAsync(for: currentFiles)
+            guard !Task.isCancelled else { return }
+            existingFiles = resolved
         }
     }
 
@@ -1776,7 +1793,7 @@ struct TodoEditView: View {
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
                         Spacer()
-                        if TodoAttachmentStore.fileExists(for: file) {
+                        if existingFiles.contains(file.file) {
                             ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.subheadline)

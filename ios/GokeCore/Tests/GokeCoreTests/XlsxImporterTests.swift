@@ -300,4 +300,125 @@ struct XlsxImporterTests {
         #expect(res.warnings.contains("weeks_exceed:20"))
         #expect(res.value?.maxWeek == 20)
     }
+
+    // MARK: - ZIP Decompression & Entry Limit Safeguards
+
+    private static func appendLE16(_ buf: inout [UInt8], _ value: UInt16) {
+        buf.append(UInt8(value & 0xFF))
+        buf.append(UInt8((value >> 8) & 0xFF))
+    }
+
+    private static func appendLE32(_ buf: inout [UInt8], _ value: UInt32) {
+        buf.append(UInt8(value & 0xFF))
+        buf.append(UInt8((value >> 8) & 0xFF))
+        buf.append(UInt8((value >> 16) & 0xFF))
+        buf.append(UInt8((value >> 24) & 0xFF))
+    }
+
+    private static func makeStoreZip(entries: [(name: String, data: Data)]) -> Data {
+        var body: [UInt8] = []
+        var centralDir: [UInt8] = []
+
+        for (name, data) in entries {
+            let nameBytes = Array(name.utf8)
+            let localOffset = UInt32(body.count)
+            let size = UInt32(data.count)
+
+            // Local file header (30 bytes + name)
+            appendLE32(&body, 0x0403_4B50)
+            appendLE16(&body, 20)  // version needed
+            appendLE16(&body, 0)  // flags
+            appendLE16(&body, 0)  // method: STORE
+            appendLE16(&body, 0)  // mod time
+            appendLE16(&body, 0)  // mod date
+            appendLE32(&body, 0)  // crc32
+            appendLE32(&body, size)
+            appendLE32(&body, size)
+            appendLE16(&body, UInt16(nameBytes.count))
+            appendLE16(&body, 0)  // extra len
+            body.append(contentsOf: nameBytes)
+            body.append(contentsOf: data)
+
+            // Central directory header (46 bytes + name)
+            appendLE32(&centralDir, 0x0201_4B50)
+            appendLE16(&centralDir, 20)  // version made by
+            appendLE16(&centralDir, 20)  // version needed
+            appendLE16(&centralDir, 0)  // flags
+            appendLE16(&centralDir, 0)  // method: STORE
+            appendLE16(&centralDir, 0)  // mod time
+            appendLE16(&centralDir, 0)  // mod date
+            appendLE32(&centralDir, 0)  // crc32
+            appendLE32(&centralDir, size)
+            appendLE32(&centralDir, size)
+            appendLE16(&centralDir, UInt16(nameBytes.count))
+            appendLE16(&centralDir, 0)  // extra len
+            appendLE16(&centralDir, 0)  // comment len
+            appendLE16(&centralDir, 0)  // disk number
+            appendLE16(&centralDir, 0)  // internal attrs
+            appendLE32(&centralDir, 0)  // external attrs
+            appendLE32(&centralDir, localOffset)
+            centralDir.append(contentsOf: nameBytes)
+        }
+
+        let cdOffset = UInt32(body.count)
+        let cdSize = UInt32(centralDir.count)
+        body.append(contentsOf: centralDir)
+
+        // End of Central Directory (22 bytes)
+        appendLE32(&body, 0x0605_4B50)
+        appendLE16(&body, 0)
+        appendLE16(&body, 0)
+        appendLE16(&body, UInt16(entries.count))
+        appendLE16(&body, UInt16(entries.count))
+        appendLE32(&body, cdSize)
+        appendLE32(&body, cdOffset)
+        appendLE16(&body, 0)
+
+        return Data(body)
+    }
+
+    @Test("MiniZipReader rejects archives exceeding max entry count")
+    func rejectsTooManyZipEntries() {
+        let entries = (0...MiniZipReader.maxEntries).map { idx in
+            (name: "media/item\(idx).bin", data: Data([0x01]))
+        }
+        let zip = Self.makeStoreZip(entries: entries)
+        #expect(MiniZipReader.extractXmlEntries(from: zip) == nil)
+        let res = TimetableXlsxImporter.import(data: zip, semester: Self.makeSemester())
+        #expect(res.value == nil)
+        #expect(res.error == "not_xlsx")
+    }
+
+    @Test("MiniZipReader rejects oversized single entry and cumulative byte overflow")
+    func rejectsOversizedAndCumulativeZipEntries() {
+        let singleOversized = Self.makeStoreZip(entries: [
+            (name: "xl/workbook.xml", data: Data(repeating: 0x20, count: MiniZipReader.maxEntryBytes + 1))
+        ])
+        #expect(MiniZipReader.extractXmlEntries(from: singleOversized) == nil)
+
+        // Three 12 MiB entries: each <= 16 MiB maxEntryBytes, cumulative 36 MiB > 32 MiB maxTotalBytes
+        let chunk = Data(repeating: 0x20, count: 12 * 1024 * 1024)
+        let cumulativeOverflow = Self.makeStoreZip(entries: [
+            (name: "xl/workbook.xml", data: chunk),
+            (name: "xl/worksheets/sheet1.xml", data: chunk),
+            (name: "xl/worksheets/sheet2.xml", data: chunk),
+        ])
+        #expect(MiniZipReader.extractXmlEntries(from: cumulativeOverflow) == nil)
+    }
+
+    @Test("DEFLATE decompression enforces maxOutputBytes cap")
+    func deflateRespectsMaxOutputBytes() throws {
+        // Fixed Huffman compressed "Hello, Goke XLSX!" (17 bytes)
+        let fixedDeflateBytes: [UInt8] = [
+            0xF3, 0x48, 0xCD, 0xC9, 0xC9, 0xD7, 0x51, 0x70, 0xCF, 0xCF, 0x4E, 0x55,
+            0x88, 0xF0, 0x09, 0x8E, 0x50, 0x04, 0x00,
+        ]
+        #expect(MiniZipReader.decompressDeflate(Data(fixedDeflateBytes), expectedSize: 17, maxOutputBytes: 16) == nil)
+        #expect(RawDeflateInflater.inflate(fixedDeflateBytes, maxOutputBytes: 16) == nil)
+
+        let exact = try #require(
+            MiniZipReader.decompressDeflate(Data(fixedDeflateBytes), expectedSize: 17, maxOutputBytes: 17)
+        )
+        #expect(String(decoding: exact, as: UTF8.self) == "Hello, Goke XLSX!")
+    }
 }

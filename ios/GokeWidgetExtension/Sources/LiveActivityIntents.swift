@@ -18,12 +18,9 @@ import GokeShared
 
         func perform() async throws -> some IntentResult {
             let container = AppGroupContainer.shared
+            let nowDate = Date()
             let store = try SQLiteStore(path: container.databaseURL.path, deferOpen: false, lowMemory: true)
-            let repo = RepositoryActor(
-                store: store,
-                launchCacheURL: container.launchTimetableCacheFileURL
-            )
-            let snapshot = try await repo.load()
+            let snapshot = try await store.loadWidgetSnapshot(now: nowDate)
             let settings = container.readAppSettings(
                 fallback: container.readWidgetSnapshot()?.settings ?? .default
             )
@@ -38,7 +35,8 @@ import GokeShared
                 settings: settings,
                 kinds: GokeWidgetKind.allScheduleKinds,
                 source: .userMutation,
-                container: container
+                container: container,
+                now: nowDate
             )
             return .result()
         }

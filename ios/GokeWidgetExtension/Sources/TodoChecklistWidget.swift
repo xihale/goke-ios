@@ -29,20 +29,15 @@ struct ToggleWidgetTaskIntent: AppIntent {
         guard !taskId.isEmpty else { return .result() }
         let container = AppGroupContainer.shared
         // Open SQLite with `lowMemory: true` (mmap_size=0, minimal page cache) so we stay safely
-        // under iOS's 30 MB WidgetExtension Jetsam cap, and keep LaunchTimetableCache in sync.
+        // under iOS's 30 MB WidgetExtension Jetsam cap, and query only the single target row by id.
         let store = try SQLiteStore(path: container.databaseURL.path, deferOpen: false, lowMemory: true)
-        let repo = RepositoryActor(
-            store: store,
-            launchCacheURL: container.launchTimetableCacheFileURL
-        )
-        let snapshot = try await repo.load()
-
-        guard let target = snapshot.live().tasks.first(where: { $0.id == taskId }) else {
+        guard let target = try await store.loadTask(id: taskId) else {
             return .result()
         }
 
-        let now = LocalDateTime.now()
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let nowDate = Date()
+        let now = LocalDateTime.fromDate(nowDate)
+        let nowMillis = Int64(nowDate.timeIntervalSince1970 * 1000)
         var changes: [Change] = []
 
         if target.done {
@@ -62,13 +57,28 @@ struct ToggleWidgetTaskIntent: AppIntent {
             createdAt: nowMillis,
             changes: changes
         )
-        try await repo.commit(cs, record: true)
-        await repo.flushLaunchCacheNow()
-        let updated = await repo.snapshot
-        let settings = container.readAppSettings(
-            fallback: container.readWidgetSnapshot()?.settings ?? .default
-        )
+        let upserts = try await store.commitChangeSet(cs, record: true, at: nowMillis)
         container.markExternalMutation(timestampMillis: nowMillis)
+
+        // Patch the existing compact widget-snapshot.json in place when present and fresh,
+        // falling back to a targeted indexed active-record query only when the file is missing or stale.
+        let existingPayload = container.readWidgetSnapshot()
+        let settings = container.readAppSettings(fallback: existingPayload?.settings ?? .default)
+        let updated: AppSnapshot
+        if let existing = existingPayload,
+            abs(nowMillis - existing.generatedAtMillis) <= LaunchTimetableCache.defaultMaxAgeMillis
+        {
+            updated = existing.snapshot
+                .putBatch(upserts)
+                .widgetProjected(now: nowDate)
+        } else {
+            updated = try await store.loadWidgetSnapshot(now: nowDate)
+        }
+
+        if target.blockStart != nil {
+            try? container.writeLaunchTimetableCache(from: updated, now: nowDate)
+        }
+
         let affectedKinds =
             target.courseId != nil
             ? GokeWidgetKind.courseTaskKinds
@@ -78,7 +88,8 @@ struct ToggleWidgetTaskIntent: AppIntent {
             settings: settings,
             kinds: affectedKinds,
             source: .userMutation,
-            container: container
+            container: container,
+            now: nowDate
         )
         await LiveActivityReconciler.shared.reconcile(
             snapshot: updated,

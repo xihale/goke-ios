@@ -799,6 +799,10 @@ enum MiniZipReader {
     private static let centralDirSig: UInt32 = 0x0201_4B50
     private static let eocdSig: UInt32 = 0x0605_4B50
 
+    static let maxEntries = 256
+    static let maxEntryBytes = 16 * 1024 * 1024
+    static let maxTotalBytes = 32 * 1024 * 1024
+
     /// Extracts all `.xml` and `.rels` entries from a ZIP archive.
     static func extractXmlEntries(from data: Data) -> [String: Data]? {
         let bytes = [UInt8](data)
@@ -821,11 +825,13 @@ enum MiniZipReader {
         guard let eocd = eocdOffset else { return nil }
 
         let totalEntries = Int(readUInt16(bytes, at: eocd + 10))
+        guard totalEntries <= maxEntries else { return nil }
         let cdSize = Int(readUInt32(bytes, at: eocd + 12))
         let cdOffset = Int(readUInt32(bytes, at: eocd + 16))
         guard cdOffset >= 0, cdOffset + cdSize <= bytes.count else { return nil }
 
         var result: [String: Data] = [:]
+        var totalDecodedBytes = 0
         var cursor = cdOffset
         for _ in 0..<totalEntries {
             guard cursor + 46 <= bytes.count,
@@ -861,16 +867,29 @@ enum MiniZipReader {
             let localExtraLen = Int(readUInt16(bytes, at: localOffset + 28))
             let payloadStart = localOffset + 30 + localNameLen + localExtraLen
             let payloadEnd = payloadStart + compressedSize
-            guard payloadStart >= 0, payloadEnd <= bytes.count else { return nil }
+            guard payloadStart >= 0, payloadEnd >= payloadStart, payloadEnd <= bytes.count else { return nil }
 
-            let payload = Data(bytes[payloadStart..<payloadEnd])
+            let remainingBytes = maxTotalBytes - totalDecodedBytes
+            let entryLimit = min(maxEntryBytes, remainingBytes)
+
             switch method {
             case 0:  // STORE
+                guard compressedSize <= entryLimit else { return nil }
+                let payload = Data(bytes[payloadStart..<payloadEnd])
+                totalDecodedBytes += payload.count
                 result[name] = payload
             case 8:  // DEFLATE (RFC 1951 raw stream)
-                guard let inflated = decompressDeflate(payload, expectedSize: uncompressedSize) else {
+                let payload = Data(bytes[payloadStart..<payloadEnd])
+                guard
+                    let inflated = decompressDeflate(
+                        payload,
+                        expectedSize: uncompressedSize,
+                        maxOutputBytes: entryLimit
+                    ), inflated.count <= entryLimit
+                else {
                     return nil
                 }
+                totalDecodedBytes += inflated.count
                 result[name] = inflated
             default:
                 continue
@@ -879,13 +898,21 @@ enum MiniZipReader {
         return result
     }
 
-    static func decompressDeflate(_ data: Data, expectedSize: Int) -> Data? {
+    static func decompressDeflate(
+        _ data: Data,
+        expectedSize: Int,
+        maxOutputBytes: Int = maxEntryBytes
+    ) -> Data? {
+        guard maxOutputBytes >= 0 else { return nil }
         #if canImport(Compression)
             if data.isEmpty { return Data() }
-            var dstCapacity = max(expectedSize, data.count * 4, 4096)
-            // Cap at 64 MB to protect against zip bombs
-            let maxCapacity = 64 * 1024 * 1024
-            while dstCapacity <= maxCapacity {
+            if maxOutputBytes == 0 {
+                return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: 0)
+            }
+            let hardCap = maxOutputBytes + 1
+            let hinted = min(max(expectedSize, 0), max(data.count * 16, 65536))
+            var dstCapacity = min(max(hinted, data.count * 4, 4096), hardCap)
+            while true {
                 var dst = [UInt8](repeating: 0, count: dstCapacity)
                 let decodedSize = data.withUnsafeBytes { srcBuf -> Int in
                     guard let srcPtr = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
@@ -901,17 +928,20 @@ enum MiniZipReader {
                     )
                 }
                 if decodedSize > 0 && decodedSize < dstCapacity {
-                    return Data(dst.prefix(decodedSize))
+                    return decodedSize <= maxOutputBytes ? Data(dst.prefix(decodedSize)) : nil
                 }
                 if decodedSize == dstCapacity {
-                    dstCapacity *= 2
+                    if dstCapacity >= hardCap {
+                        return nil
+                    }
+                    dstCapacity = min(dstCapacity * 2, hardCap)
                     continue
                 }
                 break
             }
-            return RawDeflateInflater.inflate([UInt8](data))
+            return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
         #else
-            return RawDeflateInflater.inflate([UInt8](data))
+            return RawDeflateInflater.inflate([UInt8](data), maxOutputBytes: maxOutputBytes)
         #endif
     }
 
@@ -930,7 +960,7 @@ enum MiniZipReader {
 // MARK: - Pure-Swift RFC 1951 Raw DEFLATE Inflater (Cross-Platform Fallback & Linux Support)
 
 enum RawDeflateInflater {
-    private static let maxOutputBytes = 64 * 1024 * 1024
+    private static let defaultMaxOutputBytes = 16 * 1024 * 1024
 
     private static let lengthBase: [Int] = [
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -1063,10 +1093,11 @@ enum RawDeflateInflater {
         HuffmanTree(lengths: [Int](repeating: 5, count: 32))!
     }()
 
-    static func inflate(_ bytes: [UInt8]) -> Data? {
+    static func inflate(_ bytes: [UInt8], maxOutputBytes: Int = defaultMaxOutputBytes) -> Data? {
+        guard maxOutputBytes >= 0 else { return nil }
         var reader = BitReader(data: bytes)
         var out: [UInt8] = []
-        out.reserveCapacity(min(bytes.count * 4, 65536))
+        out.reserveCapacity(min(bytes.count * 4, min(65536, maxOutputBytes)))
 
         var isFinal = false
         while !isFinal {
@@ -1091,7 +1122,15 @@ enum RawDeflateInflater {
                 out.append(contentsOf: literal)
 
             case 1:  // Fixed Huffman
-                guard decodeBlock(reader: &reader, litTree: fixedLitTree, distTree: fixedDistTree, out: &out) else {
+                guard
+                    decodeBlock(
+                        reader: &reader,
+                        litTree: fixedLitTree,
+                        distTree: fixedDistTree,
+                        maxOutputBytes: maxOutputBytes,
+                        out: &out
+                    )
+                else {
                     return nil
                 }
 
@@ -1139,7 +1178,15 @@ enum RawDeflateInflater {
                 else {
                     return nil
                 }
-                guard decodeBlock(reader: &reader, litTree: litTree, distTree: distTree, out: &out) else {
+                guard
+                    decodeBlock(
+                        reader: &reader,
+                        litTree: litTree,
+                        distTree: distTree,
+                        maxOutputBytes: maxOutputBytes,
+                        out: &out
+                    )
+                else {
                     return nil
                 }
 
@@ -1154,6 +1201,7 @@ enum RawDeflateInflater {
         reader: inout BitReader,
         litTree: HuffmanTree,
         distTree: HuffmanTree,
+        maxOutputBytes: Int,
         out: inout [UInt8]
     ) -> Bool {
         while true {

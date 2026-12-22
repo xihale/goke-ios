@@ -82,41 +82,85 @@ public final class GokeIntentBridge {
     }
 }
 
-/// Shared standalone repository helper allowing AppIntents to read/write SQLite safely even in the background.
+/// Shared standalone repository helper allowing AppIntents to read/write SQLite safely in the background
+/// using targeted indexed queries and windowed widget snapshots (without full-table scans).
 enum GokeIntentRepositoryHelper {
-    static func loadSnapshot(container: AppGroupContainer = .shared) async throws -> (
-        RepositoryActor, AppSnapshot, AppSettings
-    ) {
-        let store = try SQLiteStore(path: container.databaseURL.path, lowMemory: true)
-        let repo = RepositoryActor(store: store, launchCacheURL: container.launchTimetableCacheFileURL)
-        let snapshot = try await repo.load()
-        let settings: AppSettings
+    static func readSettings(container: AppGroupContainer = .shared) -> AppSettings {
         if let data = container.userDefaults.data(forKey: AppSettingsStore.storageKey),
             let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
         {
-            settings = decoded
-        } else {
-            settings = .default
+            return decoded
         }
-        return (repo, snapshot, settings)
+        return .default
+    }
+
+    static func loadActiveSnapshot(
+        includeEvents: Bool = true,
+        includeLists: Bool = true,
+        container: AppGroupContainer = .shared,
+        now: Date = Date()
+    ) async throws -> (SQLiteStore, AppSnapshot, AppSettings) {
+        let store = try SQLiteStore(path: container.databaseURL.path, lowMemory: true)
+        let snapshot = try await store.loadWidgetSnapshot(
+            includeEvents: includeEvents,
+            includeLists: includeLists,
+            now: now
+        )
+        let settings = readSettings(container: container)
+        return (store, snapshot, settings)
     }
 
     static func commitAndNotify(
-        repo: RepositoryActor,
+        store: SQLiteStore? = nil,
         changeSet: ChangeSet,
         settings: AppSettings,
-        container: AppGroupContainer = .shared
+        kinds: Set<GokeWidgetKind> = GokeWidgetKind.allScheduleKinds,
+        container: AppGroupContainer = .shared,
+        now: Date = Date()
     ) async throws {
-        try await repo.commit(changeSet, record: true)
-        await repo.flushLaunchCacheNow()
-        let updated = await repo.snapshot
-        container.markExternalMutation()
+        let activeStore: SQLiteStore
+        if let store {
+            activeStore = store
+        } else {
+            activeStore = try SQLiteStore(path: container.databaseURL.path, lowMemory: true)
+        }
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
+        let upserts = try await activeStore.commitChangeSet(changeSet, record: true, at: nowMillis)
+        container.markExternalMutation(timestampMillis: nowMillis)
+
+        let existingPayload = container.readWidgetSnapshot()
+        let updated: AppSnapshot
+        if let existing = existingPayload,
+            abs(nowMillis - existing.generatedAtMillis) <= LaunchTimetableCache.defaultMaxAgeMillis
+        {
+            updated = existing.snapshot
+                .putBatch(upserts)
+                .widgetProjected(now: now)
+        } else {
+            updated = try await activeStore.loadWidgetSnapshot(now: now)
+        }
+
+        let touchesTimetable = upserts.contains { record in
+            switch record {
+            case .semester, .course, .courseException, .event:
+                return true
+            case .task(let t):
+                return t.blockStart != nil
+            case .taskList:
+                return false
+            }
+        }
+        if touchesTimetable {
+            try? container.writeLaunchTimetableCache(from: updated, now: now)
+        }
+
         _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
             snapshot: updated,
             settings: settings,
-            kinds: GokeWidgetKind.allScheduleKinds,
+            kinds: kinds,
             source: .userMutation,
-            container: container
+            container: container,
+            now: now
         )
         await LiveActivityReconciler.shared.reconcile(
             snapshot: updated,
@@ -185,8 +229,9 @@ enum GokeIntentRepositoryHelper {
                 return .result(value: "", dialog: "请提供待办标题。")
             }
 
-            let (repo, _, settings) = try await GokeIntentRepositoryHelper.loadSnapshot()
-            let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+            let settings = GokeIntentRepositoryHelper.readSettings()
+            let nowDate = Date()
+            let nowMillis = Int64(nowDate.timeIntervalSince1970 * 1000)
             let localDue = dueDate.map { LocalDateTime.fromDate($0) }
             let clampedPriority = min(max(priority, 0), 3)
 
@@ -205,7 +250,12 @@ enum GokeIntentRepositoryHelper {
                 createdAt: nowMillis,
                 changes: [.add(after: .task(task))]
             )
-            try await GokeIntentRepositoryHelper.commitAndNotify(repo: repo, changeSet: cs, settings: settings)
+            try await GokeIntentRepositoryHelper.commitAndNotify(
+                changeSet: cs,
+                settings: settings,
+                kinds: GokeWidgetKind.taskKinds,
+                now: nowDate
+            )
             return .result(value: task.id, dialog: "已添加到 Goke：\(trimmed)")
         }
     }
@@ -220,7 +270,10 @@ enum GokeIntentRepositoryHelper {
         public init() {}
 
         public func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-            let (_, snapshot, _) = try await GokeIntentRepositoryHelper.loadSnapshot()
+            let (_, snapshot, _) = try await GokeIntentRepositoryHelper.loadActiveSnapshot(
+                includeEvents: false,
+                includeLists: false
+            )
             let now = LocalDateTime.now()
             guard let nextUp = NextUps.find(snapshot: snapshot, now: now, horizonDays: 7) else {
                 return .result(value: "", dialog: "未来 7 天内没有排课。")

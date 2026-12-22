@@ -108,6 +108,7 @@ public actor SQLiteStore {
                     updated_at INTEGER NOT NULL,
                     deleted_at INTEGER
                 );
+                CREATE INDEX IF NOT EXISTS idx_records_kind_deleted ON records(kind, deleted_at);
                 CREATE TABLE IF NOT EXISTS oplog (
                     id TEXT PRIMARY KEY,
                     created_at INTEGER NOT NULL,
@@ -321,6 +322,263 @@ public actor SQLiteStore {
             }
         }
         return out
+    }
+
+    // MARK: - Targeted Indexed Queries & Commits (Widget / AppIntent Path)
+
+    /// Loads a single record by primary key `id` (`WHERE id = ?`) without scanning the `records` table.
+    public func loadRecord(id: String, includeDeleted: Bool = false) throws -> Record? {
+        let db = try openIfNeeded()
+        var stmt: OpaquePointer?
+        let sql =
+            includeDeleted
+            ? "SELECT kind, json FROM records WHERE id = ? LIMIT 1;"
+            : "SELECT kind, json FROM records WHERE id = ? AND deleted_at IS NULL LIMIT 1;"
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteError.prepareFailed(code: rc, message: Self.errorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        Self.bindText(stmt, 1, id)
+        let step = sqlite3_step(stmt)
+        if step == SQLITE_ROW {
+            return decodeRecordRow(stmt: stmt)
+        } else if step == SQLITE_DONE {
+            return nil
+        } else {
+            throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
+        }
+    }
+
+    /// Loads a single `GokeTask` by primary key `id` without scanning the `records` table.
+    public func loadTask(id: String, includeDeleted: Bool = false) throws -> GokeTask? {
+        guard case .task(let task) = try loadRecord(id: id, includeDeleted: includeDeleted) else {
+            return nil
+        }
+        return task
+    }
+
+    /// Loads live (`deleted_at IS NULL`) records matching exact SQLite `kind` using `idx_records_kind_deleted`.
+    public func loadLiveRecords(kind: String) throws -> [Record] {
+        let db = try openIfNeeded()
+        var stmt: OpaquePointer?
+        let sql = "SELECT kind, json FROM records WHERE kind = ? AND deleted_at IS NULL;"
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteError.prepareFailed(code: rc, message: Self.errorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        Self.bindText(stmt, 1, kind)
+        var out: [Record] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_ROW {
+                if let record = decodeRecordRow(stmt: stmt) {
+                    out.append(record)
+                }
+            } else if step == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
+            }
+        }
+        return out
+    }
+
+    /// Loads live (`deleted_at IS NULL`) records for `entityType` (matching both `syncKind` and `_t` discriminator)
+    /// using `idx_records_kind_deleted`.
+    public func loadLiveRecords(ofType entityType: EntityType) throws -> [Record] {
+        let (primaryKind, legacyKind) = Self.kindNames(for: entityType)
+        let db = try openIfNeeded()
+        var stmt: OpaquePointer?
+        let sql = "SELECT kind, json FROM records WHERE kind IN (?, ?) AND deleted_at IS NULL;"
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteError.prepareFailed(code: rc, message: Self.errorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        Self.bindText(stmt, 1, primaryKind)
+        Self.bindText(stmt, 2, legacyKind)
+        var out: [Record] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_ROW {
+                if let record = decodeRecordRow(stmt: stmt) {
+                    out.append(record)
+                }
+            } else if step == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
+            }
+        }
+        return out
+    }
+
+    /// Loads only active records needed by widgets, Live Activities, and AppIntents using `idx_records_kind_deleted`,
+    /// projecting to the active semester and ±`windowDays` window while streaming rows so soft-deleted and historical
+    /// rows are never retained in memory (and `loadSnapshot` is never called).
+    public func loadWidgetSnapshot(
+        includeEvents: Bool = true,
+        includeLists: Bool = true,
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        windowDays: Int = AppSnapshot.defaultWidgetWindowDays
+    ) throws -> AppSnapshot {
+        let db = try openIfNeeded()
+        let today = LocalDateTime.fromDate(now, in: timeZone).date
+        let windowStart = today.addingDays(-windowDays)
+        let windowEnd = today.addingDays(windowDays)
+
+        let liveSemesters: [Semester] = try loadLiveTyped(db: db, entityType: .SEMESTER)
+        let activeSem = liveSemesters.first(where: \.isCurrent) ?? liveSemesters.first
+
+        let activeCourses: [Course]
+        let activeExceptions: [CourseException]
+        if let activeSem {
+            activeCourses = try loadLiveTyped(db: db, entityType: .COURSE) { (course: Course) in
+                course.semesterId == activeSem.id
+            }
+            let courseIds = Set(activeCourses.map(\.id))
+            if courseIds.isEmpty {
+                activeExceptions = []
+            } else {
+                activeExceptions = try loadLiveTyped(db: db, entityType: .EXCEPTION) { (ex: CourseException) in
+                    courseIds.contains(ex.courseId)
+                }
+            }
+        } else {
+            activeCourses = []
+            activeExceptions = []
+        }
+
+        let activeEvents: [Event]
+        if includeEvents {
+            activeEvents = try loadLiveTyped(db: db, entityType: .EVENT) { (ev: Event) in
+                AppSnapshot.isWidgetRelevantEvent(ev, windowStart: windowStart, windowEnd: windowEnd)
+            }
+        } else {
+            activeEvents = []
+        }
+
+        let activeTasks: [GokeTask] = try loadLiveTyped(db: db, entityType: .TASK) { (task: GokeTask) in
+            AppSnapshot.isWidgetRelevantTask(task, windowStart: windowStart, windowEnd: windowEnd)
+        }
+
+        let activeLists: [TaskList]
+        if includeLists {
+            activeLists = try loadLiveTyped(db: db, entityType: .LIST)
+        } else {
+            activeLists = []
+        }
+
+        return AppSnapshot(
+            semesters: activeSem.map { [$0] } ?? [],
+            courses: activeCourses,
+            exceptions: activeExceptions,
+            events: activeEvents,
+            tasks: activeTasks,
+            lists: activeLists
+        )
+    }
+
+    /// Commits a targeted `ChangeSet` directly to SQLite (upserting stamped records and recording an `OpRow`
+    /// in `oplog` when `record == true`) without loading the full database into memory.
+    /// Returns the stamped records that were persisted.
+    @discardableResult
+    public func commitChangeSet(
+        _ changeSet: ChangeSet,
+        record: Bool = true,
+        at timestamp: Int64? = nil,
+        trimOpsKeep: Int? = nil
+    ) throws -> [Record] {
+        guard !changeSet.isEmpty else { return [] }
+        let at = timestamp ?? changeSet.createdAt
+        let upserts = changeSet.stampedUpserts(at: at)
+        let op: OpRow?
+        if record {
+            op = OpRow(
+                id: changeSet.id,
+                createdAt: at,
+                description: changeSet.description,
+                source: changeSet.source.rawValue,
+                json: try changeSet.toJSON(),
+                undoneAt: nil
+            )
+        } else {
+            op = nil
+        }
+        try write(upserts: upserts, op: op, trimOpsKeep: trimOpsKeep)
+        return upserts
+    }
+
+    private func decodeRecordRow(stmt: OpaquePointer) -> Record? {
+        guard let ptr = sqlite3_column_blob(stmt, 1) else { return nil }
+        let byteCount = Int(sqlite3_column_bytes(stmt, 1))
+        guard byteCount > 0 else { return nil }
+        let data = Data(
+            bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr),
+            count: byteCount,
+            deallocator: .none
+        )
+        let kind = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+        return try? Record.decodeDirect(kind: kind, from: data, using: decoder)
+    }
+
+    private func loadLiveTyped<T: Decodable>(
+        db: OpaquePointer,
+        entityType: EntityType,
+        where predicate: ((T) -> Bool)? = nil
+    ) throws -> [T] {
+        let (primaryKind, legacyKind) = Self.kindNames(for: entityType)
+        var stmt: OpaquePointer?
+        let sql = "SELECT json FROM records WHERE kind IN (?, ?) AND deleted_at IS NULL;"
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteError.prepareFailed(code: rc, message: Self.errorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        Self.bindText(stmt, 1, primaryKind)
+        Self.bindText(stmt, 2, legacyKind)
+        var out: [T] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_ROW {
+                guard let ptr = sqlite3_column_blob(stmt, 0) else { continue }
+                let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+                guard byteCount > 0 else { continue }
+                let data = Data(
+                    bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr),
+                    count: byteCount,
+                    deallocator: .none
+                )
+                if let value = try? decoder.decode(T.self, from: data) {
+                    if let predicate {
+                        if predicate(value) {
+                            out.append(value)
+                        }
+                    } else {
+                        out.append(value)
+                    }
+                }
+            } else if step == SQLITE_DONE {
+                break
+            } else {
+                throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
+            }
+        }
+        return out
+    }
+
+    private static func kindNames(for entityType: EntityType) -> (String, String) {
+        switch entityType {
+        case .SEMESTER: return ("Semester", "semester")
+        case .COURSE: return ("Course", "course")
+        case .EXCEPTION: return ("CourseException", "courseException")
+        case .EVENT: return ("Event", "event")
+        case .TASK: return ("Task", "task")
+        case .LIST: return ("TaskList", "taskList")
+        }
     }
 
     /// Transactional batch write of record upserts, deletes, oplog row, undone marker, purged tombstones,
