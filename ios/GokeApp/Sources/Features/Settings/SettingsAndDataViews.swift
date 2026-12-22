@@ -205,6 +205,7 @@ public struct AppearanceSettingsView: View {
     public var body: some View {
         Form {
             darkModeSection
+            timetableStyleSection
         }
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
@@ -212,6 +213,26 @@ public struct AppearanceSettingsView: View {
         .gokeDetailScreen(title: "外观")
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
+        }
+    }
+
+    private var timetableStyleSummary: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
+    private var timetableStyleSection: some View {
+        Section {
+            NavigationLink(value: GokeRoute.timetableStyle) {
+                LabeledContent("课表样式", value: timetableStyleSummary)
+            }
+        } header: {
+            Text("课表")
+        } footer: {
+            Text("自定义课表背景图、卡片透明度、圆角、行高与网格显示，并同步至本周课表小组件。")
         }
     }
 

@@ -17,7 +17,17 @@ struct WeeklyTimetableWidget: Widget {
         ) { entry in
             WeeklyTimetableWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    entry.theme.paper
+                    let cardStyle = entry.settings.timetableCardStyle.normalized()
+                    ZStack {
+                        entry.theme.paper
+                        if cardStyle.hasWallpaper {
+                            TimetableWallpaperLayer(
+                                style: cardStyle,
+                                scrimColor: entry.theme.paper,
+                                forWidget: true
+                            )
+                        }
+                    }
                 }
                 .widgetPreferredColorScheme(entry.settings.darkMode)
         }
@@ -36,6 +46,7 @@ private struct WeeklyTimetableWidgetView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     private var theme: GokeTheme { entry.theme }
+    private var cardStyle: TimetableCardStyle { entry.settings.timetableCardStyle.normalized() }
     private var isAccented: Bool { WidgetFormat.isAccentedMode(renderingMode) }
 
     var body: some View {
@@ -159,14 +170,33 @@ private struct WeeklyTimetableWidgetView: View {
             ZStack(alignment: .topLeading) {
                 if isToday {
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(isAccented ? Color.primary.opacity(0.06) : theme.accentContainer.opacity(0.24))
+                        .fill(
+                            isAccented
+                                ? Color.primary.opacity(0.06)
+                                : theme.accentContainer.opacity(cardStyle.hasWallpaper ? 0.22 : 0.24)
+                        )
                 } else {
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(isAccented ? Color.clear : theme.surface.opacity(0.5))
+                        .fill(
+                            isAccented
+                                ? Color.clear
+                                : theme.surface.opacity(cardStyle.hasWallpaper ? 0.24 : 0.5)
+                        )
+                }
+
+                // Optional per-period gridlines when enabled in TimetableCardStyle
+                let rows = max(1, periodCount)
+                if cardStyle.showGridLines && rows > 1 {
+                    ForEach(1..<rows, id: \.self) { row in
+                        let y = (CGFloat(row) / CGFloat(rows)) * geo.size.height
+                        Rectangle()
+                            .fill(isAccented ? Color.primary.opacity(0.10) : theme.outlineVariant.opacity(0.32))
+                            .frame(height: 0.5)
+                            .offset(y: y)
+                    }
                 }
 
                 // Subtle morning/afternoon/evening dividers for spatial time-of-day anchor
-                let rows = max(1, periodCount)
                 ForEach([4, 9].filter { $0 < rows }, id: \.self) { splitRow in
                     let y = (CGFloat(splitRow) / CGFloat(rows)) * geo.size.height
                     Rectangle()
@@ -204,7 +234,7 @@ private struct WeeklyTimetableWidgetView: View {
         let pillColor: Color = if isAccented {
             Color.primary.opacity(resolved.isFinished ? 0.14 : 0.34)
         } else {
-            pair.barColor.opacity(resolved.isFinished ? 0.32 : 0.78)
+            pair.barColor.opacity((resolved.isFinished ? 0.32 : 0.78) * cardStyle.cardOpacity)
         }
 
         RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -235,7 +265,10 @@ private struct WeeklyTimetableWidgetView: View {
         let y = min(max(0, CGFloat(slot.normalizedY) * containerSize.height + 0.75), max(0, containerSize.height - 6))
         let rawHeight = max(10, CGFloat(slot.normalizedHeight) * containerSize.height - 1.5)
         let height = max(6, min(rawHeight, max(6, containerSize.height - y)))
-        let corner: CGFloat = family == .systemLarge ? 6 : 5
+        let baseCorner: CGFloat = family == .systemLarge ? 6 : 5
+        let corner: CGFloat = cardStyle.isDefault
+            ? baseCorner
+            : min(CGFloat(cardStyle.cornerRadius) * 0.55, min(width, height) * 0.45)
 
         let resolved = resolveSlotPresentation(slot)
         let pair = theme.courseColor(index: resolved.colorIndex)
@@ -246,7 +279,7 @@ private struct WeeklyTimetableWidgetView: View {
 
         let isLarge = family == .systemLarge
         let showText = height >= 13
-        let showRoom = isLarge && !resolved.room.isEmpty && height >= 34
+        let showRoom = cardStyle.showRoom && isLarge && !resolved.room.isEmpty && height >= 34
         let titleLineLimit: Int = if isLarge && !showRoom && height >= 44 {
             3
         } else {
@@ -285,8 +318,17 @@ private struct WeeklyTimetableWidgetView: View {
                             .strokeBorder(Color.primary.opacity(resolved.isFinished ? 0.14 : 0.28), lineWidth: 0.75)
                     )
             } else {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(pair.surfaceColor(isFinished: resolved.isFinished))
+                let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+                shape
+                    .fill(pair.surfaceColor(isFinished: resolved.isFinished).opacity(cardStyle.cardOpacity))
+                    .overlay {
+                        if cardStyle.borderWidth >= 0.1 {
+                            shape.strokeBorder(
+                                pair.foreground.opacity(0.36),
+                                lineWidth: max(0.5, CGFloat(cardStyle.borderWidth) * 0.7)
+                            )
+                        }
+                    }
             }
         }
         .overlay {
