@@ -12,6 +12,7 @@ import UIKit
 struct RootTabView: View {
     private let screens: GokeRootScreensWiring
 
+    @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
@@ -36,6 +37,14 @@ struct RootTabView: View {
     /// or the app update prompt) is presented and hosts its own toast.
     private var tabsCoveredBySheet: Bool {
         router.activeSheet != nil || quickAddHandoffDraft != nil || updateManager.isSheetPresented
+    }
+
+    private var shouldShowTelemetryNotice: Bool {
+        container.isHydrated && !settingsStore.settings.telemetryNoticeSeen && !tabsCoveredBySheet
+    }
+
+    private var shouldRunAutoUpdateCheck: Bool {
+        container.isHydrated && settingsStore.settings.telemetryNoticeSeen
     }
 
     /// Defers `AppUpdateSheet` while another root sheet is active so SwiftUI never collides two sheets.
@@ -78,6 +87,22 @@ struct RootTabView: View {
             isSelectedTab: router.selectedTab == tab,
             isMounted: isTabMounted(tab),
             isToastActive: router.selectedTab == tab && !tabsCoveredBySheet,
+            showTelemetryNotice: router.selectedTab == tab && shouldShowTelemetryNotice,
+            onKeepTelemetry: {
+                settingsStore.update {
+                    $0.telemetryEnabled = true
+                    $0.telemetryNoticeSeen = true
+                }
+                Task {
+                    await container.maybePingTelemetryDaily()
+                }
+            },
+            onDisableTelemetry: {
+                settingsStore.update {
+                    $0.telemetryEnabled = false
+                    $0.telemetryNoticeSeen = true
+                }
+            },
             root: root
         )
     }
@@ -172,7 +197,8 @@ struct RootTabView: View {
             visitedTabs.insert(router.selectedTab)
             wireFeedbackPreferences()
         }
-        .task {
+        .task(id: shouldRunAutoUpdateCheck) {
+            guard shouldRunAutoUpdateCheck else { return }
             await updateManager.checkOnLaunchIfNeeded()
         }
         .sheet(isPresented: updateSheetBinding) {
@@ -221,12 +247,16 @@ private struct GokeTabNavigationHost<Root: View>: View {
     let isSelectedTab: Bool
     let isMounted: Bool
     let isToastActive: Bool
+    let showTelemetryNotice: Bool
+    let onKeepTelemetry: () -> Void
+    let onDisableTelemetry: () -> Void
     @ViewBuilder let root: () -> Root
 
     @Environment(\.gokeTheme) private var theme
     @Namespace private var zoomNamespace
 
     private var shouldHideTabBar: Bool { !path.isEmpty }
+    private var isTelemetryBannerVisible: Bool { showTelemetryNotice && !shouldHideTabBar }
 
     var body: some View {
         // Keep the lightweight NavigationStack shell mounted per tab so cold deep-links onto
@@ -259,8 +289,62 @@ private struct GokeTabNavigationHost<Root: View>: View {
             }
         }
         #endif
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isTelemetryBannerVisible {
+                TelemetryNoticeBanner(
+                    onKeep: onKeepTelemetry,
+                    onDisable: onDisableTelemetry
+                )
+                .frame(maxWidth: 560)
+                .padding(.horizontal, GokeSpacing.lg)
+                .padding(.vertical, GokeSpacing.sm)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(GokeMotion.snappy, value: isTelemetryBannerVisible)
         .gokeToastHost(isActive: isToastActive)
         .environment(\.gokeZoomNamespace, zoomNamespace)
+    }
+}
+
+private struct TelemetryNoticeBanner: View {
+    let onKeep: () -> Void
+    let onDisable: () -> Void
+
+    @Environment(\.gokeTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+            Text("匿名活跃统计说明")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+
+            Text("工课默认开启每日匿名活跃统计（仅含平台、渠道、版本号与系统版本，不含设备 ID 与个人数据），可随时在「我的 → 关于」中调整。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: GokeSpacing.sm) {
+                Spacer(minLength: 0)
+
+                Button("关闭统计", action: onDisable)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                Button("知道了，保持开启", action: onKeep)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(theme.accent)
+            }
+        }
+        .padding(GokeSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
     }
 }
 

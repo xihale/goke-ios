@@ -2525,8 +2525,56 @@ public struct ReliabilityView: View {
     @State private var eventKitAuth: EventKitAuthorizationState = .notDetermined
     @State private var liveActivitiesEnabled: Bool = false
     @State private var activeLiveCourseId: String?
-    @State private var bgRefreshUnavailableReason: String?
-    @State private var bgRefreshSubmitDenied: Bool = false
+    private enum BackgroundRefreshDiagnosticState: Equatable {
+        case available
+        case denied
+        case restricted
+        case taskNotPermitted
+        case unknown
+
+        var detail: String {
+            switch self {
+            case .available:
+                "已开启 · 支持课前提醒续期与小组件校准"
+            case .denied:
+                "已关闭，请在「设置 → 通用 → 后台 App 刷新」中为 Goke 开启"
+            case .restricted:
+                "当前受低电量模式或系统策略限制，关闭低电量模式或检查「屏幕使用时间」后可恢复"
+            case .taskNotPermitted:
+                "系统拒绝了后台任务提交（常见于自签重签权限受限或低电量模式）。前台打开、课前本地通知和小组件时间线仍可正常使用。"
+            case .unknown:
+                "状态未知，请在系统设置中检查"
+            }
+        }
+
+        var statusText: String {
+            switch self {
+            case .available: "正常"
+            case .denied: "未开启"
+            case .restricted: "受限"
+            case .taskNotPermitted: "自签受限"
+            case .unknown: "未知"
+            }
+        }
+
+        var status: DiagnosticStatus {
+            switch self {
+            case .available: .ok
+            case .denied, .restricted, .unknown: .warning
+            case .taskNotPermitted: .neutral
+            }
+        }
+
+        var actionTitle: String? {
+            switch self {
+            case .available: "重新提交"
+            case .denied, .unknown: "去设置"
+            case .restricted, .taskNotPermitted: nil
+            }
+        }
+    }
+
+    @State private var bgRefreshState: BackgroundRefreshDiagnosticState = .available
     @State private var plannedReminderCount: Int = 0
     @State private var widgetSnapshotMillis: Int64?
     @State private var showDiagnosticSheet: Bool = false
@@ -2581,7 +2629,7 @@ public struct ReliabilityView: View {
     }
 
     private var summarySection: some View {
-        let bgRefreshHealthy = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
+        let bgRefreshHealthy = bgRefreshState == .available
         let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && container.bootstrapError == nil
         return Section {
             HStack(spacing: 14) {
@@ -2691,39 +2739,27 @@ public struct ReliabilityView: View {
                 }
             }
 
-            let bgOk = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
-            let bgDetail: String = if let reason = bgRefreshUnavailableReason {
-                reason
-            } else if bgRefreshSubmitDenied {
-                "系统拒绝提交后台任务（请检查后台刷新、低电量模式或自签权限）"
-            } else {
-                "已开启 · 支持课前提醒续期与小组件校准"
-            }
-            let bgStatusText: String = if bgRefreshUnavailableReason != nil {
-                "未开启"
-            } else if bgRefreshSubmitDenied {
-                "未授权"
-            } else {
-                "正常"
-            }
             diagnosticRow(
                 title: "后台 App 刷新",
-                detail: bgDetail,
-                statusText: bgStatusText,
-                status: bgOk ? .ok : .warning,
-                actionTitle: bgOk ? "重新提交" : "去设置"
+                detail: bgRefreshState.detail,
+                statusText: bgRefreshState.statusText,
+                status: bgRefreshState.status,
+                actionTitle: bgRefreshState.actionTitle
             ) {
-                if bgOk {
+                switch bgRefreshState {
+                case .available:
                     container.scheduleBackgroundRefresh()
                     Task {
                         try? await Task.sleep(for: .milliseconds(300))
                         await runDiagnostics()
                         actions.showToast(
-                            message: bgRefreshSubmitDenied ? "系统拒绝提交后台任务" : "已重新提交后台刷新"
+                            message: bgRefreshState == .taskNotPermitted ? "系统拒绝提交后台任务" : "已重新提交后台刷新"
                         )
                     }
-                } else {
+                case .denied, .unknown:
                     SettingsUIHelpers.openAppSettings()
+                case .restricted, .taskNotPermitted:
+                    break
                 }
             }
         }
@@ -2985,21 +3021,21 @@ public struct ReliabilityView: View {
         eventKitAuth = await container.eventKitBridge.authorizationStatus()
         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+        let submitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         #if canImport(UIKit)
         switch UIApplication.shared.backgroundRefreshStatus {
         case .available:
-            bgRefreshUnavailableReason = nil
+            bgRefreshState = submitDenied ? .taskNotPermitted : .available
         case .denied:
-            bgRefreshUnavailableReason = "已关闭，请在「设置 → 通用 → 后台 App 刷新」中为 Goke 开启"
+            bgRefreshState = .denied
         case .restricted:
-            bgRefreshUnavailableReason = "受低电量模式或系统策略限制"
+            bgRefreshState = .restricted
         @unknown default:
-            bgRefreshUnavailableReason = "状态未知，请在系统设置中检查"
+            bgRefreshState = .unknown
         }
         #else
-        bgRefreshUnavailableReason = nil
+        bgRefreshState = submitDenied ? .taskNotPermitted : .available
         #endif
-        bgRefreshSubmitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         plannedReminderCount = container.reminderScheduler.planReminders(
             snapshot: container.snapshot,
             settings: settingsStore.settings
