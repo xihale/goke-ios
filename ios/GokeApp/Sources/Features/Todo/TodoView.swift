@@ -388,7 +388,8 @@ struct TodoView: View {
     }
 
     var body: some View {
-        _ = clockTick
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = clockTick
         let now = LocalDateTime.now()
         let nowMinute = LocalDateTime(
             date: now.date,

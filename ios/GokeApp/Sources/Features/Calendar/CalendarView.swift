@@ -335,7 +335,8 @@ struct CalendarView: View {
     }
 
     var body: some View {
-        _ = minuteBucket
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = minuteBucket
         let live = container.liveSnapshot
         let grid = resolvedGrid(for: pageOffset)
         let now = cachedNow
