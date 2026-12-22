@@ -176,7 +176,8 @@ public actor TelemetryClient {
             summary: String(Self.sanitizeSensitiveText(report.summary).prefix(300)),
             detail: String(Self.sanitizeSensitiveText(report.detail).prefix(Self.maxUploadDetailChars)),
             fatal: report.fatal,
-            note: String(Self.sanitizeSensitiveText(report.note.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(500))
+            note: String(
+                Self.sanitizeSensitiveText(report.note.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(500))
         )
         guard let body = try? encoder.encode(payload) else { return .failed }
 

@@ -5,7 +5,7 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - TodoEditDraft
@@ -154,7 +154,8 @@ private final class TodoEditDerivedCacheBox {
             return (cachedParsedTitle, cachedTokenSpans)
         }
         let parsed = QuickAddParser.parse(title, now: nowMinute, config: config)
-        let spans = isUntouchedDatelessExisting
+        let spans =
+            isUntouchedDatelessExisting
             ? []
             : QuickAddParser.tokenRanges(in: title, tokens: parsed.tokens)
         cachedParseKey = key
@@ -205,9 +206,9 @@ private final class TodoEditDerivedCacheBox {
         preservedRepeatExDates: Set<LocalDate>
     ) -> [ScheduleConflictItem] {
         guard let wp = effectiveWhen,
-              let blockStartDT = wp.resolvedBlockStart,
-              let duration = wp.resolvedBlockMinutes,
-              duration > 0
+            let blockStartDT = wp.resolvedBlockStart,
+            let duration = wp.resolvedBlockMinutes,
+            duration > 0
         else {
             cachedConflictKey = nil
             cachedConflicts = []
@@ -277,7 +278,8 @@ private final class TodoEditDerivedCacheBox {
                             id: "c:\(occ.id)",
                             date: occ.date,
                             title: occ.course.name,
-                            timeRange: "\(TodoDateFormatter.hhmm(occ.start.time))–\(TodoDateFormatter.hhmm(occ.end.time))",
+                            timeRange:
+                                "\(TodoDateFormatter.hhmm(occ.start.time))–\(TodoDateFormatter.hhmm(occ.end.time))",
                             isCourse: true
                         )
                     )
@@ -531,7 +533,6 @@ struct TodoEditView: View {
         }
         return !isUntouchedDatelessExisting && parsed.remindPersistent
     }
-
 
     var body: some View {
         if isSheet {
@@ -857,7 +858,8 @@ struct TodoEditView: View {
                         Button {
                             toggleExistingCompletionImmediately(task: existing, now: ctx.now)
                         } label: {
-                            let ringColor = isDone
+                            let ringColor =
+                                isDone
                                 ? theme.accent
                                 : (theme.priorityColor(priority) ?? theme.muted)
                             Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
@@ -1199,7 +1201,8 @@ struct TodoEditView: View {
         case 1: return "明天 · \(date.month)月\(date.day)日"
         case 2: return "后天 · \(date.month)月\(date.day)日"
         default:
-            let base = date.year == today.year
+            let base =
+                date.year == today.year
                 ? "\(date.month)月\(date.day)日"
                 : "\(date.year)/\(date.month)/\(date.day)"
             return "\(base) · \(weekday)"
@@ -1368,7 +1371,8 @@ struct TodoEditView: View {
     /// `-1` = no reminder, `-2` = several reminders already configured (kept as-is).
     private func remindOptions(_ ctx: EditContext) -> [RemindOption] {
         let hasTime = ctx.effectiveWhen?.start != nil || dueBeforeNextClass
-        let presets: [Int] = hasTime
+        let presets: [Int] =
+            hasTime
             ? [0, 5, 10, 15, 30, 60, 1440]
             : [0, 780, 1440, 2880, 4320, 10080]
         var options = [RemindOption(minutes: -1, label: "无")]
@@ -1470,7 +1474,8 @@ struct TodoEditView: View {
                 Picker(selection: courseBinding(ctx)) {
                     Text("无").tag("")
                     if let id = courseId, ctx.selectedCourse == nil,
-                       let course = ctx.live.courses.first(where: { $0.id == id }) {
+                        let course = ctx.live.courses.first(where: { $0.id == id })
+                    {
                         Text(course.name).tag(id)
                     }
                     ForEach(ctx.courses) { course in
@@ -1597,7 +1602,8 @@ struct TodoEditView: View {
         let availableTags = ctx.existingTagPool.filter { tag in
             !tags.contains { $0.localizedCaseInsensitiveCompare(tag) == .orderedSame }
         }
-        let canAddNewTag = !newTagText
+        let canAddNewTag =
+            !newTagText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^@+", with: "", options: .regularExpression)
             .isEmpty
@@ -1992,7 +1998,7 @@ struct TodoEditView: View {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         #if canImport(UIKit)
-        UIPasteboard.general.string = trimmed
+            UIPasteboard.general.string = trimmed
         #endif
         actions.showToast(message: "已复制标题")
     }
@@ -2119,7 +2125,8 @@ struct TodoEditView: View {
     }
 
     private func addTag() {
-        let trimmed = newTagText
+        let trimmed =
+            newTagText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^@+", with: "", options: .regularExpression)
         guard !trimmed.isEmpty else { return }
@@ -2149,7 +2156,8 @@ struct TodoEditView: View {
 
     private func saveTask(shouldDismiss: Bool) {
         // Flush any uncommitted newTagText automatically before saving!
-        let pendingTag = newTagText
+        let pendingTag =
+            newTagText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2216,8 +2224,9 @@ struct TodoEditView: View {
         // Auto-create pending #listName if transferred from QuickAdd
         var resolvedListId = listId
         if resolvedListId == nil,
-           let rawListName = pendingListName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawListName.isEmpty {
+            let rawListName = pendingListName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !rawListName.isEmpty
+        {
             let newList = TaskList(
                 name: rawListName,
                 colorIndex: (container.liveSnapshot.lists.count + 1) % max(theme.courseColors.count, 1),
@@ -2325,7 +2334,8 @@ struct TodoEditView: View {
         }
 
         // Reconcile subtasks atomically
-        let existingSubtasks = existingTask.map { TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: $0.id) } ?? []
+        let existingSubtasks =
+            existingTask.map { TaskLogic.subtasks(container.liveSnapshot.tasks, parentId: $0.id) } ?? []
         let keptIds = Set(finalSubtasks.map(\.id))
         for removed in existingSubtasks where !keptIds.contains(removed.id) {
             changes.append(.remove(before: .task(removed)))
@@ -2430,7 +2440,7 @@ struct TodoEditView: View {
 
     private func courseSessionOptions(courseId: String, live: AppSnapshot) -> [CourseOccurrence] {
         guard let semester = live.currentSemester,
-              let course = live.courses.first(where: { $0.id == courseId && $0.deletedAt == nil })
+            let course = live.courses.first(where: { $0.id == courseId && $0.deletedAt == nil })
         else { return [] }
         return course.weeks.sorted().compactMap { w in
             CourseExpander.occurrence(
@@ -2536,7 +2546,9 @@ struct MorningTidySheet: View {
             .onChange(of: overdue.isEmpty) { _, isEmpty in
                 if isEmpty && sawNonEmpty { dismiss() }
             }
-            .confirmationDialog("放弃全部 \(overdue.count) 条逾期待办？", isPresented: $showDropAllConfirm, titleVisibility: .visible) {
+            .confirmationDialog(
+                "放弃全部 \(overdue.count) 条逾期待办？", isPresented: $showDropAllConfirm, titleVisibility: .visible
+            ) {
                 Button("全部不做了", role: .destructive) {
                     dropAll(overdue)
                 }
@@ -2608,7 +2620,9 @@ struct MorningTidySheet: View {
         .padding(.vertical, 4)
     }
 
-    private func tidyInlineAction(_ title: String, tint: Color, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func tidyInlineAction(_ title: String, tint: Color, disabled: Bool, action: @escaping () -> Void)
+        -> some View
+    {
         Button(title, action: action)
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -2809,10 +2823,12 @@ struct RescheduleTaskSheet: View {
                                         .font(.headline)
                                         .lineLimit(2)
                                     if let due = single.due {
-                                        Text("当前：\(TodoDateFormatter.dueLabel(due: due, hasTime: single.dueHasTime, now: now))")
-                                            .font(.caption)
-                                            .monospacedDigit()
-                                            .foregroundStyle(.secondary)
+                                        Text(
+                                            "当前：\(TodoDateFormatter.dueLabel(due: due, hasTime: single.dueHasTime, now: now))"
+                                        )
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
                                     }
                                 }
                             } else {
@@ -2826,10 +2842,18 @@ struct RescheduleTaskSheet: View {
                             if tasks.contains(where: \.dueHasTime) {
                                 Toggle("保留时间", isOn: $preserveTime)
                             }
-                            presetRow(tasks: tasks, title: "今天", subtitle: TodoDateFormatter.shortDate(today), icon: "sun.max", date: today, now: now)
-                            presetRow(tasks: tasks, title: "明天", subtitle: TodoDateFormatter.shortDate(today.addingDays(1)), icon: "sunrise", date: today.addingDays(1), now: now)
-                            presetRow(tasks: tasks, title: "本周末", subtitle: TodoDateFormatter.shortDate(saturday), icon: "calendar", date: saturday, now: now)
-                            presetRow(tasks: tasks, title: "下周一", subtitle: TodoDateFormatter.shortDate(nextMonday), icon: "arrow.right.circle", date: nextMonday, now: now)
+                            presetRow(
+                                tasks: tasks, title: "今天", subtitle: TodoDateFormatter.shortDate(today),
+                                icon: "sun.max", date: today, now: now)
+                            presetRow(
+                                tasks: tasks, title: "明天", subtitle: TodoDateFormatter.shortDate(today.addingDays(1)),
+                                icon: "sunrise", date: today.addingDays(1), now: now)
+                            presetRow(
+                                tasks: tasks, title: "本周末", subtitle: TodoDateFormatter.shortDate(saturday),
+                                icon: "calendar", date: saturday, now: now)
+                            presetRow(
+                                tasks: tasks, title: "下周一", subtitle: TodoDateFormatter.shortDate(nextMonday),
+                                icon: "arrow.right.circle", date: nextMonday, now: now)
                             Button {
                                 applyDate(tasks: tasks, targetDate: nil, now: now)
                             } label: {
@@ -2982,7 +3006,8 @@ struct RescheduleTaskSheet: View {
             }
         }
 
-        let desc = tasks.count == 1
+        let desc =
+            tasks.count == 1
             ? "调整「\(tasks[0].title)」截止日期"
             : "批量调整 \(tasks.count) 项待办日期"
         let cs = ChangeSet(
@@ -3023,7 +3048,8 @@ struct RescheduleTaskSheet: View {
             changes: changes
         )
         Task {
-            let ok = await actions.commit(cs, label: tasks.count == 1 ? "已放弃「\(tasks[0].title)」" : "已放弃 \(tasks.count) 项待办")
+            let ok = await actions.commit(
+                cs, label: tasks.count == 1 ? "已放弃「\(tasks[0].title)」" : "已放弃 \(tasks.count) 项待办")
             if ok {
                 onCompleted?()
                 dismiss()
@@ -3207,7 +3233,8 @@ private struct TodoCustomRepeatSheet: View {
                             Button {
                                 draftUntil = semesterEnd.atTime(LocalTime(hour: 12, minute: 0)).toDate()
                             } label: {
-                                Label("至本学期末（\(TodoDateFormatter.shortDate(semesterEnd))）", systemImage: "graduationcap")
+                                Label(
+                                    "至本学期末（\(TodoDateFormatter.shortDate(semesterEnd))）", systemImage: "graduationcap")
                             }
                         }
                         DatePicker("截止日期", selection: $draftUntil, displayedComponents: .date)

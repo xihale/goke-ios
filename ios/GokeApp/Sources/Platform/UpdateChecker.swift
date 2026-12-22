@@ -334,12 +334,14 @@ public actor GokeUpdateChecker {
             return GokeSemVer.isNewer(rel.tagName, than: currentVersion)
         }
 
-        guard let best = eligible.max(by: { lhs, rhs in
-            guard let lv = GokeSemVer.parse(lhs.tagName), let rv = GokeSemVer.parse(rhs.tagName) else {
-                return false
-            }
-            return lv < rv
-        }) else {
+        guard
+            let best = eligible.max(by: { lhs, rhs in
+                guard let lv = GokeSemVer.parse(lhs.tagName), let rv = GokeSemVer.parse(rhs.tagName) else {
+                    return false
+                }
+                return lv < rv
+            })
+        else {
             return .upToDate
         }
 
@@ -372,7 +374,8 @@ public actor GokeUpdateChecker {
         guard let latestSem = GokeSemVer.parse(latestVersion) else {
             return fallback?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let between = changelog
+        let between =
+            changelog
             .filter { rel in
                 guard rel.draft != true else { return false }
                 if rel.prerelease == true && !allowPrerelease { return false }

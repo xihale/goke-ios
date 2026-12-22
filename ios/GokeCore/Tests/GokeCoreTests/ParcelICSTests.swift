@@ -58,7 +58,8 @@ struct ParcelICSTests {
 
         // Course-only ICS detection & import
         let courseSnap = AppSnapshot(semesters: [sem], courses: [course])
-        let courseIcs = ICSCodec.write(snapshot: courseSnap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000)
+        let courseIcs = ICSCodec.write(
+            snapshot: courseSnap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000)
         let courseCal = ICSCodec.parse(courseIcs, targetZone: ICSCodec.shanghaiTimeZone).value!
         #expect(ICSCodec.looksLikeTimetable(courseCal))
         let importedCourses = ICSCodec.toCourses(courseCal, semester: sem, now: 1000).value!
@@ -78,31 +79,31 @@ struct ParcelICSTests {
         #expect(decoded == bundle)
 
         let legacyJson = """
-        {
-          "app": "mintcal-web",
-          "exportedAt": "2026-10-01T08:00:00Z",
-          "records": [
             {
-              "_t": "taskList",
-              "id": "list-1",
-              "name": "收件箱",
-              "colorIndex": 1,
-              "sort": 0,
-              "updatedAt": 50,
-              "deletedAt": null,
-              "userId": null
-            },
-            {
-              "_t": "task",
-              "id": "task-1",
-              "title": "旧版导入任务",
-              "updatedAt": 51,
-              "deletedAt": null,
-              "userId": null
+              "app": "mintcal-web",
+              "exportedAt": "2026-10-01T08:00:00Z",
+              "records": [
+                {
+                  "_t": "taskList",
+                  "id": "list-1",
+                  "name": "收件箱",
+                  "colorIndex": 1,
+                  "sort": 0,
+                  "updatedAt": 50,
+                  "deletedAt": null,
+                  "userId": null
+                },
+                {
+                  "_t": "task",
+                  "id": "task-1",
+                  "title": "旧版导入任务",
+                  "updatedAt": 51,
+                  "deletedAt": null,
+                  "userId": null
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         let legacy = try BackupCodec.decode(legacyJson)
         #expect(legacy.app == "mintcal-web")
         #expect(legacy.exportedAt > 0)
@@ -113,7 +114,8 @@ struct ParcelICSTests {
 
     @Test("ICSCodec.writeTimetable exports courses and semester metadata only (no events/todos)")
     func timetableOnlyIcsExport() throws {
-        let sem = Semester(id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
         let course = Course(
             id: "c1",
             semesterId: "s1",
@@ -134,7 +136,8 @@ struct ParcelICSTests {
         let task = GokeTask(id: "t1", title: "私人待办")
         let snap = AppSnapshot(semesters: [sem], courses: [course], events: [event], tasks: [task])
 
-        let ics = try #require(ICSCodec.writeTimetable(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000))
+        let ics = try #require(
+            ICSCodec.writeTimetable(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000))
         #expect(ics.contains("X-WR-CALNAME:2026秋"))
         #expect(ics.contains("X-GOKE-SEMESTER:2026秋"))
         #expect(ics.contains("X-GOKE-WEEK1-MONDAY:2026-08-31"))
@@ -151,7 +154,8 @@ struct ParcelICSTests {
 
     @Test("TimetableXlsxExporter generates valid OOXML ZIP with merged cells and conflict styling")
     func timetableXlsxExport() throws {
-        let sem = Semester(id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 2)
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 2)
         let c1 = Course(
             id: "c1",
             semesterId: "s1",
@@ -220,7 +224,8 @@ struct ParcelICSTests {
 
     @Test("SharedTimetable payload round-trips JSON and ShareExpiry computes clamped presets")
     func sharedTimetableAndExpiry() throws {
-        let sem = Semester(id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
         let c1 = Course(
             id: "c1",
             semesterId: "s1",
@@ -236,7 +241,8 @@ struct ParcelICSTests {
         let ex1 = CourseException(id: "ex1", courseId: "c1", week: 2, type: .RESCHEDULE, newRoom: "教4-205")
         let snap = AppSnapshot(semesters: [sem], courses: [c1], exceptions: [ex1])
 
-        let payload = try SharedTimetable.fromSnapshot(snap, displayName: "小明", updatedAt: 1_700_000_000_000, expiresAt: 1_710_000_000_000)
+        let payload = try SharedTimetable.fromSnapshot(
+            snap, displayName: "小明", updatedAt: 1_700_000_000_000, expiresAt: 1_710_000_000_000)
         #expect(payload.schema == SharedTimetablePayload.schemaV1)
         #expect(payload.courses.count == 1)
         #expect(payload.exceptions.count == 1)

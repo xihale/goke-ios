@@ -111,7 +111,8 @@ struct ShiftImportSheet: View {
                     }
                     launchPreview(schedule: parsed, fileName: fileName)
                 } else {
-                    let text = String(data: data, encoding: .utf8)
+                    let text =
+                        String(data: data, encoding: .utf8)
                         ?? String(data: data, encoding: .utf16)
                         ?? ""
                     parseText(text, fileName: fileName)

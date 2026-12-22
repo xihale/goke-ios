@@ -118,7 +118,7 @@ struct TimetableBlockChrome: View {
     let phase: TimePhase
     var cornerRadius: CGFloat = GokeRadius.grouped
     var isDragging: Bool = false
-    var diffKind: TimetableDiffCellKind? = nil
+    var diffKind: TimetableDiffCellKind?
     var isHighlighted: Bool = false
 
     @Environment(\.gokeTheme) private var theme
@@ -135,7 +135,8 @@ struct TimetableBlockChrome: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = phase.isFinished
+        let baseFill: Color =
+            phase.isFinished
             ? CourseProgressStyle.finishedBackground(activeBg: pair.background, theme: theme)
             : pair.background
 

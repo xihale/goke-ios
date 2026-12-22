@@ -122,8 +122,8 @@ struct GokeClassLiveActivity: Widget {
                             .layoutPriority(1)
                         }
 
-                        if (phase == .inProgress || phase == .breakBetweenClasses),
-                           let interval = activeInterval
+                        if phase == .inProgress || phase == .breakBetweenClasses,
+                            let interval = activeInterval
                         {
                             ProgressView(
                                 timerInterval: interval,
@@ -210,8 +210,8 @@ struct GokeClassLiveActivity: Widget {
                     .environment(\.colorScheme, .dark)
             } minimal: {
                 Group {
-                    if (phase == .inProgress || phase == .breakBetweenClasses),
-                       let interval = activeInterval
+                    if phase == .inProgress || phase == .breakBetweenClasses,
+                        let interval = activeInterval
                     {
                         ProgressView(
                             timerInterval: interval,
@@ -243,7 +243,7 @@ struct GokeClassLiveActivity: Widget {
     static func coursePair(for colorIndex: Int, isExam: Bool = false) -> CourseColorPair {
         let colors = CourseColorPair.botanical
         if isExam, colors.indices.contains(2) {
-            return colors[2] // Iris botanical token (#5E56B0 light / #A69DF2 dark)
+            return colors[2]  // Iris botanical token (#5E56B0 light / #A69DF2 dark)
         }
         let normalized = ((colorIndex % colors.count) + colors.count) % colors.count
         return colors[normalized]
@@ -304,7 +304,8 @@ struct GokeClassLiveActivity: Widget {
         guard let firstScalar = base.unicodeScalars.first else {
             return isExam ? "考试" : "课程"
         }
-        let isCJK = (0x4E00...0x9FFF).contains(firstScalar.value)
+        let isCJK =
+            (0x4E00...0x9FFF).contains(firstScalar.value)
             || (0x3400...0x4DBF).contains(firstScalar.value)
             || (0x3000...0x303F).contains(firstScalar.value)
             || (0xFF00...0xFFEF).contains(firstScalar.value)
@@ -436,7 +437,7 @@ struct GokeClassLiveActivity: Widget {
 
     static func nextCourseSummary(state: GokeClassActivityState) -> String? {
         guard let nextName = state.nextCourseName?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !nextName.isEmpty
+            !nextName.isEmpty
         else {
             return nil
         }
@@ -589,8 +590,8 @@ private struct ClassLiveActivityCompactSmallView: View {
                     .layoutPriority(1)
             }
 
-            if (phase == .inProgress || phase == .breakBetweenClasses),
-               let interval = activeInterval
+            if phase == .inProgress || phase == .breakBetweenClasses,
+                let interval = activeInterval
             {
                 ProgressView(timerInterval: interval, countsDown: false) {
                     EmptyView()
@@ -679,8 +680,8 @@ private struct ClassLiveActivityLockScreenView: View {
             }
 
             // Row 3: native live progress bar while ongoing or during inter-class break
-            if (phase == .inProgress || phase == .breakBetweenClasses),
-               let interval = activeInterval
+            if phase == .inProgress || phase == .breakBetweenClasses,
+                let interval = activeInterval
             {
                 ProgressView(
                     timerInterval: interval,
@@ -694,7 +695,8 @@ private struct ClassLiveActivityLockScreenView: View {
             }
 
             // Row 4: quiet footer with next class, pending task pill, and subtle AOD-hidden controls
-            let nextSummary = phase == .breakBetweenClasses ? nil : GokeClassLiveActivity.nextCourseSummary(state: state)
+            let nextSummary =
+                phase == .breakBetweenClasses ? nil : GokeClassLiveActivity.nextCourseSummary(state: state)
             let showControls = !isLuminanceReduced
             if nextSummary != nil || state.pendingTaskCount > 0 || showControls {
                 HStack(alignment: .center, spacing: 6) {

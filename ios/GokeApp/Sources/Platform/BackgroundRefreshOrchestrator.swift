@@ -3,10 +3,10 @@ import GokeAdapterLoader
 import GokeCore
 import GokeShared
 #if canImport(BackgroundTasks)
-import BackgroundTasks
+    import BackgroundTasks
 #endif
 #if canImport(os)
-import os
+    import os
 #endif
 
 /// Unified `BGTaskScheduler` orchestrator managing:
@@ -32,7 +32,9 @@ actor BackgroundRefreshOrchestrator {
     /// Reads the runtime `BGTaskSchedulerPermittedIdentifiers` from `Info.plist` so sideload
     /// re-signers (AltStore / SideStore / xtool) that rewrite bundle-ID prefixes still match.
     private static func resolvePermittedIdentifier(suffix: String, fallback: String) -> String {
-        guard let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] else {
+        guard
+            let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+        else {
             return fallback
         }
         if permitted.contains(fallback) {
@@ -62,10 +64,10 @@ actor BackgroundRefreshOrchestrator {
     private let policy: BackgroundRefreshPolicy
 
     #if canImport(os)
-    private let registrationGuard = OSAllocatedUnfairLock(initialState: false)
+        private let registrationGuard = OSAllocatedUnfairLock(initialState: false)
     #else
-    private let registrationLock = NSLock()
-    private nonisolated(unsafe) var isRegistered = false
+        private let registrationLock = NSLock()
+        private nonisolated(unsafe) var isRegistered = false
     #endif
 
     private var lastSubmitDenied: Bool = false
@@ -105,72 +107,72 @@ actor BackgroundRefreshOrchestrator {
     nonisolated func registerTasks() {
         let shouldRegister: Bool
         #if canImport(os)
-        shouldRegister = registrationGuard.withLock { registered in
-            if registered { return false }
-            registered = true
-            return true
-        }
+            shouldRegister = registrationGuard.withLock { registered in
+                if registered { return false }
+                registered = true
+                return true
+            }
         #else
-        registrationLock.lock()
-        if isRegistered {
-            shouldRegister = false
-        } else {
-            isRegistered = true
-            shouldRegister = true
-        }
-        registrationLock.unlock()
+            registrationLock.lock()
+            if isRegistered {
+                shouldRegister = false
+            } else {
+                isRegistered = true
+                shouldRegister = true
+            }
+            registrationLock.unlock()
         #endif
 
         guard shouldRegister else { return }
 
         #if canImport(BackgroundTasks) && os(iOS)
-        // Primary smart refresh task (`app.goke.ios.refresh`).
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.refreshTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self else {
-                task.setTaskCompleted(success: false)
-                return
+            // Primary smart refresh task (`app.goke.ios.refresh`).
+            BGTaskScheduler.shared.register(
+                forTaskWithIdentifier: Self.refreshTaskIdentifier,
+                using: nil
+            ) { [weak self] task in
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.dispatchAppRefreshTask(task)
             }
-            self.dispatchAppRefreshTask(task)
-        }
 
-        // Backward-compatible handler for any in-flight `app.goke.ios.reminders` scheduled before upgrade.
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.legacyRemindersTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self else {
-                task.setTaskCompleted(success: false)
-                return
+            // Backward-compatible handler for any in-flight `app.goke.ios.reminders` scheduled before upgrade.
+            BGTaskScheduler.shared.register(
+                forTaskWithIdentifier: Self.legacyRemindersTaskIdentifier,
+                using: nil
+            ) { [weak self] task in
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.dispatchAppRefreshTask(task)
             }
-            self.dispatchAppRefreshTask(task)
-        }
 
-        // Consolidated hot water arrears check (`app.goke.ios.hotwater.arrears`).
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.hotWaterArrearsTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self else {
-                task.setTaskCompleted(success: false)
-                return
+            // Consolidated hot water arrears check (`app.goke.ios.hotwater.arrears`).
+            BGTaskScheduler.shared.register(
+                forTaskWithIdentifier: Self.hotWaterArrearsTaskIdentifier,
+                using: nil
+            ) { [weak self] task in
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.dispatchHotWaterArrearsTask(task)
             }
-            self.dispatchHotWaterArrearsTask(task)
-        }
 
-        // Heavy maintenance processing task (`app.goke.ios.maintenance`).
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.maintenanceTaskIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self else {
-                task.setTaskCompleted(success: false)
-                return
+            // Heavy maintenance processing task (`app.goke.ios.maintenance`).
+            BGTaskScheduler.shared.register(
+                forTaskWithIdentifier: Self.maintenanceTaskIdentifier,
+                using: nil
+            ) { [weak self] task in
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.dispatchMaintenanceTask(task)
             }
-            self.dispatchMaintenanceTask(task)
-        }
         #endif
     }
 
@@ -205,23 +207,23 @@ actor BackgroundRefreshOrchestrator {
         )
 
         #if canImport(BackgroundTasks) && os(iOS)
-        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskIdentifier)
-        request.earliestBeginDate = plan.earliestBeginDate
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            lastSubmitDenied = false
-        } catch let bgError as BGTaskScheduler.Error
-            where bgError.code == .unavailable || bgError.code == .notPermitted
-        {
-            lastSubmitDenied = true
-            // Expected when Background App Refresh is disabled, Low Power Mode is active,
-            // or the app is sideloaded without matching BGTask entitlements.
-        } catch {
-            await errorLog.record(
-                source: "BackgroundRefreshOrchestrator.scheduleNextRefresh",
-                error: error
-            )
-        }
+            let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskIdentifier)
+            request.earliestBeginDate = plan.earliestBeginDate
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                lastSubmitDenied = false
+            } catch let bgError as BGTaskScheduler.Error
+                where bgError.code == .unavailable || bgError.code == .notPermitted
+            {
+                lastSubmitDenied = true
+                // Expected when Background App Refresh is disabled, Low Power Mode is active,
+                // or the app is sideloaded without matching BGTask entitlements.
+            } catch {
+                await errorLog.record(
+                    source: "BackgroundRefreshOrchestrator.scheduleNextRefresh",
+                    error: error
+                )
+            }
         #endif
 
         return plan
@@ -242,31 +244,31 @@ actor BackgroundRefreshOrchestrator {
         }
 
         #if canImport(BackgroundTasks) && os(iOS)
-        let localNow = LocalDateTime.fromDate(now, in: timeZone)
-        let tomorrowThreeAM = localNow.date
-            .addingDays(1)
-            .atTime(LocalTime(hour: 3, minute: 0))
-            .toDate(in: timeZone)
+            let localNow = LocalDateTime.fromDate(now, in: timeZone)
+            let tomorrowThreeAM = localNow.date
+                .addingDays(1)
+                .atTime(LocalTime(hour: 3, minute: 0))
+                .toDate(in: timeZone)
 
-        let request = BGProcessingTaskRequest(identifier: Self.maintenanceTaskIdentifier)
-        request.requiresExternalPower = true
-        request.requiresNetworkConnectivity = false
-        request.earliestBeginDate = tomorrowThreeAM
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            lastSubmitDenied = false
-        } catch let bgError as BGTaskScheduler.Error
-            where bgError.code == .unavailable || bgError.code == .notPermitted
-        {
-            lastSubmitDenied = true
-            // Expected when Background App Refresh is disabled, Low Power Mode is active,
-            // or the app is sideloaded without matching BGTask entitlements.
-        } catch {
-            await errorLog.record(
-                source: "BackgroundRefreshOrchestrator.scheduleMaintenance",
-                error: error
-            )
-        }
+            let request = BGProcessingTaskRequest(identifier: Self.maintenanceTaskIdentifier)
+            request.requiresExternalPower = true
+            request.requiresNetworkConnectivity = false
+            request.earliestBeginDate = tomorrowThreeAM
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                lastSubmitDenied = false
+            } catch let bgError as BGTaskScheduler.Error
+                where bgError.code == .unavailable || bgError.code == .notPermitted
+            {
+                lastSubmitDenied = true
+                // Expected when Background App Refresh is disabled, Low Power Mode is active,
+                // or the app is sideloaded without matching BGTask entitlements.
+            } catch {
+                await errorLog.record(
+                    source: "BackgroundRefreshOrchestrator.scheduleMaintenance",
+                    error: error
+                )
+            }
         #endif
     }
 
@@ -385,82 +387,82 @@ actor BackgroundRefreshOrchestrator {
     // MARK: - Internal Dispatch & Atomic Single-Completion Guard
 
     #if canImport(BackgroundTasks) && os(iOS)
-    private nonisolated func dispatchAppRefreshTask(_ task: BGTask) {
-        guard let refreshTask = task as? BGAppRefreshTask else {
-            task.setTaskCompleted(success: false)
-            return
-        }
-        let completion = AtomicBGTaskCompletion(task: refreshTask)
-        let work = Task { [weak self] () -> Bool in
-            guard let self else { return false }
-            return await self.handleBackgroundRefresh()
-        }
-        refreshTask.expirationHandler = {
-            work.cancel()
-            completion.complete(success: false)
-        }
-        Task {
-            let success = await work.value
-            completion.complete(success: success)
-        }
-    }
-
-    private nonisolated func dispatchHotWaterArrearsTask(_ task: BGTask) {
-        guard let refreshTask = task as? BGAppRefreshTask else {
-            task.setTaskCompleted(success: false)
-            return
-        }
-        let completion = AtomicBGTaskCompletion(task: refreshTask)
-        let repo = self.repository
-        let work = Task { @MainActor () -> Bool in
-            if Task.isCancelled { return false }
-            let client = HotWaterClient.shared
-            await client.ensureHydrated()
-            let snap = client.state
-            guard snap.isBound, snap.config.arrearsTodoEnabled else {
-                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
-                return true
+        private nonisolated func dispatchAppRefreshTask(_ task: BGTask) {
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
             }
-            HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
-            if Task.isCancelled { return false }
-            let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
-            if res.ok {
-                _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
-                    HotWaterWidgetSnapshot(from: client.state),
-                    source: .background
-                )
+            let completion = AtomicBGTaskCompletion(task: refreshTask)
+            let work = Task { [weak self] () -> Bool in
+                guard let self else { return false }
+                return await self.handleBackgroundRefresh()
             }
-            return res.ok || res.errorCode != .networkError
+            refreshTask.expirationHandler = {
+                work.cancel()
+                completion.complete(success: false)
+            }
+            Task {
+                let success = await work.value
+                completion.complete(success: success)
+            }
         }
-        refreshTask.expirationHandler = {
-            work.cancel()
-            completion.complete(success: false)
-        }
-        Task {
-            let success = await work.value
-            completion.complete(success: success)
-        }
-    }
 
-    private nonisolated func dispatchMaintenanceTask(_ task: BGTask) {
-        guard let processingTask = task as? BGProcessingTask else {
-            task.setTaskCompleted(success: false)
-            return
+        private nonisolated func dispatchHotWaterArrearsTask(_ task: BGTask) {
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            let completion = AtomicBGTaskCompletion(task: refreshTask)
+            let repo = self.repository
+            let work = Task { @MainActor () -> Bool in
+                if Task.isCancelled { return false }
+                let client = HotWaterClient.shared
+                await client.ensureHydrated()
+                let snap = client.state
+                guard snap.isBound, snap.config.arrearsTodoEnabled else {
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
+                    return true
+                }
+                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
+                if Task.isCancelled { return false }
+                let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
+                if res.ok {
+                    _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
+                        HotWaterWidgetSnapshot(from: client.state),
+                        source: .background
+                    )
+                }
+                return res.ok || res.errorCode != .networkError
+            }
+            refreshTask.expirationHandler = {
+                work.cancel()
+                completion.complete(success: false)
+            }
+            Task {
+                let success = await work.value
+                completion.complete(success: success)
+            }
         }
-        let completion = AtomicBGTaskCompletion(task: processingTask)
-        let work = Task { [weak self] () -> Bool in
-            guard let self else { return false }
-            return await self.handleMaintenance()
+
+        private nonisolated func dispatchMaintenanceTask(_ task: BGTask) {
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            let completion = AtomicBGTaskCompletion(task: processingTask)
+            let work = Task { [weak self] () -> Bool in
+                guard let self else { return false }
+                return await self.handleMaintenance()
+            }
+            processingTask.expirationHandler = {
+                work.cancel()
+                completion.complete(success: false)
+            }
+            Task {
+                let success = await work.value
+                completion.complete(success: success)
+            }
         }
-        processingTask.expirationHandler = {
-            work.cancel()
-            completion.complete(success: false)
-        }
-        Task {
-            let success = await work.value
-            completion.complete(success: success)
-        }
-    }
     #endif
 
     // MARK: - Helpers
@@ -488,12 +490,13 @@ actor BackgroundRefreshOrchestrator {
 
     private func reconcileEventKitCoursesIfEnabled(snapshot: AppSnapshot, live: AppSnapshot) async {
         let defaults = appGroup.userDefaults
-        let syncEnabled: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
-            defaults.bool(forKey: Self.calendarSyncEnabledKey)
-        } else {
-            !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
-                || defaults.string(forKey: Self.calendarTargetIdKey) != nil
-        }
+        let syncEnabled: Bool =
+            if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
+                defaults.bool(forKey: Self.calendarSyncEnabledKey)
+            } else {
+                !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
+                    || defaults.string(forKey: Self.calendarTargetIdKey) != nil
+            }
         guard syncEnabled else { return }
 
         let auth = await eventKitBridge.authorizationStatus()
@@ -535,21 +538,24 @@ actor BackgroundRefreshOrchestrator {
                 snapshot: snapshot
             )
             if let encoded = try? BackupCodec.encode(bundle, pretty: true),
-               let data = encoded.data(using: .utf8)
+                let data = encoded.data(using: .utf8)
             {
                 try? data.write(to: targetURL, options: .atomic)
             }
         }
 
         let limit = max(1, keepCount)
-        guard let entries = try? fm.contentsOfDirectory(
-            at: backupsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let entries = try? fm.contentsOfDirectory(
+                at: backupsDirectory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return
         }
-        let backups = entries
+        let backups =
+            entries
             .filter { $0.lastPathComponent.hasPrefix("goke-backup-") && $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         if backups.count > limit {
@@ -561,25 +567,25 @@ actor BackgroundRefreshOrchestrator {
 }
 
 #if canImport(BackgroundTasks) && os(iOS)
-/// Single-completion guard guaranteeing `BGTask.setTaskCompleted(success:)` is invoked
-/// at most once even if `expirationHandler` races with normal async completion.
-private final class AtomicBGTaskCompletion: @unchecked Sendable {
-    private let task: BGTask
-    private let completed = OSAllocatedUnfairLock(initialState: false)
+    /// Single-completion guard guaranteeing `BGTask.setTaskCompleted(success:)` is invoked
+    /// at most once even if `expirationHandler` races with normal async completion.
+    private final class AtomicBGTaskCompletion: @unchecked Sendable {
+        private let task: BGTask
+        private let completed = OSAllocatedUnfairLock(initialState: false)
 
-    init(task: BGTask) {
-        self.task = task
-    }
+        init(task: BGTask) {
+            self.task = task
+        }
 
-    func complete(success: Bool) {
-        let shouldComplete = completed.withLock { alreadyCompleted -> Bool in
-            if alreadyCompleted { return false }
-            alreadyCompleted = true
-            return true
-        }
-        if shouldComplete {
-            task.setTaskCompleted(success: success)
+        func complete(success: Bool) {
+            let shouldComplete = completed.withLock { alreadyCompleted -> Bool in
+                if alreadyCompleted { return false }
+                alreadyCompleted = true
+                return true
+            }
+            if shouldComplete {
+                task.setTaskCompleted(success: success)
+            }
         }
     }
-}
 #endif

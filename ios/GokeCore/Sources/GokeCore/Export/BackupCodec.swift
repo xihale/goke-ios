@@ -62,7 +62,8 @@ public enum BackupCodec {
         if let rawInt = rootObject["exportedAt"]?.int64Value {
             exportedAt = rawInt
         } else if let iso = rootObject["exportedAt"]?.stringValue,
-                  let parsedDate = parseISO8601(iso) {
+            let parsedDate = parseISO8601(iso)
+        {
             exportedAt = Int64(parsedDate.timeIntervalSince1970 * 1000)
         } else {
             exportedAt = 0
@@ -79,7 +80,7 @@ public enum BackupCodec {
 
         for el in recordsArray {
             guard let elData = try? encoder.encode(el),
-                  let rec = try? decoder.decode(Record.self, from: elData)
+                let rec = try? decoder.decode(Record.self, from: elData)
             else { continue }
             switch rec {
             case .semester(let v): semesters.append(v)

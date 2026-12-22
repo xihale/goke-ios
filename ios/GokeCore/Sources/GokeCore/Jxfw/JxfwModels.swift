@@ -351,7 +351,7 @@ public struct JxfwGrade: Sendable, Hashable, Codable {
     /// 教务标记为「未评教」（`wpj=1`）：成绩被服务端隐藏，评教后才会返回。
     public var unevaluated: Bool = false
     /// 分项成绩构成与录入元数据（平时/实验/期中/期末，可选）。
-    public var breakdown: JxfwGradeBreakdown? = nil
+    public var breakdown: JxfwGradeBreakdown?
 
     public init(
         term: String,
@@ -462,8 +462,8 @@ public enum JxfwParse {
     public static func parseKssj(_ text: String) -> (LocalTime, LocalTime)? {
         let parts = text.components(separatedBy: "--").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard parts.count == 2,
-              let start = LocalTime.parse(parts[0]),
-              let end = LocalTime.parse(parts[1])
+            let start = LocalTime.parse(parts[0]),
+            let end = LocalTime.parse(parts[1])
         else {
             return nil
         }
@@ -505,7 +505,7 @@ public enum JxfwParse {
     public static func termLabel(_ termCode: String) -> String {
         let trimmed = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count == 6,
-              let year = Int(trimmed.prefix(4))
+            let year = Int(trimmed.prefix(4))
         else {
             return termCode
         }
@@ -604,8 +604,10 @@ public enum JxfwParse {
         if excludedKeys.isEmpty && excludedCategories.isEmpty { return grades }
         return grades.filter { g in
             !excludedKeys.contains(g.filterKey)
-                && (g.category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !excludedCategories.contains(g.category))
-                && (g.studyMode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !excludedCategories.contains(g.studyMode))
+                && (g.category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !excludedCategories.contains(g.category))
+                && (g.studyMode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !excludedCategories.contains(g.studyMode))
         }
     }
 

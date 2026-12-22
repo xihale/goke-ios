@@ -54,9 +54,9 @@ public struct ErkeView: View {
     @State private var state: ErkeState = ErkeState()
     @State private var squarePage: ErkeActivityPage = ErkeActivityPage()
     @State private var squareStatusFilter: SquareStatusFilter = .all
-    @State private var selectedCampusId: Int? = nil
+    @State private var selectedCampusId: Int?
     @State private var campusFilterTouched: Bool = false
-    @State private var squareLoadTask: Task<Void, Never>? = nil
+    @State private var squareLoadTask: Task<Void, Never>?
     @State private var squareRequestToken: Int = 0
     @State private var searchText: String = ""
     @State private var isLoadingSquare: Bool = false
@@ -340,7 +340,8 @@ public struct ErkeView: View {
             }
 
             if !state.periodRecords.isEmpty {
-                let visibleRecords = showAllRecords
+                let visibleRecords =
+                    showAllRecords
                     ? state.periodRecords
                     : Array(state.periodRecords.prefix(8))
                 Section("学时记录（\(state.periodRecords.count)）") {
@@ -526,7 +527,8 @@ public struct ErkeView: View {
                         campusFilterTouched = true
                         selectedCampusId = newCampusId
                         if segment == .square && isSupported && isAuthenticatedSession {
-                            let matched = ErkeCampusFilter.filterActivities(squarePage.items, campusId: newCampusId).count
+                            let matched = ErkeCampusFilter.filterActivities(squarePage.items, campusId: newCampusId)
+                                .count
                             if squarePage.items.isEmpty {
                                 triggerSquareLoad(reset: true, targetCampusId: newCampusId)
                             } else if newCampusId != nil && matched < Self.squareMinVisibleItems && squarePage.hasMore {
@@ -579,7 +581,8 @@ public struct ErkeView: View {
                 }
             }
         } else {
-            let countLabel = selectedCampusId == nil
+            let countLabel =
+                selectedCampusId == nil
                 ? (squarePage.total > 0 ? squarePage.total : filteredSquareItems.count)
                 : filteredSquareItems.count
             Section("活动广场（\(countLabel)）") {
@@ -723,7 +726,7 @@ public struct ErkeView: View {
     private func loadCachedState() {
         let defaults = container.appGroup.userDefaults
         guard let data = defaults.data(forKey: ErkeStorageKeys.stateCache),
-              let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode(ErkeState.self, from: data)
         else {
             return
         }
@@ -918,9 +921,9 @@ public struct ErkeView: View {
                 let matchedCount = ErkeCampusFilter.filterActivities(accumulated, campusId: effectiveCampus).count
                 let needMore =
                     effectiveCampus != nil
-                        && fetched.hasMore
-                        && fetchedPages < Self.squareMaxAutoPages
-                        && (reset ? matchedCount < Self.squareMinVisibleItems : matchedCount <= initialMatched)
+                    && fetched.hasMore
+                    && fetchedPages < Self.squareMaxAutoPages
+                    && (reset ? matchedCount < Self.squareMinVisibleItems : matchedCount <= initialMatched)
                 if needMore {
                     nextPage = fetched.currentPage + 1
                 } else {
@@ -946,7 +949,7 @@ public struct ErkeView: View {
     private func trySilentRelogin() async -> Bool {
         let creds = await container.erkeCredentials()
         guard let account = creds.account, let password = creds.password,
-              !account.isEmpty, !password.isEmpty
+            !account.isEmpty, !password.isEmpty
         else {
             return false
         }
@@ -1051,7 +1054,7 @@ private struct ErkeLoginSheet: View {
             }
             .navigationTitle("登录第二课堂")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1149,9 +1152,12 @@ private struct ErkeActivityDetailSheet: View {
                     }
                     if !active.startedAtText.isEmpty || !active.endedAtText.isEmpty {
                         LabeledContent("活动时间") {
-                            Text([active.startedAtText, active.endedAtText].filter { !$0.isEmpty }.joined(separator: " ~ "))
-                                .monospacedDigit()
-                                .multilineTextAlignment(.trailing)
+                            Text(
+                                [active.startedAtText, active.endedAtText].filter { !$0.isEmpty }.joined(
+                                    separator: " ~ ")
+                            )
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
                         }
                     }
                     if !active.address.isEmpty {
@@ -1159,9 +1165,12 @@ private struct ErkeActivityDetailSheet: View {
                     }
                     if !active.applyStartedAtText.isEmpty || !active.applyEndedAtText.isEmpty {
                         LabeledContent("报名时间") {
-                            Text([active.applyStartedAtText, active.applyEndedAtText].filter { !$0.isEmpty }.joined(separator: " ~ "))
-                                .monospacedDigit()
-                                .multilineTextAlignment(.trailing)
+                            Text(
+                                [active.applyStartedAtText, active.applyEndedAtText].filter { !$0.isEmpty }.joined(
+                                    separator: " ~ ")
+                            )
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
                         }
                     }
                     if active.applyLimit > 0 {
@@ -1258,7 +1267,7 @@ private struct ErkeActivityDetailSheet: View {
             .listStyle(.insetGrouped)
             .navigationTitle("活动详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1346,11 +1355,12 @@ private struct ErkeActivityDetailSheet: View {
         )
 
         let existing = container.liveSnapshot.events.first { $0.id == eventId && $0.deletedAt == nil }
-        let change: Change = if let existing {
-            .modify(before: .event(existing), after: .event(newEvent))
-        } else {
-            .add(after: .event(newEvent))
-        }
+        let change: Change =
+            if let existing {
+                .modify(before: .event(existing), after: .event(newEvent))
+            } else {
+                .add(after: .event(newEvent))
+            }
 
         let cs = ChangeSet(
             description: "添加第二课堂活动：\(active.name)",
@@ -1367,7 +1377,7 @@ private struct ErkeActivityDetailSheet: View {
         let normalized = trimmed.replacingOccurrences(of: "T", with: " ")
         let parts = normalized.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         guard let datePart = parts.first,
-              let date = LocalDate.parse(String(datePart.prefix(10)))
+            let date = LocalDate.parse(String(datePart.prefix(10)))
         else {
             return nil
         }

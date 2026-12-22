@@ -166,7 +166,8 @@ public protocol JwcwxAdapterClient: Sendable {
     func fetchBuildings() async throws -> [ClassroomBuilding]
     func fetchRooms(buildingCode: String) async throws -> [ClassroomRoom]
     func fetchOccupancy(buildingCode: String, date: LocalDate) async throws -> [ClassroomOccupancy]
-    func fetchWeekOccupancy(buildingCode: String, weekStart: LocalDate) async throws -> [LocalDate: [ClassroomOccupancy]]
+    func fetchWeekOccupancy(buildingCode: String, weekStart: LocalDate) async throws -> [LocalDate:
+        [ClassroomOccupancy]]
 }
 
 // MARK: - Physical Fitness (`Tzcs`) Adapter Contract

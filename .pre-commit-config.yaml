@@ -1,0 +1,23 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        files: ^scripts/.*\.py$
+      - id: ruff-format
+        args: [--check]
+        files: ^scripts/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: swift-format-lint
+        name: swift format lint (ios/)
+        entry: swift format lint --strict --configuration .swift-format
+        language: system
+        files: ^ios/.*\.swift$
+
+      - id: swiftlint
+        name: SwiftLint (ios/)
+        entry: swiftlint lint --strict --quiet
+        language: system
+        files: ^ios/.*\.swift$

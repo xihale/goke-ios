@@ -1,7 +1,7 @@
 import Foundation
 import GokeCoreModel
 #if canImport(WidgetKit)
-import WidgetKit
+    import WidgetKit
 #endif
 
 /// Registered WidgetKit widget kinds in `GokeWidgetExtension`.
@@ -89,7 +89,8 @@ public final class WidgetReloadCoordinator: Sendable {
 
     /// Computes a deterministic content hash over `HotWaterWidgetSnapshot` excluding volatile poll timestamps.
     public static func contentHash(hotWater: HotWaterWidgetSnapshot) -> UInt64 {
-        let canonical = "\(hotWater.isBound)|\(hotWater.dormLabel)|\(hotWater.canUseAmount)|\(hotWater.isArrearage)|\(hotWater.phase.rawValue)"
+        let canonical =
+            "\(hotWater.isBound)|\(hotWater.dormLabel)|\(hotWater.canUseAmount)|\(hotWater.isArrearage)|\(hotWater.phase.rawValue)"
         return fnv1a64(Data(canonical.utf8))
     }
 
@@ -224,9 +225,9 @@ public final class WidgetReloadCoordinator: Sendable {
         }
 
         #if canImport(WidgetKit)
-        for kind in kinds {
-            WidgetCenter.shared.reloadTimelines(ofKind: kind.rawValue)
-        }
+            for kind in kinds {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind.rawValue)
+            }
         #endif
         return true
     }

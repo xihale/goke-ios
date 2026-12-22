@@ -22,44 +22,46 @@ let package = Package(
             name: "CSQLite",
             pkgConfig: "sqlite3",
             providers: [
-                .apt(["libsqlite3-dev"]),
+                .apt(["libsqlite3-dev"])
             ]
         ),
         .target(
             name: "GokeCoreModel",
             dependencies: [
-                .target(name: "CSQLite", condition: .when(platforms: [.linux])),
+                .target(name: "CSQLite", condition: .when(platforms: [.linux]))
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
-                .unsafeFlags([
-                    "-Osize",
-                    "-whole-module-optimization",
-                    "-Xfrontend", "-disable-reflection-names",
-                    "-Xllvm", "-enable-machine-outliner",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Osize",
+                        "-whole-module-optimization",
+                        "-Xfrontend", "-disable-reflection-names",
+                        "-Xllvm", "-enable-machine-outliner",
+                    ], .when(configuration: .release)),
             ]
         ),
         .target(
             name: "GokeCore",
             dependencies: [
-                "GokeCoreModel",
+                "GokeCoreModel"
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
-                .unsafeFlags([
-                    "-Osize",
-                    "-whole-module-optimization",
-                    "-Xfrontend", "-disable-reflection-names",
-                    "-Xllvm", "-enable-machine-outliner",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Osize",
+                        "-whole-module-optimization",
+                        "-Xfrontend", "-disable-reflection-names",
+                        "-Xllvm", "-enable-machine-outliner",
+                    ], .when(configuration: .release)),
             ]
         ),
         .testTarget(
             name: "GokeCoreTests",
             dependencies: ["GokeCore", "GokeCoreModel"],
             swiftSettings: [
-                .swiftLanguageMode(.v6),
+                .swiftLanguageMode(.v6)
             ]
         ),
     ]

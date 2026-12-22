@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "Goke",
     platforms: [
-        .iOS(.v17),
+        .iOS(.v17)
     ],
     products: [
         .library(
@@ -34,12 +34,13 @@ let package = Package(
             path: "GokeApp/Sources",
             swiftSettings: [
                 .swiftLanguageMode(.v6),
-                .unsafeFlags([
-                    "-Osize",
-                    "-whole-module-optimization",
-                    "-lto=llvm-full",
-                    "-Xllvm", "-enable-machine-outliner",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Osize",
+                        "-whole-module-optimization",
+                        "-lto=llvm-full",
+                        "-Xllvm", "-enable-machine-outliner",
+                    ], .when(configuration: .release)),
             ],
             linkerSettings: [
                 .unsafeFlags([
@@ -54,15 +55,16 @@ let package = Package(
                     "-Xlinker", "-framework", "-Xlinker", "AVFAudio",
                     "-Xlinker", "-no_implicit_dylibs",
                 ]),
-                .unsafeFlags([
-                    "-Xlinker", "-dead_strip",
-                    "-Xlinker", "-dead_strip_dylibs",
-                    "-Xlinker", "--icf=all",
-                    "-Xlinker", "--deduplicate-strings",
-                    "-Xlinker", "-mllvm", "-Xlinker", "-enable-machine-outliner",
-                    "-Xlinker", "-S",
-                    "-Xlinker", "-x",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Xlinker", "-dead_strip",
+                        "-Xlinker", "-dead_strip_dylibs",
+                        "-Xlinker", "--icf=all",
+                        "-Xlinker", "--deduplicate-strings",
+                        "-Xlinker", "-mllvm", "-Xlinker", "-enable-machine-outliner",
+                        "-Xlinker", "-S",
+                        "-Xlinker", "-x",
+                    ], .when(configuration: .release)),
             ]
         ),
         .target(
@@ -74,12 +76,13 @@ let package = Package(
             path: "GokeWidgetExtension/Sources",
             swiftSettings: [
                 .swiftLanguageMode(.v6),
-                .unsafeFlags([
-                    "-Osize",
-                    "-whole-module-optimization",
-                    "-lto=llvm-full",
-                    "-Xllvm", "-enable-machine-outliner",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Osize",
+                        "-whole-module-optimization",
+                        "-lto=llvm-full",
+                        "-Xllvm", "-enable-machine-outliner",
+                    ], .when(configuration: .release)),
             ],
             linkerSettings: [
                 .unsafeFlags([
@@ -94,15 +97,16 @@ let package = Package(
                     "-Xlinker", "-framework", "-Xlinker", "AppIntents",
                     "-Xlinker", "-no_implicit_dylibs",
                 ]),
-                .unsafeFlags([
-                    "-Xlinker", "-dead_strip",
-                    "-Xlinker", "-dead_strip_dylibs",
-                    "-Xlinker", "--icf=all",
-                    "-Xlinker", "--deduplicate-strings",
-                    "-Xlinker", "-mllvm", "-Xlinker", "-enable-machine-outliner",
-                    "-Xlinker", "-S",
-                    "-Xlinker", "-x",
-                ], .when(configuration: .release)),
+                .unsafeFlags(
+                    [
+                        "-Xlinker", "-dead_strip",
+                        "-Xlinker", "-dead_strip_dylibs",
+                        "-Xlinker", "--icf=all",
+                        "-Xlinker", "--deduplicate-strings",
+                        "-Xlinker", "-mllvm", "-Xlinker", "-enable-machine-outliner",
+                        "-Xlinker", "-S",
+                        "-Xlinker", "-x",
+                    ], .when(configuration: .release)),
             ]
         ),
     ]

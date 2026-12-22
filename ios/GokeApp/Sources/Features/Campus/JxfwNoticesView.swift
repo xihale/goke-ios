@@ -89,13 +89,13 @@ final class JxfwNoticesStore {
         let decoded = await Task.detached(priority: .utility) { () -> [JxfwNotice]? in
             let decoder = MintJSON.makeDecoder()
             if let data = try? Data(contentsOf: url),
-               let list = try? decoder.decode([JxfwNotice].self, from: data)
+                let list = try? decoder.decode([JxfwNotice].self, from: data)
             {
                 return list
             }
             let ud = AppGroupContainer.shared.userDefaults
             if let legacy = ud.data(forKey: Keys.cachedNotices),
-               let list = try? decoder.decode([JxfwNotice].self, from: legacy)
+                let list = try? decoder.decode([JxfwNotice].self, from: legacy)
             {
                 try? legacy.write(to: url, options: .atomic)
                 ud.removeObject(forKey: Keys.cachedNotices)
@@ -367,8 +367,8 @@ public struct JxfwNoticesView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("教务通知")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -399,12 +399,15 @@ public struct JxfwNoticesView: View {
                 .accessibilityLabel("刷新教务通知")
             }
         }
-        .sheet(isPresented: $showSourcesSheet, onDismiss: {
-            if didEnableSourceInSheet {
-                didEnableSourceInSheet = false
-                Task { await store.refresh(force: true) }
+        .sheet(
+            isPresented: $showSourcesSheet,
+            onDismiss: {
+                if didEnableSourceInSheet {
+                    didEnableSourceInSheet = false
+                    Task { await store.refresh(force: true) }
+                }
             }
-        }) {
+        ) {
             sourcesConfigSheet
                 .gokeSheet(detents: [.medium])
         }
@@ -463,7 +466,9 @@ public struct JxfwNoticesView: View {
                 }
 
                 ContentUnavailableView {
-                    Label(emptyTitle, systemImage: needsJxfwBindingForInternal ? "person.crop.circle.badge.exclamationmark" : "bell")
+                    Label(
+                        emptyTitle,
+                        systemImage: needsJxfwBindingForInternal ? "person.crop.circle.badge.exclamationmark" : "bell")
                 } description: {
                     Text(emptyHint)
                 } actions: {
@@ -610,7 +615,7 @@ public struct JxfwNoticesView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("通知详情")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -626,24 +631,28 @@ public struct JxfwNoticesView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("教务处公开公告", isOn: Binding(
-                        get: { store.publicEnabled },
-                        set: { newValue in
-                            if !store.publicEnabled && newValue {
-                                didEnableSourceInSheet = true
+                    Toggle(
+                        "教务处公开公告",
+                        isOn: Binding(
+                            get: { store.publicEnabled },
+                            set: { newValue in
+                                if !store.publicEnabled && newValue {
+                                    didEnableSourceInSheet = true
+                                }
+                                store.setPublicEnabled(newValue)
                             }
-                            store.setPublicEnabled(newValue)
-                        }
-                    ))
-                    Toggle("教务系统站内消息", isOn: Binding(
-                        get: { store.internalEnabled },
-                        set: { newValue in
-                            if !store.internalEnabled && newValue {
-                                didEnableSourceInSheet = true
+                        ))
+                    Toggle(
+                        "教务系统站内消息",
+                        isOn: Binding(
+                            get: { store.internalEnabled },
+                            set: { newValue in
+                                if !store.internalEnabled && newValue {
+                                    didEnableSourceInSheet = true
+                                }
+                                store.setInternalEnabled(newValue)
                             }
-                            store.setInternalEnabled(newValue)
-                        }
-                    ))
+                        ))
                 } header: {
                     Text("通知来源")
                 } footer: {
@@ -655,7 +664,7 @@ public struct JxfwNoticesView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("通知来源")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

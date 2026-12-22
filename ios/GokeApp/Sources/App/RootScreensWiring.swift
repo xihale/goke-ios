@@ -210,10 +210,11 @@ private struct GokeZoomDestinationModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *),
-           let sourceId,
-           let zoomNamespace,
-           !reduceMotion,
-           !performance.shouldDisableZoomTransitions {
+            let sourceId,
+            let zoomNamespace,
+            !reduceMotion,
+            !performance.shouldDisableZoomTransitions
+        {
             content.navigationTransition(.zoom(sourceID: sourceId, in: zoomNamespace))
         } else {
             content

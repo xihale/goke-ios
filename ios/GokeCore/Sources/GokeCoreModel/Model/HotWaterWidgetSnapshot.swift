@@ -64,7 +64,7 @@ public struct HotWaterWidgetSnapshot: Sendable, Hashable, Codable {
         self.canUseAmount = try container.decodeIfPresent(Int.self, forKey: .canUseAmount) ?? 0
         self.isArrearage = try container.decodeIfPresent(Bool.self, forKey: .isArrearage) ?? false
         if let rawPhase = try container.decodeIfPresent(String.self, forKey: .phase),
-           let parsed = HotWaterPhase(rawValue: rawPhase)
+            let parsed = HotWaterPhase(rawValue: rawPhase)
         {
             self.phase = parsed
         } else {
@@ -76,7 +76,7 @@ public struct HotWaterWidgetSnapshot: Sendable, Hashable, Codable {
 
     public static func load(from defaults: UserDefaults) -> HotWaterWidgetSnapshot {
         guard let data = defaults.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode(HotWaterWidgetSnapshot.self, from: data)
+            let decoded = try? JSONDecoder().decode(HotWaterWidgetSnapshot.self, from: data)
         else {
             return HotWaterWidgetSnapshot()
         }

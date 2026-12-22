@@ -217,7 +217,9 @@ public struct UnavailableJwcwxAdapterClient: JwcwxAdapterClient, Sendable {
         throw unsupported()
     }
 
-    public func fetchWeekOccupancy(buildingCode: String, weekStart: LocalDate) async throws -> [LocalDate: [ClassroomOccupancy]] {
+    public func fetchWeekOccupancy(buildingCode: String, weekStart: LocalDate) async throws -> [LocalDate:
+        [ClassroomOccupancy]]
+    {
         throw unsupported()
     }
 }

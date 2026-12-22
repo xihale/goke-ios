@@ -590,7 +590,8 @@ public struct EventEditView: View {
         if repeatEnabled {
             let until: LocalDate? = repeatEndMode == .until ? LocalDateTime.fromDate(repeatUntilDate).date : nil
             let count: Int? = repeatEndMode == .count ? max(1, repeatCount) : nil
-            let byDays: Set<Int> = repeatFreq == .WEEKLY
+            let byDays: Set<Int> =
+                repeatFreq == .WEEKLY
                 ? (repeatWeekdays.isEmpty ? [finalStart.dayOfWeek] : repeatWeekdays)
                 : []
             recurrence = Recurrence(

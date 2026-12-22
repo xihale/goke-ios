@@ -74,13 +74,15 @@ public struct ShiftPlan: Sendable, Hashable {
 /// and non-destructive `ChangeSet` planning with `EventKind.SHIFT`.
 public enum ShiftScheduleImporter {
     private static let excelEpoch = LocalDate(year: 1899, month: 12, day: 30)
-    private static let minExcelSerial: Int64 = 36526 // 2000-01-01
-    private static let maxExcelSerial: Int64 = 73050 // 2099-12-31
+    private static let minExcelSerial: Int64 = 36526  // 2000-01-01
+    private static let maxExcelSerial: Int64 = 73050  // 2099-12-31
 
     private static let excelSerialRegex = try! NSRegularExpression(pattern: #"^(\d{5})(?:\.\d+)?$"#)
-    private static let dateRegex = try! NSRegularExpression(pattern: #"(?:(\d{4})[/\-.年])?(\d{1,2})[/\-.月](\d{1,2})[日号]?"#)
+    private static let dateRegex = try! NSRegularExpression(
+        pattern: #"(?:(\d{4})[/\-.年])?(\d{1,2})[/\-.月](\d{1,2})[日号]?"#)
     private static let nonPeriodDateHintRegex = try! NSRegularExpression(pattern: #"[/月.年]|\d{4}"#)
-    private static let periodRangeRegex = try! NSRegularExpression(pattern: #"^\D*(\d{1,2})\s*[-~～—–至到]\s*(\d{1,2})(?!\s*[:：])"#)
+    private static let periodRangeRegex = try! NSRegularExpression(
+        pattern: #"^\D*(\d{1,2})\s*[-~～—–至到]\s*(\d{1,2})(?!\s*[:：])"#)
     private static let periodRegex = try! NSRegularExpression(pattern: #"^\D*(\d+)"#)
     private static let personSplitRegex = try! NSRegularExpression(pattern: #"[/、,&，;；\r\n]+"#)
     private static let clockRangeRegex = try! NSRegularExpression(pattern: #"\d{1,2}:\d{2}\s*[-–~]\s*\d{1,2}:\d{2}"#)
@@ -165,7 +167,7 @@ public enum ShiftScheduleImporter {
                 if dateCols.isEmpty { continue }
 
                 if let labelRaw = findLabelCellText(sheet: sheet, r: r, firstDateCol: firstDateCol),
-                   firstMatch(clockRangeRegex, in: labelRaw) != nil
+                    firstMatch(clockRangeRegex, in: labelRaw) != nil
                 {
                     hasClockPeriodLabels = true
                 }
@@ -173,7 +175,8 @@ public enum ShiftScheduleImporter {
                 hasShiftStructure = true
 
                 for col in dateCols {
-                    let cell = resolveDataCellText(sheet: sheet, r: r, col: col, headerRow: headerRow, firstDateCol: firstDateCol)
+                    let cell = resolveDataCellText(
+                        sheet: sheet, r: r, col: col, headerRow: headerRow, firstDateCol: firstDateCol)
                     if !cell.isEmpty { dataCells.append(cell) }
                 }
             }
@@ -181,7 +184,11 @@ public enum ShiftScheduleImporter {
 
         guard hasShiftStructure, !dataCells.isEmpty else { return false }
         if dataCells.contains(where: { $0.contains("───") }) { return false }
-        if sheets.count >= 8 && sheets.allSatisfy({ fullMatch(weekSheetRegex, in: $0.name.trimmingCharacters(in: .whitespacesAndNewlines)) }) && hasClockPeriodLabels {
+        if sheets.count >= 8
+            && sheets.allSatisfy({
+                fullMatch(weekSheetRegex, in: $0.name.trimmingCharacters(in: .whitespacesAndNewlines))
+            }) && hasClockPeriodLabels
+        {
             return false
         }
         let courseLikeCount = dataCells.filter { looksLikeCourseCard($0) }.count
@@ -219,7 +226,9 @@ public enum ShiftScheduleImporter {
                     let text = rawHeaderText(sheet: sheet, r: r, c: c)
                     if text.isEmpty { continue }
                     let aboveHint = r > 1 ? rawHeaderText(sheet: sheet, r: r - 1, c: c) : nil
-                    if let date = parseHeaderDate(text, semStart: semStart, semEnd: semEnd, semMid: semMid, weekdayHint: aboveHint) {
+                    if let date = parseHeaderDate(
+                        text, semStart: semStart, semEnd: semEnd, semMid: semMid, weekdayHint: aboveHint)
+                    {
                         headerDates.append((c, date))
                     }
                 }
@@ -233,7 +242,8 @@ public enum ShiftScheduleImporter {
                 if colDates.isEmpty { continue }
                 guard let periods = parseRowPeriods(sheet: sheet, r: r, firstDateCol: firstDateCol) else { continue }
                 for (col, date) in colDates {
-                    let cell = resolveDataCellText(sheet: sheet, r: r, col: col, headerRow: headerRow, firstDateCol: firstDateCol)
+                    let cell = resolveDataCellText(
+                        sheet: sheet, r: r, col: col, headerRow: headerRow, firstDateCol: firstDateCol)
                     if cell.isEmpty { continue }
                     for part in splitPeople(cell) {
                         if firstOrder[part] == nil {
@@ -534,9 +544,9 @@ public enum ShiftScheduleImporter {
         guard let m = firstMatch(dateRegex, in: s) else { return nil }
         let yearStr = group(m, at: 1, in: s) ?? ""
         guard let month = group(m, at: 2, in: s).flatMap(Int.init),
-              let day = group(m, at: 3, in: s).flatMap(Int.init),
-              (1...12).contains(month),
-              (1...31).contains(day)
+            let day = group(m, at: 3, in: s).flatMap(Int.init),
+            (1...12).contains(month),
+            (1...31).contains(day)
         else { return nil }
 
         if !yearStr.isEmpty, let y = Int(yearStr) {
@@ -567,10 +577,10 @@ public enum ShiftScheduleImporter {
     private static func parseExcelSerialDate(_ raw: String) -> LocalDate? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let m = firstMatch(excelSerialRegex, in: s),
-              let serialStr = group(m, at: 1, in: s),
-              let serial = Int64(serialStr),
-              serial >= minExcelSerial,
-              serial <= maxExcelSerial
+            let serialStr = group(m, at: 1, in: s),
+            let serial = Int64(serialStr),
+            serial >= minExcelSerial,
+            serial <= maxExcelSerial
         else { return nil }
         return excelEpoch.addingDays(Int(serial))
     }
@@ -580,17 +590,18 @@ public enum ShiftScheduleImporter {
         guard !s.isEmpty else { return false }
         if parseExcelSerialDate(s) != nil { return true }
         guard let m = firstMatch(dateRegex, in: s),
-              let month = group(m, at: 2, in: s).flatMap(Int.init),
-              let day = group(m, at: 3, in: s).flatMap(Int.init),
-              (1...12).contains(month),
-              (1...31).contains(day)
+            let month = group(m, at: 2, in: s).flatMap(Int.init),
+            let day = group(m, at: 3, in: s).flatMap(Int.init),
+            (1...12).contains(month),
+            (1...31).contains(day)
         else { return false }
         let year = group(m, at: 1, in: s).flatMap(Int.init) ?? 2024
         return LocalDate(validatingYear: year, month: month, day: day) != nil
     }
 
     private static func looksLikeCourseCard(_ cell: String) -> Bool {
-        let lines = cell
+        let lines =
+            cell
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -602,7 +613,7 @@ public enum ShiftScheduleImporter {
     }
 
     private static func rawHeaderText(sheet: XlsxSheet, r: Int, c: Int) -> String {
-        if let m = sheet.mergeAt(row: r, col: c), (m.r1 != r || m.c1 != c) {
+        if let m = sheet.mergeAt(row: r, col: c), m.r1 != r || m.c1 != c {
             return ""
         }
         return sheet.text(row: r, col: c).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -657,10 +668,12 @@ public enum ShiftScheduleImporter {
     }
 
     private static func parsePeriods(_ raw: String) -> ClosedRange<Int>? {
-        guard let first = raw
-            .split(whereSeparator: \.isNewline)
-            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty })
+        guard
+            let first =
+                raw
+                .split(whereSeparator: \.isNewline)
+                .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+                .first(where: { !$0.isEmpty })
         else { return nil }
 
         if parseExcelSerialDate(first) != nil
@@ -670,16 +683,16 @@ public enum ShiftScheduleImporter {
             return nil
         }
         if let m = firstMatch(periodRangeRegex, in: first),
-           let a = group(m, at: 1, in: first).flatMap(Int.init),
-           let b = group(m, at: 2, in: first).flatMap(Int.init),
-           (1...20).contains(a),
-           (a...20).contains(b)
+            let a = group(m, at: 1, in: first).flatMap(Int.init),
+            let b = group(m, at: 2, in: first).flatMap(Int.init),
+            (1...20).contains(a),
+            (a...20).contains(b)
         {
             return a...b
         }
         if let m = firstMatch(periodRegex, in: first),
-           let single = group(m, at: 1, in: first).flatMap(Int.init),
-           (1...20).contains(single)
+            let single = group(m, at: 1, in: first).flatMap(Int.init),
+            (1...20).contains(single)
         {
             return single...single
         }
@@ -688,7 +701,8 @@ public enum ShiftScheduleImporter {
 
     private static func parseRows(_ text: String) -> [[String]] {
         let clean = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
-        let lines = clean
+        let lines =
+            clean
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in
                 var s = String(line)

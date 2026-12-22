@@ -1,11 +1,11 @@
 import Foundation
 import GokeCore
 #if canImport(CoreImage)
-import CoreImage
-import CoreImage.CIFilterBuiltins
+    import CoreImage
+    import CoreImage.CIFilterBuiltins
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Quick Share Error & Wire Models (`goke.xeed.ink`)
@@ -174,9 +174,9 @@ public struct TimetableShareClient: Sendable {
             trimmed.removeLast()
         }
         guard let comps = URLComponents(string: trimmed),
-              let scheme = comps.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = comps.host, !host.isEmpty
+            let scheme = comps.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = comps.host, !host.isEmpty
         else {
             return nil
         }
@@ -307,7 +307,8 @@ public enum TimetableShareStorage {
 
     public static func saveCustomServerURL(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL {
+        if trimmed.isEmpty || TimetableShareClient.normalizeServerURL(trimmed) == TimetableShareClient.defaultServerURL
+        {
             UserDefaults.standard.removeObject(forKey: serverUrlKey)
         } else {
             UserDefaults.standard.set(trimmed, forKey: serverUrlKey)
@@ -319,30 +320,30 @@ public enum TimetableShareStorage {
 
 public enum TimetableQRCodeGenerator {
     #if canImport(UIKit) && canImport(CoreImage)
-    /// `CIContext` is thread-safe per Apple documentation; reuse one shared instance to avoid GPU/Metal state churn.
-    private nonisolated(unsafe) static let sharedContext = CIContext()
-    private static let cacheLock = NSLock()
-    private nonisolated(unsafe) static var lastCacheKey: String?
-    private nonisolated(unsafe) static var lastCachedImage: UIImage?
+        /// `CIContext` is thread-safe per Apple documentation; reuse one shared instance to avoid GPU/Metal state churn.
+        private nonisolated(unsafe) static let sharedContext = CIContext()
+        private static let cacheLock = NSLock()
+        private nonisolated(unsafe) static var lastCacheKey: String?
+        private nonisolated(unsafe) static var lastCachedImage: UIImage?
 
-    public static func makeUIImage(from string: String, scale: CGFloat = 8) -> UIImage? {
-        let cacheKey = "\(scale)|\(string)"
-        if let cached = cacheLock.withLock({ lastCacheKey == cacheKey ? lastCachedImage : nil }) {
-            return cached
+        public static func makeUIImage(from string: String, scale: CGFloat = 8) -> UIImage? {
+            let cacheKey = "\(scale)|\(string)"
+            if let cached = cacheLock.withLock({ lastCacheKey == cacheKey ? lastCachedImage : nil }) {
+                return cached
+            }
+            guard let data = string.data(using: .utf8) else { return nil }
+            let filter = CIFilter.qrCodeGenerator()
+            filter.setValue(data, forKey: "inputMessage")
+            filter.setValue("M", forKey: "inputCorrectionLevel")
+            guard let outputImage = filter.outputImage else { return nil }
+            let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            guard let cgImage = sharedContext.createCGImage(transformed, from: transformed.extent) else { return nil }
+            let image = UIImage(cgImage: cgImage)
+            cacheLock.withLock {
+                lastCacheKey = cacheKey
+                lastCachedImage = image
+            }
+            return image
         }
-        guard let data = string.data(using: .utf8) else { return nil }
-        let filter = CIFilter.qrCodeGenerator()
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")
-        guard let outputImage = filter.outputImage else { return nil }
-        let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cgImage = sharedContext.createCGImage(transformed, from: transformed.extent) else { return nil }
-        let image = UIImage(cgImage: cgImage)
-        cacheLock.withLock {
-            lastCacheKey = cacheKey
-            lastCachedImage = image
-        }
-        return image
-    }
     #endif
 }

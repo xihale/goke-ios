@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(Security)
-import Security
+    import Security
 #endif
 
 /// Strongly typed Keychain account identifiers for Goke secrets.
@@ -98,103 +98,103 @@ public actor KeychainStore {
 
     public func setData(_ data: Data, account: String) throws {
         #if canImport(Security)
-        var query = baseQuery(account: account)
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
+            var query = baseQuery(account: account)
+            let attributes: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            ]
 
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return
-        }
-        if updateStatus != errSecItemNotFound {
-            throw Self.makeError(updateStatus)
-        }
+            let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            if updateStatus == errSecSuccess {
+                return
+            }
+            if updateStatus != errSecItemNotFound {
+                throw Self.makeError(updateStatus)
+            }
 
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let addStatus = SecItemAdd(query as CFDictionary, nil)
-        guard addStatus == errSecSuccess else {
-            throw Self.makeError(addStatus)
-        }
+            query[kSecValueData as String] = data
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let addStatus = SecItemAdd(query as CFDictionary, nil)
+            guard addStatus == errSecSuccess else {
+                throw Self.makeError(addStatus)
+            }
         #else
-        throw KeychainError.unavailable
+            throw KeychainError.unavailable
         #endif
     }
 
     public func getData(account: String) throws -> Data? {
         #if canImport(Security)
-        var query = baseQuery(account: account)
-        query[kSecReturnData as String] = kCFBooleanTrue
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var query = baseQuery(account: account)
+            query[kSecReturnData as String] = kCFBooleanTrue
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
 
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            return nil
-        }
-        guard status == errSecSuccess else {
-            throw Self.makeError(status)
-        }
-        guard let data = result as? Data else {
-            throw KeychainError.unexpectedData
-        }
-        return data
+            var result: AnyObject?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound {
+                return nil
+            }
+            guard status == errSecSuccess else {
+                throw Self.makeError(status)
+            }
+            guard let data = result as? Data else {
+                throw KeychainError.unexpectedData
+            }
+            return data
         #else
-        throw KeychainError.unavailable
+            throw KeychainError.unavailable
         #endif
     }
 
     public func delete(account: String) throws {
         #if canImport(Security)
-        let query = baseQuery(account: account)
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Self.makeError(status)
-        }
+            let query = baseQuery(account: account)
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw Self.makeError(status)
+            }
         #else
-        throw KeychainError.unavailable
+            throw KeychainError.unavailable
         #endif
     }
 
     /// Removes every item stored under this Keychain `service`.
     public func deleteAll() throws {
         #if canImport(Security)
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-        ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
-        }
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw Self.makeError(status)
-        }
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+            ]
+            if let accessGroup {
+                query[kSecAttrAccessGroup as String] = accessGroup
+            }
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw Self.makeError(status)
+            }
         #else
-        throw KeychainError.unavailable
+            throw KeychainError.unavailable
         #endif
     }
 
     // MARK: - Helpers
 
     #if canImport(Security)
-    private func baseQuery(account: String) -> [String: Any] {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        if let accessGroup {
-            query[kSecAttrAccessGroup as String] = accessGroup
+        private func baseQuery(account: String) -> [String: Any] {
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+            ]
+            if let accessGroup {
+                query[kSecAttrAccessGroup as String] = accessGroup
+            }
+            return query
         }
-        return query
-    }
 
-    private static func makeError(_ status: OSStatus) -> KeychainError {
-        let message = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
-        return .osStatus(Int32(status), message)
-    }
+        private static func makeError(_ status: OSStatus) -> KeychainError {
+            let message = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
+            return .osStatus(Int32(status), message)
+        }
     #endif
 }

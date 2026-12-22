@@ -81,7 +81,8 @@ private struct CalendarGridData: Equatable, Sendable {
         case .month:
             let firstOfMonth = LocalDate(year: anchorDate.year, month: anchorDate.month, day: 1)
             let daysInMonth = firstOfMonth.lengthOfMonth
-            let leadingDays: Int = weekStartsMonday
+            let leadingDays: Int =
+                weekStartsMonday
                 ? (firstOfMonth.dayOfWeek - 1)
                 : (firstOfMonth.dayOfWeek % 7)
             let totalNeeded = leadingDays + daysInMonth
@@ -91,7 +92,8 @@ private struct CalendarGridData: Equatable, Sendable {
             startDate = firstOfMonth.addingDays(-leadingDays)
 
         case .week:
-            let offset: Int = weekStartsMonday
+            let offset: Int =
+                weekStartsMonday
                 ? (anchorDate.dayOfWeek - 1)
                 : (anchorDate.dayOfWeek % 7)
             startDate = anchorDate.addingDays(-offset)
@@ -333,7 +335,7 @@ struct CalendarView: View {
     }
 
     var body: some View {
-        let _ = minuteBucket
+        _ = minuteBucket
         let live = container.liveSnapshot
         let grid = resolvedGrid(for: pageOffset)
         let now = cachedNow
@@ -368,7 +370,8 @@ struct CalendarView: View {
         .toolbarTitleMenu { calendarTitleMenu() }
         .toolbar { calendarToolbar() }
         .task(id: container.snapshotRevision) {
-            cachedListColors = Dictionary(uniqueKeysWithValues: container.liveSnapshot.lists.map { ($0.id, $0.colorIndex) })
+            cachedListColors = Dictionary(
+                uniqueKeysWithValues: container.liveSnapshot.lists.map { ($0.id, $0.colorIndex) })
         }
         .task(id: gridWindowKey) {
             recomputeGridWindow()
@@ -659,7 +662,8 @@ struct CalendarView: View {
             if items.isEmpty {
                 ContentUnavailableView {
                     Label(
-                        EmptyPoetry.pick(kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
+                        EmptyPoetry.pick(
+                            kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
                         systemImage: "tray"
                     )
                 } actions: {
@@ -855,7 +859,8 @@ struct CalendarView: View {
     private func goto(_ date: LocalDate) {
         let targetOffset = pageOffset(for: date, mode: mode)
         let samePage = targetOffset == pageOffset
-        let anim = samePage
+        let anim =
+            samePage
             ? GokeMotion.press(reduceMotion: simplifyMotion)
             : GokeMotion.snappy(reduceMotion: simplifyMotion)
         withAnimation(anim) {
@@ -1140,10 +1145,11 @@ private struct CalendarDayPreviewSheet: View {
             Group {
                 if entries.isEmpty {
                     ContentUnavailableView(
-                        EmptyPoetry.pick(kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
+                        EmptyPoetry.pick(
+                            kind: date == now.date ? .today : .day, tier: .wide, date: date, multiline: true),
                         systemImage: "tray"
                     )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
                         Section {
@@ -1166,7 +1172,8 @@ private struct CalendarDayPreviewSheet: View {
                                         } label: {
                                             Label(
                                                 task.done ? "未完成" : "完成",
-                                                systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
+                                                systemImage: task.done
+                                                    ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
                                             )
                                         }
                                         .tint(task.done ? Color.gray : Color.green)

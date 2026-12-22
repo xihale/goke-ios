@@ -69,7 +69,8 @@ struct ToggleWidgetTaskIntent: AppIntent {
             fallback: container.readWidgetSnapshot()?.settings ?? .default
         )
         container.markExternalMutation(timestampMillis: nowMillis)
-        let affectedKinds = target.courseId != nil
+        let affectedKinds =
+            target.courseId != nil
             ? GokeWidgetKind.courseTaskKinds
             : GokeWidgetKind.taskKinds
         _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
@@ -210,7 +211,8 @@ private struct TodoChecklistWidgetView: View {
                     Spacer(minLength: 4)
                     if let due = resolvedDue {
                         let hasTime = task.dueHasTime || task.dueBeforeNextClass
-                        let label = hasTime && due.date == entry.localNow.date
+                        let label =
+                            hasTime && due.date == entry.localNow.date
                             ? WidgetFormat.hhmm(due.time)
                             : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
                         Text(label)

@@ -126,7 +126,7 @@ public enum WeekSets {
             if isOdd || isEven { part.removeLast() }
             let rangeParts = part.split { $0 == "-" || $0 == "–" || $0 == "~" || $0 == "－" }
             guard let firstStr = rangeParts.first,
-                  let a = Int(firstStr.trimmingCharacters(in: .whitespaces))
+                let a = Int(firstStr.trimmingCharacters(in: .whitespaces))
             else { continue }
             let b: Int
             if rangeParts.count > 1 {

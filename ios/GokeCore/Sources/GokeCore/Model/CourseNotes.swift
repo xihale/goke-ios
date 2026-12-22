@@ -90,8 +90,8 @@ public enum CourseNotes {
         maxWeeks: Int = defaultMaxWeeks
     ) -> Bool {
         guard let week,
-              let (weekSpec, text) = matchWeekLine(line.trimmingCharacters(in: .whitespacesAndNewlines)),
-              !text.isEmpty
+            let (weekSpec, text) = matchWeekLine(line.trimmingCharacters(in: .whitespacesAndNewlines)),
+            !text.isEmpty
         else {
             return false
         }
@@ -113,7 +113,8 @@ public enum CourseNotes {
         guard !clean.isEmpty else { return existingNote }
         let cur = existingNote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cur.isEmpty else { return clean }
-        let existingLines = cur
+        let existingLines =
+            cur
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -150,13 +151,15 @@ public enum CourseNotes {
             let inKept = weeks.intersection(keptWeeks)
             let inSplit = weeks.intersection(splitWeeks)
             if !inKept.isEmpty {
-                let formatted = (keptWeeks.count == 1 && inKept == keptWeeks)
+                let formatted =
+                    (keptWeeks.count == 1 && inKept == keptWeeks)
                     ? text
                     : "第\(WeekSets.format(inKept))周：\(text)"
                 if !keptLines.contains(formatted) { keptLines.append(formatted) }
             }
             if !inSplit.isEmpty {
-                let formatted = (splitWeeks.count == 1 && inSplit == splitWeeks)
+                let formatted =
+                    (splitWeeks.count == 1 && inSplit == splitWeeks)
                     ? text
                     : "第\(WeekSets.format(inSplit))周：\(text)"
                 if !splitLines.contains(formatted) { splitLines.append(formatted) }
@@ -223,7 +226,7 @@ public enum CourseNotes {
         let ns = line as NSString
         let range = NSRange(location: 0, length: ns.length)
         guard let match = weekLineRegex.firstMatch(in: line, range: range),
-              match.numberOfRanges >= 3
+            match.numberOfRanges >= 3
         else {
             return nil
         }

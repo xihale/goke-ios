@@ -92,7 +92,8 @@ enum TodoAttachmentStore {
     private static let directoryName = "attachments"
 
     private static let cachedDirectoryURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let base =
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("Goke", isDirectory: true)
             .appendingPathComponent(directoryName, isDirectory: true)
@@ -103,11 +104,12 @@ enum TodoAttachmentStore {
     }()
 
     private static func imageCacheKey(for attachment: Attachment, maxPixelSize: CGFloat) -> String {
-        let safePixelSize: Int = if maxPixelSize.isFinite && maxPixelSize >= 0 && maxPixelSize < CGFloat(Int.max) {
-            Int(maxPixelSize)
-        } else {
-            64
-        }
+        let safePixelSize: Int =
+            if maxPixelSize.isFinite && maxPixelSize >= 0 && maxPixelSize < CGFloat(Int.max) {
+                Int(maxPixelSize)
+            } else {
+                64
+            }
         return "\(attachment.file)@\(max(64, safePixelSize))"
     }
 
@@ -136,11 +138,11 @@ enum TodoAttachmentStore {
         }
         let url = fileURL(for: attachment)
         guard FileManager.default.fileExists(atPath: url.path),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
-              let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
-              w > 0, h > 0
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
+            let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
+            w > 0, h > 0
         else { return nil }
         let orientation = (props[kCGImagePropertyOrientation] as? UInt32) ?? 1
         // EXIF orientations 5..8 rotate 90°/270° and swap width/height.
@@ -269,7 +271,7 @@ enum TodoAttachmentStore {
         let url = fileURL(for: attachment)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let options: [CFString: Any] = [
-            kCGImageSourceShouldCache: false,
+            kCGImageSourceShouldCache: false
         ]
         let decoded: UIImage?
         if let source = CGImageSourceCreateWithURL(url as CFURL, options as CFDictionary) {
@@ -538,7 +540,8 @@ struct TodoAttachmentEditorView: View {
                             }
                         }
                         if failedCount > 0 {
-                            pasteFeedback = imported.isEmpty
+                            pasteFeedback =
+                                imported.isEmpty
                                 ? "附件导入失败，请检查文件权限或格式"
                                 : "已导入 \(imported.count) 个，\(failedCount) 个失败"
                         }
@@ -574,7 +577,8 @@ struct TodoAttachmentEditorView: View {
                         }
                     }
                     if failedCount > 0 {
-                        pasteFeedback = imported.isEmpty
+                        pasteFeedback =
+                            imported.isEmpty
                             ? "图片导入失败，请重试"
                             : "已导入 \(imported.count) 张，\(failedCount) 张失败"
                     }
@@ -607,20 +611,22 @@ struct TodoAttachmentEditorView: View {
             TodoImageViewerSheet(
                 images: images,
                 initialIndex: selection.startIndex,
-                onDelete: allowEditing ? { target in
-                    removeAttachment(target)
-                } : nil
+                onDelete: allowEditing
+                    ? { target in
+                        removeAttachment(target)
+                    } : nil
             )
         }
     }
 
     private func computedTileHeight(for attachment: Attachment, columns: Int, tileWidth: CGFloat) -> CGFloat {
         if columns > 1 {
-            return tileWidth // Crisp square tiles for 2-col and 3-col
+            return tileWidth  // Crisp square tiles for 2-col and 3-col
         }
         // 1-col preserves natural aspect ratio clamped to [0.75, 1.75] and height [160, 360].
         // Memory-only lookup here; missing entries are computed asynchronously in `.task` off main thread.
-        let rawAR = aspectRatios[attachment.file]
+        let rawAR =
+            aspectRatios[attachment.file]
             ?? TodoAttachmentStore.cachedAspectRatio(for: attachment)
             ?? 1.4
         let clampedAR = min(max(rawAR, 0.75), 1.75)
@@ -1046,7 +1052,8 @@ private struct ZoomableAttachmentPage: View {
                                             let dy = (centerY - event.location.y) * (targetScale - 1)
                                             scale = targetScale
                                             lastScale = targetScale
-                                            offset = clampedOffset(CGSize(width: dx, height: dy), scale: targetScale, size: geo.size)
+                                            offset = clampedOffset(
+                                                CGSize(width: dx, height: dy), scale: targetScale, size: geo.size)
                                             lastOffset = offset
                                             onScaleChanged(targetScale)
                                         }

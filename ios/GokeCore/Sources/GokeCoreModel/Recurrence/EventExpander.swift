@@ -95,7 +95,7 @@ public enum CourseExpander {
             if let examIdx {
                 suppressedIndices.insert(idx)
                 if examRooms[examIdx].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !occ.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    !occ.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
                     examRooms[examIdx] = occ.room
                 }
@@ -202,9 +202,12 @@ public enum CourseExpander {
         courseId: String,
         originalWeek: Int
     ) -> CourseOccurrence? {
-        guard let c = courses.first(where: {
-            $0.id == courseId && $0.deletedAt == nil && $0.semesterId == semester.id && $0.weeks.contains(originalWeek)
-        }) else {
+        guard
+            let c = courses.first(where: {
+                $0.id == courseId && $0.deletedAt == nil && $0.semesterId == semester.id
+                    && $0.weeks.contains(originalWeek)
+            })
+        else {
             return nil
         }
         let ex = exceptions.last { $0.deletedAt == nil && $0.courseId == c.id && $0.week == originalWeek }
@@ -284,13 +287,15 @@ public enum EventExpander {
         let starts: [LocalDateTime]
         if let rule = event.recurrence {
             let backDays = Int(durationSeconds / 86_400) + 1
-            starts = RecurrenceEngine
+            starts =
+                RecurrenceEngine
                 .dates(rule: rule, anchor: event.start.date, from: from.addingDays(-backDays), to: to)
                 .map { LocalDateTime(date: $0, time: event.start.time) }
         } else {
             starts = [event.start]
         }
-        return starts
+        return
+            starts
             .map { EventOccurrence(event: event, start: $0, end: $0.addingSeconds(durationSeconds)) }
             .filter { $0.end.date >= from && $0.start.date <= to }
             .filter { occ in

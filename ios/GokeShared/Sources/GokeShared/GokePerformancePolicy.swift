@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 #if canImport(Combine)
-import Combine
+    import Combine
 #endif
 
 // MARK: - User Performance Mode Preference
@@ -40,7 +40,8 @@ public enum GokePerformanceMode: String, CaseIterable, Identifiable, Sendable, H
     /// Loads the persisted mode from `UserDefaults`, defaulting to `.auto`.
     public static func load(from defaults: UserDefaults = .standard) -> GokePerformanceMode {
         guard let raw = defaults.string(forKey: userDefaultsKey),
-              let mode = GokePerformanceMode(rawValue: raw) else {
+            let mode = GokePerformanceMode(rawValue: raw)
+        else {
             return .auto
         }
         return mode
@@ -203,7 +204,9 @@ public struct GokePerformancePolicy: Sendable, Equatable, Hashable {
 
     /// Maximum rasterization scale for `TimetableImageExporter` (`2.0` on constrained devices to avoid Jetsam OOM).
     public var maxExportScale: CGFloat {
-        if mode == .powerSaver || isLowMemoryDevice || isConstrainedExportMemory || isThermallyThrottled || isLowPowerModeEnabled {
+        if mode == .powerSaver || isLowMemoryDevice || isConstrainedExportMemory || isThermallyThrottled
+            || isLowPowerModeEnabled
+        {
             return 2.0
         }
         return 3.0
@@ -306,8 +309,10 @@ public struct GokePerformanceObserverModifier: ViewModifier {
 
     @State private var isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var thermalState: GokePerformancePolicy.ThermalTier = .init(ProcessInfo.processInfo.thermalState)
-    private let isLowMemoryDevice: Bool = ProcessInfo.processInfo.physicalMemory < GokePerformancePolicy.lowMemoryVisualThresholdBytes
-    private let isConstrainedExportMemory: Bool = ProcessInfo.processInfo.physicalMemory < GokePerformancePolicy.lowMemoryThresholdBytes
+    private let isLowMemoryDevice: Bool =
+        ProcessInfo.processInfo.physicalMemory < GokePerformancePolicy.lowMemoryVisualThresholdBytes
+    private let isConstrainedExportMemory: Bool =
+        ProcessInfo.processInfo.physicalMemory < GokePerformancePolicy.lowMemoryThresholdBytes
 
     public init(mode: GokePerformanceMode? = nil) {
         self.explicitMode = mode

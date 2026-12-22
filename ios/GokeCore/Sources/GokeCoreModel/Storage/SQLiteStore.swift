@@ -1,9 +1,9 @@
 import Foundation
 
 #if canImport(SQLite3)
-import SQLite3
+    import SQLite3
 #else
-import CSQLite
+    import CSQLite
 #endif
 
 public enum SQLiteError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -226,22 +226,36 @@ public actor SQLiteStore {
                 let kindLen = Int(sqlite3_column_bytes(stmt, 0))
                 if let kindPtr, kindLen > 0 {
                     let b0 = kindPtr[0]
-                    if (b0 == 83 || b0 == 115) && kindLen == 8 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "emester", 7) == 0 {
+                    if (b0 == 83 || b0 == 115) && kindLen == 8
+                        && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "emester", 7) == 0
+                    {
                         if let v = try? decoder.decode(Semester.self, from: data) { semesters.append(v) }
                         continue
-                    } else if (b0 == 67 || b0 == 99) && kindLen == 6 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ourse", 5) == 0 {
+                    } else if (b0 == 67 || b0 == 99) && kindLen == 6
+                        && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ourse", 5) == 0
+                    {
                         if let v = try? decoder.decode(Course.self, from: data) { courses.append(v) }
                         continue
-                    } else if (b0 == 67 || b0 == 99) && kindLen == 15 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ourseException", 14) == 0 {
+                    } else if (b0 == 67 || b0 == 99) && kindLen == 15
+                        && strncmp(
+                            UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ourseException", 14)
+                            == 0
+                    {
                         if let v = try? decoder.decode(CourseException.self, from: data) { exceptions.append(v) }
                         continue
-                    } else if (b0 == 69 || b0 == 101) && kindLen == 5 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "vent", 4) == 0 {
+                    } else if (b0 == 69 || b0 == 101) && kindLen == 5
+                        && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "vent", 4) == 0
+                    {
                         if let v = try? decoder.decode(Event.self, from: data) { events.append(v) }
                         continue
-                    } else if (b0 == 84 || b0 == 116) && kindLen == 8 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "askList", 7) == 0 {
+                    } else if (b0 == 84 || b0 == 116) && kindLen == 8
+                        && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "askList", 7) == 0
+                    {
                         if let v = try? decoder.decode(TaskList.self, from: data) { lists.append(v) }
                         continue
-                    } else if (b0 == 84 || b0 == 116) && kindLen == 4 && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ask", 3) == 0 {
+                    } else if (b0 == 84 || b0 == 116) && kindLen == 4
+                        && strncmp(UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ask", 3) == 0
+                    {
                         if let v = try? decoder.decode(GokeTask.self, from: data) { tasks.append(v) }
                         continue
                     }
@@ -326,7 +340,8 @@ public actor SQLiteStore {
                 let stmt = try cachedStatement(
                     db: db,
                     slot: &upsertRecordStmt,
-                    sql: "INSERT OR REPLACE INTO records (id, kind, json, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?);"
+                    sql:
+                        "INSERT OR REPLACE INTO records (id, kind, json, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?);"
                 )
                 defer {
                     sqlite3_reset(stmt)
@@ -377,7 +392,8 @@ public actor SQLiteStore {
                 let stmt = try cachedStatement(
                     db: db,
                     slot: &insertOpStmt,
-                    sql: "INSERT OR REPLACE INTO oplog (id, created_at, description, source, json, undone_at) VALUES (?, ?, ?, ?, ?, ?);"
+                    sql:
+                        "INSERT OR REPLACE INTO oplog (id, created_at, description, source, json, undone_at) VALUES (?, ?, ?, ?, ?, ?);"
                 )
                 defer {
                     sqlite3_reset(stmt)
@@ -462,7 +478,8 @@ public actor SQLiteStore {
     public func ops(limit: Int = 100) throws -> [OpRow] {
         let db = try openIfNeeded()
         var stmt: OpaquePointer?
-        let sql = "SELECT id, created_at, description, source, json, undone_at FROM oplog ORDER BY created_at DESC LIMIT ?;"
+        let sql =
+            "SELECT id, created_at, description, source, json, undone_at FROM oplog ORDER BY created_at DESC LIMIT ?;"
         let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
         guard rc == SQLITE_OK, let stmt else {
             throw SQLiteError.prepareFailed(code: rc, message: Self.errorMessage(db))
@@ -479,7 +496,10 @@ public actor SQLiteStore {
                 let source = sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? ""
                 let json = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
                 let undoneAt: Int64? = sqlite3_column_type(stmt, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(stmt, 5)
-                out.append(OpRow(id: id, createdAt: createdAt, description: desc, source: source, json: json, undoneAt: undoneAt))
+                out.append(
+                    OpRow(
+                        id: id, createdAt: createdAt, description: desc, source: source, json: json, undoneAt: undoneAt)
+                )
             } else if step == SQLITE_DONE {
                 break
             } else {
@@ -648,9 +668,9 @@ public actor SQLiteStore {
         fileManager: FileManager = .default
     ) -> DatabaseContentState {
         guard fileManager.fileExists(atPath: path),
-              let attrs = try? fileManager.attributesOfItem(atPath: path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value,
-              size > 0
+            let attrs = try? fileManager.attributesOfItem(atPath: path),
+            let size = (attrs[.size] as? NSNumber)?.int64Value,
+            size > 0
         else {
             return .missingOrZeroBytes
         }

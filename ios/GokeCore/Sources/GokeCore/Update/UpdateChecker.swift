@@ -318,14 +318,16 @@ public enum UpdateChecker: Sendable {
         return best?.info
     }
 
-    private static func extractReleaseInfo(fromDownloadURL urlString: String) -> (tagName: String, releasePageURL: String)? {
+    private static func extractReleaseInfo(fromDownloadURL urlString: String) -> (
+        tagName: String, releasePageURL: String
+    )? {
         guard let url = URL(string: urlString) else { return nil }
         let components = url.pathComponents
         // Expected: /<owner>/<repo>/releases/download/<tag>/<asset>
         guard let downloadIdx = components.firstIndex(of: "download"),
-              downloadIdx >= 4,
-              components[downloadIdx - 1] == "releases",
-              downloadIdx + 1 < components.count
+            downloadIdx >= 4,
+            components[downloadIdx - 1] == "releases",
+            downloadIdx + 1 < components.count
         else {
             return nil
         }
@@ -360,10 +362,10 @@ public enum UpdateChecker: Sendable {
     private static func sideloadURL(scheme: String, action: String, targetURL: String) -> URL? {
         let trimmed = targetURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let parsed = URL(string: trimmed),
-              let urlScheme = parsed.scheme?.lowercased(),
-              urlScheme == "https" || urlScheme == "http",
-              parsed.host != nil
+            let parsed = URL(string: trimmed),
+            let urlScheme = parsed.scheme?.lowercased(),
+            urlScheme == "https" || urlScheme == "http",
+            parsed.host != nil
         else {
             return nil
         }

@@ -15,7 +15,8 @@ struct JxfwNoticesTests {
         #expect(baseline.newNotices.isEmpty)
         #expect(baseline.updatedSeenIds == ["pub/1", "pub/2"])
 
-        let next = JxfwNoticeDiff.diffNew(incoming: [p3, p1], seenIds: baseline.updatedSeenIds, isInitialBaseline: false)
+        let next = JxfwNoticeDiff.diffNew(
+            incoming: [p3, p1], seenIds: baseline.updatedSeenIds, isInitialBaseline: false)
         #expect(next.newNotices == [p3])
         #expect(next.updatedSeenIds == ["pub/3", "pub/1", "pub/2"])
 

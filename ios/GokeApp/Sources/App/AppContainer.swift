@@ -4,10 +4,10 @@ import GokeCore
 import Observation
 import GokeShared
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 
 // MARK: - AppContainer
@@ -38,7 +38,8 @@ public final class AppContainer {
     @ObservationIgnored lazy var jxfwClient: any JxfwAdapterClient = campusAdapterFactory.makeJxfwClient()
     @ObservationIgnored lazy var tzcsClient: any TzcsAdapterClient = campusAdapterFactory.makeTzcsClient()
     @ObservationIgnored lazy var jwcwxClient: any JwcwxAdapterClient = campusAdapterFactory.makeJwcwxClient()
-    @ObservationIgnored lazy var workStudyClient: any WorkStudyAdapterClient = campusAdapterFactory.makeWorkStudyClient()
+    @ObservationIgnored lazy var workStudyClient: any WorkStudyAdapterClient =
+        campusAdapterFactory.makeWorkStudyClient()
     @ObservationIgnored lazy var erkeClient: any ErkeAdapter = campusAdapterFactory.makeErkeClient()
     @ObservationIgnored lazy var repairClient: any RepairAdapter = campusAdapterFactory.makeRepairClient()
     @ObservationIgnored let eventKitBridge: EventKitBridge
@@ -93,30 +94,30 @@ public final class AppContainer {
     @ObservationIgnored private nonisolated(unsafe) var deferredForegroundTask: Task<Void, Never>?
 
     #if canImport(UserNotifications)
-    @ObservationIgnored private var notificationDelegate: ReminderNotificationDelegate?
+        @ObservationIgnored private var notificationDelegate: ReminderNotificationDelegate?
     #endif
 
     #if canImport(UIKit)
-    private final class BackgroundTaskToken: @unchecked Sendable {
-        private let lock = NSLock()
-        private var id: UIBackgroundTaskIdentifier = .invalid
+        private final class BackgroundTaskToken: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id: UIBackgroundTaskIdentifier = .invalid
 
-        func set(_ newId: UIBackgroundTaskIdentifier) {
-            lock.lock()
-            id = newId
-            lock.unlock()
-        }
+            func set(_ newId: UIBackgroundTaskIdentifier) {
+                lock.lock()
+                id = newId
+                lock.unlock()
+            }
 
-        @MainActor
-        func end() {
-            lock.lock()
-            let toEnd = id
-            id = .invalid
-            lock.unlock()
-            guard toEnd != .invalid else { return }
-            UIApplication.shared.endBackgroundTask(toEnd)
+            @MainActor
+            func end() {
+                lock.lock()
+                let toEnd = id
+                id = .invalid
+                lock.unlock()
+                guard toEnd != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(toEnd)
+            }
         }
-    }
     #endif
 
     init(
@@ -152,7 +153,8 @@ public final class AppContainer {
 
         // Zero synchronous SQLite WAL open, CREATE TABLE, or directory-creation I/O on @MainActor:
         // SQLiteStore(lazyPath:) opens lazily inside RepositoryActor off the main thread.
-        let dbPath = inMemory
+        let dbPath =
+            inMemory
             ? ":memory:"
             : appGroup.rootURL.appendingPathComponent("goke.db", isDirectory: false).path
         let sqliteStore = SQLiteStore(lazyPath: dbPath)
@@ -171,8 +173,8 @@ public final class AppContainer {
 
         // Seed Frame-1 Timetable state synchronously from the compact binary-plist cache (~1-3ms).
         if !inMemory,
-           let cachedPayload = appGroup.readLaunchTimetableCache(),
-           cachedPayload.activeSemester != nil
+            let cachedPayload = appGroup.readLaunchTimetableCache(),
+            cachedPayload.activeSemester != nil
         {
             let seeded = cachedPayload.toPartialSnapshot()
             self.snapshot = seeded
@@ -408,8 +410,8 @@ public final class AppContainer {
             guard let self, !Task.isCancelled else { return }
 
             #if DEBUG && canImport(UIKit)
-            UIApplication.shared.isIdleTimerDisabled = true
-            DebugBridgeServer.shared.start(router: self.router, container: self)
+                UIApplication.shared.isIdleTimerDisabled = true
+                DebugBridgeServer.shared.start(router: self.router, container: self)
             #endif
 
             await self.reminderScheduler.registerCategories()
@@ -501,60 +503,61 @@ public final class AppContainer {
         let backupsDir = appGroup.backupsDirectoryURL
 
         #if canImport(UIKit)
-        let token = BackgroundTaskToken()
-        token.set(UIApplication.shared.beginBackgroundTask(withName: "GokeBackgroundFlush") {
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    token.end()
-                }
-            } else {
-                Task { @MainActor in
-                    token.end()
-                }
-            }
-        })
-        Task.detached(priority: .utility) {
-            await repo.flushLaunchCacheNow()
-            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
-                snapshot: currentLiveSnapshot,
-                settings: currentSettings,
-                source: .background,
-                container: group
-            )
-            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
-                reloadTimelines: true,
-                source: .background
-            )
-            if currentSettings.autoBackup {
-                Self.writeDailyAutoBackupIfNeeded(
-                    snapshot: currentFullSnapshot,
-                    keepCount: currentSettings.backupKeep,
-                    backupsDirectory: backupsDir
+            let token = BackgroundTaskToken()
+            token.set(
+                UIApplication.shared.beginBackgroundTask(withName: "GokeBackgroundFlush") {
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            token.end()
+                        }
+                    } else {
+                        Task { @MainActor in
+                            token.end()
+                        }
+                    }
+                })
+            Task.detached(priority: .utility) {
+                await repo.flushLaunchCacheNow()
+                _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
                 )
+                await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
+                    reloadTimelines: true,
+                    source: .background
+                )
+                if currentSettings.autoBackup {
+                    Self.writeDailyAutoBackupIfNeeded(
+                        snapshot: currentFullSnapshot,
+                        keepCount: currentSettings.backupKeep,
+                        backupsDirectory: backupsDir
+                    )
+                }
+                await token.end()
             }
-            await token.end()
-        }
         #else
-        Task.detached(priority: .utility) {
-            await repo.flushLaunchCacheNow()
-            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
-                snapshot: currentLiveSnapshot,
-                settings: currentSettings,
-                source: .background,
-                container: group
-            )
-            await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
-                reloadTimelines: true,
-                source: .background
-            )
-            if currentSettings.autoBackup {
-                Self.writeDailyAutoBackupIfNeeded(
-                    snapshot: currentFullSnapshot,
-                    keepCount: currentSettings.backupKeep,
-                    backupsDirectory: backupsDir
+            Task.detached(priority: .utility) {
+                await repo.flushLaunchCacheNow()
+                _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
                 )
+                await HotWaterStore(keychain: kc, appGroup: group).syncWidgetSnapshotFromPersistence(
+                    reloadTimelines: true,
+                    source: .background
+                )
+                if currentSettings.autoBackup {
+                    Self.writeDailyAutoBackupIfNeeded(
+                        snapshot: currentFullSnapshot,
+                        keepCount: currentSettings.backupKeep,
+                        backupsDirectory: backupsDir
+                    )
+                }
             }
-        }
         #endif
     }
 
@@ -650,26 +653,26 @@ public final class AppContainer {
                 if !trimmed.isEmpty { return trimmed }
             }
             #if !DEBUG
-            if let receiptURL = Bundle.main.appStoreReceiptURL {
-                if receiptURL.lastPathComponent == "sandboxReceipt" {
-                    return "testflight"
+                if let receiptURL = Bundle.main.appStoreReceiptURL {
+                    if receiptURL.lastPathComponent == "sandboxReceipt" {
+                        return "testflight"
+                    }
+                    if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil,
+                        FileManager.default.fileExists(atPath: receiptURL.path)
+                    {
+                        return "appstore"
+                    }
                 }
-                if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") == nil,
-                   FileManager.default.fileExists(atPath: receiptURL.path)
-                {
-                    return "appstore"
-                }
-            }
             #endif
             return "direct"
         }()
 
         #if canImport(UIKit)
-        let osVersion = "iOS \(UIDevice.current.systemVersion)"
-        let deviceModel = UIDevice.current.model
+            let osVersion = "iOS \(UIDevice.current.systemVersion)"
+            let deviceModel = UIDevice.current.model
         #else
-        let osVersion = "iOS"
-        let deviceModel = ""
+            let osVersion = "iOS"
+            let deviceModel = ""
         #endif
 
         return TelemetryEnvironment(
@@ -720,7 +723,7 @@ public final class AppContainer {
     /// who have not bound a campus hot-water account.
     private func checkHotWaterArrearsIfBound() async {
         guard let rawUserId = (try? await keychain.get(HotWaterStore.userIdKeychainKey)) ?? nil,
-              !rawUserId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !rawUserId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             return
         }
@@ -746,7 +749,7 @@ public final class AppContainer {
         var hadError = false
 
         if let migration = JxfwSyncMapper.migrateExamTasksToCourses(snapshot: current),
-           !migration.isEmpty
+            !migration.isEmpty
         {
             do {
                 _ = try await repository.commit(migration, record: false)
@@ -852,12 +855,13 @@ public final class AppContainer {
     private func scheduleCourseCalendarSync() {
         guard !isInMemory else { return }
         let defaults = appGroup.userDefaults
-        let syncEnabled: Bool = if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
-            defaults.bool(forKey: Self.calendarSyncEnabledKey)
-        } else {
-            !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
-                || defaults.string(forKey: Self.calendarTargetIdKey) != nil
-        }
+        let syncEnabled: Bool =
+            if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
+                defaults.bool(forKey: Self.calendarSyncEnabledKey)
+            } else {
+                !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
+                    || defaults.string(forKey: Self.calendarTargetIdKey) != nil
+            }
         guard syncEnabled else { return }
         let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
         let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
@@ -906,12 +910,12 @@ public final class AppContainer {
 
     func installNotificationDelegate() {
         #if canImport(UserNotifications)
-        guard notificationDelegate == nil else { return }
-        let delegate = ReminderNotificationDelegate(scheduler: reminderScheduler) { [weak self] event in
-            await self?.handleNotificationAction(event)
-        }
-        delegate.install()
-        notificationDelegate = delegate
+            guard notificationDelegate == nil else { return }
+            let delegate = ReminderNotificationDelegate(scheduler: reminderScheduler) { [weak self] event in
+                await self?.handleNotificationAction(event)
+            }
+            delegate.install()
+            notificationDelegate = delegate
         #endif
     }
 
@@ -960,11 +964,13 @@ public final class AppContainer {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let jxfwAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let account = (erkeAccount?.isEmpty == false) ? erkeAccount : ((jxfwAccount?.isEmpty == false) ? jxfwAccount : nil)
+        let account =
+            (erkeAccount?.isEmpty == false) ? erkeAccount : ((jxfwAccount?.isEmpty == false) ? jxfwAccount : nil)
 
         let erkePassword = (try? await keychain.get(Self.erkePasswordKey)) ?? nil
         let jxfwPassword = (try? await keychain.get(.jxfwPassword)) ?? nil
-        let password = (erkePassword?.isEmpty == false) ? erkePassword : ((jxfwPassword?.isEmpty == false) ? jxfwPassword : nil)
+        let password =
+            (erkePassword?.isEmpty == false) ? erkePassword : ((jxfwPassword?.isEmpty == false) ? jxfwPassword : nil)
 
         let rawToken = ((try? await keychain.get(Self.erkeTokenKey)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1054,20 +1060,23 @@ public final class AppContainer {
             snapshot: snapshot
         )
         if let encoded = try? BackupCodec.encode(bundle, pretty: false),
-           let data = encoded.data(using: .utf8)
+            let data = encoded.data(using: .utf8)
         {
             try? data.write(to: targetURL, options: .atomic)
         }
 
         let limit = max(1, keepCount)
-        guard let entries = try? fm.contentsOfDirectory(
-            at: backupsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard
+            let entries = try? fm.contentsOfDirectory(
+                at: backupsDirectory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
             return
         }
-        let backups = entries
+        let backups =
+            entries
             .filter { $0.lastPathComponent.hasPrefix("goke-backup-") && $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         if backups.count > limit {

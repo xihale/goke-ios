@@ -21,15 +21,15 @@ struct XlsxImporterTests {
     @Test("Legacy AppSettings JSON decodes with exam & multi-lead defaults")
     func legacyAppSettingsDecoding() throws {
         let legacyJSON = """
-        {
-          "themeSource": "PRESET",
-          "preset": "mint",
-          "remindCourse": true,
-          "courseRemindMinutes": 20,
-          "remindTask": true,
-          "remindEvent": false
-        }
-        """
+            {
+              "themeSource": "PRESET",
+              "preset": "mint",
+              "remindCourse": true,
+              "courseRemindMinutes": 20,
+              "remindTask": true,
+              "remindEvent": false
+            }
+            """
         let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
         #expect(decoded.remindCourse == true)
         #expect(decoded.courseRemindMinutes == 20)
@@ -224,7 +224,7 @@ struct XlsxImporterTests {
                 XlsxCellCoord(row: 4, col: 4): "计算机网络\n第1-3,6-8周\n计科楼204",
             ],
             merges: [
-                XlsxCellRange(r1: 4, c1: 4, r2: 5, c2: 4),
+                XlsxCellRange(r1: 4, c1: 4, r2: 5, c2: 4)
             ]
         )
 

@@ -112,8 +112,10 @@ struct SingleCourseEditView: View {
         guard let target else { return false }
         let targetSuppress = target.effectiveRemindMinutes.isEmpty && target.remindMinutes == 0
         return name.trimmingCharacters(in: .whitespacesAndNewlines) != target.name
-            || teacher.trimmingCharacters(in: .whitespacesAndNewlines) != target.teacher.trimmingCharacters(in: .whitespacesAndNewlines)
-            || room.trimmingCharacters(in: .whitespacesAndNewlines) != initRoom.trimmingCharacters(in: .whitespacesAndNewlines)
+            || teacher.trimmingCharacters(in: .whitespacesAndNewlines)
+                != target.teacher.trimmingCharacters(in: .whitespacesAndNewlines)
+            || room.trimmingCharacters(in: .whitespacesAndNewlines)
+                != initRoom.trimmingCharacters(in: .whitespacesAndNewlines)
             || dayOfWeek != initDayOfWeek
             || startPeriod != initStartPeriod
             || endPeriod != initEndPeriod
@@ -124,7 +126,8 @@ struct SingleCourseEditView: View {
             || remindPersistent != target.remindPersistent
             || startTime != target.startTime
             || endTime != target.endTime
-            || note.trimmingCharacters(in: .whitespacesAndNewlines) != expectedScopeNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            || note.trimmingCharacters(in: .whitespacesAndNewlines)
+                != expectedScopeNote.trimmingCharacters(in: .whitespacesAndNewlines)
             || (syncOtherSlots && otherSlotsCount > 0)
     }
 
@@ -139,8 +142,8 @@ struct SingleCourseEditView: View {
 
         for other in live.courses where other.semesterId == target.semesterId {
             guard other.dayOfWeek == dayOfWeek,
-                  other.startPeriod <= resolvedEnd,
-                  other.endPeriod >= startPeriod
+                other.startPeriod <= resolvedEnd,
+                other.endPeriod >= startPeriod
             else { continue }
 
             let otherRemainingWeeks: Set<Int>
@@ -162,13 +165,14 @@ struct SingleCourseEditView: View {
             guard !overlap.isEmpty else { continue }
 
             if kind == .EXAM, !other.isExam,
-               !trimmedName.isEmpty,
-               JxfwSyncMapper.isSameCourseForExam(trimmedName, other.name)
+                !trimmedName.isEmpty,
+                JxfwSyncMapper.isSameCourseForExam(trimmedName, other.name)
             {
                 continue
             }
 
-            let spanText = other.startPeriod == other.endPeriod
+            let spanText =
+                other.startPeriod == other.endPeriod
                 ? "第\(other.startPeriod)节"
                 : "第\(other.startPeriod)–\(other.endPeriod)节"
             let weekText = WeekSets.format(overlap)
@@ -307,15 +311,18 @@ struct SingleCourseEditView: View {
 
                 TextField("教师（选填）", text: $teacher)
 
-                Toggle("标记为考试", isOn: Binding(
-                    get: { kind == .EXAM },
-                    set: { isExam in
-                        kind = isExam ? .EXAM : .NORMAL
-                        if isExam {
-                            remindPersistent = true
+                Toggle(
+                    "标记为考试",
+                    isOn: Binding(
+                        get: { kind == .EXAM },
+                        set: { isExam in
+                            kind = isExam ? .EXAM : .NORMAL
+                            if isExam {
+                                remindPersistent = true
+                            }
                         }
-                    }
-                ))
+                    )
+                )
                 .tint(theme.accent)
 
                 if kind == .EXAM {

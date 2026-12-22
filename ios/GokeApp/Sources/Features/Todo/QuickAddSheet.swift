@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Shared Todo Quick Helpers
@@ -71,10 +71,8 @@ enum TodoQuickHelpers {
         }
         var seen = Set<String>()
         var out: [Course] = []
-        for c in preferred.sorted(by: { $0.name < $1.name }) {
-            if seen.insert(c.name).inserted {
-                out.append(c)
-            }
+        for c in preferred.sorted(by: { $0.name < $1.name }) where seen.insert(c.name).inserted {
+            out.append(c)
         }
         return out
     }
@@ -96,7 +94,6 @@ enum TodoQuickHelpers {
         )
     }
 }
-
 
 // MARK: - Derived cache
 
@@ -309,11 +306,12 @@ struct QuickAddSheet: View {
         // Course: picker value (including explicit "无") wins, otherwise typed `/name`.
         var resolvedCourseId = courseId
         if resolvedCourseId == nil, !manualCourseOverride, useParsed, let name = parsed.courseName {
-            resolvedCourseId = TodoQuickHelpers.matchCourse(
-                name: name,
-                courses: live.courses,
-                currentSemesterId: live.currentSemester?.id
-            )?.id
+            resolvedCourseId =
+                TodoQuickHelpers.matchCourse(
+                    name: name,
+                    courses: live.courses,
+                    currentSemesterId: live.currentSemester?.id
+                )?.id
         }
 
         // Date: manual toggle wins, otherwise typed date, otherwise "Today" context start date.
@@ -335,10 +333,12 @@ struct QuickAddSheet: View {
             start = clearedDefaultDate ? nil : defaults.startDate
         }
 
-        let reminders = !remindList.isEmpty
+        let reminders =
+            !remindList.isEmpty
             ? Reminders.normalize(remindList)
             : (useParsed ? Reminders.normalize(parsed.remindMinutesList) : [])
-        let persistent = !remindList.isEmpty
+        let persistent =
+            !remindList.isEmpty
             ? remindPersistent
             : (useParsed && parsed.remindPersistent)
 
@@ -354,7 +354,8 @@ struct QuickAddSheet: View {
             due: due,
             dueHasTime: dueHasTime,
             startDate: start,
-            priority: manualPriorityOverride ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0)),
+            priority: manualPriorityOverride
+                ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0)),
             listId: resolvedListId,
             pendingListName: resolvedPending,
             courseId: resolvedCourseId,
@@ -996,8 +997,9 @@ struct QuickAddSheet: View {
 
         // Auto-create unknown #listName atomically.
         if resolvedListId == nil,
-           let rawName = r.pendingListName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawName.isEmpty {
+            let rawName = r.pendingListName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !rawName.isEmpty
+        {
             let newList = TaskList(
                 name: rawName,
                 colorIndex: (container.liveSnapshot.lists.count + 1) % max(theme.courseColors.count, 1),
@@ -1296,7 +1298,9 @@ struct BatchAddSheet: View {
             guard let raw = listName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
                 return nil
             }
-            if let existing = existingLists.first(where: { $0.name.localizedCaseInsensitiveCompare(raw) == .orderedSame }) {
+            if let existing = existingLists.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(raw) == .orderedSame
+            }) {
                 return existing.id
             }
             let key = raw.lowercased()

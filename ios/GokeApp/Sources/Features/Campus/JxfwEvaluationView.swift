@@ -351,7 +351,7 @@ public struct JxfwEvaluationView: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle("一键教评结果")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -506,7 +506,8 @@ public struct JxfwEvaluationView: View {
     }
 
     @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge, continuation: EvalCaptchaContinuation) -> some View {
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge, continuation: EvalCaptchaContinuation) -> some View
+    {
         let client = container.jxfwClient
         let loginUser = continuation.credentials.user
         SliderCaptchaSheet(
@@ -667,7 +668,7 @@ private struct JxfwEvaluationFormSheet: View {
             .gokeRootScreen(background: .grouped)
             .navigationTitle(item.courseName)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

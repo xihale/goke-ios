@@ -2,7 +2,7 @@ import Foundation
 import GokeCore
 import GokeShared
 #if canImport(BackgroundTasks)
-import BackgroundTasks
+    import BackgroundTasks
 #endif
 
 /// Schedules periodic hot water arrears checks (6h normal, 12h in Low Power Mode)
@@ -11,7 +11,9 @@ import BackgroundTasks
 public enum HotWaterArrearsScheduler {
     public static let backgroundTaskIdentifier: String = {
         let fallback = "app.goke.ios.hotwater.arrears"
-        guard let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] else {
+        guard
+            let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+        else {
             return fallback
         }
         if permitted.contains(fallback) {
@@ -36,13 +38,13 @@ public enum HotWaterArrearsScheduler {
     /// Submits or cancels the next `BGAppRefreshTaskRequest` (earliest begin date +6h / +12h in Low Power).
     public static func scheduleNextRefresh(enabled: Bool) {
         #if canImport(BackgroundTasks) && os(iOS)
-        if enabled {
-            let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
-            request.earliestBeginDate = Date(timeIntervalSinceNow: effectiveIntervalSeconds())
-            try? BGTaskScheduler.shared.submit(request)
-        } else {
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: backgroundTaskIdentifier)
-        }
+            if enabled {
+                let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
+                request.earliestBeginDate = Date(timeIntervalSinceNow: effectiveIntervalSeconds())
+                try? BGTaskScheduler.shared.submit(request)
+            } else {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: backgroundTaskIdentifier)
+            }
         #endif
     }
 
@@ -86,11 +88,13 @@ private actor ArrearsTodoActor {
         nowMillis: Int64
     ) async {
         let snap = await repository.snapshot
-        guard let cs = HotWaterArrearsTodo.plan(
-            tasks: snap.tasks,
-            balanceYuan: balanceYuan,
-            nowMillis: nowMillis
-        ) else {
+        guard
+            let cs = HotWaterArrearsTodo.plan(
+                tasks: snap.tasks,
+                balanceYuan: balanceYuan,
+                nowMillis: nowMillis
+            )
+        else {
             return
         }
         _ = try? await repository.commit(cs, record: true)

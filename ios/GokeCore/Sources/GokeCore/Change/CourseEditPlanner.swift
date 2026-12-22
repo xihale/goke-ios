@@ -315,7 +315,8 @@ public enum CourseEditPlanner: Sendable {
             let stayWeeks = c.weeks.subtracting(affectedWeeks)
             let moveWeeks = c.weeks.intersection(affectedWeeks)
             if !stayWeeks.isEmpty {
-                let split = CourseNotes.splitForWeeks(c.note, keptWeeks: stayWeeks, splitWeeks: moveWeeks, maxWeeks: maxWeeks)
+                let split = CourseNotes.splitForWeeks(
+                    c.note, keptWeeks: stayWeeks, splitWeeks: moveWeeks, maxWeeks: maxWeeks)
                 var updatedStay = c
                 updatedStay.weeks = stayWeeks
                 updatedStay.note = split.kept
@@ -352,7 +353,8 @@ public enum CourseEditPlanner: Sendable {
             next.remindPersistent = patch.remindPersistent
             next.startTime = patch.startTime
             next.endTime = patch.endTime
-            let markModified = target.userModified
+            let markModified =
+                target.userModified
                 || (target.source == .IMPORT && JxfwSyncMapper.hasAcademicFieldDiff(before: target, after: next))
             next.userModified = markModified
             candidate = next
@@ -388,10 +390,10 @@ public enum CourseEditPlanner: Sendable {
         if patch.syncNameColorToOtherSlots {
             for id in origCourseOrder {
                 guard let other = origCourses[id],
-                      other.semesterId == target.semesterId,
-                      other.name == target.name,
-                      !groupIds.contains(other.id),
-                      var current = courses[other.id]
+                    other.semesterId == target.semesterId,
+                    other.name == target.name,
+                    !groupIds.contains(other.id),
+                    var current = courses[other.id]
                 else { continue }
                 let nameChanged = current.name != cleanName
                 current.name = cleanName
@@ -563,7 +565,8 @@ public enum CourseEditPlanner: Sendable {
             if stayWeeks.isEmpty {
                 courses.removeValue(forKey: c.id)
             } else {
-                let split = CourseNotes.splitForWeeks(c.note, keptWeeks: stayWeeks, splitWeeks: removedWeeks, maxWeeks: maxWeeks)
+                let split = CourseNotes.splitForWeeks(
+                    c.note, keptWeeks: stayWeeks, splitWeeks: removedWeeks, maxWeeks: maxWeeks)
                 var updated = c
                 updated.weeks = stayWeeks
                 updated.note = split.kept
@@ -574,7 +577,9 @@ public enum CourseEditPlanner: Sendable {
 
         for exId in origExceptionOrder {
             guard let ex = origExceptions[exId] else { continue }
-            if courses[ex.courseId] == nil || droppedPairs.contains(CourseWeekPair(courseId: ex.courseId, week: ex.week)) {
+            if courses[ex.courseId] == nil
+                || droppedPairs.contains(CourseWeekPair(courseId: ex.courseId, week: ex.week))
+            {
                 exceptions.removeValue(forKey: ex.id)
             }
         }

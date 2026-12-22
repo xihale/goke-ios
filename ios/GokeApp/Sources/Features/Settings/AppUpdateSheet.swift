@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// Sideload-friendly iOS update prompt supporting SideStore source subscription, direct IPA install,
@@ -12,7 +12,7 @@ struct AppUpdateSheet: View {
     let update: AppUpdateInfo
     let currentVersion: String
     let isAltStoreInstalled: Bool
-    var isSideStoreInstalled: Bool? = nil
+    var isSideStoreInstalled: Bool?
     let onIgnore: () -> Void
     let onDismiss: () -> Void
 
@@ -177,7 +177,8 @@ struct AppUpdateSheet: View {
             }
 
             if isAltStoreInstalled, let altStoreURL = update.altStoreInstallURL {
-                linkRow(title: "用 AltStore 安装", systemImage: "square.and.arrow.down", url: altStoreURL, appName: "AltStore")
+                linkRow(
+                    title: "用 AltStore 安装", systemImage: "square.and.arrow.down", url: altStoreURL, appName: "AltStore")
             }
 
             if resolvedSideStoreInstalled, let ipaURL = update.ipaURL {
@@ -185,13 +186,15 @@ struct AppUpdateSheet: View {
             }
 
             if let releaseURL = update.releasePageURL,
-               resolvedSideStoreInstalled || update.ipaURL != nil
+                resolvedSideStoreInstalled || update.ipaURL != nil
             {
                 linkRow(title: "查看 Release", systemImage: "safari", url: releaseURL)
             }
 
-            if (!resolvedSideStoreInstalled && (update.sideStoreInstallURL != nil || UpdateChecker.sideStoreAddSourceURL() != nil))
-                || (!isAltStoreInstalled && (update.altStoreInstallURL != nil || UpdateChecker.altStoreAddSourceURL() != nil))
+            if (!resolvedSideStoreInstalled
+                && (update.sideStoreInstallURL != nil || UpdateChecker.sideStoreAddSourceURL() != nil))
+                || (!isAltStoreInstalled
+                    && (update.altStoreInstallURL != nil || UpdateChecker.altStoreAddSourceURL() != nil))
             {
                 Menu {
                     if !resolvedSideStoreInstalled {
@@ -244,7 +247,7 @@ struct AppUpdateSheet: View {
 
     private func copySourceURL() {
         #if canImport(UIKit)
-        UIPasteboard.general.string = UpdateChecker.defaultSourceJSONURL
+            UIPasteboard.general.string = UpdateChecker.defaultSourceJSONURL
         #endif
         copiedSourceURL = true
         Task { @MainActor in

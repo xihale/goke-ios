@@ -270,45 +270,99 @@ struct JxfwStudyPlanTests {
         #expect(planCodes.count == 85)
 
         let grades = [
-            JxfwGrade(term: "202401", code: "TMP6943", name: "专业导论", credit: 1.0, score: "89", gpa: 3.9, category: "专业基础课"),
-            JxfwGrade(term: "202401", code: "TMP3234", name: "军训", credit: 2.0, score: "良好", gpa: 3.5, category: "实验实习实训"),
-            JxfwGrade(term: "202401", code: "TMP5642", name: "无机化学(1)", credit: 2.0, score: "91", gpa: 4.1, category: "专业基础课"),
-            JxfwGrade(term: "202401", code: "TMP5645", name: "无机化学实验(1)", credit: 0.5, score: "91", gpa: 4.1, category: "实验实习实训"),
-            JxfwGrade(term: "202401", code: "TMP11578", name: "人工智能基础：科学与工程", credit: 2.0, score: "97", gpa: 4.7, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP5238", name: "体育(1)", credit: 1.0, score: "94", gpa: 4.4, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP1673", name: "高等数学(1)", credit: 4.0, score: "90", gpa: 4.0, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP11503", name: "思想道德与法治", credit: 3.0, score: "80", gpa: 3.0, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP3230", name: "军事理论", credit: 2.0, score: "80", gpa: 3.0, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP0928", name: "大学英语(1)", credit: 3.0, score: "97", gpa: 4.7, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP11544", name: "国家安全教育", credit: 1.0, score: "80", gpa: 3.0, category: "公共基础课"),
-            JxfwGrade(term: "202401", code: "TMP0915", name: "大学生职业规划与创业教育", credit: 1.0, score: "87", gpa: 3.7, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP0919", name: "大学物理(1)", credit: 2.5, score: "90", gpa: 4.0, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP1674", name: "高等数学(2)", credit: 4.0, score: "93", gpa: 4.3, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP5239", name: "体育(2)", credit: 1.0, score: "82", gpa: 3.2, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP5646", name: "无机化学实验(2)", credit: 0.5, score: "90", gpa: 4.0, category: "实验实习实训"),
-            JxfwGrade(term: "202402", code: "TMP0929", name: "大学英语(2)", credit: 3.0, score: "85", gpa: 3.5, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP6546", name: "有机化学实验(1)", credit: 0.5, score: "91", gpa: 4.1, category: "实验实习实训"),
-            JxfwGrade(term: "202402", code: "TMP6804", name: "中国近现代史纲要", credit: 3.0, score: "95", gpa: 4.5, category: "公共基础课"),
-            JxfwGrade(term: "202402", code: "TMP11545", name: "\"四史\"大视野", credit: 1.0, score: "96", gpa: 4.6, category: "公共选修课"),
-            JxfwGrade(term: "202402", code: "TMP6543", name: "有机化学(1)", credit: 2.5, score: "88", gpa: 3.8, category: "专业基础课"),
-            JxfwGrade(term: "202402", code: "TMP0073", name: "C语言程序设计", credit: 1.5, score: "60", gpa: 1.0, category: "公共选修课"),
-            JxfwGrade(term: "202402", code: "TMP5643", name: "无机化学(2)", credit: 2.0, score: "85", gpa: 3.5, category: "专业基础课"),
-            JxfwGrade(term: "202402", code: "TMP9945", name: "爱情心理学", credit: 1.5, score: "94", gpa: 4.4, category: "公共选修课"),
-            JxfwGrade(term: "202402", code: "TMP11935", name: "数学建模创新与创业实践", credit: 1.5, score: "0", gpa: 0.0, category: "公共选修课"),
-            JxfwGrade(term: "202402", code: "TMP12222", name: "大学美育(1)", credit: 1.5, score: "97", gpa: 4.7, category: "公共选修课"),
-            JxfwGrade(term: "202501", code: "TMP11936", name: "数学建模双创提升实践", credit: 1.5, score: "0", gpa: 0.0, category: "公共选修课"),
-            JxfwGrade(term: "202501", code: "TMP11935", name: "数学建模创新与创业实践", credit: 1.5, score: "0", gpa: 0.0, category: "公共选修课"),
-            JxfwGrade(term: "202501", code: "TMP7484", name: "程序设计课程设计", credit: 1.0, score: "优秀", gpa: 4.5, category: "设计(论文)"),
-            JxfwGrade(term: "202501", code: "TMP0801", name: "程序设计", credit: 3.0, score: "96", gpa: 4.6, category: "专业基础课"),
-            JxfwGrade(term: "202501", code: "TMP8438", name: "程序设计实验", credit: 1.0, score: "优秀", gpa: 4.5, category: "实验实习实训"),
-            JxfwGrade(term: "202501", code: "TMP1673", name: "高等数学(1)", credit: 5.0, score: "99", gpa: 4.9, category: "公共基础课"),
-            JxfwGrade(term: "202501", code: "TMP6943", name: "专业导论", credit: 1.0, score: "88", gpa: 3.8, category: "专业基础课"),
-            JxfwGrade(term: "202502", code: "TMP1859", name: "工程训练", credit: 1.5, score: "84", gpa: 3.4, category: "实验实习实训"),
-            JxfwGrade(term: "202502", code: "TMP11420", name: "Python数值分析", credit: 2.0, score: "97", gpa: 4.7, category: "专业基础课"),
-            JxfwGrade(term: "202502", code: "TMP3411", name: "离散数学", credit: 3.0, score: "93", gpa: 4.3, category: "专业基础课"),
-            JxfwGrade(term: "202502", code: "TMP1674", name: "高等数学(2)", credit: 5.5, score: "94", gpa: 4.4, category: "公共基础课"),
-            JxfwGrade(term: "202502", code: "TMP5978", name: "线性代数", credit: 2.5, score: "96", gpa: 4.6, category: "公共基础课"),
-            JxfwGrade(term: "202601", code: "TMP11316", name: "晶体世界与生活", credit: 1.5, score: "99", gpa: 4.9, category: "公共选修课"),
+            JxfwGrade(
+                term: "202401", code: "TMP6943", name: "专业导论", credit: 1.0, score: "89", gpa: 3.9, category: "专业基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP3234", name: "军训", credit: 2.0, score: "良好", gpa: 3.5, category: "实验实习实训"),
+            JxfwGrade(
+                term: "202401", code: "TMP5642", name: "无机化学(1)", credit: 2.0, score: "91", gpa: 4.1, category: "专业基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP5645", name: "无机化学实验(1)", credit: 0.5, score: "91", gpa: 4.1,
+                category: "实验实习实训"),
+            JxfwGrade(
+                term: "202401", code: "TMP11578", name: "人工智能基础：科学与工程", credit: 2.0, score: "97", gpa: 4.7,
+                category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP5238", name: "体育(1)", credit: 1.0, score: "94", gpa: 4.4, category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP1673", name: "高等数学(1)", credit: 4.0, score: "90", gpa: 4.0, category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP11503", name: "思想道德与法治", credit: 3.0, score: "80", gpa: 3.0, category: "公共基础课"
+            ),
+            JxfwGrade(
+                term: "202401", code: "TMP3230", name: "军事理论", credit: 2.0, score: "80", gpa: 3.0, category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP0928", name: "大学英语(1)", credit: 3.0, score: "97", gpa: 4.7, category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP11544", name: "国家安全教育", credit: 1.0, score: "80", gpa: 3.0, category: "公共基础课"),
+            JxfwGrade(
+                term: "202401", code: "TMP0915", name: "大学生职业规划与创业教育", credit: 1.0, score: "87", gpa: 3.7,
+                category: "公共基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP0919", name: "大学物理(1)", credit: 2.5, score: "90", gpa: 4.0, category: "公共基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP1674", name: "高等数学(2)", credit: 4.0, score: "93", gpa: 4.3, category: "公共基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP5239", name: "体育(2)", credit: 1.0, score: "82", gpa: 3.2, category: "公共基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP5646", name: "无机化学实验(2)", credit: 0.5, score: "90", gpa: 4.0,
+                category: "实验实习实训"),
+            JxfwGrade(
+                term: "202402", code: "TMP0929", name: "大学英语(2)", credit: 3.0, score: "85", gpa: 3.5, category: "公共基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP6546", name: "有机化学实验(1)", credit: 0.5, score: "91", gpa: 4.1,
+                category: "实验实习实训"),
+            JxfwGrade(
+                term: "202402", code: "TMP6804", name: "中国近现代史纲要", credit: 3.0, score: "95", gpa: 4.5, category: "公共基础课"
+            ),
+            JxfwGrade(
+                term: "202402", code: "TMP11545", name: "\"四史\"大视野", credit: 1.0, score: "96", gpa: 4.6,
+                category: "公共选修课"),
+            JxfwGrade(
+                term: "202402", code: "TMP6543", name: "有机化学(1)", credit: 2.5, score: "88", gpa: 3.8, category: "专业基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP0073", name: "C语言程序设计", credit: 1.5, score: "60", gpa: 1.0, category: "公共选修课"),
+            JxfwGrade(
+                term: "202402", code: "TMP5643", name: "无机化学(2)", credit: 2.0, score: "85", gpa: 3.5, category: "专业基础课"),
+            JxfwGrade(
+                term: "202402", code: "TMP9945", name: "爱情心理学", credit: 1.5, score: "94", gpa: 4.4, category: "公共选修课"),
+            JxfwGrade(
+                term: "202402", code: "TMP11935", name: "数学建模创新与创业实践", credit: 1.5, score: "0", gpa: 0.0,
+                category: "公共选修课"),
+            JxfwGrade(
+                term: "202402", code: "TMP12222", name: "大学美育(1)", credit: 1.5, score: "97", gpa: 4.7, category: "公共选修课"
+            ),
+            JxfwGrade(
+                term: "202501", code: "TMP11936", name: "数学建模双创提升实践", credit: 1.5, score: "0", gpa: 0.0,
+                category: "公共选修课"),
+            JxfwGrade(
+                term: "202501", code: "TMP11935", name: "数学建模创新与创业实践", credit: 1.5, score: "0", gpa: 0.0,
+                category: "公共选修课"),
+            JxfwGrade(
+                term: "202501", code: "TMP7484", name: "程序设计课程设计", credit: 1.0, score: "优秀", gpa: 4.5,
+                category: "设计(论文)"),
+            JxfwGrade(
+                term: "202501", code: "TMP0801", name: "程序设计", credit: 3.0, score: "96", gpa: 4.6, category: "专业基础课"),
+            JxfwGrade(
+                term: "202501", code: "TMP8438", name: "程序设计实验", credit: 1.0, score: "优秀", gpa: 4.5, category: "实验实习实训"),
+            JxfwGrade(
+                term: "202501", code: "TMP1673", name: "高等数学(1)", credit: 5.0, score: "99", gpa: 4.9, category: "公共基础课"),
+            JxfwGrade(
+                term: "202501", code: "TMP6943", name: "专业导论", credit: 1.0, score: "88", gpa: 3.8, category: "专业基础课"),
+            JxfwGrade(
+                term: "202502", code: "TMP1859", name: "工程训练", credit: 1.5, score: "84", gpa: 3.4, category: "实验实习实训"),
+            JxfwGrade(
+                term: "202502", code: "TMP11420", name: "Python数值分析", credit: 2.0, score: "97", gpa: 4.7,
+                category: "专业基础课"),
+            JxfwGrade(
+                term: "202502", code: "TMP3411", name: "离散数学", credit: 3.0, score: "93", gpa: 4.3, category: "专业基础课"),
+            JxfwGrade(
+                term: "202502", code: "TMP1674", name: "高等数学(2)", credit: 5.5, score: "94", gpa: 4.4, category: "公共基础课"),
+            JxfwGrade(
+                term: "202502", code: "TMP5978", name: "线性代数", credit: 2.5, score: "96", gpa: 4.6, category: "公共基础课"),
+            JxfwGrade(
+                term: "202601", code: "TMP11316", name: "晶体世界与生活", credit: 1.5, score: "99", gpa: 4.9, category: "公共选修课"
+            ),
         ]
         #expect(grades.count == 39)
 

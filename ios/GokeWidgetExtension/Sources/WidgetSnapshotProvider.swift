@@ -12,11 +12,11 @@ import GokeShared
 struct WidgetTimelineScope: OptionSet, Sendable {
     let rawValue: Int
 
-    static let nextUp         = WidgetTimelineScope(rawValue: 1 << 0)
-    static let todayAgenda    = WidgetTimelineScope(rawValue: 1 << 1)
+    static let nextUp = WidgetTimelineScope(rawValue: 1 << 0)
+    static let todayAgenda = WidgetTimelineScope(rawValue: 1 << 1)
     static let checklistTasks = WidgetTimelineScope(rawValue: 1 << 2)
-    static let weekLayout     = WidgetTimelineScope(rawValue: 1 << 3)
-    static let intraDayTicks  = WidgetTimelineScope(rawValue: 1 << 4)
+    static let weekLayout = WidgetTimelineScope(rawValue: 1 << 3)
+    static let intraDayTicks = WidgetTimelineScope(rawValue: 1 << 4)
 
     static let all: WidgetTimelineScope = [
         .nextUp,
@@ -110,7 +110,8 @@ private final class WidgetTimelineBuilder {
 
         let weekDateRangeText: String?
         if let firstDate = weekLayout?.columns.first?.date,
-           let lastDate = weekLayout?.columns.last?.date {
+            let lastDate = weekLayout?.columns.last?.date
+        {
             weekDateRangeText = "\(firstDate.month)/\(firstDate.day)–\(lastDate.month)/\(lastDate.day)"
         } else {
             weekDateRangeText = nil
@@ -621,16 +622,17 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         // Timed task deadlines today so tasks flip to overdue immediately when due passes.
         if scope.contains(.checklistTasks) || scope.contains(.todayAgenda) {
             let activeSemester = snapshot.currentSemester
-            for task in snapshot.tasks where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
+            for task in snapshot.tasks
+            where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
                 guard task.dueHasTime || task.dueBeforeNextClass,
-                      let resolvedDue = TaskLogic.effectiveDue(
-                          task: task,
-                          semester: activeSemester,
-                          courses: snapshot.courses,
-                          exceptions: snapshot.exceptions,
-                          now: localNow
-                      ),
-                      resolvedDue.date == localNow.date
+                    let resolvedDue = TaskLogic.effectiveDue(
+                        task: task,
+                        semester: activeSemester,
+                        courses: snapshot.courses,
+                        exceptions: snapshot.exceptions,
+                        now: localNow
+                    ),
+                    resolvedDue.date == localNow.date
                 else { continue }
                 let dueDate = resolvedDue.toDate(in: timeZone)
                 if dueDate > now && dueDate < tomorrowStart {
@@ -976,11 +978,12 @@ struct WidgetMintCheckButton: View {
     let isAccented: Bool
 
     var body: some View {
-        let strokeColor: Color = if isAccented {
-            overdue ? Color.primary : Color.secondary
-        } else {
-            overdue ? theme.error : (theme.priorityColor(task.priority) ?? theme.outline)
-        }
+        let strokeColor: Color =
+            if isAccented {
+                overdue ? Color.primary : Color.secondary
+            } else {
+                overdue ? theme.error : (theme.priorityColor(task.priority) ?? theme.outline)
+            }
 
         Button(intent: ToggleWidgetTaskIntent(taskId: task.id)) {
             ZStack {

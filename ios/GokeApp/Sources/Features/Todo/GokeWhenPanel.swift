@@ -47,7 +47,6 @@ struct WhenPick: Equatable, Hashable, Sendable {
     }
 }
 
-/// Complete output of `GokeWhenPanel`.
 // MARK: - Formatting Helpers
 
 enum GokeWhenFormatter {
@@ -101,7 +100,8 @@ enum GokeWhenFormatter {
         case 1: dayPart = "明天"
         case 2: dayPart = "后天"
         default:
-            dayPart = pick.date.year == today.year
+            dayPart =
+                pick.date.year == today.year
                 ? "\(pick.date.month)月\(pick.date.day)日"
                 : "\(pick.date.year)/\(pick.date.month)/\(pick.date.day)"
         }
@@ -181,7 +181,8 @@ enum GokeWhenFormatter {
             }
         case .MONTHLY:
             let days = byDays.isEmpty ? [anchor.day] : byDays.sorted()
-            let dayText = days.prefix(4).map { "\($0)" }.joined(separator: "、")
+            let dayText =
+                days.prefix(4).map { "\($0)" }.joined(separator: "、")
                 + (days.count > 4 ? "…" : "")
             base = step == 1 ? "每月 \(dayText) 日" : "每 \(step) 月 \(dayText) 日"
         case .YEARLY:
@@ -190,9 +191,11 @@ enum GokeWhenFormatter {
             if step == 1 && months.count == 1 && days.count == 1 {
                 base = "每年 \(months[0])月\(days[0])日"
             } else {
-                let mText = months.prefix(3).map { "\($0)月" }.joined(separator: "、")
+                let mText =
+                    months.prefix(3).map { "\($0)月" }.joined(separator: "、")
                     + (months.count > 3 ? "…" : "")
-                let dText = days.prefix(3).map { "\($0)日" }.joined(separator: "、")
+                let dText =
+                    days.prefix(3).map { "\($0)日" }.joined(separator: "、")
                     + (days.count > 3 ? "…" : "")
                 base = step == 1 ? "每年 \(mText) \(dText)" : "每 \(step) 年 \(mText) \(dText)"
             }
@@ -206,4 +209,3 @@ enum GokeWhenFormatter {
         return base
     }
 }
-

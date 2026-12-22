@@ -2,7 +2,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Shared Task Toggle Logic (Android Rows.kt / TodayScreen.kt Parity)
@@ -127,7 +127,7 @@ struct GokeAgendaRow: View {
     let listColors: [String: Int]
     let onOpenCourse: (String) -> Void
     let onOpenEvent: (String) -> Void
-    var onEditEvent: ((String) -> Void)? = nil
+    var onEditEvent: ((String) -> Void)?
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
 
@@ -138,16 +138,18 @@ struct GokeAgendaRow: View {
         case .course(let occ):
             let phase = CourseProgress.phase(start: occ.start, end: occ.end, now: now)
             let rawRoom = TodayFormatters.smartFoldRoom(occ.room)
-            let roomText: String = if occ.course.isExam {
-                JxfwSyncMapper.formatExamLocation(
-                    location: rawRoom,
-                    note: occ.course.note,
-                    seatSuffix: "号"
-                ) ?? rawRoom
-            } else {
-                rawRoom
-            }
-            let examDisplay: JxfwSyncMapper.ExamDisplay? = occ.course.isExam
+            let roomText: String =
+                if occ.course.isExam {
+                    JxfwSyncMapper.formatExamLocation(
+                        location: rawRoom,
+                        note: occ.course.note,
+                        seatSuffix: "号"
+                    ) ?? rawRoom
+                } else {
+                    rawRoom
+                }
+            let examDisplay: JxfwSyncMapper.ExamDisplay? =
+                occ.course.isExam
                 ? JxfwSyncMapper.splitExamDisplay(occ.course.name, fallbackBadge: "考试")
                 : nil
             let tag: String? = {
@@ -176,20 +178,23 @@ struct GokeAgendaRow: View {
             )
 
         case .event(let event, let start, let end, let allDay):
-            let phase: TimePhase = allDay
+            let phase: TimePhase =
+                allDay
                 ? .upcoming
                 : CourseProgress.phase(start: start, end: end, now: now)
             let timeLabel = allDay ? "全天" : start.time.description
             let endLabel = (!allDay && end > start) ? end.time.description : nil
-            let examDisplay: JxfwSyncMapper.ExamDisplay? = event.kind == .EXAM
+            let examDisplay: JxfwSyncMapper.ExamDisplay? =
+                event.kind == .EXAM
                 ? JxfwSyncMapper.splitExamDisplay(event.title, fallbackBadge: "考试")
                 : nil
-            let kindTag: String? = switch event.kind {
-            case .EXAM: examDisplay?.badgeFull ?? "考试"
-            case .COUNTDOWN: "倒数日"
-            case .SHIFT: "排班"
-            case .NORMAL: nil
-            }
+            let kindTag: String? =
+                switch event.kind {
+                case .EXAM: examDisplay?.badgeFull ?? "考试"
+                case .COUNTDOWN: "倒数日"
+                case .SHIFT: "排班"
+                case .NORMAL: nil
+                }
             let pair = theme.courseColor(index: event.colorIndex)
 
             GokeAgendaRowShell(
@@ -205,7 +210,11 @@ struct GokeAgendaRow: View {
             )
             .gokeZoomSource(id: "event-\(event.id)")
             .contextMenu {
-                Button { (onEditEvent ?? onOpenEvent)(event.id) } label: { Label("编辑", systemImage: "pencil") }
+                Button {
+                    (onEditEvent ?? onOpenEvent)(event.id)
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                }
             }
 
         case .task(let task, let due, let hasTime):
@@ -221,28 +230,39 @@ struct GokeAgendaRow: View {
             )
             .gokeZoomSource(id: "todo-\(task.id)")
             .contextMenu {
-                Button { onToggleTask(task, !task.done) } label: {
-                    Label(task.done ? "取消完成" : "完成", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                Button {
+                    onToggleTask(task, !task.done)
+                } label: {
+                    Label(
+                        task.done ? "取消完成" : "完成",
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
                 }
-                Button { onOpenTask(task.id) } label: { Label("编辑", systemImage: "pencil") }
+                Button {
+                    onOpenTask(task.id)
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                }
             }
 
         case .block(let task, let start, let end):
             let colorIndex = task.listId.flatMap { listColors[$0] } ?? 1
             let pair = theme.courseColor(index: colorIndex)
-            let phase: TimePhase = task.done
+            let phase: TimePhase =
+                task.done
                 ? .finished
                 : CourseProgress.phase(start: start, end: end, now: now)
             let isExamBlock = task.extra["kind"] == EventKind.EXAM.rawValue
-            let examDisplay: JxfwSyncMapper.ExamDisplay? = isExamBlock
+            let examDisplay: JxfwSyncMapper.ExamDisplay? =
+                isExamBlock
                 ? JxfwSyncMapper.splitExamDisplay(task.title, fallbackBadge: "考试")
                 : nil
-            let kindTag: String? = switch task.extra["kind"] {
-            case EventKind.EXAM.rawValue: examDisplay?.badgeFull ?? "考试"
-            case EventKind.COUNTDOWN.rawValue: "倒数日"
-            case EventKind.SHIFT.rawValue: "排班"
-            default: nil
-            }
+            let kindTag: String? =
+                switch task.extra["kind"] {
+                case EventKind.EXAM.rawValue: examDisplay?.badgeFull ?? "考试"
+                case EventKind.COUNTDOWN.rawValue: "倒数日"
+                case EventKind.SHIFT.rawValue: "排班"
+                default: nil
+                }
             let rawLocation = task.extra["location"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let location = TodayFormatters.smartFoldRoom(rawLocation)
 
@@ -259,10 +279,18 @@ struct GokeAgendaRow: View {
             )
             .gokeZoomSource(id: "todo-\(task.id)")
             .contextMenu {
-                Button { onToggleTask(task, !task.done) } label: {
-                    Label(task.done ? "取消完成" : "完成", systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                Button {
+                    onToggleTask(task, !task.done)
+                } label: {
+                    Label(
+                        task.done ? "取消完成" : "完成",
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
                 }
-                Button { onOpenTask(task.id) } label: { Label("编辑", systemImage: "pencil") }
+                Button {
+                    onOpenTask(task.id)
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                }
             }
         }
     }
@@ -275,7 +303,7 @@ struct GokeAgendaRowShell: View {
     let time: String
     let endTime: String?
     let barColor: Color
-    var progressPair: CourseColorPair? = nil
+    var progressPair: CourseColorPair?
     let title: String
     let subtitle: String
     let phase: TimePhase
@@ -353,8 +381,8 @@ struct GokeAgendaRowShell: View {
 struct GokeTaskRow: View {
     let task: GokeTask
     let subtitle: String?
-    var subtitleColor: Color? = nil
-    var listColor: Color? = nil
+    var subtitleColor: Color?
+    var listColor: Color?
     let onToggle: () -> Void
     let onOpen: () -> Void
 
@@ -364,7 +392,8 @@ struct GokeTaskRow: View {
 
     var body: some View {
         let simplify = reduceMotion || performance.shouldSimplifyMotion
-        let tint: Color = task.done
+        let tint: Color =
+            task.done
             ? (listColor ?? Color.accentColor)
             : (theme.priorityColor(task.priority) ?? listColor ?? Color.secondary)
 
@@ -379,7 +408,8 @@ struct GokeTaskRow: View {
 
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
-                    let examDisplay: JxfwSyncMapper.ExamDisplay? = task.isExam
+                    let examDisplay: JxfwSyncMapper.ExamDisplay? =
+                        task.isExam
                         ? JxfwSyncMapper.splitExamDisplay(task.title, fallbackBadge: "考试")
                         : nil
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -421,7 +451,7 @@ struct GokeEventDetailSheet: View {
     let event: Event
     let snapshot: AppSnapshot
     let onDismiss: () -> Void
-    var onEdit: (() -> Void)? = nil
+    var onEdit: (() -> Void)?
     let onOpenConvertedTask: (String) -> Void
 
     @Environment(ActionDispatcher.self) private var actions
@@ -456,15 +486,17 @@ struct GokeEventDetailSheet: View {
 
     private var recurrenceLabel: String? {
         guard let r = event.recurrence else { return nil }
-        let unit: String = switch r.freq {
-        case .DAILY: "天"
-        case .WEEKLY: "周"
-        case .MONTHLY: "月"
-        case .YEARLY: "年"
-        }
+        let unit: String =
+            switch r.freq {
+            case .DAILY: "天"
+            case .WEEKLY: "周"
+            case .MONTHLY: "月"
+            case .YEARLY: "年"
+            }
         let base = r.interval <= 1 ? "每\(unit)" : "每 \(r.interval) \(unit)"
         if let until = r.until {
-            return "\(base) · 截止 \(until.year)-\(String(format: "%02d", until.month))-\(String(format: "%02d", until.day))"
+            return
+                "\(base) · 截止 \(until.year)-\(String(format: "%02d", until.month))-\(String(format: "%02d", until.day))"
         }
         return base
     }
@@ -563,7 +595,7 @@ struct GokeEventDetailSheet: View {
                             createdAt: nowMillis,
                             changes: [
                                 .add(after: .task(converted)),
-                                .remove(before: .event(event))
+                                .remove(before: .event(event)),
                             ]
                         )
                         let ok = await actions.commit(cs, label: "已转为待办", undoable: true)
@@ -715,11 +747,12 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         if allDone {
             return "都做完了"
         }
-        let classPart: String = if courseCount == 0 {
-            isToday ? "今日无课" : "当日无课"
-        } else {
-            "\(courseCount) 节课"
-        }
+        let classPart: String =
+            if courseCount == 0 {
+                isToday ? "今日无课" : "当日无课"
+            } else {
+                "\(courseCount) 节课"
+            }
         let remaining = max(0, taskTotal - taskDone)
         if remaining > 0 {
             return "\(classPart) · 还剩 \(remaining) 项"
@@ -735,19 +768,21 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
                 let kindPrefix = (occ.course.isExam && !occ.course.name.contains("考试")) ? "考试 · " : ""
                 let room = TodayFormatters.smartFoldRoom(occ.room)
                 let roomSuffix = room.isEmpty ? "" : " · \(room)"
-                return "\(kindPrefix)下一节 · \(occ.start.time.description)–\(occ.end.time.description) \(occ.course.name)\(roomSuffix)"
+                return
+                    "\(kindPrefix)下一节 · \(occ.start.time.description)–\(occ.end.time.description) \(occ.course.name)\(roomSuffix)"
 
             case .event(let event, let start, let end, let allDay):
                 let kindPrefix = event.kind == .EXAM ? "考试 · " : ""
                 let loc = TodayFormatters.smartFoldRoom(event.location)
                 let locSuffix = loc.isEmpty ? "" : " · \(loc)"
-                let timeText: String = if !allDay && end > start {
-                    "\(start.time.description)–\(end.time.description)"
-                } else if allDay {
-                    "全天"
-                } else {
-                    start.time.description
-                }
+                let timeText: String =
+                    if !allDay && end > start {
+                        "\(start.time.description)–\(end.time.description)"
+                    } else if allDay {
+                        "全天"
+                    } else {
+                        start.time.description
+                    }
                 return "下一项 · \(kindPrefix)\(timeText) \(event.title)\(locSuffix)"
 
             case .block(let task, let start, let end):
@@ -756,7 +791,8 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
                 let rawLoc = task.extra["location"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let loc = TodayFormatters.smartFoldRoom(rawLoc)
                 let locSuffix = loc.isEmpty ? "" : " · \(loc)"
-                let timeText = end > start
+                let timeText =
+                    end > start
                     ? "\(start.time.description)–\(end.time.description)"
                     : start.time.description
                 return "下一项 · \(kindPrefix)\(timeText) \(task.title)\(locSuffix)"
@@ -770,7 +806,8 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
             let dayText = TodayFormatters.shortRelativeDay(from: actualToday, to: occ.date)
             let room = TodayFormatters.smartFoldRoom(occ.room)
             let roomSuffix = room.isEmpty ? "" : " · \(room)"
-            return "\(kindPrefix)下一节 · \(dayText) \(occ.start.time.description)–\(occ.end.time.description) \(occ.course.name)\(roomSuffix)"
+            return
+                "\(kindPrefix)下一节 · \(dayText) \(occ.start.time.description)–\(occ.end.time.description) \(occ.course.name)\(roomSuffix)"
         }
         return nil
     }
@@ -780,8 +817,8 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         let matchesNext: Bool = {
             guard let nextToday else { return true }
             if case .course(let occ) = nextToday,
-               occ.course.id == up.occurrence.course.id,
-               occ.date == up.occurrence.date
+                occ.course.id == up.occurrence.course.id,
+                occ.date == up.occurrence.date
             {
                 return true
             }
@@ -811,13 +848,14 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
             return "第\(w)周"
         }()
 
-        let relLabel: String? = switch dayOffset {
-        case 0: nil
-        case -1: "昨天"
-        case 1: "明天"
-        case ..<(-1): "\(-dayOffset) 天前"
-        default: "\(dayOffset) 天后"
-        }
+        let relLabel: String? =
+            switch dayOffset {
+            case 0: nil
+            case -1: "昨天"
+            case 1: "明天"
+            case ..<(-1): "\(-dayOffset) 天前"
+            default: "\(dayOffset) 天后"
+            }
 
         let listColors = Dictionary(uniqueKeysWithValues: live.lists.map { ($0.id, $0.colorIndex) })
         let items = AgendaEngine.forDay(
@@ -913,18 +951,19 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         let taskDone = doneTaskIds.count
         let taskProgress = taskTotal == 0 ? 0.0 : Double(taskDone) / Double(taskTotal)
 
-        let nextToday: AgendaItem? = if !isToday {
-            nil
-        } else {
-            items.first { item in
-                switch item {
-                case .course(let occ): return occ.end > now
-                case .event(_, _, let end, let allDay): return !allDay && end > now
-                case .block(let t, _, let end): return !t.done && end > now
-                case .task: return false
+        let nextToday: AgendaItem? =
+            if !isToday {
+                nil
+            } else {
+                items.first { item in
+                    switch item {
+                    case .course(let occ): return occ.end > now
+                    case .event(_, _, let end, let allDay): return !allDay && end > now
+                    case .block(let t, _, let end): return !t.done && end > now
+                    case .task: return false
+                    }
                 }
             }
-        }
 
         let nextUp = isToday ? NextUps.find(snapshot: live, now: now) : nil
         let allDone = !items.isEmpty && doneCount == items.count && overdue.isEmpty
@@ -1496,7 +1535,9 @@ struct TodayView: View {
                     GokeTaskRow(
                         task: task,
                         subtitle: nil,
-                        listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
+                        listColor: task.listId.flatMap { data.listColors[$0] }.map {
+                            theme.courseColor(index: $0).barColor
+                        },
                         onToggle: { toggleTask(task, done: !task.done, now: data.now) },
                         onOpen: { router.present(.todoEdit(taskId: task.id)) }
                     )
@@ -1712,7 +1753,8 @@ enum TodayFormatters {
     static func smartFoldRoom(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let parts = trimmed
+        let parts =
+            trimmed
             .split { $0 == "," || $0 == "，" || $0 == ";" || $0 == "；" || $0 == "/" || $0 == "、" }
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -1735,12 +1777,13 @@ enum TodayFormatters {
 
     static func dueLabel(due: LocalDateTime, hasTime: Bool, today: LocalDate) -> String {
         let diff = today.daysUntil(due.date)
-        let dayPart: String = switch diff {
-        case 0: "今天"
-        case 1: "明天"
-        case -1: "昨天"
-        default: "\(due.date.month)月\(due.date.day)日"
-        }
+        let dayPart: String =
+            switch diff {
+            case 0: "今天"
+            case 1: "明天"
+            case -1: "昨天"
+            default: "\(due.date.month)月\(due.date.day)日"
+            }
         return hasTime ? "\(dayPart) \(due.time.description)" : dayPart
     }
 }

@@ -63,7 +63,7 @@ public extension JxfwParse {
                 updated.breakdown = oldBreakdown
                 changed = true
             }
-            if row.unevaluated, (!old.score.transcriptTrimmed.isEmpty || old.gpa != nil) {
+            if row.unevaluated, !old.score.transcriptTrimmed.isEmpty || old.gpa != nil {
                 let rowScore = row.score.transcriptTrimmed
                 updated.score = rowScore.isEmpty ? old.score : rowScore
                 updated.gpa = row.gpa ?? old.gpa
@@ -138,8 +138,8 @@ public extension JxfwParse {
                     }
                     let termCodeKey = "\(term)|\(code)"
                     if mainTermCodeCounts[termCodeKey] == 1,
-                       let bucket = byTermCode[termCodeKey],
-                       bucket.count == 1
+                        let bucket = byTermCode[termCodeKey],
+                        bucket.count == 1
                     {
                         return bucket[0]
                     }
@@ -151,8 +151,8 @@ public extension JxfwParse {
                     }
                     let termNameKey = "\(term)|\(name)"
                     if mainTermNameCounts[termNameKey] == 1,
-                       let bucket = byTermName[termNameKey],
-                       bucket.count == 1
+                        let bucket = byTermName[termNameKey],
+                        bucket.count == 1
                     {
                         return bucket[0]
                     }

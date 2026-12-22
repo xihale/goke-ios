@@ -2,7 +2,7 @@ import Foundation
 import GokeCore
 import GokeShared
 #if canImport(ActivityKit)
-import ActivityKit
+    import ActivityKit
 #endif
 
 public enum LiveActivityError: Error, Sendable, Equatable, LocalizedError {
@@ -98,110 +98,113 @@ public actor LiveActivityManager {
         await beginMutation()
         defer { endMutation() }
         #if canImport(ActivityKit)
-        guard #available(iOS 16.2, *) else {
-            throw LiveActivityError.unsupportedPlatform
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            throw LiveActivityError.activitiesDisabled
-        }
+            guard #available(iOS 16.2, *) else {
+                throw LiveActivityError.unsupportedPlatform
+            }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+                throw LiveActivityError.activitiesDisabled
+            }
 
-        await reconciler.clearDismissal(in: appGroup)
+            await reconciler.clearDismissal(in: appGroup)
 
-        let courseStartDate = occurrence.start.toDate(in: timeZone)
-        let courseEndDate = occurrence.end.toDate(in: timeZone)
-        let effectiveLeadMinutes = occurrence.course.isExam
-            ? policy.examLeadWindowMinutes
-            : policy.leadWindowMinutes
-        let leadStartDate = occurrence.start.addingMinutes(-effectiveLeadMinutes).toDate(in: timeZone)
+            let courseStartDate = occurrence.start.toDate(in: timeZone)
+            let courseEndDate = occurrence.end.toDate(in: timeZone)
+            let effectiveLeadMinutes =
+                occurrence.course.isExam
+                ? policy.examLeadWindowMinutes
+                : policy.leadWindowMinutes
+            let leadStartDate = occurrence.start.addingMinutes(-effectiveLeadMinutes).toDate(in: timeZone)
 
-        let phase: ClassActivityPhase
-        let intervalStart: Date
-        let intervalEnd: Date
-        let staleDate: Date?
-        let relevanceScore: Double
+            let phase: ClassActivityPhase
+            let intervalStart: Date
+            let intervalEnd: Date
+            let staleDate: Date?
+            let relevanceScore: Double
 
-        if now >= occurrence.end {
-            phase = .ended
-            intervalStart = courseStartDate
-            intervalEnd = courseEndDate
-            staleDate = nil
-            relevanceScore = occurrence.course.isExam ? 20.0 : 15.0
-        } else if now >= occurrence.start {
-            phase = .inProgress
-            intervalStart = courseStartDate
-            intervalEnd = courseEndDate
-            staleDate = courseEndDate
-            relevanceScore = occurrence.course.isExam ? 100.0 : 80.0
-        } else {
-            phase = .upcoming
-            intervalStart = leadStartDate
-            intervalEnd = courseStartDate
-            staleDate = courseStartDate
-            let isImminent = now.secondsUntil(occurrence.start) <= 15 * 60
-            relevanceScore = occurrence.course.isExam
-                ? (isImminent ? 95.0 : 75.0)
-                : (isImminent ? 70.0 : 50.0)
-        }
+            if now >= occurrence.end {
+                phase = .ended
+                intervalStart = courseStartDate
+                intervalEnd = courseEndDate
+                staleDate = nil
+                relevanceScore = occurrence.course.isExam ? 20.0 : 15.0
+            } else if now >= occurrence.start {
+                phase = .inProgress
+                intervalStart = courseStartDate
+                intervalEnd = courseEndDate
+                staleDate = courseEndDate
+                relevanceScore = occurrence.course.isExam ? 100.0 : 80.0
+            } else {
+                phase = .upcoming
+                intervalStart = leadStartDate
+                intervalEnd = courseStartDate
+                staleDate = courseStartDate
+                let isImminent = now.secondsUntil(occurrence.start) <= 15 * 60
+                relevanceScore =
+                    occurrence.course.isExam
+                    ? (isImminent ? 95.0 : 75.0)
+                    : (isImminent ? 70.0 : 50.0)
+            }
 
-        let periodRangeText = occurrence.startPeriod == occurrence.endPeriod
-            ? "第\(occurrence.startPeriod)节"
-            : "第\(occurrence.startPeriod)-\(occurrence.endPeriod)节"
-        let nextTimeText: String? = followingOccurrence.map { occ in
-            String(format: "%02d:%02d", occ.start.hour, occ.start.minute)
-        }
+            let periodRangeText =
+                occurrence.startPeriod == occurrence.endPeriod
+                ? "第\(occurrence.startPeriod)节"
+                : "第\(occurrence.startPeriod)-\(occurrence.endPeriod)节"
+            let nextTimeText: String? = followingOccurrence.map { occ in
+                String(format: "%02d:%02d", occ.start.hour, occ.start.minute)
+            }
 
-        let sessionDate = occurrence.date.description
-        let attributes = GokeClassActivityAttributes(
-            sessionDate: sessionDate,
-            weekNumber: occurrence.week
-        )
-        let state = GokeClassActivityState(
-            phase: phase,
-            courseId: occurrence.course.id,
-            courseName: occurrence.course.name,
-            teacher: occurrence.course.teacher,
-            room: LiveClassStateMachine.formattedVenue(for: occurrence),
-            colorIndex: occurrence.course.colorIndex,
-            periodRangeText: periodRangeText,
-            isExam: occurrence.course.isExam,
-            startDate: intervalStart,
-            endDate: intervalEnd,
-            courseStartDate: courseStartDate,
-            courseEndDate: courseEndDate,
-            nextCourseName: followingOccurrence?.course.name,
-            nextCourseRoom: followingOccurrence.map(LiveClassStateMachine.formattedVenue(for:)),
-            nextCourseTimeText: nextTimeText,
-            pendingTaskCount: pendingTaskCount
-        )
-        let content = ActivityContent(
-            state: state,
-            staleDate: staleDate,
-            relevanceScore: relevanceScore
-        )
+            let sessionDate = occurrence.date.description
+            let attributes = GokeClassActivityAttributes(
+                sessionDate: sessionDate,
+                weekNumber: occurrence.week
+            )
+            let state = GokeClassActivityState(
+                phase: phase,
+                courseId: occurrence.course.id,
+                courseName: occurrence.course.name,
+                teacher: occurrence.course.teacher,
+                room: LiveClassStateMachine.formattedVenue(for: occurrence),
+                colorIndex: occurrence.course.colorIndex,
+                periodRangeText: periodRangeText,
+                isExam: occurrence.course.isExam,
+                startDate: intervalStart,
+                endDate: intervalEnd,
+                courseStartDate: courseStartDate,
+                courseEndDate: courseEndDate,
+                nextCourseName: followingOccurrence?.course.name,
+                nextCourseRoom: followingOccurrence.map(LiveClassStateMachine.formattedVenue(for:)),
+                nextCourseTimeText: nextTimeText,
+                pendingTaskCount: pendingTaskCount
+            )
+            let content = ActivityContent(
+                state: state,
+                staleDate: staleDate,
+                relevanceScore: relevanceScore
+            )
 
-        let existing = Activity<GokeClassActivityAttributes>.activities
-        if let dayMatch = existing.first(where: { $0.attributes.sessionDate == sessionDate }) {
-            for other in existing where other.id != dayMatch.id {
+            let existing = Activity<GokeClassActivityAttributes>.activities
+            if let dayMatch = existing.first(where: { $0.attributes.sessionDate == sessionDate }) {
+                for other in existing where other.id != dayMatch.id {
+                    await other.end(nil, dismissalPolicy: .immediate)
+                }
+                await dayMatch.update(content)
+                return dayMatch.id
+            }
+
+            for other in existing {
                 await other.end(nil, dismissalPolicy: .immediate)
             }
-            await dayMatch.update(content)
-            return dayMatch.id
-        }
-
-        for other in existing {
-            await other.end(nil, dismissalPolicy: .immediate)
-        }
-        guard allowStartNew else {
-            throw LiveActivityError.noUpcomingCourse
-        }
-        let created = try Activity<GokeClassActivityAttributes>.request(
-            attributes: attributes,
-            content: content,
-            pushType: nil
-        )
-        return created.id
+            guard allowStartNew else {
+                throw LiveActivityError.noUpcomingCourse
+            }
+            let created = try Activity<GokeClassActivityAttributes>.request(
+                attributes: attributes,
+                content: content,
+                pushType: nil
+            )
+            return created.id
         #else
-        throw LiveActivityError.unsupportedPlatform
+            throw LiveActivityError.unsupportedPlatform
         #endif
     }
 

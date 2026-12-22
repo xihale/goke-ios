@@ -4,7 +4,7 @@ import GokeCore
 import GokeShared
 import Observation
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 
 // MARK: - Keychain & AppGroup Persistence
@@ -67,7 +67,7 @@ public final class HotWaterStore: Sendable {
 
     public func ensureUuid() async -> String {
         if let existing = (try? await keychain.get(Self.uuidKeychainKey)) ?? nil,
-           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             return existing
         }
@@ -78,7 +78,7 @@ public final class HotWaterStore: Sendable {
 
     public func readConfig() -> HotWaterConfig {
         guard let data = appGroup.userDefaults.data(forKey: Self.keyConfig),
-              let decoded = Self.decodeJSON(HotWaterConfig.self, from: data)
+            let decoded = Self.decodeJSON(HotWaterConfig.self, from: data)
         else {
             return HotWaterConfig()
         }
@@ -144,7 +144,7 @@ public final class HotWaterStore: Sendable {
 
     public func readShowerRecords() -> [HotWaterShowerRecord] {
         guard let data = appGroup.userDefaults.data(forKey: Self.keyShowerRecords),
-              let decoded = Self.decodeJSON([HotWaterShowerRecord].self, from: data)
+            let decoded = Self.decodeJSON([HotWaterShowerRecord].self, from: data)
         else {
             return []
         }
@@ -283,7 +283,9 @@ public final class HotWaterClient {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         var persistedOpen = bound && store.readValveOpen()
         var persistedOpenedAt = persistedOpen ? store.readValveOpenedAt() : 0
-        if persistedOpen && persistedOpenedAt > 0 && (nowMs - persistedOpenedAt) >= HotWaterStore.staleValveOpenTimeoutMs {
+        if persistedOpen && persistedOpenedAt > 0
+            && (nowMs - persistedOpenedAt) >= HotWaterStore.staleValveOpenTimeoutMs
+        {
             store.writeValveOpen(false, openedAt: 0)
             persistedOpen = false
             persistedOpenedAt = 0
@@ -453,7 +455,8 @@ public final class HotWaterClient {
         } else {
             effectiveUuid = trimmedUuid
         }
-        return await completeBind(userId: trimmedId, uuid: effectiveUuid, phone: state.config.phone, repository: repository)
+        return await completeBind(
+            userId: trimmedId, uuid: effectiveUuid, phone: state.config.phone, repository: repository)
     }
 
     private func completeBind(
@@ -562,14 +565,16 @@ public final class HotWaterClient {
             checkedAt: nowMs
         )
 
-        var probedOpen: Bool? = nil
+        var probedOpen: Bool?
         if probeBle, cfg.hasMeter, !bleInFlight {
             bleInFlight = true
             defer { bleInFlight = false }
             let cfgSnapshot = cfg
             probedOpen = await backend.queryValveOpen(config: cfgSnapshot) { [weak self] resolvedUUID in
                 Task { @MainActor [weak self] in
-                    guard let self, !resolvedUUID.isEmpty, resolvedUUID != self.state.config.blePeripheralUUID else { return }
+                    guard let self, !resolvedUUID.isEmpty, resolvedUUID != self.state.config.blePeripheralUUID else {
+                        return
+                    }
                     var updated = self.state.config
                     updated.blePeripheralUUID = resolvedUUID
                     self.store.writeConfig(updated)
@@ -577,7 +582,10 @@ public final class HotWaterClient {
                 }
             }
             if let probedOpen {
-                let openedAt = probedOpen ? (valveOpenedAt > 0 ? valveOpenedAt : (store.readValveOpenedAt() > 0 ? store.readValveOpenedAt() : nowMs)) : 0
+                let openedAt =
+                    probedOpen
+                    ? (valveOpenedAt > 0
+                        ? valveOpenedAt : (store.readValveOpenedAt() > 0 ? store.readValveOpenedAt() : nowMs)) : 0
                 store.writeValveOpen(probedOpen, openedAt: openedAt)
                 valveOpenedAt = openedAt
             }
@@ -598,8 +606,8 @@ public final class HotWaterClient {
         state.errorDetail = ""
 
         if let repository,
-           cfg.arrearsTodoEnabled,
-           statusData.isArrearage || balanceYuan <= Double(cfg.arrearsThresholdYuan)
+            cfg.arrearsTodoEnabled,
+            statusData.isArrearage || balanceYuan <= Double(cfg.arrearsThresholdYuan)
         {
             await HotWaterArrearsScheduler.ensureArrearsTodo(
                 balanceYuan: balanceYuan,
@@ -645,8 +653,8 @@ public final class HotWaterClient {
         let prevPhase = state.phase
         let needPrecheckBalance =
             prevPhase != .valveOpen
-                && state.lastCheckAt > 0
-                && (state.canUseAmount <= 0 || state.isArrearage)
+            && state.lastCheckAt > 0
+            && (state.canUseAmount <= 0 || state.isArrearage)
         let balanceBeforeCents = state.canUseAmount
         let openedAtMs = store.readValveOpenedAt()
 
@@ -700,7 +708,9 @@ public final class HotWaterClient {
             config: cfg,
             onPeripheralUUIDResolved: { [weak self] resolvedUUID in
                 Task { @MainActor [weak self] in
-                    guard let self, !resolvedUUID.isEmpty, resolvedUUID != self.state.config.blePeripheralUUID else { return }
+                    guard let self, !resolvedUUID.isEmpty, resolvedUUID != self.state.config.blePeripheralUUID else {
+                        return
+                    }
                     var updated = self.state.config
                     updated.blePeripheralUUID = resolvedUUID
                     self.store.writeConfig(updated)
@@ -744,10 +754,12 @@ public final class HotWaterClient {
             }
             if let rec = toggleResult.consumeSummary {
                 let diffCents = balanceBeforeCents - state.canUseAmount
-                let costYuan = diffCents > 0
+                let costYuan =
+                    diffCents > 0
                     ? Double(diffCents) / 100.0
                     : HotWaterMetrics.estimateCostYuan(useAmount: rec.useAmount)
-                let durationSec = HotWaterMetrics.durationSecondsBetween(startTime: rec.startTime, endTime: rec.endTime)
+                let durationSec =
+                    HotWaterMetrics.durationSecondsBetween(startTime: rec.startTime, endTime: rec.endTime)
                     ?? (openedAtMs > 0 ? max(0, (actionAtMs - openedAtMs) / 1000) : 0)
                 let liters = HotWaterMetrics.estimateLiters(useAmount: rec.useAmount, costYuan: costYuan)
 
@@ -773,25 +785,25 @@ public final class HotWaterClient {
 
     private func postShowerSummaryNotification(_ summary: HotWaterShowerRecord) async {
         #if canImport(UserNotifications)
-        let center = UNUserNotificationCenter.current()
-        let content = UNMutableNotificationContent()
-        content.title = "热水已关闭"
-        let mins = summary.durationSec / 60
-        let secs = summary.durationSec % 60
-        let durationText = mins > 0 ? "\(mins)分\(secs)秒" : "\(secs)秒"
-        content.body = String(
-            format: "本次用水 %@ · 约 %.1f L · 预估 ¥%.2f",
-            durationText,
-            summary.liters,
-            summary.costYuan
-        )
-        content.sound = .default
-        let req = UNNotificationRequest(
-            identifier: "goke.hotwater.shower.\(summary.consumeId)",
-            content: content,
-            trigger: nil
-        )
-        try? await center.add(req)
+            let center = UNUserNotificationCenter.current()
+            let content = UNMutableNotificationContent()
+            content.title = "热水已关闭"
+            let mins = summary.durationSec / 60
+            let secs = summary.durationSec % 60
+            let durationText = mins > 0 ? "\(mins)分\(secs)秒" : "\(secs)秒"
+            content.body = String(
+                format: "本次用水 %@ · 约 %.1f L · 预估 ¥%.2f",
+                durationText,
+                summary.liters,
+                summary.costYuan
+            )
+            content.sound = .default
+            let req = UNNotificationRequest(
+                identifier: "goke.hotwater.shower.\(summary.consumeId)",
+                content: content,
+                trigger: nil
+            )
+            try? await center.add(req)
         #endif
     }
 

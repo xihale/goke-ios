@@ -36,21 +36,25 @@ struct TelemetryClientTests {
             HTTPResponse(statusCode: 200, url: req.url, body: Data(#"{"ok":true}"#.utf8))
         }
         let client = TelemetryClient(
-            environment: TelemetryEnvironment(platform: "ios", channel: "direct", version: "0.0.1-beta.6", os: "iOS 18.0"),
+            environment: TelemetryEnvironment(
+                platform: "ios", channel: "direct", version: "0.0.1-beta.6", os: "iOS 18.0"),
             transport: transport
         )
-        let nowMillis: Int64 = 1_797_350_400_000 // 2026-12-16 CST
+        let nowMillis: Int64 = 1_797_350_400_000  // 2026-12-16 CST
 
         // Disabled
-        let r1 = await client.maybePingDaily(telemetryEnabled: false, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: nowMillis)
+        let r1 = await client.maybePingDaily(
+            telemetryEnabled: false, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: nowMillis)
         #expect(r1 == nil)
 
         // Notice unseen
-        let r2 = await client.maybePingDaily(telemetryEnabled: true, telemetryNoticeSeen: false, lastPingDay: "", nowMillis: nowMillis)
+        let r2 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: false, lastPingDay: "", nowMillis: nowMillis)
         #expect(r2 == nil)
 
         // Already pinged today
-        let r3 = await client.maybePingDaily(telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-16", nowMillis: nowMillis)
+        let r3 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-16", nowMillis: nowMillis)
         #expect(r3 == nil)
 
         #expect(await transport.recordedRequests().isEmpty)
@@ -62,16 +66,19 @@ struct TelemetryClientTests {
             HTTPResponse(statusCode: 200, url: req.url, body: Data(#"{"ok":true,"date":"2026-12-16"}"#.utf8))
         }
         let client = TelemetryClient(
-            environment: TelemetryEnvironment(platform: "ios", channel: "direct", version: "0.0.1-beta.6", os: "iOS 18.2"),
+            environment: TelemetryEnvironment(
+                platform: "ios", channel: "direct", version: "0.0.1-beta.6", os: "iOS 18.2"),
             transport: transport
         )
-        let nowMillis: Int64 = 1_797_350_400_000 // 2026-12-16 CST
+        let nowMillis: Int64 = 1_797_350_400_000  // 2026-12-16 CST
 
-        let first = await client.maybePingDaily(telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-15", nowMillis: nowMillis)
+        let first = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-15", nowMillis: nowMillis)
         #expect(first == "2026-12-16")
 
         // Second call same day even if caller didn't update lastPingDay yet
-        let second = await client.maybePingDaily(telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-15", nowMillis: nowMillis)
+        let second = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "2026-12-15", nowMillis: nowMillis)
         #expect(second == nil)
 
         let reqs = await transport.recordedRequests()

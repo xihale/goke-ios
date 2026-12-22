@@ -3,7 +3,7 @@ import GokeCore
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - SliderCaptchaSheet
@@ -130,7 +130,7 @@ public struct SliderCaptchaSheet: View {
             }
             .navigationTitle("安全验证")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -365,13 +365,15 @@ public struct SliderCaptchaSheet: View {
     private static func decodeImages(_ challenge: JxfwSliderChallenge) -> SliderCaptchaImages? {
         guard !challenge.background.isEmpty, !challenge.piece.isEmpty else { return nil }
         guard let background = UIImage(data: challenge.background),
-              let piece = UIImage(data: challenge.piece)
+            let piece = UIImage(data: challenge.piece)
         else { return nil }
         let backgroundWidth = background.cgImage?.width ?? Int(background.size.width * background.scale)
         let pieceOriginalWidth = piece.cgImage?.width ?? Int(piece.size.width * piece.scale)
         let pieceWidth: Int
         if backgroundWidth > 0, pieceOriginalWidth > 0 {
-            pieceWidth = Int((Double(pieceOriginalWidth) * Double(challenge.canvasLength) / Double(backgroundWidth)).rounded()) - 2
+            pieceWidth =
+                Int((Double(pieceOriginalWidth) * Double(challenge.canvasLength) / Double(backgroundWidth)).rounded())
+                - 2
         } else {
             pieceWidth = challenge.canvasLength / 4
         }

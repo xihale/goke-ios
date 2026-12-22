@@ -3,10 +3,10 @@ import GokeCore
 import SwiftUI
 import GokeShared
 #if canImport(Combine)
-import Combine
+    import Combine
 #endif
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 extension Notification.Name {
@@ -15,59 +15,59 @@ extension Notification.Name {
 }
 
 #if canImport(UIKit)
-/// Minimal `UIApplicationDelegate` bridging iOS Home Screen Quick Actions (`UIApplicationShortcutItem`)
-/// into SwiftUI's `AppRouter`, including cold-launch shortcut buffering.
-@MainActor
-final class GokeAppDelegate: NSObject, UIApplicationDelegate {
-    fileprivate static var pendingShortcutType: String?
+    /// Minimal `UIApplicationDelegate` bridging iOS Home Screen Quick Actions (`UIApplicationShortcutItem`)
+    /// into SwiftUI's `AppRouter`, including cold-launch shortcut buffering.
+    @MainActor
+    final class GokeAppDelegate: NSObject, UIApplicationDelegate {
+        fileprivate static var pendingShortcutType: String?
 
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        if let shortcutItem = options.shortcutItem {
-            Self.deliverShortcut(shortcutItem.type)
+        func application(
+            _ application: UIApplication,
+            configurationForConnecting connectingSceneSession: UISceneSession,
+            options: UIScene.ConnectionOptions
+        ) -> UISceneConfiguration {
+            if let shortcutItem = options.shortcutItem {
+                Self.deliverShortcut(shortcutItem.type)
+            }
+            let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+            configuration.delegateClass = GokeSceneDelegate.self
+            return configuration
         }
-        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        configuration.delegateClass = GokeSceneDelegate.self
-        return configuration
+
+        static func consumePendingShortcutType() -> String? {
+            let type = pendingShortcutType
+            pendingShortcutType = nil
+            return type
+        }
+
+        fileprivate static func deliverShortcut(_ type: String) {
+            pendingShortcutType = type
+            NotificationCenter.default.post(
+                name: .gokeDidTriggerShortcutItem,
+                object: nil,
+                userInfo: ["type": type]
+            )
+        }
     }
 
-    static func consumePendingShortcutType() -> String? {
-        let type = pendingShortcutType
-        pendingShortcutType = nil
-        return type
+    @MainActor
+    final class GokeSceneDelegate: NSObject, UIWindowSceneDelegate {
+        func windowScene(
+            _ windowScene: UIWindowScene,
+            performActionFor shortcutItem: UIApplicationShortcutItem,
+            completionHandler: @escaping (Bool) -> Void
+        ) {
+            GokeAppDelegate.deliverShortcut(shortcutItem.type)
+            completionHandler(true)
+        }
     }
-
-    fileprivate static func deliverShortcut(_ type: String) {
-        pendingShortcutType = type
-        NotificationCenter.default.post(
-            name: .gokeDidTriggerShortcutItem,
-            object: nil,
-            userInfo: ["type": type]
-        )
-    }
-}
-
-@MainActor
-final class GokeSceneDelegate: NSObject, UIWindowSceneDelegate {
-    func windowScene(
-        _ windowScene: UIWindowScene,
-        performActionFor shortcutItem: UIApplicationShortcutItem,
-        completionHandler: @escaping (Bool) -> Void
-    ) {
-        GokeAppDelegate.deliverShortcut(shortcutItem.type)
-        completionHandler(true)
-    }
-}
 #endif
 
 /// Main SwiftUI entry point for Goke iOS.
 @main
 public struct GokeApp: App {
     #if canImport(UIKit)
-    @UIApplicationDelegateAdaptor(GokeAppDelegate.self) private var appDelegate
+        @UIApplicationDelegateAdaptor(GokeAppDelegate.self) private var appDelegate
     #endif
 
     @State private var container: AppContainer
@@ -144,9 +144,9 @@ public struct GokeApp: App {
                         await evaluateBackgroundRefreshPromptIfNeeded()
                     }
                     #if canImport(UIKit)
-                    if let shortcutType = GokeAppDelegate.consumePendingShortcutType() {
-                        _ = container.router.handleShortcutItemType(shortcutType)
-                    }
+                        if let shortcutType = GokeAppDelegate.consumePendingShortcutType() {
+                            _ = container.router.handleShortcutItemType(shortcutType)
+                        }
                     #endif
                 }
                 .onOpenURL { url in
@@ -185,12 +185,12 @@ public struct GokeApp: App {
                     )
                 ) {
                     #if canImport(UIKit)
-                    Button("前往设置") {
-                        bgRefreshAlertReason = nil
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
+                        Button("前往设置") {
+                            bgRefreshAlertReason = nil
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
                         }
-                    }
                     #endif
                     Button("不再提醒") {
                         UserDefaults.standard.set(true, forKey: Self.bgRefreshPromptDismissedKey)
@@ -206,10 +206,10 @@ public struct GokeApp: App {
                     switch newPhase {
                     case .active:
                         #if DEBUG && canImport(UIKit)
-                        if container.isHydrated {
-                            UIApplication.shared.isIdleTimerDisabled = true
-                            DebugBridgeServer.shared.start(router: container.router, container: container)
-                        }
+                            if container.isHydrated {
+                                UIApplication.shared.isIdleTimerDisabled = true
+                                DebugBridgeServer.shared.start(router: container.router, container: container)
+                            }
                         #endif
                         Task {
                             await container.handleForegroundRefresh()
@@ -273,7 +273,7 @@ public struct GokeApp: App {
                         .receive(on: RunLoop.main)
                 ) { notification in
                     #if canImport(UIKit)
-                    _ = GokeAppDelegate.consumePendingShortcutType()
+                        _ = GokeAppDelegate.consumePendingShortcutType()
                     #endif
                     if let type = notification.userInfo?["type"] as? String {
                         _ = container.router.handleShortcutItemType(type)
@@ -285,33 +285,33 @@ public struct GokeApp: App {
     @MainActor
     private func evaluateBackgroundRefreshPromptIfNeeded() async {
         #if canImport(UIKit)
-        let status = UIApplication.shared.backgroundRefreshStatus
-        let submitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
-        let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let status = UIApplication.shared.backgroundRefreshStatus
+            let submitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
+            let isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-        if status == .available && !submitDenied {
-            if UserDefaults.standard.bool(forKey: Self.bgRefreshPromptDismissedKey) {
-                UserDefaults.standard.removeObject(forKey: Self.bgRefreshPromptDismissedKey)
+            if status == .available && !submitDenied {
+                if UserDefaults.standard.bool(forKey: Self.bgRefreshPromptDismissedKey) {
+                    UserDefaults.standard.removeObject(forKey: Self.bgRefreshPromptDismissedKey)
+                }
+                return
             }
-            return
-        }
 
-        guard !UserDefaults.standard.bool(forKey: Self.bgRefreshPromptDismissedKey) else {
-            return
-        }
-
-        switch status {
-        case .denied:
-            bgRefreshAlertReason = .systemDenied
-        case .restricted:
-            bgRefreshAlertReason = .systemRestricted
-        case .available:
-            if submitDenied && !isLowPower {
-                bgRefreshAlertReason = .taskNotPermitted
+            guard !UserDefaults.standard.bool(forKey: Self.bgRefreshPromptDismissedKey) else {
+                return
             }
-        @unknown default:
-            break
-        }
+
+            switch status {
+            case .denied:
+                bgRefreshAlertReason = .systemDenied
+            case .restricted:
+                bgRefreshAlertReason = .systemRestricted
+            case .available:
+                if submitDenied && !isLowPower {
+                    bgRefreshAlertReason = .taskNotPermitted
+                }
+            @unknown default:
+                break
+            }
         #endif
     }
 }

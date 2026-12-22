@@ -386,8 +386,8 @@ public enum JxfwXkParse {
         var out: [XkOccupiedSlot] = []
         for course in courses {
             guard course.deletedAt == nil,
-                  (1...7).contains(course.dayOfWeek),
-                  course.startPeriod <= course.endPeriod
+                (1...7).contains(course.dayOfWeek),
+                course.startPeriod <= course.endPeriod
             else {
                 continue
             }
@@ -420,7 +420,8 @@ public enum JxfwXkParse {
             grouped[key, default: []].append(slot)
         }
         return grouped.map { key, group in
-            let sampleCode = group.first { !$0.roomCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.roomCode ?? ""
+            let sampleCode =
+                group.first { !$0.roomCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.roomCode ?? ""
             let weeks = Set(group.map(\.week))
             return XkScheduleSummary(
                 dayOfWeek: key.dayOfWeek,
@@ -497,17 +498,22 @@ public enum JxfwXkParse {
             if !item.classGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 classGroup = item.classGroup
             } else {
-                classGroup = slots.first { !$0.classGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.classGroup ?? ""
+                classGroup =
+                    slots.first { !$0.classGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.classGroup
+                    ?? ""
             }
 
             let campusHint: String
             if !item.campusHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 campusHint = item.campusHint
             } else {
-                campusHint = summary.first { !$0.campusHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.campusHint ?? ""
+                campusHint =
+                    summary.first { !$0.campusHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }?.campusHint
+                    ?? ""
             }
 
-            let conflicts: [XkConflict] = (isEnrolled || slots.isEmpty)
+            let conflicts: [XkConflict] =
+                (isEnrolled || slots.isEmpty)
                 ? []
                 : detectConflicts(courseName: item.name, slots: slots, occupiedIndex: occupiedIndex)
 
@@ -531,7 +537,8 @@ public enum JxfwXkParse {
         var grouped: [ConflictGroupKey: ConflictAccum] = [:]
         for slot in slots {
             for period in slot.periods {
-                let hits = occupiedIndex[SlotLookupKey(week: slot.week, dayOfWeek: slot.dayOfWeek, period: period)] ?? []
+                let hits =
+                    occupiedIndex[SlotLookupKey(week: slot.week, dayOfWeek: slot.dayOfWeek, period: period)] ?? []
                 for hit in hits where hit.courseName != courseName {
                     let key = ConflictGroupKey(courseName: hit.courseName, dayOfWeek: slot.dayOfWeek)
                     var accum = grouped[key] ?? ConflictAccum(source: hit.source)

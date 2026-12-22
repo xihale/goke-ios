@@ -64,7 +64,8 @@ public enum ClassroomPickerLogic {
             grouping: buildings.filter { !$0.campusName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
             by: { $0.campusName }
         )
-        return grouped
+        return
+            grouped
             .sorted { lhs, rhs in
                 let leftFirst = lhs.value.first
                 let rightFirst = rhs.value.first
@@ -200,7 +201,9 @@ public enum ClassroomPickerLogic {
             let ta = tokensA[idx]
             let tb = tokensB[idx]
             let cmp: Int
-            if let na = Int(ta), let nb = Int(tb), ta.allSatisfy({ $0.isASCII && $0.isNumber }), tb.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            if let na = Int(ta), let nb = Int(tb), ta.allSatisfy({ $0.isASCII && $0.isNumber }),
+                tb.allSatisfy({ $0.isASCII && $0.isNumber })
+            {
                 cmp = na < nb ? -1 : (na > nb ? 1 : 0)
             } else {
                 let result = ta.caseInsensitiveCompare(tb)

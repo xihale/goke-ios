@@ -1,7 +1,7 @@
 import GokeCoreModel
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Color Hex & Dynamic Light/Dark Helpers
@@ -18,30 +18,30 @@ public extension Color {
     /// Creates a dynamic color that resolves to `light` in light mode and `dark` in dark mode.
     init(light: UInt32, dark: UInt32, opacity: Double = 1.0) {
         #if canImport(UIKit)
-        self.init(
-            uiColor: UIColor { traits in
-                let hex = traits.userInterfaceStyle == .dark ? dark : light
-                let r = CGFloat((hex >> 16) & 0xFF) / 255.0
-                let g = CGFloat((hex >> 8) & 0xFF) / 255.0
-                let b = CGFloat(hex & 0xFF) / 255.0
-                return UIColor(red: r, green: g, blue: b, alpha: CGFloat(opacity))
-            }
-        )
+            self.init(
+                uiColor: UIColor { traits in
+                    let hex = traits.userInterfaceStyle == .dark ? dark : light
+                    let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+                    let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+                    let b = CGFloat(hex & 0xFF) / 255.0
+                    return UIColor(red: r, green: g, blue: b, alpha: CGFloat(opacity))
+                }
+            )
         #else
-        self.init(hex: light, opacity: opacity)
+            self.init(hex: light, opacity: opacity)
         #endif
     }
 
     /// Creates a dynamic color from prebuilt light and dark `Color` values.
     init(light: Color, dark: Color) {
         #if canImport(UIKit)
-        self.init(
-            uiColor: UIColor { traits in
-                traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
-            }
-        )
+            self.init(
+                uiColor: UIColor { traits in
+                    traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+                }
+            )
         #else
-        self = light
+            self = light
         #endif
     }
 }
@@ -99,14 +99,14 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
     /// Crisp saturated left-edge accent bar color for Apple Calendar-style timetable blocks & timeline rows.
     public var barColor: Color {
         switch index {
-        case 0: Color(light: 0x2D7DA3, dark: 0x7AC7F0) // Sky
-        case 1: Color(light: 0x1E7A6D, dark: 0x4FD1B8) // Mint
-        case 2: Color(light: 0x5E56B0, dark: 0xA69DF2) // Iris
-        case 3: Color(light: 0xB08A1E, dark: 0xF2CE63) // Wheat
-        case 4: Color(light: 0xCC623D, dark: 0xF59D7D) // Peach
-        case 5: Color(light: 0x488244, dark: 0x8FD487) // Sage
-        case 6: Color(light: 0xBF4366, dark: 0xF28CA8) // Rose
-        case 7: Color(light: 0x4C62B0, dark: 0x93A8F2) // Mist
+        case 0: Color(light: 0x2D7DA3, dark: 0x7AC7F0)  // Sky
+        case 1: Color(light: 0x1E7A6D, dark: 0x4FD1B8)  // Mint
+        case 2: Color(light: 0x5E56B0, dark: 0xA69DF2)  // Iris
+        case 3: Color(light: 0xB08A1E, dark: 0xF2CE63)  // Wheat
+        case 4: Color(light: 0xCC623D, dark: 0xF59D7D)  // Peach
+        case 5: Color(light: 0x488244, dark: 0x8FD487)  // Sage
+        case 6: Color(light: 0xBF4366, dark: 0xF28CA8)  // Rose
+        case 7: Color(light: 0x4C62B0, dark: 0x93A8F2)  // Mist
         default: foreground
         }
     }
@@ -114,14 +114,14 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
     /// Fixed bright dark-surface foreground color for always-black surfaces (e.g. Dynamic Island in Light Mode).
     public var darkForeground: Color {
         switch index {
-        case 0: Color(hex: 0xBFE0F0) // Sky
-        case 1: Color(hex: 0xB2E3D8) // Mint
-        case 2: Color(hex: 0xD3D0F5) // Iris
-        case 3: Color(hex: 0xF0E5B6) // Wheat
-        case 4: Color(hex: 0xF5D2BF) // Peach
-        case 5: Color(hex: 0xCFE5C8) // Sage
-        case 6: Color(hex: 0xF4CBD7) // Rose
-        case 7: Color(hex: 0xC9D3F5) // Mist
+        case 0: Color(hex: 0xBFE0F0)  // Sky
+        case 1: Color(hex: 0xB2E3D8)  // Mint
+        case 2: Color(hex: 0xD3D0F5)  // Iris
+        case 3: Color(hex: 0xF0E5B6)  // Wheat
+        case 4: Color(hex: 0xF5D2BF)  // Peach
+        case 5: Color(hex: 0xCFE5C8)  // Sage
+        case 6: Color(hex: 0xF4CBD7)  // Rose
+        case 7: Color(hex: 0xC9D3F5)  // Mist
         default: Color(hex: 0xB2E3D8)
         }
     }
@@ -129,14 +129,14 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
     /// Fixed bright dark-surface accent bar & keyline color for always-black surfaces (e.g. Dynamic Island).
     public var darkBarColor: Color {
         switch index {
-        case 0: Color(hex: 0x7AC7F0) // Sky
-        case 1: Color(hex: 0x4FD1B8) // Mint
-        case 2: Color(hex: 0xA69DF2) // Iris
-        case 3: Color(hex: 0xF2CE63) // Wheat
-        case 4: Color(hex: 0xF59D7D) // Peach
-        case 5: Color(hex: 0x8FD487) // Sage
-        case 6: Color(hex: 0xF28CA8) // Rose
-        case 7: Color(hex: 0x93A8F2) // Mist
+        case 0: Color(hex: 0x7AC7F0)  // Sky
+        case 1: Color(hex: 0x4FD1B8)  // Mint
+        case 2: Color(hex: 0xA69DF2)  // Iris
+        case 3: Color(hex: 0xF2CE63)  // Wheat
+        case 4: Color(hex: 0xF59D7D)  // Peach
+        case 5: Color(hex: 0x8FD487)  // Sage
+        case 6: Color(hex: 0xF28CA8)  // Rose
+        case 7: Color(hex: 0x93A8F2)  // Mist
         default: Color(hex: 0x4FD1B8)
         }
     }
@@ -572,47 +572,47 @@ private enum Native {
     static var systemAccent: Color { blue }
 
     #if canImport(UIKit)
-    static var systemBackground: Color { Color(uiColor: .systemBackground) }
-    static var secondarySystemBackground: Color { Color(uiColor: .secondarySystemBackground) }
-    static var tertiarySystemBackground: Color { Color(uiColor: .tertiarySystemBackground) }
-    static var groupedBackground: Color { Color(uiColor: .systemGroupedBackground) }
-    static var groupedSurface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
-    static var tertiaryGroupedSurface: Color { Color(uiColor: .tertiarySystemGroupedBackground) }
-    static var fill: Color { Color(uiColor: .systemFill) }
-    static var secondaryFill: Color { Color(uiColor: .secondarySystemFill) }
-    static var tertiaryFill: Color { Color(uiColor: .tertiarySystemFill) }
-    static var quaternaryFill: Color { Color(uiColor: .quaternarySystemFill) }
-    static var separator: Color { Color(uiColor: .separator) }
-    static var opaqueSeparator: Color { Color(uiColor: .opaqueSeparator) }
-    static var label: Color { Color(uiColor: .label) }
-    static var secondaryLabel: Color { Color(uiColor: .secondaryLabel) }
-    static var red: Color { Color(uiColor: .systemRed) }
-    static var orange: Color { Color(uiColor: .systemOrange) }
-    static var yellow: Color { Color(uiColor: .systemYellow) }
-    static var green: Color { Color(uiColor: .systemGreen) }
-    static var blue: Color { Color(uiColor: .systemBlue) }
-    static var purple: Color { Color(uiColor: .systemPurple) }
+        static var systemBackground: Color { Color(uiColor: .systemBackground) }
+        static var secondarySystemBackground: Color { Color(uiColor: .secondarySystemBackground) }
+        static var tertiarySystemBackground: Color { Color(uiColor: .tertiarySystemBackground) }
+        static var groupedBackground: Color { Color(uiColor: .systemGroupedBackground) }
+        static var groupedSurface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+        static var tertiaryGroupedSurface: Color { Color(uiColor: .tertiarySystemGroupedBackground) }
+        static var fill: Color { Color(uiColor: .systemFill) }
+        static var secondaryFill: Color { Color(uiColor: .secondarySystemFill) }
+        static var tertiaryFill: Color { Color(uiColor: .tertiarySystemFill) }
+        static var quaternaryFill: Color { Color(uiColor: .quaternarySystemFill) }
+        static var separator: Color { Color(uiColor: .separator) }
+        static var opaqueSeparator: Color { Color(uiColor: .opaqueSeparator) }
+        static var label: Color { Color(uiColor: .label) }
+        static var secondaryLabel: Color { Color(uiColor: .secondaryLabel) }
+        static var red: Color { Color(uiColor: .systemRed) }
+        static var orange: Color { Color(uiColor: .systemOrange) }
+        static var yellow: Color { Color(uiColor: .systemYellow) }
+        static var green: Color { Color(uiColor: .systemGreen) }
+        static var blue: Color { Color(uiColor: .systemBlue) }
+        static var purple: Color { Color(uiColor: .systemPurple) }
     #else
-    static var systemBackground: Color { Color(light: 0xFFFFFF, dark: 0x000000) }
-    static var secondarySystemBackground: Color { Color(light: 0xF2F2F7, dark: 0x1C1C1E) }
-    static var tertiarySystemBackground: Color { Color(light: 0xFFFFFF, dark: 0x2C2C2E) }
-    static var groupedBackground: Color { Color(light: 0xF2F2F7, dark: 0x000000) }
-    static var groupedSurface: Color { Color(light: 0xFFFFFF, dark: 0x1C1C1E) }
-    static var tertiaryGroupedSurface: Color { Color(light: 0xF2F2F7, dark: 0x2C2C2E) }
-    static var fill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.2) }
-    static var secondaryFill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.16) }
-    static var tertiaryFill: Color { Color(light: 0x767680, dark: 0x767680).opacity(0.12) }
-    static var quaternaryFill: Color { Color(light: 0x747480, dark: 0x767680).opacity(0.08) }
-    static var separator: Color { Color(light: 0x3C3C43, dark: 0x545458).opacity(0.3) }
-    static var opaqueSeparator: Color { Color(light: 0xC6C6C8, dark: 0x38383A) }
-    static var label: Color { Color(light: 0x000000, dark: 0xFFFFFF) }
-    static var secondaryLabel: Color { Color(light: 0x3C3C43, dark: 0xEBEBF5).opacity(0.6) }
-    static var red: Color { Color(light: 0xFF3B30, dark: 0xFF453A) }
-    static var orange: Color { Color(light: 0xFF9500, dark: 0xFF9F0A) }
-    static var yellow: Color { Color(light: 0xFFCC00, dark: 0xFFD60A) }
-    static var green: Color { Color(light: 0x34C759, dark: 0x30D158) }
-    static var blue: Color { Color(light: 0x007AFF, dark: 0x0A84FF) }
-    static var purple: Color { Color(light: 0xAF52DE, dark: 0xBF5AF2) }
+        static var systemBackground: Color { Color(light: 0xFFFFFF, dark: 0x000000) }
+        static var secondarySystemBackground: Color { Color(light: 0xF2F2F7, dark: 0x1C1C1E) }
+        static var tertiarySystemBackground: Color { Color(light: 0xFFFFFF, dark: 0x2C2C2E) }
+        static var groupedBackground: Color { Color(light: 0xF2F2F7, dark: 0x000000) }
+        static var groupedSurface: Color { Color(light: 0xFFFFFF, dark: 0x1C1C1E) }
+        static var tertiaryGroupedSurface: Color { Color(light: 0xF2F2F7, dark: 0x2C2C2E) }
+        static var fill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.2) }
+        static var secondaryFill: Color { Color(light: 0x787880, dark: 0x787880).opacity(0.16) }
+        static var tertiaryFill: Color { Color(light: 0x767680, dark: 0x767680).opacity(0.12) }
+        static var quaternaryFill: Color { Color(light: 0x747480, dark: 0x767680).opacity(0.08) }
+        static var separator: Color { Color(light: 0x3C3C43, dark: 0x545458).opacity(0.3) }
+        static var opaqueSeparator: Color { Color(light: 0xC6C6C8, dark: 0x38383A) }
+        static var label: Color { Color(light: 0x000000, dark: 0xFFFFFF) }
+        static var secondaryLabel: Color { Color(light: 0x3C3C43, dark: 0xEBEBF5).opacity(0.6) }
+        static var red: Color { Color(light: 0xFF3B30, dark: 0xFF453A) }
+        static var orange: Color { Color(light: 0xFF9500, dark: 0xFF9F0A) }
+        static var yellow: Color { Color(light: 0xFFCC00, dark: 0xFFD60A) }
+        static var green: Color { Color(light: 0x34C759, dark: 0x30D158) }
+        static var blue: Color { Color(light: 0x007AFF, dark: 0x0A84FF) }
+        static var purple: Color { Color(light: 0xAF52DE, dark: 0xBF5AF2) }
     #endif
 }
 
@@ -653,24 +653,24 @@ public enum CourseProgressStyle {
     public static func lerp(_ from: Color, _ to: Color, fraction: Double) -> Color {
         let t = CGFloat(min(max(fraction, 0.0), 1.0))
         #if canImport(UIKit)
-        return Color(
-            uiColor: UIColor { traits in
-                let c1 = UIColor(from).resolvedColor(with: traits)
-                let c2 = UIColor(to).resolvedColor(with: traits)
-                var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
-                var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
-                c1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-                c2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-                return UIColor(
-                    red: r1 + (r2 - r1) * t,
-                    green: g1 + (g2 - g1) * t,
-                    blue: b1 + (b2 - b1) * t,
-                    alpha: a1 + (a2 - a1) * t
-                )
-            }
-        )
+            return Color(
+                uiColor: UIColor { traits in
+                    let c1 = UIColor(from).resolvedColor(with: traits)
+                    let c2 = UIColor(to).resolvedColor(with: traits)
+                    var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+                    var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+                    c1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+                    c2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+                    return UIColor(
+                        red: r1 + (r2 - r1) * t,
+                        green: g1 + (g2 - g1) * t,
+                        blue: b1 + (b2 - b1) * t,
+                        alpha: a1 + (a2 - a1) * t
+                    )
+                }
+            )
         #else
-        return t < 0.5 ? from : to
+            return t < 0.5 ? from : to
         #endif
     }
 
@@ -689,27 +689,27 @@ public enum CourseProgressStyle {
         let la = CGFloat(min(max(lightAlpha, 0.0), 1.0))
         let da = CGFloat(min(max(darkAlpha, 0.0), 1.0))
         #if canImport(UIKit)
-        return Color(
-            uiColor: UIColor { traits in
-                let isDark = traits.userInterfaceStyle == .dark
-                let t = isDark ? dt : lt
-                let alphaScale = isDark ? da : la
-                let c1 = UIColor(from).resolvedColor(with: traits)
-                let c2 = UIColor(to).resolvedColor(with: traits)
-                var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
-                var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
-                c1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-                c2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-                return UIColor(
-                    red: r1 + (r2 - r1) * t,
-                    green: g1 + (g2 - g1) * t,
-                    blue: b1 + (b2 - b1) * t,
-                    alpha: (a1 + (a2 - a1) * t) * alphaScale
-                )
-            }
-        )
+            return Color(
+                uiColor: UIColor { traits in
+                    let isDark = traits.userInterfaceStyle == .dark
+                    let t = isDark ? dt : lt
+                    let alphaScale = isDark ? da : la
+                    let c1 = UIColor(from).resolvedColor(with: traits)
+                    let c2 = UIColor(to).resolvedColor(with: traits)
+                    var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+                    var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+                    c1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+                    c2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+                    return UIColor(
+                        red: r1 + (r2 - r1) * t,
+                        green: g1 + (g2 - g1) * t,
+                        blue: b1 + (b2 - b1) * t,
+                        alpha: (a1 + (a2 - a1) * t) * alphaScale
+                    )
+                }
+            )
         #else
-        return lt < 0.5 ? from.opacity(lightAlpha) : to.opacity(lightAlpha)
+            return lt < 0.5 ? from.opacity(lightAlpha) : to.opacity(lightAlpha)
         #endif
     }
 

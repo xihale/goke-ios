@@ -2,7 +2,7 @@ import Foundation
 import GokeCore
 import GokeShared
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 
 /// Outcome of a single post-exam automatic grade check attempt.
@@ -69,7 +69,8 @@ public actor JxfwGradeCheckScheduler {
             return .skippedThrottled
         }
 
-        let rawAccount = ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+        let rawAccount =
+            ((try? await keychain.get(.jxfwAccount)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawPassword = ((try? await keychain.get(.jxfwPassword)) ?? nil) ?? ""
         guard !rawAccount.isEmpty, !rawPassword.isEmpty else {
@@ -105,7 +106,8 @@ public actor JxfwGradeCheckScheduler {
             let merged = JxfwParse.carryOverHidden(fresh: fetched, existing: cachedGrades)
             persistGradesCache(merged, atMillis: nowMillis, in: defaults)
 
-            let hadBaseline = (lastGradesUpdatedAt != nil)
+            let hadBaseline =
+                (lastGradesUpdatedAt != nil)
                 || AppSettingsStore.gradeCheckHasBaseline(in: defaults)
             let previouslyKnownKeys = AppSettingsStore.gradeCheckKnownEffectiveKeys(in: defaults)
 
@@ -114,7 +116,8 @@ public actor JxfwGradeCheckScheduler {
                 after: merged,
                 hadBaseline: hadBaseline
             )
-            let newlyReleased = hadBaseline
+            let newlyReleased =
+                hadBaseline
                 ? diffed.filter { !previouslyKnownKeys.contains($0.filterKey) }
                 : []
 
@@ -153,7 +156,7 @@ public actor JxfwGradeCheckScheduler {
 
     private func loadCachedGrades(from defaults: UserDefaults) -> [JxfwGrade] {
         guard let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
-              let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
         else {
             return []
         }
@@ -169,46 +172,46 @@ public actor JxfwGradeCheckScheduler {
 
     private func postNewGradesNotification(_ newGrades: [JxfwGrade]) async {
         #if canImport(UserNotifications)
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        switch settings.authorizationStatus {
-        case .authorized, .provisional, .ephemeral:
-            break
-        default:
-            return
-        }
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                break
+            default:
+                return
+            }
 
-        let lines = newGrades.map { g -> String in
-            let scorePart = g.score.trimmingCharacters(in: .whitespacesAndNewlines)
-            return scorePart.isEmpty ? g.name : "\(g.name) \(scorePart)"
-        }
-        guard let firstLine = lines.first else { return }
+            let lines = newGrades.map { g -> String in
+                let scorePart = g.score.trimmingCharacters(in: .whitespacesAndNewlines)
+                return scorePart.isEmpty ? g.name : "\(g.name) \(scorePart)"
+            }
+            guard let firstLine = lines.first else { return }
 
-        let content = UNMutableNotificationContent()
-        content.title = "新成绩已发布"
-        if lines.count == 1 {
-            content.body = firstLine
-        } else {
-            let summary = "\(firstLine) · 另有 \(lines.count - 1) 门新成绩"
-            let extraLines = lines.dropFirst().prefix(4)
-            content.body = ([summary] + extraLines).joined(separator: "\n")
-        }
-        content.sound = .default
-        content.interruptionLevel = .timeSensitive
-        // Route tap directly to `goke://grades` via `ReminderNotificationDelegate`.
-        content.categoryIdentifier = ReminderCategory.dailyDigest.rawValue
-        content.userInfo = [
-            "deepLink": Self.deepLinkURL,
-            "category": ReminderCategory.dailyDigest.rawValue,
-            "timeSensitive": true,
-        ]
+            let content = UNMutableNotificationContent()
+            content.title = "新成绩已发布"
+            if lines.count == 1 {
+                content.body = firstLine
+            } else {
+                let summary = "\(firstLine) · 另有 \(lines.count - 1) 门新成绩"
+                let extraLines = lines.dropFirst().prefix(4)
+                content.body = ([summary] + extraLines).joined(separator: "\n")
+            }
+            content.sound = .default
+            content.interruptionLevel = .timeSensitive
+            // Route tap directly to `goke://grades` via `ReminderNotificationDelegate`.
+            content.categoryIdentifier = ReminderCategory.dailyDigest.rawValue
+            content.userInfo = [
+                "deepLink": Self.deepLinkURL,
+                "category": ReminderCategory.dailyDigest.rawValue,
+                "timeSensitive": true,
+            ]
 
-        let request = UNNotificationRequest(
-            identifier: Self.notificationIdentifier,
-            content: content,
-            trigger: nil
-        )
-        try? await center.add(request)
+            let request = UNNotificationRequest(
+                identifier: Self.notificationIdentifier,
+                content: content,
+                trigger: nil
+            )
+            try? await center.add(request)
         #endif
     }
 }

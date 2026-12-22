@@ -195,7 +195,7 @@ public final class AppSettingsStore {
 
     private static func load(from defaults: UserDefaults, key: String) -> AppSettings {
         guard let data = defaults.data(forKey: key),
-              let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode(AppSettings.self, from: data)
         else {
             return .default
         }

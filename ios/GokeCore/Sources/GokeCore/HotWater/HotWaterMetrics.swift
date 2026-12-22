@@ -7,7 +7,7 @@ public enum HotWaterMetrics {
 
     public static func durationSecondsBetween(startTime: String, endTime: String) -> Int64? {
         guard let s = parseDateTimeSeconds(startTime),
-              let e = parseDateTimeSeconds(endTime)
+            let e = parseDateTimeSeconds(endTime)
         else {
             return nil
         }
@@ -67,11 +67,11 @@ public enum HotWaterMetrics {
             Int(String(chars[start..<(start + len)]))
         }
         guard let year = parseInt(0, 4),
-              let month = parseInt(5, 2), (1...12).contains(month),
-              let day = parseInt(8, 2), (1...31).contains(day),
-              let hour = parseInt(11, 2), (0...23).contains(hour),
-              let minute = parseInt(14, 2), (0...59).contains(minute),
-              let second = parseInt(17, 2), (0...59).contains(second)
+            let month = parseInt(5, 2), (1...12).contains(month),
+            let day = parseInt(8, 2), (1...31).contains(day),
+            let hour = parseInt(11, 2), (0...23).contains(hour),
+            let minute = parseInt(14, 2), (0...59).contains(minute),
+            let second = parseInt(17, 2), (0...59).contains(second)
         else {
             return nil
         }

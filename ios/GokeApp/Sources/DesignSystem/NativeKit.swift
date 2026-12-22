@@ -1,7 +1,7 @@
 import GokeShared
 import SwiftUI
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - NativeKit
@@ -52,13 +52,13 @@ extension View {
     func gokeNavigationSubtitle(_ subtitle: String) -> some View {
         if !subtitle.isEmpty {
             #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                self.navigationSubtitle(subtitle)
-            } else {
-                self
-            }
+                if #available(iOS 26.0, *) {
+                    self.navigationSubtitle(subtitle)
+                } else {
+                    self
+                }
             #else
-            self
+                self
             #endif
         } else {
             self
@@ -136,12 +136,12 @@ extension View {
                 Spacer()
                 Button("完成") {
                     #if canImport(UIKit)
-                    UIApplication.shared.sendAction(
-                        #selector(UIResponder.resignFirstResponder),
-                        to: nil,
-                        from: nil,
-                        for: nil
-                    )
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder),
+                            to: nil,
+                            from: nil,
+                            for: nil
+                        )
                     #endif
                 }
                 .fontWeight(.semibold)

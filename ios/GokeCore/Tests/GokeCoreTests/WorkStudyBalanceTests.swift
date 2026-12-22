@@ -37,7 +37,8 @@ struct WorkStudyBalanceTests {
         #expect(WorkStudyBalancePlanner.decodeCarryovers("").isEmpty)
         #expect(WorkStudyBalancePlanner.decodeCarryovers("not-json").isEmpty)
 
-        let r1 = WorkStudyCarryoverRecord(sourceMonth: "2026-09", targetMonth: "2026-10", minutes: 120, source: .submitted)
+        let r1 = WorkStudyCarryoverRecord(
+            sourceMonth: "2026-09", targetMonth: "2026-10", minutes: 120, source: .submitted)
         let r2 = WorkStudyCarryoverRecord(sourceMonth: "2026-08", targetMonth: "2026-09", minutes: 60, source: .manual)
         var list = WorkStudyBalancePlanner.upsertCarryover(existing: [], record: r1)
         list = WorkStudyBalancePlanner.upsertCarryover(existing: list, record: r2)
@@ -47,7 +48,8 @@ struct WorkStudyBalanceTests {
         let decoded = WorkStudyBalancePlanner.decodeCarryovers(encoded)
         #expect(decoded == list)
 
-        let updated = WorkStudyCarryoverRecord(sourceMonth: "2026-09", targetMonth: "2026-10", minutes: 90, source: .manual)
+        let updated = WorkStudyCarryoverRecord(
+            sourceMonth: "2026-09", targetMonth: "2026-10", minutes: 90, source: .manual)
         list = WorkStudyBalancePlanner.upsertCarryover(existing: list, record: updated)
         #expect(list.count == 2)
         #expect(list.last?.minutes == 90)
@@ -62,8 +64,8 @@ struct WorkStudyBalanceTests {
         let month = YearMonth(year: 2026, month: 9)
         // Week 1 (2026-09-01..06): 10h (> 8h cap)
         let shifts = [
-            makeShift(day: 1, startHour: 9, endHour: 14),   // 5h
-            makeShift(day: 2, startHour: 9, endHour: 14),   // 5h
+            makeShift(day: 1, startHour: 9, endHour: 14),  // 5h
+            makeShift(day: 2, startHour: 9, endHour: 14),  // 5h
         ]
         let summary = WorkStudyMonthSummary(
             month: month,
@@ -135,21 +137,28 @@ struct WorkStudyBalanceTests {
         )
         let policy = WorkStudyPolicy(weeklyCapHours: 8, monthlyCapHours: 32, enabled: true)
         let today = LocalDate(year: 2026, month: 9, day: 10)
-        #expect(!WorkStudyBalancePlanner.isSafeForSilentSync(
-            summary: summary, remoteItems: [], carryInMinutes: 0, onePeriodOneHour: false, policy: policy, today: today
-        ))
-        #expect(WorkStudyBalancePlanner.isSafeForSilentSync(
-            summary: summary, remoteItems: [], carryInMinutes: 60, onePeriodOneHour: false, policy: policy, today: today
-        ) == false)
+        #expect(
+            !WorkStudyBalancePlanner.isSafeForSilentSync(
+                summary: summary, remoteItems: [], carryInMinutes: 0, onePeriodOneHour: false, policy: policy,
+                today: today
+            ))
+        #expect(
+            WorkStudyBalancePlanner.isSafeForSilentSync(
+                summary: summary, remoteItems: [], carryInMinutes: 60, onePeriodOneHour: false, policy: policy,
+                today: today
+            ) == false)
         let disabled = WorkStudyPolicy(enabled: false)
-        #expect(WorkStudyBalancePlanner.isSafeForSilentSync(
-            summary: summary, remoteItems: [], carryInMinutes: 60, onePeriodOneHour: false, policy: disabled, today: today
-        ))
+        #expect(
+            WorkStudyBalancePlanner.isSafeForSilentSync(
+                summary: summary, remoteItems: [], carryInMinutes: 60, onePeriodOneHour: false, policy: disabled,
+                today: today
+            ))
     }
 
     @Test("resolveCarryIn prefers explicit recorded carryover over chain calculation")
     func resolveCarryInPrefersRecorded() {
-        let record = WorkStudyCarryoverRecord(sourceMonth: "2026-08", targetMonth: "2026-09", minutes: 90, source: .manual)
+        let record = WorkStudyCarryoverRecord(
+            sourceMonth: "2026-08", targetMonth: "2026-09", minutes: 90, source: .manual)
         let resolved = WorkStudyBalancePlanner.resolveCarryIn(
             snapshot: AppSnapshot(),
             targetMonth: YearMonth(year: 2026, month: 9),
@@ -161,7 +170,8 @@ struct WorkStudyBalanceTests {
         #expect(resolved.first?.isRecorded == true)
         #expect(resolved.first?.sourceKind == .manual)
 
-        let zeroRecord = WorkStudyCarryoverRecord(sourceMonth: "2026-08", targetMonth: "2026-09", minutes: 0, source: .manual)
+        let zeroRecord = WorkStudyCarryoverRecord(
+            sourceMonth: "2026-08", targetMonth: "2026-09", minutes: 0, source: .manual)
         let cleared = WorkStudyBalancePlanner.resolveCarryIn(
             snapshot: AppSnapshot(),
             targetMonth: YearMonth(year: 2026, month: 9),

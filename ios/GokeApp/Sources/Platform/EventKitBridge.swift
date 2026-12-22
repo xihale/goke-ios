@@ -2,7 +2,7 @@ import Foundation
 import GokeCore
 import GokeShared
 #if canImport(EventKit)
-import EventKit
+    import EventKit
 #endif
 
 /// EventKit calendar permission status surfaced to UI & Reliability checks.
@@ -141,9 +141,9 @@ enum EventKitSyncTag {
         guard let notes, !notes.isEmpty else { return nil }
         let range = NSRange(notes.startIndex..., in: notes)
         guard let match = tagRegex.firstMatch(in: notes, range: range),
-              let kindRange = Range(match.range(at: 1), in: notes),
-              let idRange = Range(match.range(at: 2), in: notes),
-              let kind = EventKitSyncEntityKind(rawValue: String(notes[kindRange]))
+            let kindRange = Range(match.range(at: 1), in: notes),
+            let idRange = Range(match.range(at: 2), in: notes),
+            let kind = EventKitSyncEntityKind(rawValue: String(notes[kindRange]))
         else {
             return nil
         }
@@ -173,15 +173,15 @@ actor EventKitBridge {
     static let gokeCalendarIdKey = "app.goke.ios.eventkit.gokeCalendarId.v1"
 
     #if canImport(EventKit)
-    private var _eventStore: EKEventStore?
-    private var eventStore: EKEventStore {
-        if let existing = _eventStore {
-            return existing
+        private var _eventStore: EKEventStore?
+        private var eventStore: EKEventStore {
+            if let existing = _eventStore {
+                return existing
+            }
+            let created = EKEventStore()
+            _eventStore = created
+            return created
         }
-        let created = EKEventStore()
-        _eventStore = created
-        return created
-    }
     #endif
     private let container: AppGroupContainer
 
@@ -193,16 +193,16 @@ actor EventKitBridge {
 
     func authorizationStatus() -> EventKitAuthorizationState {
         #if canImport(EventKit)
-        switch EKEventStore.authorizationStatus(for: .event) {
-        case .notDetermined: return .notDetermined
-        case .fullAccess: return .fullAccess
-        case .writeOnly: return .writeOnly
-        case .denied: return .denied
-        case .restricted: return .restricted
-        @unknown default: return .denied
-        }
+            switch EKEventStore.authorizationStatus(for: .event) {
+            case .notDetermined: return .notDetermined
+            case .fullAccess: return .fullAccess
+            case .writeOnly: return .writeOnly
+            case .denied: return .denied
+            case .restricted: return .restricted
+            @unknown default: return .denied
+            }
         #else
-        return .unavailable
+            return .unavailable
         #endif
     }
 
@@ -210,65 +210,66 @@ actor EventKitBridge {
     @discardableResult
     func requestFullAccess() async throws -> Bool {
         #if canImport(EventKit)
-        return try await eventStore.requestFullAccessToEvents()
+            return try await eventStore.requestFullAccessToEvents()
         #else
-        throw EventKitBridgeError.unavailable
+            throw EventKitBridgeError.unavailable
         #endif
     }
 
     /// Lists all Apple Calendars visible to EventKit.
     func listCalendars() -> [EventKitCalendarInfo] {
         #if canImport(EventKit)
-        let defaultId = eventStore.defaultCalendarForNewEvents?.calendarIdentifier
-        return eventStore.calendars(for: .event)
-            .map { cal in
-                EventKitCalendarInfo(
-                    id: cal.calendarIdentifier,
-                    title: cal.title,
-                    sourceTitle: cal.source?.title ?? "",
-                    allowsContentModifications: cal.allowsContentModifications,
-                    isDefault: cal.calendarIdentifier == defaultId
-                )
-            }
-            .sorted { lhs, rhs in
-                if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
-                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-            }
+            let defaultId = eventStore.defaultCalendarForNewEvents?.calendarIdentifier
+            return eventStore.calendars(for: .event)
+                .map { cal in
+                    EventKitCalendarInfo(
+                        id: cal.calendarIdentifier,
+                        title: cal.title,
+                        sourceTitle: cal.source?.title ?? "",
+                        allowsContentModifications: cal.allowsContentModifications,
+                        isDefault: cal.calendarIdentifier == defaultId
+                    )
+                }
+                .sorted { lhs, rhs in
+                    if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+                }
         #else
-        return []
+            return []
         #endif
     }
 
     /// Finds or creates a dedicated writable "Goke" calendar in the user's primary calendar source.
     func ensureGokeCalendar(title: String = "Goke") throws -> EventKitCalendarInfo {
         #if canImport(EventKit)
-        guard authorizationStatus() == .fullAccess else {
-            throw EventKitBridgeError.permissionDenied
-        }
-        let defaults = container.userDefaults
-        if let savedId = defaults.string(forKey: Self.gokeCalendarIdKey),
-           let existing = eventStore.calendar(withIdentifier: savedId),
-           existing.allowsContentModifications {
-            return makeInfo(existing)
-        }
-        if let byTitle = eventStore.calendars(for: .event).first(where: {
-            $0.title == title && $0.allowsContentModifications
-        }) {
-            defaults.set(byTitle.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
-            return makeInfo(byTitle)
-        }
+            guard authorizationStatus() == .fullAccess else {
+                throw EventKitBridgeError.permissionDenied
+            }
+            let defaults = container.userDefaults
+            if let savedId = defaults.string(forKey: Self.gokeCalendarIdKey),
+                let existing = eventStore.calendar(withIdentifier: savedId),
+                existing.allowsContentModifications
+            {
+                return makeInfo(existing)
+            }
+            if let byTitle = eventStore.calendars(for: .event).first(where: {
+                $0.title == title && $0.allowsContentModifications
+            }) {
+                defaults.set(byTitle.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
+                return makeInfo(byTitle)
+            }
 
-        guard let source = preferredWritableSource() else {
-            throw EventKitBridgeError.noWritableCalendar
-        }
-        let calendar = EKCalendar(for: .event, eventStore: eventStore)
-        calendar.title = title
-        calendar.source = source
-        try eventStore.saveCalendar(calendar, commit: true)
-        defaults.set(calendar.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
-        return makeInfo(calendar)
+            guard let source = preferredWritableSource() else {
+                throw EventKitBridgeError.noWritableCalendar
+            }
+            let calendar = EKCalendar(for: .event, eventStore: eventStore)
+            calendar.title = title
+            calendar.source = source
+            try eventStore.saveCalendar(calendar, commit: true)
+            defaults.set(calendar.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
+            return makeInfo(calendar)
         #else
-        throw EventKitBridgeError.unavailable
+            throw EventKitBridgeError.unavailable
         #endif
     }
 
@@ -276,17 +277,17 @@ actor EventKitBridge {
     nonisolated func storeChangedStream() -> AsyncStream<Void> {
         AsyncStream { continuation in
             #if canImport(EventKit)
-            let task = Task {
-                for await _ in NotificationCenter.default.notifications(named: .EKEventStoreChanged) {
-                    continuation.yield(())
+                let task = Task {
+                    for await _ in NotificationCenter.default.notifications(named: .EKEventStoreChanged) {
+                        continuation.yield(())
+                    }
+                    continuation.finish()
                 }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-            }
+                continuation.onTermination = { _ in
+                    task.cancel()
+                }
             #else
-            continuation.finish()
+                continuation.finish()
             #endif
         }
     }
@@ -306,203 +307,206 @@ actor EventKitBridge {
         timeZone: TimeZone = .current
     ) async throws -> EventKitSyncResult {
         #if canImport(EventKit)
-        guard authorizationStatus() == .fullAccess else {
-            throw EventKitBridgeError.permissionDenied
-        }
-
-        let targetCalendar: EKCalendar
-        if let targetCalendarId {
-            guard let found = eventStore.calendar(withIdentifier: targetCalendarId),
-                  found.allowsContentModifications
-            else {
-                throw EventKitBridgeError.calendarNotFound(targetCalendarId)
-            }
-            targetCalendar = found
-        } else if let def = eventStore.defaultCalendarForNewEvents, def.allowsContentModifications {
-            targetCalendar = def
-        } else {
-            let created = try ensureGokeCalendar()
-            guard let found = eventStore.calendar(withIdentifier: created.id) else {
-                throw EventKitBridgeError.noWritableCalendar
-            }
-            targetCalendar = found
-        }
-
-        let windowStart = now.date.addingDays(-windowPastDays).atStartOfDay().toDate(in: timeZone)
-        let windowEnd = now.date.addingDays(windowFutureDays).atTime(.endOfDay).toDate(in: timeZone)
-
-        var selectedCalendars: [EKCalendar] = sourceCalendarIds.compactMap {
-            eventStore.calendar(withIdentifier: $0)
-        }
-        if !selectedCalendars.contains(where: { $0.calendarIdentifier == targetCalendar.calendarIdentifier }) {
-            selectedCalendars.append(targetCalendar)
-        }
-
-        let predicate = eventStore.predicateForEvents(
-            withStart: windowStart,
-            end: windowEnd,
-            calendars: selectedCalendars
-        )
-        let ekEvents = eventStore.events(matching: predicate)
-
-        var ekById: [String: EKEvent] = [:]
-        var ekByTagGokeId: [String: EKEvent] = [:]
-        for ek in ekEvents {
-            if let eid = ek.eventIdentifier {
-                ekById[eid] = ek
-            }
-            if let parsed = EventKitSyncTag.parse(from: ek.notes) {
-                ekByTagGokeId[parsed.gokeId] = ek
-            }
-        }
-
-        var links = loadLinks()
-        let live = snapshot.live()
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-
-        var pushedAdded = 0
-        var pushedUpdated = 0
-        var pushedDeleted = 0
-        var pulledAdded = 0
-        var pulledUpdated = 0
-        var pulledRemoved = 0
-        var changes: [Change] = []
-        var activeGokeIds = Set<String>()
-        var dirtyCalendar = false
-
-        // 1. Push / Reconcile Goke Events <-> Apple Calendar
-        for gokeEvent in live.events {
-            activeGokeIds.insert(gokeEvent.id)
-            var existingEK: EKEvent?
-            if let link = links[gokeEvent.id] {
-                existingEK = ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier)
-            }
-            if existingEK == nil {
-                existingEK = ekByTagGokeId[gokeEvent.id]
+            guard authorizationStatus() == .fullAccess else {
+                throw EventKitBridgeError.permissionDenied
             }
 
-            if let ek = existingEK {
-                let ekModifiedMillis = Int64((ek.lastModifiedDate?.timeIntervalSince1970 ?? 0) * 1000)
-                let lastSynced = links[gokeEvent.id]?.lastSyncedAtMillis ?? 0
-                if ekModifiedMillis > max(gokeEvent.updatedAt, lastSynced + 1000) {
-                    // External edit in Apple Calendar wins (LWW) -> pull into Goke ChangeSet.
-                    let pulled = mapEKEventToGokeEvent(ek, existing: gokeEvent, timeZone: timeZone)
-                    if !Record.event(gokeEvent).hasSameContent(as: .event(pulled)) {
-                        changes.append(.modify(before: .event(gokeEvent), after: .event(pulled)))
-                        pulledUpdated += 1
+            let targetCalendar: EKCalendar
+            if let targetCalendarId {
+                guard let found = eventStore.calendar(withIdentifier: targetCalendarId),
+                    found.allowsContentModifications
+                else {
+                    throw EventKitBridgeError.calendarNotFound(targetCalendarId)
+                }
+                targetCalendar = found
+            } else if let def = eventStore.defaultCalendarForNewEvents, def.allowsContentModifications {
+                targetCalendar = def
+            } else {
+                let created = try ensureGokeCalendar()
+                guard let found = eventStore.calendar(withIdentifier: created.id) else {
+                    throw EventKitBridgeError.noWritableCalendar
+                }
+                targetCalendar = found
+            }
+
+            let windowStart = now.date.addingDays(-windowPastDays).atStartOfDay().toDate(in: timeZone)
+            let windowEnd = now.date.addingDays(windowFutureDays).atTime(.endOfDay).toDate(in: timeZone)
+
+            var selectedCalendars: [EKCalendar] = sourceCalendarIds.compactMap {
+                eventStore.calendar(withIdentifier: $0)
+            }
+            if !selectedCalendars.contains(where: { $0.calendarIdentifier == targetCalendar.calendarIdentifier }) {
+                selectedCalendars.append(targetCalendar)
+            }
+
+            let predicate = eventStore.predicateForEvents(
+                withStart: windowStart,
+                end: windowEnd,
+                calendars: selectedCalendars
+            )
+            let ekEvents = eventStore.events(matching: predicate)
+
+            var ekById: [String: EKEvent] = [:]
+            var ekByTagGokeId: [String: EKEvent] = [:]
+            for ek in ekEvents {
+                if let eid = ek.eventIdentifier {
+                    ekById[eid] = ek
+                }
+                if let parsed = EventKitSyncTag.parse(from: ek.notes) {
+                    ekByTagGokeId[parsed.gokeId] = ek
+                }
+            }
+
+            var links = loadLinks()
+            let live = snapshot.live()
+            let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+
+            var pushedAdded = 0
+            var pushedUpdated = 0
+            var pushedDeleted = 0
+            var pulledAdded = 0
+            var pulledUpdated = 0
+            var pulledRemoved = 0
+            var changes: [Change] = []
+            var activeGokeIds = Set<String>()
+            var dirtyCalendar = false
+
+            // 1. Push / Reconcile Goke Events <-> Apple Calendar
+            for gokeEvent in live.events {
+                activeGokeIds.insert(gokeEvent.id)
+                var existingEK: EKEvent?
+                if let link = links[gokeEvent.id] {
+                    existingEK =
+                        ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier)
+                }
+                if existingEK == nil {
+                    existingEK = ekByTagGokeId[gokeEvent.id]
+                }
+
+                if let ek = existingEK {
+                    let ekModifiedMillis = Int64((ek.lastModifiedDate?.timeIntervalSince1970 ?? 0) * 1000)
+                    let lastSynced = links[gokeEvent.id]?.lastSyncedAtMillis ?? 0
+                    if ekModifiedMillis > max(gokeEvent.updatedAt, lastSynced + 1000) {
+                        // External edit in Apple Calendar wins (LWW) -> pull into Goke ChangeSet.
+                        let pulled = mapEKEventToGokeEvent(ek, existing: gokeEvent, timeZone: timeZone)
+                        if !Record.event(gokeEvent).hasSameContent(as: .event(pulled)) {
+                            changes.append(.modify(before: .event(gokeEvent), after: .event(pulled)))
+                            pulledUpdated += 1
+                        }
+                        links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
+                    } else if needsCalendarUpdate(ek: ek, event: gokeEvent, timeZone: timeZone) {
+                        applyGokeEvent(gokeEvent, to: ek, timeZone: timeZone)
+                        try eventStore.save(ek, span: .thisEvent, commit: false)
+                        dirtyCalendar = true
+                        pushedUpdated += 1
+                        links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
+                    } else {
+                        links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
                     }
-                    links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
-                } else if needsCalendarUpdate(ek: ek, event: gokeEvent, timeZone: timeZone) {
+                } else if links[gokeEvent.id] != nil && gokeEvent.source == .IMPORT {
+                    // Previously imported from Apple Calendar and now deleted in Apple Calendar.
+                    changes.append(.remove(before: .event(gokeEvent)))
+                    links.removeValue(forKey: gokeEvent.id)
+                    pulledRemoved += 1
+                } else {
+                    let ek = EKEvent(eventStore: eventStore)
+                    ek.calendar = targetCalendar
                     applyGokeEvent(gokeEvent, to: ek, timeZone: timeZone)
                     try eventStore.save(ek, span: .thisEvent, commit: false)
                     dirtyCalendar = true
-                    pushedUpdated += 1
-                    links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
-                } else {
+                    pushedAdded += 1
                     links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
                 }
-            } else if links[gokeEvent.id] != nil && gokeEvent.source == .IMPORT {
-                // Previously imported from Apple Calendar and now deleted in Apple Calendar.
-                changes.append(.remove(before: .event(gokeEvent)))
-                links.removeValue(forKey: gokeEvent.id)
-                pulledRemoved += 1
-            } else {
-                let ek = EKEvent(eventStore: eventStore)
-                ek.calendar = targetCalendar
-                applyGokeEvent(gokeEvent, to: ek, timeZone: timeZone)
-                try eventStore.save(ek, span: .thisEvent, commit: false)
-                dirtyCalendar = true
-                pushedAdded += 1
-                links[gokeEvent.id] = makeLink(gokeId: gokeEvent.id, ek: ek, kind: .event, syncedAt: nowMillis)
-            }
-        }
-
-        // 2. Push scheduled GokeTask time blocks -> Apple Calendar
-        for task in TaskLogic.topLevel(live.tasks) where !task.done {
-            guard let blockStart = task.blockStart,
-                  let blockEnd = TaskLogic.blockEnd(task: task, defaultMinutes: defaultBlockMinutes)
-            else { continue }
-            activeGokeIds.insert(task.id)
-            var existingEK: EKEvent?
-            if let link = links[task.id] {
-                existingEK = ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier)
-            }
-            if existingEK == nil {
-                existingEK = ekByTagGokeId[task.id]
             }
 
-            if let ek = existingEK {
-                if needsCalendarUpdate(ek: ek, task: task, start: blockStart, end: blockEnd, timeZone: timeZone) {
+            // 2. Push scheduled GokeTask time blocks -> Apple Calendar
+            for task in TaskLogic.topLevel(live.tasks) where !task.done {
+                guard let blockStart = task.blockStart,
+                    let blockEnd = TaskLogic.blockEnd(task: task, defaultMinutes: defaultBlockMinutes)
+                else { continue }
+                activeGokeIds.insert(task.id)
+                var existingEK: EKEvent?
+                if let link = links[task.id] {
+                    existingEK =
+                        ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier)
+                }
+                if existingEK == nil {
+                    existingEK = ekByTagGokeId[task.id]
+                }
+
+                if let ek = existingEK {
+                    if needsCalendarUpdate(ek: ek, task: task, start: blockStart, end: blockEnd, timeZone: timeZone) {
+                        applyGokeTaskBlock(task, start: blockStart, end: blockEnd, to: ek, timeZone: timeZone)
+                        try eventStore.save(ek, span: .thisEvent, commit: false)
+                        dirtyCalendar = true
+                        pushedUpdated += 1
+                    }
+                    links[task.id] = makeLink(gokeId: task.id, ek: ek, kind: .task, syncedAt: nowMillis)
+                } else {
+                    let ek = EKEvent(eventStore: eventStore)
+                    ek.calendar = targetCalendar
                     applyGokeTaskBlock(task, start: blockStart, end: blockEnd, to: ek, timeZone: timeZone)
                     try eventStore.save(ek, span: .thisEvent, commit: false)
                     dirtyCalendar = true
-                    pushedUpdated += 1
+                    pushedAdded += 1
+                    links[task.id] = makeLink(gokeId: task.id, ek: ek, kind: .task, syncedAt: nowMillis)
                 }
-                links[task.id] = makeLink(gokeId: task.id, ek: ek, kind: .task, syncedAt: nowMillis)
-            } else {
-                let ek = EKEvent(eventStore: eventStore)
-                ek.calendar = targetCalendar
-                applyGokeTaskBlock(task, start: blockStart, end: blockEnd, to: ek, timeZone: timeZone)
-                try eventStore.save(ek, span: .thisEvent, commit: false)
-                dirtyCalendar = true
-                pushedAdded += 1
-                links[task.id] = makeLink(gokeId: task.id, ek: ek, kind: .task, syncedAt: nowMillis)
             }
-        }
 
-        // 3. Remove Apple Calendar entries for deleted/completed Goke items
-        let staleLinks = links.values.filter { link in
-            (link.kind == .event || link.kind == .task) && !activeGokeIds.contains(link.gokeId)
-        }
-        for link in staleLinks {
-            if let ek = ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier),
-               ek.calendar?.allowsContentModifications == true {
-                try? eventStore.remove(ek, span: .thisEvent, commit: false)
-                dirtyCalendar = true
-                pushedDeleted += 1
+            // 3. Remove Apple Calendar entries for deleted/completed Goke items
+            let staleLinks = links.values.filter { link in
+                (link.kind == .event || link.kind == .task) && !activeGokeIds.contains(link.gokeId)
             }
-            links.removeValue(forKey: link.gokeId)
-        }
+            for link in staleLinks {
+                if let ek = ekById[link.ekEventIdentifier] ?? eventStore.event(withIdentifier: link.ekEventIdentifier),
+                    ek.calendar?.allowsContentModifications == true
+                {
+                    try? eventStore.remove(ek, span: .thisEvent, commit: false)
+                    dirtyCalendar = true
+                    pushedDeleted += 1
+                }
+                links.removeValue(forKey: link.gokeId)
+            }
 
-        // 4. Pull newly created external Apple Calendar events -> Goke Events
-        let linkedEkIds = Set(links.values.map(\.ekEventIdentifier))
-        let sourceIdSet = Set(sourceCalendarIds)
-        for ek in ekEvents {
-            guard let calId = ek.calendar?.calendarIdentifier,
-                  sourceIdSet.contains(calId),
-                  let ekId = ek.eventIdentifier,
-                  !linkedEkIds.contains(ekId),
-                  EventKitSyncTag.parse(from: ek.notes) == nil
-            else { continue }
+            // 4. Pull newly created external Apple Calendar events -> Goke Events
+            let linkedEkIds = Set(links.values.map(\.ekEventIdentifier))
+            let sourceIdSet = Set(sourceCalendarIds)
+            for ek in ekEvents {
+                guard let calId = ek.calendar?.calendarIdentifier,
+                    sourceIdSet.contains(calId),
+                    let ekId = ek.eventIdentifier,
+                    !linkedEkIds.contains(ekId),
+                    EventKitSyncTag.parse(from: ek.notes) == nil
+                else { continue }
 
-            let imported = mapEKEventToGokeEvent(ek, existing: nil, timeZone: timeZone)
-            changes.append(.add(after: .event(imported)))
-            links[imported.id] = makeLink(gokeId: imported.id, ek: ek, kind: .event, syncedAt: nowMillis)
-            pulledAdded += 1
-        }
+                let imported = mapEKEventToGokeEvent(ek, existing: nil, timeZone: timeZone)
+                changes.append(.add(after: .event(imported)))
+                links[imported.id] = makeLink(gokeId: imported.id, ek: ek, kind: .event, syncedAt: nowMillis)
+                pulledAdded += 1
+            }
 
-        if dirtyCalendar {
-            try eventStore.commit()
-        }
-        saveLinks(links)
+            if dirtyCalendar {
+                try eventStore.commit()
+            }
+            saveLinks(links)
 
-        let cs = ChangeSet(
-            description: "系统日历同步",
-            source: .IMPORT,
-            createdAt: nowMillis,
-            changes: changes
-        )
-        return EventKitSyncResult(
-            changeSet: cs,
-            pushedAdded: pushedAdded,
-            pushedUpdated: pushedUpdated,
-            pushedDeleted: pushedDeleted,
-            pulledAdded: pulledAdded,
-            pulledUpdated: pulledUpdated,
-            pulledRemoved: pulledRemoved
-        )
+            let cs = ChangeSet(
+                description: "系统日历同步",
+                source: .IMPORT,
+                createdAt: nowMillis,
+                changes: changes
+            )
+            return EventKitSyncResult(
+                changeSet: cs,
+                pushedAdded: pushedAdded,
+                pushedUpdated: pushedUpdated,
+                pushedDeleted: pushedDeleted,
+                pulledAdded: pulledAdded,
+                pulledUpdated: pulledUpdated,
+                pulledRemoved: pulledRemoved
+            )
         #else
-        throw EventKitBridgeError.unavailable
+            throw EventKitBridgeError.unavailable
         #endif
     }
 
@@ -515,87 +519,92 @@ actor EventKitBridge {
         timeZone: TimeZone = .current
     ) async throws -> Int {
         #if canImport(EventKit)
-        guard authorizationStatus() == .fullAccess else {
-            throw EventKitBridgeError.permissionDenied
-        }
-        let live = snapshot.live()
-        guard let sem = semester ?? live.currentSemester else { return 0 }
-
-        let targetCalendar: EKCalendar
-        if let toCalendarId, let found = eventStore.calendar(withIdentifier: toCalendarId), found.allowsContentModifications {
-            targetCalendar = found
-        } else {
-            let gokeCal = try ensureGokeCalendar()
-            guard let found = eventStore.calendar(withIdentifier: gokeCal.id) else {
-                throw EventKitBridgeError.noWritableCalendar
+            guard authorizationStatus() == .fullAccess else {
+                throw EventKitBridgeError.permissionDenied
             }
-            targetCalendar = found
-        }
+            let live = snapshot.live()
+            guard let sem = semester ?? live.currentSemester else { return 0 }
 
-        let cal = SemesterCalendar(semester: sem)
-        let occurrences = CourseExpander.occurrences(
-            semester: sem,
-            courses: live.courses,
-            exceptions: live.exceptions,
-            from: cal.weekStart(1),
-            to: cal.weekEnd(max(1, sem.totalWeeks))
-        )
-
-        var links = loadLinks()
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
-        var exportedCount = 0
-        var activeCourseLinkKeys = Set<String>()
-        var dirtyCalendar = false
-        var dirtyLinks = false
-
-        for occ in occurrences {
-            let linkKey = "course:\(occ.id)"
-            activeCourseLinkKeys.insert(linkKey)
-            let ek = links[linkKey].flatMap { eventStore.event(withIdentifier: $0.ekEventIdentifier) }
-                ?? EKEvent(eventStore: eventStore)
-            ek.calendar = targetCalendar
-            ek.title = occ.course.name
-            ek.location = occ.room.isEmpty ? nil : occ.room
-            ek.startDate = occ.start.toDate(in: timeZone)
-            ek.endDate = occ.end.toDate(in: timeZone)
-            ek.isAllDay = false
-            let noteBody = occ.course.teacher.isEmpty ? occ.course.note : "教师：\(occ.course.teacher)\n\(occ.course.note)"
-            ek.notes = EventKitSyncTag.attach(to: noteBody, kind: .course, gokeId: occ.id)
-            if let remind = occ.course.remindMinutes, remind >= 0 {
-                ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+            let targetCalendar: EKCalendar
+            if let toCalendarId, let found = eventStore.calendar(withIdentifier: toCalendarId),
+                found.allowsContentModifications
+            {
+                targetCalendar = found
             } else {
-                ek.alarms = nil
+                let gokeCal = try ensureGokeCalendar()
+                guard let found = eventStore.calendar(withIdentifier: gokeCal.id) else {
+                    throw EventKitBridgeError.noWritableCalendar
+                }
+                targetCalendar = found
             }
-            try eventStore.save(ek, span: .thisEvent, commit: false)
-            links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
-            exportedCount += 1
-            dirtyCalendar = true
-            dirtyLinks = true
-        }
 
-        // Remove stale/cancelled course occurrences (e.g. CourseException(.CANCEL) or deleted courses).
-        let staleCourseLinks = links.filter { key, link in
-            (link.kind == .course || key.hasPrefix("course:")) && !activeCourseLinkKeys.contains(key)
-        }
-        for (key, link) in staleCourseLinks {
-            if let ek = eventStore.event(withIdentifier: link.ekEventIdentifier),
-               ek.calendar?.allowsContentModifications == true {
-                try? eventStore.remove(ek, span: .thisEvent, commit: false)
+            let cal = SemesterCalendar(semester: sem)
+            let occurrences = CourseExpander.occurrences(
+                semester: sem,
+                courses: live.courses,
+                exceptions: live.exceptions,
+                from: cal.weekStart(1),
+                to: cal.weekEnd(max(1, sem.totalWeeks))
+            )
+
+            var links = loadLinks()
+            let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+            var exportedCount = 0
+            var activeCourseLinkKeys = Set<String>()
+            var dirtyCalendar = false
+            var dirtyLinks = false
+
+            for occ in occurrences {
+                let linkKey = "course:\(occ.id)"
+                activeCourseLinkKeys.insert(linkKey)
+                let ek =
+                    links[linkKey].flatMap { eventStore.event(withIdentifier: $0.ekEventIdentifier) }
+                    ?? EKEvent(eventStore: eventStore)
+                ek.calendar = targetCalendar
+                ek.title = occ.course.name
+                ek.location = occ.room.isEmpty ? nil : occ.room
+                ek.startDate = occ.start.toDate(in: timeZone)
+                ek.endDate = occ.end.toDate(in: timeZone)
+                ek.isAllDay = false
+                let noteBody =
+                    occ.course.teacher.isEmpty ? occ.course.note : "教师：\(occ.course.teacher)\n\(occ.course.note)"
+                ek.notes = EventKitSyncTag.attach(to: noteBody, kind: .course, gokeId: occ.id)
+                if let remind = occ.course.remindMinutes, remind >= 0 {
+                    ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+                } else {
+                    ek.alarms = nil
+                }
+                try eventStore.save(ek, span: .thisEvent, commit: false)
+                links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
+                exportedCount += 1
                 dirtyCalendar = true
+                dirtyLinks = true
             }
-            links.removeValue(forKey: key)
-            dirtyLinks = true
-        }
 
-        if dirtyCalendar {
-            try eventStore.commit()
-        }
-        if dirtyLinks {
-            saveLinks(links)
-        }
-        return exportedCount
+            // Remove stale/cancelled course occurrences (e.g. CourseException(.CANCEL) or deleted courses).
+            let staleCourseLinks = links.filter { key, link in
+                (link.kind == .course || key.hasPrefix("course:")) && !activeCourseLinkKeys.contains(key)
+            }
+            for (key, link) in staleCourseLinks {
+                if let ek = eventStore.event(withIdentifier: link.ekEventIdentifier),
+                    ek.calendar?.allowsContentModifications == true
+                {
+                    try? eventStore.remove(ek, span: .thisEvent, commit: false)
+                    dirtyCalendar = true
+                }
+                links.removeValue(forKey: key)
+                dirtyLinks = true
+            }
+
+            if dirtyCalendar {
+                try eventStore.commit()
+            }
+            if dirtyLinks {
+                saveLinks(links)
+            }
+            return exportedCount
         #else
-        throw EventKitBridgeError.unavailable
+            throw EventKitBridgeError.unavailable
         #endif
     }
 
@@ -603,7 +612,7 @@ actor EventKitBridge {
 
     func loadLinks() -> [String: EventKitSyncLink] {
         guard let data = container.userDefaults.data(forKey: Self.linksStorageKey),
-              let decoded = try? MintJSON.makeDecoder().decode([String: EventKitSyncLink].self, from: data)
+            let decoded = try? MintJSON.makeDecoder().decode([String: EventKitSyncLink].self, from: data)
         else {
             return [:]
         }
@@ -620,132 +629,135 @@ actor EventKitBridge {
     }
 
     #if canImport(EventKit)
-    private func makeInfo(_ cal: EKCalendar) -> EventKitCalendarInfo {
-        let defaultId = eventStore.defaultCalendarForNewEvents?.calendarIdentifier
-        return EventKitCalendarInfo(
-            id: cal.calendarIdentifier,
-            title: cal.title,
-            sourceTitle: cal.source?.title ?? "",
-            allowsContentModifications: cal.allowsContentModifications,
-            isDefault: cal.calendarIdentifier == defaultId
-        )
-    }
-
-    private func preferredWritableSource() -> EKSource? {
-        if let defaultSource = eventStore.defaultCalendarForNewEvents?.source {
-            return defaultSource
+        private func makeInfo(_ cal: EKCalendar) -> EventKitCalendarInfo {
+            let defaultId = eventStore.defaultCalendarForNewEvents?.calendarIdentifier
+            return EventKitCalendarInfo(
+                id: cal.calendarIdentifier,
+                title: cal.title,
+                sourceTitle: cal.source?.title ?? "",
+                allowsContentModifications: cal.allowsContentModifications,
+                isDefault: cal.calendarIdentifier == defaultId
+            )
         }
-        return eventStore.sources.first(where: { $0.sourceType == .calDAV })
-            ?? eventStore.sources.first(where: { $0.sourceType == .local })
-            ?? eventStore.sources.first
-    }
 
-    private func makeLink(
-        gokeId: String,
-        ek: EKEvent,
-        kind: EventKitSyncEntityKind,
-        syncedAt: Int64
-    ) -> EventKitSyncLink {
-        EventKitSyncLink(
-            gokeId: gokeId,
-            ekEventIdentifier: ek.eventIdentifier ?? "",
-            ekExternalIdentifier: ek.calendarItemExternalIdentifier,
-            calendarIdentifier: ek.calendar?.calendarIdentifier ?? "",
-            kind: kind,
-            lastSyncedAtMillis: syncedAt
-        )
-    }
-
-    private func applyGokeEvent(_ event: Event, to ek: EKEvent, timeZone: TimeZone) {
-        ek.title = event.title
-        ek.startDate = event.start.toDate(in: timeZone)
-        ek.endDate = event.end.toDate(in: timeZone)
-        ek.isAllDay = event.allDay
-        ek.location = event.location.isEmpty ? nil : event.location
-        ek.notes = EventKitSyncTag.attach(to: event.note, kind: .event, gokeId: event.id)
-        if let remind = event.remindMinutes, remind >= 0 {
-            ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
-        } else {
-            ek.alarms = nil
+        private func preferredWritableSource() -> EKSource? {
+            if let defaultSource = eventStore.defaultCalendarForNewEvents?.source {
+                return defaultSource
+            }
+            return eventStore.sources.first(where: { $0.sourceType == .calDAV })
+                ?? eventStore.sources.first(where: { $0.sourceType == .local })
+                ?? eventStore.sources.first
         }
-    }
 
-    private func needsCalendarUpdate(ek: EKEvent, event: Event, timeZone: TimeZone) -> Bool {
-        let start = event.start.toDate(in: timeZone)
-        let end = event.end.toDate(in: timeZone)
-        let expectedNotes = EventKitSyncTag.attach(to: event.note, kind: .event, gokeId: event.id)
-        return ek.title != event.title
-            || abs(ek.startDate.timeIntervalSince(start)) > 1
-            || abs(ek.endDate.timeIntervalSince(end)) > 1
-            || ek.isAllDay != event.allDay
-            || (ek.location ?? "") != event.location
-            || (ek.notes ?? "") != expectedNotes
-    }
-
-    private func applyGokeTaskBlock(
-        _ task: GokeTask,
-        start: LocalDateTime,
-        end: LocalDateTime,
-        to ek: EKEvent,
-        timeZone: TimeZone
-    ) {
-        ek.title = task.title
-        ek.startDate = start.toDate(in: timeZone)
-        ek.endDate = end.toDate(in: timeZone)
-        ek.isAllDay = false
-        ek.notes = EventKitSyncTag.attach(to: task.note, kind: .task, gokeId: task.id)
-        if let remind = task.remindMinutes, remind >= 0 {
-            ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
-        } else {
-            ek.alarms = nil
+        private func makeLink(
+            gokeId: String,
+            ek: EKEvent,
+            kind: EventKitSyncEntityKind,
+            syncedAt: Int64
+        ) -> EventKitSyncLink {
+            EventKitSyncLink(
+                gokeId: gokeId,
+                ekEventIdentifier: ek.eventIdentifier ?? "",
+                ekExternalIdentifier: ek.calendarItemExternalIdentifier,
+                calendarIdentifier: ek.calendar?.calendarIdentifier ?? "",
+                kind: kind,
+                lastSyncedAtMillis: syncedAt
+            )
         }
-    }
 
-    private func needsCalendarUpdate(
-        ek: EKEvent,
-        task: GokeTask,
-        start: LocalDateTime,
-        end: LocalDateTime,
-        timeZone: TimeZone
-    ) -> Bool {
-        let s = start.toDate(in: timeZone)
-        let e = end.toDate(in: timeZone)
-        let expectedNotes = EventKitSyncTag.attach(to: task.note, kind: .task, gokeId: task.id)
-        return ek.title != task.title
-            || abs(ek.startDate.timeIntervalSince(s)) > 1
-            || abs(ek.endDate.timeIntervalSince(e)) > 1
-            || ek.isAllDay
-            || (ek.notes ?? "") != expectedNotes
-    }
+        private func applyGokeEvent(_ event: Event, to ek: EKEvent, timeZone: TimeZone) {
+            ek.title = event.title
+            ek.startDate = event.start.toDate(in: timeZone)
+            ek.endDate = event.end.toDate(in: timeZone)
+            ek.isAllDay = event.allDay
+            ek.location = event.location.isEmpty ? nil : event.location
+            ek.notes = EventKitSyncTag.attach(to: event.note, kind: .event, gokeId: event.id)
+            if let remind = event.remindMinutes, remind >= 0 {
+                ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+            } else {
+                ek.alarms = nil
+            }
+        }
 
-    private func mapEKEventToGokeEvent(
-        _ ek: EKEvent,
-        existing: Event?,
-        timeZone: TimeZone
-    ) -> Event {
-        let start = LocalDateTime.fromDate(ek.startDate, in: timeZone)
-        let end = LocalDateTime.fromDate(ek.endDate, in: timeZone)
-        let cleanNote = EventKitSyncTag.strip(from: ek.notes)
-        let remindMinutes: Int? = ek.alarms?.first.map { max(0, Int(-$0.relativeOffset / 60)) }
-        let deterministicId = existing?.id ?? "ek-\(ek.calendarItemExternalIdentifier ?? ek.eventIdentifier ?? UUID().uuidString.lowercased())"
-        return Event(
-            id: deterministicId,
-            title: ek.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? (ek.title ?? "日历日程") : "日历日程",
-            start: start,
-            end: end < start ? start : end,
-            allDay: ek.isAllDay,
-            location: ek.location ?? "",
-            note: cleanNote,
-            colorIndex: existing?.colorIndex ?? 4,
-            category: ek.calendar?.title ?? "",
-            remindMinutes: remindMinutes ?? existing?.remindMinutes,
-            recurrence: existing?.recurrence,
-            kind: existing?.kind ?? .NORMAL,
-            source: existing?.source ?? .IMPORT,
-            updatedAt: existing?.updatedAt ?? 0,
-            deletedAt: nil,
-            userId: existing?.userId
-        )
-    }
+        private func needsCalendarUpdate(ek: EKEvent, event: Event, timeZone: TimeZone) -> Bool {
+            let start = event.start.toDate(in: timeZone)
+            let end = event.end.toDate(in: timeZone)
+            let expectedNotes = EventKitSyncTag.attach(to: event.note, kind: .event, gokeId: event.id)
+            return ek.title != event.title
+                || abs(ek.startDate.timeIntervalSince(start)) > 1
+                || abs(ek.endDate.timeIntervalSince(end)) > 1
+                || ek.isAllDay != event.allDay
+                || (ek.location ?? "") != event.location
+                || (ek.notes ?? "") != expectedNotes
+        }
+
+        private func applyGokeTaskBlock(
+            _ task: GokeTask,
+            start: LocalDateTime,
+            end: LocalDateTime,
+            to ek: EKEvent,
+            timeZone: TimeZone
+        ) {
+            ek.title = task.title
+            ek.startDate = start.toDate(in: timeZone)
+            ek.endDate = end.toDate(in: timeZone)
+            ek.isAllDay = false
+            ek.notes = EventKitSyncTag.attach(to: task.note, kind: .task, gokeId: task.id)
+            if let remind = task.remindMinutes, remind >= 0 {
+                ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+            } else {
+                ek.alarms = nil
+            }
+        }
+
+        private func needsCalendarUpdate(
+            ek: EKEvent,
+            task: GokeTask,
+            start: LocalDateTime,
+            end: LocalDateTime,
+            timeZone: TimeZone
+        ) -> Bool {
+            let s = start.toDate(in: timeZone)
+            let e = end.toDate(in: timeZone)
+            let expectedNotes = EventKitSyncTag.attach(to: task.note, kind: .task, gokeId: task.id)
+            return ek.title != task.title
+                || abs(ek.startDate.timeIntervalSince(s)) > 1
+                || abs(ek.endDate.timeIntervalSince(e)) > 1
+                || ek.isAllDay
+                || (ek.notes ?? "") != expectedNotes
+        }
+
+        private func mapEKEventToGokeEvent(
+            _ ek: EKEvent,
+            existing: Event?,
+            timeZone: TimeZone
+        ) -> Event {
+            let start = LocalDateTime.fromDate(ek.startDate, in: timeZone)
+            let end = LocalDateTime.fromDate(ek.endDate, in: timeZone)
+            let cleanNote = EventKitSyncTag.strip(from: ek.notes)
+            let remindMinutes: Int? = ek.alarms?.first.map { max(0, Int(-$0.relativeOffset / 60)) }
+            let deterministicId =
+                existing?.id
+                ?? "ek-\(ek.calendarItemExternalIdentifier ?? ek.eventIdentifier ?? UUID().uuidString.lowercased())"
+            return Event(
+                id: deterministicId,
+                title: ek.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? (ek.title ?? "日历日程") : "日历日程",
+                start: start,
+                end: end < start ? start : end,
+                allDay: ek.isAllDay,
+                location: ek.location ?? "",
+                note: cleanNote,
+                colorIndex: existing?.colorIndex ?? 4,
+                category: ek.calendar?.title ?? "",
+                remindMinutes: remindMinutes ?? existing?.remindMinutes,
+                recurrence: existing?.recurrence,
+                kind: existing?.kind ?? .NORMAL,
+                source: existing?.source ?? .IMPORT,
+                updatedAt: existing?.updatedAt ?? 0,
+                deletedAt: nil,
+                userId: existing?.userId
+            )
+        }
     #endif
 }

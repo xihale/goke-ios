@@ -28,19 +28,20 @@ struct RecurrenceAgendaTests {
             byDays: [1, 5],
             exDates: [LocalDate(year: 2026, month: 9, day: 18)]
         )
-        let anchor = LocalDate(year: 2026, month: 8, day: 31) // Monday
+        let anchor = LocalDate(year: 2026, month: 8, day: 31)  // Monday
         let dates = RecurrenceEngine.dates(
             rule: weekly,
             anchor: anchor,
             from: LocalDate(year: 2026, month: 8, day: 31),
             to: LocalDate(year: 2026, month: 9, day: 20)
         )
-        #expect(dates == [
-            LocalDate(year: 2026, month: 8, day: 31),
-            LocalDate(year: 2026, month: 9, day: 4),
-            LocalDate(year: 2026, month: 9, day: 14),
-            // 2026-09-18 excluded
-        ])
+        #expect(
+            dates == [
+                LocalDate(year: 2026, month: 8, day: 31),
+                LocalDate(year: 2026, month: 9, day: 4),
+                LocalDate(year: 2026, month: 9, day: 14),
+                // 2026-09-18 excluded
+            ])
 
         // Monthly on 31st skips February & April
         let monthly31 = Recurrence(freq: .MONTHLY, byDays: [31])
@@ -50,11 +51,12 @@ struct RecurrenceAgendaTests {
             from: LocalDate(year: 2026, month: 1, day: 1),
             to: LocalDate(year: 2026, month: 5, day: 31)
         )
-        #expect(mDates == [
-            LocalDate(year: 2026, month: 1, day: 31),
-            LocalDate(year: 2026, month: 3, day: 31),
-            LocalDate(year: 2026, month: 5, day: 31),
-        ])
+        #expect(
+            mDates == [
+                LocalDate(year: 2026, month: 1, day: 31),
+                LocalDate(year: 2026, month: 3, day: 31),
+                LocalDate(year: 2026, month: 5, day: 31),
+            ])
 
         // Yearly cartesian product byMonths x byDays with count
         let yearly = Recurrence(freq: .YEARLY, byDays: [1, 15], count: 3, byMonths: [3, 9])
@@ -64,11 +66,12 @@ struct RecurrenceAgendaTests {
             from: LocalDate(year: 2026, month: 1, day: 1),
             to: LocalDate(year: 2027, month: 12, day: 31)
         )
-        #expect(yDates == [
-            LocalDate(year: 2026, month: 3, day: 1),
-            LocalDate(year: 2026, month: 3, day: 15),
-            LocalDate(year: 2026, month: 9, day: 1),
-        ])
+        #expect(
+            yDates == [
+                LocalDate(year: 2026, month: 3, day: 1),
+                LocalDate(year: 2026, month: 3, day: 15),
+                LocalDate(year: 2026, month: 9, day: 1),
+            ])
     }
 
     @Test("CourseExpander applies CANCEL and RESCHEDULE exceptions")
@@ -187,12 +190,13 @@ struct RecurrenceAgendaTests {
     func timetableLayoutOverlapAndCleanGrid() {
         let sem = Semester(id: "s1", name: "Fall", week1Monday: LocalDate(year: 2026, month: 8, day: 31))
         let c1 = Course(id: "c1", semesterId: "s1", name: "高数", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1])
-        let c2 = Course(id: "c2", semesterId: "s1", name: "冲突选修", dayOfWeek: 1, startPeriod: 2, endPeriod: 3, weeks: [1])
+        let c2 = Course(
+            id: "c2", semesterId: "s1", name: "冲突选修", dayOfWeek: 1, startPeriod: 2, endPeriod: 3, weeks: [1])
         let parcelWindowTask = GokeTask(
             id: "t-parcel",
             title: "取丰巢快递",
             blockStart: LocalDateTime(year: 2026, month: 8, day: 31, hour: 14, minute: 0),
-            blockMinutes: 8 * 60 // 8 hours > 3h -> folds to flexible pill
+            blockMinutes: 8 * 60  // 8 hours > 3h -> folds to flexible pill
         )
         let shortBlock = GokeTask(
             id: "t-short",
@@ -224,7 +228,7 @@ struct RecurrenceAgendaTests {
     @Test("CourseProgress classifies TimePhase and fraction accurately")
     func courseProgressPhases() {
         let start = LocalDateTime(year: 2026, month: 9, day: 7, hour: 8, minute: 30)
-        let end = LocalDateTime(year: 2026, month: 9, day: 7, hour: 10, minute: 5) // 95 min
+        let end = LocalDateTime(year: 2026, month: 9, day: 7, hour: 10, minute: 5)  // 95 min
 
         let before = LocalDateTime(year: 2026, month: 9, day: 7, hour: 8, minute: 0)
         #expect(CourseProgress.phase(start: start, end: end, now: before) == .upcoming)
@@ -250,19 +254,23 @@ struct RecurrenceAgendaTests {
     func calcNowBarSpanConcentricCorners() {
         let block = TimetableNowBarBlock(left: 1.5, top: 2.0, right: 45.0, bottom: 58.0, cornerRadius: 12.0)
 
-        let above = TimetableLayout.calcNowBarSpan(defaultStartX: 3.0, defaultEndX: 43.5, y: 1.5, edgeInset: 1.5, blocks: [block])
+        let above = TimetableLayout.calcNowBarSpan(
+            defaultStartX: 3.0, defaultEndX: 43.5, y: 1.5, edgeInset: 1.5, blocks: [block])
         #expect(abs(above.startX - 3.0) < 0.01)
         #expect(abs(above.endX - 43.5) < 0.01)
 
-        let mid = TimetableLayout.calcNowBarSpan(defaultStartX: 3.0, defaultEndX: 43.5, y: 30.0, edgeInset: 1.5, blocks: [block])
+        let mid = TimetableLayout.calcNowBarSpan(
+            defaultStartX: 3.0, defaultEndX: 43.5, y: 30.0, edgeInset: 1.5, blocks: [block])
         #expect(abs(mid.startX - 3.0) < 0.01)
         #expect(abs(mid.endX - 43.5) < 0.01)
 
-        let atTopEdge = TimetableLayout.calcNowBarSpan(defaultStartX: 3.0, defaultEndX: 43.5, y: 2.0, edgeInset: 1.5, blocks: [block])
+        let atTopEdge = TimetableLayout.calcNowBarSpan(
+            defaultStartX: 3.0, defaultEndX: 43.5, y: 2.0, edgeInset: 1.5, blocks: [block])
         #expect(abs(atTopEdge.startX - (block.left + 12.0)) < 0.01)
         #expect(abs(atTopEdge.endX - (block.right - 12.0)) < 0.01)
 
-        let inTopCorner = TimetableLayout.calcNowBarSpan(defaultStartX: 3.0, defaultEndX: 43.5, y: 8.0, edgeInset: 1.5, blocks: [block])
+        let inTopCorner = TimetableLayout.calcNowBarSpan(
+            defaultStartX: 3.0, defaultEndX: 43.5, y: 8.0, edgeInset: 1.5, blocks: [block])
         #expect(inTopCorner.startX > 3.0)
         #expect(inTopCorner.endX < 43.5)
         let leftCenter = block.left + 12.0
@@ -270,9 +278,12 @@ struct RecurrenceAgendaTests {
         #expect(abs(hypot(leftCenter - inTopCorner.startX, topCenter - 8.0) - 10.5) < 0.02)
 
         // Stacked front + peek blocks
-        let front = TimetableNowBarBlock(left: 1.5, top: 2.0, right: 39.5, bottom: 58.0, cornerRadius: 12.0, isStackedFront: true)
-        let peek = TimetableNowBarBlock(left: 11.5, top: 5.0, right: 45.0, bottom: 55.0, cornerRadius: 12.0, isStackedFront: false)
-        let inPeekCorner = TimetableLayout.calcNowBarSpan(defaultStartX: 3.0, defaultEndX: 43.5, y: 9.0, edgeInset: 1.5, blocks: [front, peek])
+        let front = TimetableNowBarBlock(
+            left: 1.5, top: 2.0, right: 39.5, bottom: 58.0, cornerRadius: 12.0, isStackedFront: true)
+        let peek = TimetableNowBarBlock(
+            left: 11.5, top: 5.0, right: 45.0, bottom: 55.0, cornerRadius: 12.0, isStackedFront: false)
+        let inPeekCorner = TimetableLayout.calcNowBarSpan(
+            defaultStartX: 3.0, defaultEndX: 43.5, y: 9.0, edgeInset: 1.5, blocks: [front, peek])
         #expect(inPeekCorner.startX > 3.0)
         #expect(inPeekCorner.endX < 43.5)
         #expect(abs(hypot((peek.right - 12.0) - inPeekCorner.endX, (peek.top + 12.0) - 9.0) - 10.5) < 0.02)
@@ -326,7 +337,7 @@ struct RecurrenceAgendaTests {
         let week3Task = GokeTask(id: "t-w3", title: "第3周实验", courseId: "c1", extra: ["courseWeek": "3"])
         let snap = AppSnapshot(semesters: [sem], courses: [course], tasks: [week1Task, week3Task])
 
-        let now = LocalDateTime(year: 2026, month: 8, day: 31, hour: 8, minute: 0) // Week 1 Monday before class
+        let now = LocalDateTime(year: 2026, month: 8, day: 31, hour: 8, minute: 0)  // Week 1 Monday before class
         let nextUp = NextUps.find(snapshot: snap, now: now)
         #expect(nextUp != nil)
         #expect(nextUp?.occurrence.week == 1)
@@ -348,7 +359,9 @@ struct RecurrenceAgendaTests {
         #expect(TodoSearch.matches(query: q, task: parent, subtasks: [sub], listName: "生活") == false)
     }
 
-    @Test("CourseExpander.promoteExamOccurrences merges in-class exam over regular course and preserves custom clock times")
+    @Test(
+        "CourseExpander.promoteExamOccurrences merges in-class exam over regular course and preserves custom clock times"
+    )
     func courseExpanderPromotesExamAndCustomClocks() {
         let sem = Semester(id: "s1", name: "Fall", week1Monday: LocalDate(year: 2026, month: 8, day: 31))
         let regular = Course(
@@ -397,7 +410,8 @@ struct RecurrenceAgendaTests {
         let mondayDate = LocalDate(year: 2026, month: 8, day: 31)
 
         // Connected chain: Event B (P1-2) <- Task C (P2-5) -> Course A (P5-6)
-        let courseA = Course(id: "cA", semesterId: "s1", name: "高数", dayOfWeek: 1, startPeriod: 5, endPeriod: 6, weeks: [1])
+        let courseA = Course(
+            id: "cA", semesterId: "s1", name: "高数", dayOfWeek: 1, startPeriod: 5, endPeriod: 6, weeks: [1])
         let eventB = Event(
             id: "eB",
             title: "早会",
@@ -408,7 +422,7 @@ struct RecurrenceAgendaTests {
             id: "tC",
             title: "跨节实验",
             blockStart: mondayDate.atTime(hour: 9, minute: 30),
-            blockMinutes: 170 // 09:30 -> 12:20 -> covers P2..P4; make it bridge to P5 via 13:50
+            blockMinutes: 170  // 09:30 -> 12:20 -> covers P2..P4; make it bridge to P5 via 13:50
         )
         // Use Tuesday for 4-item simultaneous overlap at P1-2
         let t1 = Course(id: "t1", semesterId: "s1", name: "课程1", dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1])
@@ -438,7 +452,8 @@ struct RecurrenceAgendaTests {
         #expect(!TimetableLayout.isParcelTask(taggedNonParcel))
 
         // Bridging task covering P2..P5 on Monday (start 09:25..14:00 = 275min > 180min folds, so use 2 courses + event)
-        let bridgeCourse = Course(id: "cBridge", semesterId: "s1", name: "长实验", dayOfWeek: 1, startPeriod: 2, endPeriod: 5, weeks: [1])
+        let bridgeCourse = Course(
+            id: "cBridge", semesterId: "s1", name: "长实验", dayOfWeek: 1, startPeriod: 2, endPeriod: 5, weeks: [1])
         let snap = AppSnapshot(
             semesters: [sem],
             courses: [courseA, bridgeCourse, t1, t2, t3, t4],
@@ -469,7 +484,9 @@ struct RecurrenceAgendaTests {
         #expect(tuesday.cluster(for: front).count == 4)
     }
 
-    @Test("AgendaEngine expands repeating blockStart, includes startDate-only tasks, and surfaces dueBeforeNextClass overdue")
+    @Test(
+        "AgendaEngine expands repeating blockStart, includes startDate-only tasks, and surfaces dueBeforeNextClass overdue"
+    )
     func agendaRepeatingBlockStartDateAndDueBeforeNextClassOverdue() {
         let sem = Semester(id: "s1", name: "Fall", week1Monday: LocalDate(year: 2026, month: 8, day: 31))
         let course = Course(
@@ -529,7 +546,9 @@ struct RecurrenceAgendaTests {
 
         // After Week 1 Monday 08:30 (e.g. 09:00), dueBeforeNextClass task pinned to week 1 is overdue!
         let afterClassStart = week1Mon.atTime(hour: 9, minute: 0)
-        #expect(TaskLogic.isOverdue(overdueBeforeClass, semester: sem, courses: [course], exceptions: [], now: afterClassStart))
+        #expect(
+            TaskLogic.isOverdue(
+                overdueBeforeClass, semester: sem, courses: [course], exceptions: [], now: afterClassStart))
         let overdueList = TaskLogic.filter(
             [overdueBeforeClass],
             smartList: .OVERDUE,
@@ -594,7 +613,10 @@ struct RecurrenceAgendaTests {
         #expect(singleDay[0].rescheduled == true)
 
         let w2Mon = cal.dateOf(week: 2, dayOfWeek: 1)
-        #expect(CourseExpander.occurrences(semester: sem, courses: snap.courses, exceptions: snap.exceptions, from: w2Mon, to: w2Mon).isEmpty)
+        #expect(
+            CourseExpander.occurrences(
+                semester: sem, courses: snap.courses, exceptions: snap.exceptions, from: w2Mon, to: w2Mon
+            ).isEmpty)
 
         // AgendaEngine.marks(from:) matches marks(snapshot:from:to:)
         let from = week1Mon
@@ -611,8 +633,8 @@ struct RecurrenceAgendaTests {
             Date(timeIntervalSince1970: 0),
             Date(timeIntervalSince1970: -0.5),
             Date(timeIntervalSince1970: -86_401),
-            Date(timeIntervalSince1970: 1_788_134_400), // 2026-08-31T00:00:00Z (DST in NY)
-            Date(timeIntervalSince1970: 1_767_225_600), // 2026-01-01T00:00:00Z (EST in NY)
+            Date(timeIntervalSince1970: 1_788_134_400),  // 2026-08-31T00:00:00Z (DST in NY)
+            Date(timeIntervalSince1970: 1_767_225_600),  // 2026-01-01T00:00:00Z (EST in NY)
         ]
         for tz in [tzShanghai, tzNewYork, TimeZone(secondsFromGMT: 0)!] {
             var cal = Calendar(identifier: .gregorian)

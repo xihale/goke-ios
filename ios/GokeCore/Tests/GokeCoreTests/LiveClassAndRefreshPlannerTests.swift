@@ -142,7 +142,7 @@ struct LiveClassAndRefreshPlannerTests {
             room: "教4-102",
             dayOfWeek: 1,
             startPeriod: 1,
-            endPeriod: 2, // 08:30 - 10:05
+            endPeriod: 2,  // 08:30 - 10:05
             weeks: [1],
             updatedAt: 1
         )
@@ -152,19 +152,25 @@ struct LiveClassAndRefreshPlannerTests {
         let t0700 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 7, minute: 0).toDate(in: tz)
         let planLead = BackgroundRefreshPlanner.nextRefreshDate(snapshot: snap, now: t0700, timeZone: tz)
         #expect(planLead.reason == .preClassLeadWindow)
-        #expect(planLead.earliestBeginDate == LocalDateTime(year: 2026, month: 3, day: 2, hour: 7, minute: 45).toDate(in: tz))
+        #expect(
+            planLead.earliestBeginDate
+                == LocalDateTime(year: 2026, month: 3, day: 2, hour: 7, minute: 45).toDate(in: tz))
 
         // 2. In progress (09:00) -> classEndTransition at 10:05
         let t0900 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 9, minute: 0).toDate(in: tz)
         let planEnd = BackgroundRefreshPlanner.nextRefreshDate(snapshot: snap, now: t0900, timeZone: tz)
         #expect(planEnd.reason == .classEndTransition)
-        #expect(planEnd.earliestBeginDate == LocalDateTime(year: 2026, month: 3, day: 2, hour: 10, minute: 5).toDate(in: tz))
+        #expect(
+            planEnd.earliestBeginDate == LocalDateTime(year: 2026, month: 3, day: 2, hour: 10, minute: 5).toDate(in: tz)
+        )
 
         // 3. Late night (22:30) -> midnightRollover at 00:02 next day
         let t2230 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 22, minute: 30).toDate(in: tz)
         let planMidnight = BackgroundRefreshPlanner.nextRefreshDate(snapshot: snap, now: t2230, timeZone: tz)
         #expect(planMidnight.reason == .midnightRollover)
-        #expect(planMidnight.earliestBeginDate == LocalDateTime(year: 2026, month: 3, day: 3, hour: 0, minute: 2).toDate(in: tz))
+        #expect(
+            planMidnight.earliestBeginDate
+                == LocalDateTime(year: 2026, month: 3, day: 3, hour: 0, minute: 2).toDate(in: tz))
 
         // 4. Empty afternoon (14:00) -> periodicFallback (+4h normal, +8h low power)
         let t1400 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 14, minute: 0).toDate(in: tz)
@@ -186,7 +192,7 @@ struct LiveClassAndRefreshPlannerTests {
             snapshot: snap,
             now: t0900,
             timeZone: tz,
-            consecutiveFailures: 4 // 15m * 2^3 = 120m > 65m until class end
+            consecutiveFailures: 4  // 15m * 2^3 = 120m > 65m until class end
         )
         #expect(planBackoff.reason == .failureBackoff)
         #expect(planBackoff.earliestBeginDate == t0900.addingTimeInterval(120 * 60))

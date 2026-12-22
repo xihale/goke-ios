@@ -54,7 +54,8 @@ private struct WeeklyTimetableWidgetView: View {
         let hasWeekendCourses = layout.columns
             .filter { $0.dayOfWeek >= 6 }
             .contains { !$0.slots.isEmpty }
-        let visibleColumns: [TimetableColumn] = (family == .systemLarge || (family == .systemMedium && hasWeekendCourses))
+        let visibleColumns: [TimetableColumn] =
+            (family == .systemLarge || (family == .systemMedium && hasWeekendCourses))
             ? layout.columns
             : layout.columns.filter { $0.dayOfWeek <= 5 }
         let today = entry.localNow.date
@@ -201,11 +202,12 @@ private struct WeeklyTimetableWidgetView: View {
 
         let resolved = resolveSlotPresentation(slot)
         let pair = theme.courseColor(index: resolved.colorIndex)
-        let pillColor: Color = if isAccented {
-            Color.primary.opacity(resolved.isFinished ? 0.14 : 0.34)
-        } else {
-            pair.barColor.opacity(resolved.isFinished ? 0.32 : 0.78)
-        }
+        let pillColor: Color =
+            if isAccented {
+                Color.primary.opacity(resolved.isFinished ? 0.14 : 0.34)
+            } else {
+                pair.barColor.opacity(resolved.isFinished ? 0.32 : 0.78)
+            }
 
         RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(pillColor)
@@ -239,7 +241,8 @@ private struct WeeklyTimetableWidgetView: View {
 
         let resolved = resolveSlotPresentation(slot)
         let pair = theme.courseColor(index: resolved.colorIndex)
-        let inkColor = isAccented
+        let inkColor =
+            isAccented
             ? Color.primary.opacity(resolved.isFinished ? 0.55 : 0.95)
             : pair.inkColor(isFinished: resolved.isFinished)
         let displayTitle = resolved.isExam ? "考 \(resolved.title)" : resolved.title
@@ -247,11 +250,12 @@ private struct WeeklyTimetableWidgetView: View {
         let isLarge = family == .systemLarge
         let showText = height >= 13
         let showRoom = isLarge && !resolved.room.isEmpty && height >= 34
-        let titleLineLimit: Int = if isLarge && !showRoom && height >= 44 {
-            3
-        } else {
-            height >= 26 ? 2 : 1
-        }
+        let titleLineLimit: Int =
+            if isLarge && !showRoom && height >= 44 {
+                3
+            } else {
+                height >= 26 ? 2 : 1
+            }
         let hPad: CGFloat = slot.laneCount > 1 ? 1.5 : 2.5
         let vPad: CGFloat = height >= 16 ? 2 : 1.5
         let blockAlignment: Alignment = height >= 26 ? .topLeading : .leading

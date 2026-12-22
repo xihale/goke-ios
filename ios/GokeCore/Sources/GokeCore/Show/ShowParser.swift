@@ -142,26 +142,30 @@ public enum ShowParser: Sendable {
 
         let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
         let bracketMatches = bracketTagRegex.matches(in: raw, range: nsRange)
-        let platform = bracketMatches.first
+        let platform =
+            bracketMatches.first
             .flatMap { captureGroup(1, in: $0, text: raw) }?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isKnownPlatform = knownPlatforms.contains(platform)
+        let isKnownPlatform =
+            knownPlatforms.contains(platform)
             || knownPlatforms.contains(where: { platform.contains($0) })
 
         let hasStrongTrigger = strongShowRegex.firstMatch(in: raw, range: nsRange) != nil
-        let hasPlatformTrigger = isKnownPlatform
+        let hasPlatformTrigger =
+            isKnownPlatform
             && platformContextRegex.firstMatch(in: raw, range: nsRange) != nil
         guard hasStrongTrigger || hasPlatformTrigger else { return nil }
 
         guard let dtMatch = dateTimeRegex.firstMatch(in: raw, range: nsRange),
-              let start = parseDateTime(dtMatch, in: raw, now: now)
+            let start = parseDateTime(dtMatch, in: raw, now: now)
         else {
             return nil
         }
 
         let title = extractTitle(raw: raw, brackets: bracketMatches, platform: platform)
         let venue = extractVenue(raw: raw, range: nsRange)
-        let ticketUrl = urlRegex.firstMatch(in: raw, range: nsRange)
+        let ticketUrl =
+            urlRegex.firstMatch(in: raw, range: nsRange)
             .flatMap { captureGroup(0, in: $0, text: raw) } ?? ""
 
         return ShowInfo(
@@ -234,21 +238,21 @@ public enum ShowParser: Sendable {
         now: LocalDateTime
     ) -> LocalDateTime? {
         guard let monthStr = captureGroup(2, in: match, text: raw),
-              let dayStr = captureGroup(3, in: match, text: raw),
-              let hourStr = captureGroup(4, in: match, text: raw),
-              let minuteStr = captureGroup(5, in: match, text: raw),
-              let month = Int(monthStr),
-              let day = Int(dayStr),
-              let hour = Int(hourStr),
-              let minute = Int(minuteStr),
-              let time = LocalTime(validatingHour: hour, minute: minute)
+            let dayStr = captureGroup(3, in: match, text: raw),
+            let hourStr = captureGroup(4, in: match, text: raw),
+            let minuteStr = captureGroup(5, in: match, text: raw),
+            let month = Int(monthStr),
+            let day = Int(dayStr),
+            let hour = Int(hourStr),
+            let minute = Int(minuteStr),
+            let time = LocalTime(validatingHour: hour, minute: minute)
         else {
             return nil
         }
 
         if let yearStr = captureGroup(1, in: match, text: raw), !yearStr.isEmpty {
             guard let year = Int(yearStr),
-                  let date = LocalDate(validatingYear: year, month: month, day: day)
+                let date = LocalDate(validatingYear: year, month: month, day: day)
             else {
                 return nil
             }
@@ -275,22 +279,25 @@ public enum ShowParser: Sendable {
         let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
 
         if let m = bookTitleRegex.firstMatch(in: raw, range: nsRange),
-           let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty {
+            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !s.isEmpty
+        {
             return s
         }
 
         if let m = cornerTitleRegex.firstMatch(in: raw, range: nsRange),
-           let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty {
+            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !s.isEmpty
+        {
             return s
         }
 
         for m in brackets.dropFirst() {
             if let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               s.count >= 2,
-               !genericBracketTitles.contains(s),
-               s != platform {
+                s.count >= 2,
+                !genericBracketTitles.contains(s),
+                s != platform
+            {
                 return s
             }
         }
@@ -300,15 +307,17 @@ public enum ShowParser: Sendable {
 
     private static func extractVenue(raw: String, range: NSRange) -> String {
         if let m = venueLabelRegex.firstMatch(in: raw, range: range),
-           let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty {
+            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !s.isEmpty
+        {
             return s
         }
 
         if let m = venueInRegex.firstMatch(in: raw, range: range),
-           let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !s.isEmpty,
-           !s.hasPrefix("票夹") {
+            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !s.isEmpty,
+            !s.hasPrefix("票夹")
+        {
             return s
         }
 

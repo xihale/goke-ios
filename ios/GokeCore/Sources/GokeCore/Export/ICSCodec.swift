@@ -116,7 +116,8 @@ public enum Palette {
 public enum ICSCodec {
     public static let shanghaiTimeZone = TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600)!
     private static let utcTimeZone = TimeZone(secondsFromGMT: 0)!
-    private static let triggerRegex = try! NSRegularExpression(pattern: "^(-?)P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$")
+    private static let triggerRegex = try! NSRegularExpression(
+        pattern: "^(-?)P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$")
     private static let periodRegex = try! NSRegularExpression(pattern: "第\\s*(\\d+)\\s*[-–~－]\\s*(\\d+)\\s*节")
 
     // MARK: - Parse
@@ -182,7 +183,8 @@ public enum ICSCodec {
         for l in body {
             if l == "BEGIN:VALARM" { inAlarm = true; continue }
             if l == "END:VALARM" { inAlarm = false; continue }
-            let head = l.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            let head =
+                l.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
             let name = (head.split(separator: ";", maxSplits: 1).first.map(String.init) ?? "").uppercased()
             if inAlarm {
                 if name == "TRIGGER" {
@@ -278,13 +280,13 @@ public enum ICSCodec {
         let chars = Array(text)
         guard chars[8] == "T" else { return nil }
         guard let y = Int(String(chars[0..<4])),
-              let mo = Int(String(chars[4..<6])),
-              let d = Int(String(chars[6..<8])),
-              let h = Int(String(chars[9..<11])),
-              let mi = Int(String(chars[11..<13])),
-              let s = Int(String(chars[13..<15])),
-              let date = LocalDate(validatingYear: y, month: mo, day: d),
-              let time = LocalTime(validatingHour: h, minute: mi, second: s)
+            let mo = Int(String(chars[4..<6])),
+            let d = Int(String(chars[6..<8])),
+            let h = Int(String(chars[9..<11])),
+            let mi = Int(String(chars[11..<13])),
+            let s = Int(String(chars[13..<15])),
+            let date = LocalDate(validatingYear: y, month: mo, day: d),
+            let time = LocalTime(validatingHour: h, minute: mi, second: s)
         else { return nil }
         return LocalDateTime(date: date, time: time)
     }
@@ -308,7 +310,8 @@ public enum ICSCodec {
     }
 
     public static func unfold(_ text: String) -> [String] {
-        let normalized = text
+        let normalized =
+            text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         var out: [String] = []
@@ -426,7 +429,8 @@ public enum ICSCodec {
             writeEvent(e, zone: zone, stamp: stamp, emit: emit)
         }
         if let sem = live.currentSemester {
-            writeCourses(semester: sem, courses: live.courses, exceptions: live.exceptions, zone: zone, stamp: stamp, emit: emit)
+            writeCourses(
+                semester: sem, courses: live.courses, exceptions: live.exceptions, zone: zone, stamp: stamp, emit: emit)
         }
         for t in live.tasks {
             writeTask(t, zone: zone, stamp: stamp, emit: emit)
@@ -462,7 +466,8 @@ public enum ICSCodec {
         let stamp = formatUTC(LocalDateTime.fromDate(nowDate, in: utcTimeZone), zone: utcTimeZone)
         let liveCourses = courses.filter { $0.deletedAt == nil }
         let liveExceptions = exceptions.filter { $0.deletedAt == nil }
-        writeCourses(semester: semester, courses: liveCourses, exceptions: liveExceptions, zone: zone, stamp: stamp, emit: emit)
+        writeCourses(
+            semester: semester, courses: liveCourses, exceptions: liveExceptions, zone: zone, stamp: stamp, emit: emit)
         emit("END:VCALENDAR")
         return lines.joined(separator: "\r\n") + "\r\n"
     }
@@ -489,7 +494,8 @@ public enum ICSCodec {
         if r.interval > 1 { parts.append("INTERVAL=\(r.interval)") }
         if r.freq == .WEEKLY && !r.byDays.isEmpty {
             let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
-            let joined = r.byDays.sorted().compactMap { (1...7).contains($0) ? names[$0 - 1] : nil }.joined(separator: ",")
+            let joined = r.byDays.sorted().compactMap { (1...7).contains($0) ? names[$0 - 1] : nil }.joined(
+                separator: ",")
             if !joined.isEmpty { parts.append("BYDAY=\(joined)") }
         }
         if r.freq == .YEARLY && !r.byMonths.isEmpty {
@@ -571,7 +577,7 @@ public enum ICSCodec {
             if !c.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(c.room)" }
             if !c.teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(c.teacher)" }
             guard let sTime = cal.startTime(period: c.startPeriod),
-                  let eTime = cal.endTime(period: c.endPeriod)
+                let eTime = cal.endTime(period: c.endPeriod)
             else { continue }
 
             let sortedWeeks = c.weeks.sorted()
@@ -596,7 +602,8 @@ public enum ICSCodec {
                 emit("DTSTART:\(formatUTC(firstStart, zone: zone))")
                 emit("DTEND:\(formatUTC(firstEnd, zone: zone))")
                 emit("SUMMARY:\(escape(c.name))")
-                let loc = [c.room, c.teacher].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: " ")
+                let loc = [c.room, c.teacher].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .joined(separator: " ")
                 emit("LOCATION:\(escape(loc))")
                 emit("DESCRIPTION:\(escape(desc))")
                 if run.count > 1 {
@@ -618,7 +625,7 @@ public enum ICSCodec {
                 let nw = ex.newWeek ?? w
                 let nd = ex.newDayOfWeek ?? c.dayOfWeek
                 guard let st = cal.startTime(period: ex.newStartPeriod ?? c.startPeriod),
-                      let et = cal.endTime(period: ex.newEndPeriod ?? c.endPeriod)
+                    let et = cal.endTime(period: ex.newEndPeriod ?? c.endPeriod)
                 else { continue }
                 emit("BEGIN:VEVENT")
                 emit("UID:\(ex.id)@goke")
@@ -668,7 +675,8 @@ public enum ICSCodec {
     public static func looksLikeTimetable(_ cal: IcsCalendar) -> Bool {
         if cal.prodId.localizedCaseInsensitiveContains("WakeUp") { return true }
         let matched = cal.events.filter { ev in
-            periodRegex.firstMatch(in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description)) != nil
+            periodRegex.firstMatch(in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description))
+                != nil
         }.count
         return matched * 2 >= max(1, cal.events.count)
     }
@@ -704,7 +712,8 @@ public enum ICSCodec {
         for ev in cal.events {
             guard let start = ev.start else { continue }
             let end = ev.end ?? start
-            let match = periodRegex.firstMatch(in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description))
+            let match = periodRegex.firstMatch(
+                in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description))
             let lines = ev.description.split(separator: "\n", omittingEmptySubsequences: false).map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -715,8 +724,9 @@ public enum ICSCodec {
             let sp: Int?
             let ep: Int?
             if let m = match,
-               let r1 = Range(m.range(at: 1), in: ev.description),
-               let r2 = Range(m.range(at: 2), in: ev.description) {
+                let r1 = Range(m.range(at: 1), in: ev.description),
+                let r2 = Range(m.range(at: 2), in: ev.description)
+            {
                 sp = Int(ev.description[r1])
                 ep = Int(ev.description[r2])
             } else {
@@ -730,7 +740,8 @@ public enum ICSCodec {
 
             let dates = occurrenceDates(ev: ev, start: start, zone: zone)
             let resolvedRoom = room.isEmpty ? (match == nil ? ev.location : "") : room
-            let key = CourseKey(name: ev.summary, teacher: teacher, room: resolvedRoom, dow: start.dayOfWeek, sp: startP, ep: endP)
+            let key = CourseKey(
+                name: ev.summary, teacher: teacher, room: resolvedRoom, dow: start.dayOfWeek, sp: startP, ep: endP)
             if weeksByKey[key] == nil {
                 keyOrder.append(key)
                 weeksByKey[key] = []
@@ -768,7 +779,8 @@ public enum ICSCodec {
         if maxWeek > semester.totalWeeks {
             warnings.append("weeks_exceed:\(maxWeek)")
         }
-        return ImportResult(value: TimetableImport(courses: courses, maxWeek: maxWeek, skipped: skipped), warnings: warnings)
+        return ImportResult(
+            value: TimetableImport(courses: courses, maxWeek: maxWeek, skipped: skipped), warnings: warnings)
     }
 
     private static func occurrenceDates(ev: IcsComponent, start: LocalDateTime, zone: TimeZone) -> [LocalDate] {

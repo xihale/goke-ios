@@ -76,8 +76,8 @@ struct JxfwGradeCodableTests {
     @Test("旧缓存 JSON（无 unevaluated 键）仍可解码")
     func decodesLegacyJsonWithoutUnevaluated() throws {
         let legacy = """
-        {"term":"202501","code":"TMP0801","name":"Program Design","credit":3,"score":"82","gpa":3.2,        "category":"必修","studyMode":"初修","examType":"正常考试","status":"正常"}
-        """
+            {"term":"202501","code":"TMP0801","name":"Program Design","credit":3,"score":"82","gpa":3.2,        "category":"必修","studyMode":"初修","examType":"正常考试","status":"正常"}
+            """
         let grade = try MintJSON.makeDecoder().decode(JxfwGrade.self, from: Data(legacy.utf8))
         #expect(grade.term == "202501")
         #expect(grade.name == "Program Design")
@@ -89,8 +89,8 @@ struct JxfwGradeCodableTests {
     @Test("旧缓存 JSON 数组（整份成绩缓存）仍可解码")
     func decodesLegacyGradeArray() throws {
         let legacy = """
-        [{"term":"202501","name":"A"},{"term":"202502","name":"B"}]
-        """
+            [{"term":"202501","name":"A"},{"term":"202502","name":"B"}]
+            """
         let grades = try MintJSON.makeDecoder().decode([JxfwGrade].self, from: Data(legacy.utf8))
         #expect(grades.count == 2)
         #expect(grades.allSatisfy { !$0.unevaluated })
@@ -252,7 +252,7 @@ struct JxfwTranscriptMergeTests {
                 category: "必修",
                 studyMode: "初修",
                 unevaluated: true
-            ),
+            )
         ]
         // 门户标签「2026春季」= 2025-2026 学年第二学期 -> 202502（适配器已归一化）
         let transcript = [
@@ -265,7 +265,7 @@ struct JxfwTranscriptMergeTests {
                 gpa: 3.2,
                 category: "专业基础课",
                 examType: "正常考试"
-            ),
+            )
         ]
 
         let merged = JxfwParse.mergeTranscript(transcript, into: existing)
@@ -319,7 +319,7 @@ struct JxfwTranscriptMergeTests {
                 score: "合格",
                 category: "必修",
                 studyMode: "初修"
-            ),
+            )
         ]
         let transcript = [
             JxfwGrade(
@@ -329,7 +329,7 @@ struct JxfwTranscriptMergeTests {
                 score: "",
                 category: "公共选修课",
                 examType: "正常考试"
-            ),
+            )
         ]
 
         let merged = JxfwParse.mergeTranscript(transcript, into: existing)
@@ -355,7 +355,7 @@ struct JxfwTranscriptMergeTests {
                 studyMode: "选修",
                 examType: "正常考试",
                 unevaluated: true
-            ),
+            )
         ]
         let existing = [
             JxfwGrade(
@@ -368,7 +368,7 @@ struct JxfwTranscriptMergeTests {
                 category: "公共选修课",
                 studyMode: "选修",
                 examType: "正常考试"
-            ),
+            )
         ]
 
         let merged = JxfwParse.carryOverHidden(fresh: fresh, existing: existing)

@@ -161,7 +161,8 @@ public enum ExamSchedule {
             let norm = JxfwSyncMapper.normalizeCourseNameForExam(item.rawTitle)
             let hasLaterExam = !norm.isEmpty && (latestStartByCourse[norm].map { $0 > item.start } ?? false)
             let deferredManual = manualDeferredKeys.contains(item.key)
-            let deferredByGrade = !item.isScheduledDeferredSitting
+            let deferredByGrade =
+                !item.isScheduledDeferredSitting
                 && !norm.isEmpty
                 && activeDeferredGradeCourses.contains(norm)
                 && !hasLaterExam
@@ -260,13 +261,15 @@ public enum ExamSchedule {
             let maxWeek = max(allWeeks.max() ?? sem.totalWeeks, sem.totalWeeks)
             let from = cal.weekStart(minWeek)
             let to = cal.weekEnd(maxWeek)
-            let occs = CourseExpander
+            let occs =
+                CourseExpander
                 .occurrences(semester: sem, courses: semExamCourses, exceptions: activeExceptions, from: from, to: to)
                 .filter { $0.course.isExam }
             for occ in occs {
                 let c = occ.course
                 let display = JxfwSyncMapper.splitExamDisplay(c.name, fallbackBadge: fallbackBadge)
-                let scheduledDeferred = isDeferredSittingText(rawTitle: c.name, note: c.note, badgeShort: display.badgeShort)
+                let scheduledDeferred = isDeferredSittingText(
+                    rawTitle: c.name, note: c.note, badgeShort: display.badgeShort)
                 out.append(
                     RawExam(
                         key: "course:\(c.id):\(occ.originalWeek)",
@@ -311,7 +314,8 @@ public enum ExamSchedule {
                     rawTitle: e.title,
                     title: display.title,
                     badge: display.badgeShort,
-                    isScheduledDeferredSitting: isDeferredSittingText(rawTitle: e.title, note: e.note, badgeShort: display.badgeShort),
+                    isScheduledDeferredSitting: isDeferredSittingText(
+                        rawTitle: e.title, note: e.note, badgeShort: display.badgeShort),
                     start: e.start,
                     end: e.end,
                     week: nil,
@@ -354,7 +358,8 @@ public enum ExamSchedule {
                     rawTitle: t.title,
                     title: display.title,
                     badge: display.badgeShort,
-                    isScheduledDeferredSitting: isDeferredSittingText(rawTitle: t.title, note: t.note, badgeShort: display.badgeShort),
+                    isScheduledDeferredSitting: isDeferredSittingText(
+                        rawTitle: t.title, note: t.note, badgeShort: display.badgeShort),
                     start: start,
                     end: end,
                     week: nil,
@@ -396,13 +401,13 @@ public enum JxfwGradeCheck: Sendable {
 
     /// 从考试条目的 `sourceId` 提取教务学期代码；无教务前缀时按结束日期推导。
     public static func extractExamTerm(_ exam: ExamEntry) -> String {
-        for prefix in jxfwExamPrefixes {
-            if exam.sourceId.hasPrefix(prefix) {
-                let remainder = exam.sourceId.dropFirst(prefix.count)
-                let segment = remainder.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-                if segment.count == 6 && segment.allSatisfy(\.isASCII) && segment.allSatisfy(\.isNumber) {
-                    return segment
-                }
+        for prefix in jxfwExamPrefixes where exam.sourceId.hasPrefix(prefix) {
+            let remainder = exam.sourceId.dropFirst(prefix.count)
+            let segment =
+                remainder.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first.map(
+                    String.init) ?? ""
+            if segment.count == 6 && segment.allSatisfy(\.isASCII) && segment.allSatisfy(\.isNumber) {
+                return segment
             }
         }
         return JxfwParse.currentTerm(today: exam.end.date)

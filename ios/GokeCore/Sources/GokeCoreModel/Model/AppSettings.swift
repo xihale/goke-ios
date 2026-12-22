@@ -191,11 +191,13 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.pendingUpdateNotes = pendingUpdateNotes
         self.dismissedUpdateVersion = dismissedUpdateVersion
         self.quickRemindKeyword = quickRemindKeyword
-        self.quickRemindMinutesList = Reminders.normalize(quickRemindMinutesList).isEmpty
+        self.quickRemindMinutesList =
+            Reminders.normalize(quickRemindMinutesList).isEmpty
             ? QuickAddConfig.defaultRemindMinutes
             : Reminders.normalize(quickRemindMinutesList)
         let normPersistent = Reminders.normalize(quickRemindPersistentMinutesList)
-        self.quickRemindPersistentMinutesList = normPersistent.isEmpty
+        self.quickRemindPersistentMinutesList =
+            normPersistent.isEmpty
             ? QuickAddConfig.defaultRemindMinutes
             : normPersistent
         self.quickRemindBangPersistent = quickRemindBangPersistent
@@ -220,7 +222,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case remindTask, remindEvent
         case dailyDigest, digestHour, digestMinute, swapSwipe, hapticFeedback, soundFeedback, autoBackup, backupKeep
         case parcelEnabled, parcelWindowStart, parcelWindowEnd, weekStartsMonday, unifiedTasks
-        case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes, dismissedUpdateVersion
+        case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes,
+            dismissedUpdateVersion
         case quickRemindKeyword, quickRemindMinutesList, quickRemindPersistentMinutesList, quickRemindBangPersistent
         case shiftPersonName, workStudyHourlyWage, workStudyJobId, workStudyOnePeriodOneHour
         case workStudyBalanceEnabled, workStudyWeeklyCapHours, workStudyMonthlyCapHours, workStudyCarryoverJson
@@ -236,18 +239,22 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.seedColorARGB = try c.decodeIfPresent(UInt32.self, forKey: .seedColorARGB) ?? defaults.seedColorARGB
         self.darkMode = try c.decodeIfPresent(DarkMode.self, forKey: .darkMode) ?? defaults.darkMode
         self.showTeacher = try c.decodeIfPresent(Bool.self, forKey: .showTeacher) ?? defaults.showTeacher
-        self.defaultBlockMinutes = try c.decodeIfPresent(Int.self, forKey: .defaultBlockMinutes) ?? defaults.defaultBlockMinutes
+        self.defaultBlockMinutes =
+            try c.decodeIfPresent(Int.self, forKey: .defaultBlockMinutes) ?? defaults.defaultBlockMinutes
         self.remindCourse = try c.decodeIfPresent(Bool.self, forKey: .remindCourse) ?? defaults.remindCourse
-        let decodedCourseMin = max(0, try c.decodeIfPresent(Int.self, forKey: .courseRemindMinutes) ?? defaults.courseRemindMinutes)
+        let decodedCourseMin = max(
+            0, try c.decodeIfPresent(Int.self, forKey: .courseRemindMinutes) ?? defaults.courseRemindMinutes)
         let decodedCourseList = try c.decodeIfPresent([Int].self, forKey: .courseRemindMinutesList)
         let normCourse = Reminders.normalize(decodedCourseList ?? [decodedCourseMin])
         self.courseRemindMinutesList = normCourse.isEmpty ? [decodedCourseMin] : normCourse
         self.courseRemindMinutes = self.courseRemindMinutesList.first ?? decodedCourseMin
         self.remindExam = try c.decodeIfPresent(Bool.self, forKey: .remindExam) ?? defaults.remindExam
-        let rawExamList = try c.decodeIfPresent([Int].self, forKey: .examRemindMinutesList) ?? defaults.examRemindMinutesList
+        let rawExamList =
+            try c.decodeIfPresent([Int].self, forKey: .examRemindMinutesList) ?? defaults.examRemindMinutesList
         let normExam = Reminders.normalize(rawExamList)
         self.examRemindMinutesList = normExam.isEmpty ? Self.defaultExamRemindMinutes : normExam
-        self.examRemindPersistent = try c.decodeIfPresent(Bool.self, forKey: .examRemindPersistent) ?? defaults.examRemindPersistent
+        self.examRemindPersistent =
+            try c.decodeIfPresent(Bool.self, forKey: .examRemindPersistent) ?? defaults.examRemindPersistent
         self.remindTask = try c.decodeIfPresent(Bool.self, forKey: .remindTask) ?? defaults.remindTask
         self.remindEvent = try c.decodeIfPresent(Bool.self, forKey: .remindEvent) ?? defaults.remindEvent
         self.dailyDigest = try c.decodeIfPresent(Bool.self, forKey: .dailyDigest) ?? defaults.dailyDigest
@@ -259,36 +266,58 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.autoBackup = try c.decodeIfPresent(Bool.self, forKey: .autoBackup) ?? defaults.autoBackup
         self.backupKeep = try c.decodeIfPresent(Int.self, forKey: .backupKeep) ?? defaults.backupKeep
         self.parcelEnabled = try c.decodeIfPresent(Bool.self, forKey: .parcelEnabled) ?? defaults.parcelEnabled
-        self.parcelWindowStart = try c.decodeIfPresent(Int.self, forKey: .parcelWindowStart) ?? defaults.parcelWindowStart
+        self.parcelWindowStart =
+            try c.decodeIfPresent(Int.self, forKey: .parcelWindowStart) ?? defaults.parcelWindowStart
         self.parcelWindowEnd = try c.decodeIfPresent(Int.self, forKey: .parcelWindowEnd) ?? defaults.parcelWindowEnd
         self.weekStartsMonday = try c.decodeIfPresent(Bool.self, forKey: .weekStartsMonday) ?? defaults.weekStartsMonday
         self.unifiedTasks = try c.decodeIfPresent(Bool.self, forKey: .unifiedTasks) ?? defaults.unifiedTasks
-        self.updateInterval = try c.decodeIfPresent(UpdateInterval.self, forKey: .updateInterval) ?? defaults.updateInterval
-        self.lastUpdateCheckAt = try c.decodeIfPresent(Int64.self, forKey: .lastUpdateCheckAt) ?? defaults.lastUpdateCheckAt
-        self.pendingUpdateVersion = try c.decodeIfPresent(String.self, forKey: .pendingUpdateVersion) ?? defaults.pendingUpdateVersion
-        self.pendingUpdateUrl = try c.decodeIfPresent(String.self, forKey: .pendingUpdateUrl) ?? defaults.pendingUpdateUrl
-        self.pendingUpdateNotes = try c.decodeIfPresent(String.self, forKey: .pendingUpdateNotes) ?? defaults.pendingUpdateNotes
-        self.dismissedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .dismissedUpdateVersion) ?? defaults.dismissedUpdateVersion
-        self.quickRemindKeyword = try c.decodeIfPresent(String.self, forKey: .quickRemindKeyword) ?? defaults.quickRemindKeyword
-        let rawRemind = try c.decodeIfPresent([Int].self, forKey: .quickRemindMinutesList) ?? defaults.quickRemindMinutesList
+        self.updateInterval =
+            try c.decodeIfPresent(UpdateInterval.self, forKey: .updateInterval) ?? defaults.updateInterval
+        self.lastUpdateCheckAt =
+            try c.decodeIfPresent(Int64.self, forKey: .lastUpdateCheckAt) ?? defaults.lastUpdateCheckAt
+        self.pendingUpdateVersion =
+            try c.decodeIfPresent(String.self, forKey: .pendingUpdateVersion) ?? defaults.pendingUpdateVersion
+        self.pendingUpdateUrl =
+            try c.decodeIfPresent(String.self, forKey: .pendingUpdateUrl) ?? defaults.pendingUpdateUrl
+        self.pendingUpdateNotes =
+            try c.decodeIfPresent(String.self, forKey: .pendingUpdateNotes) ?? defaults.pendingUpdateNotes
+        self.dismissedUpdateVersion =
+            try c.decodeIfPresent(String.self, forKey: .dismissedUpdateVersion) ?? defaults.dismissedUpdateVersion
+        self.quickRemindKeyword =
+            try c.decodeIfPresent(String.self, forKey: .quickRemindKeyword) ?? defaults.quickRemindKeyword
+        let rawRemind =
+            try c.decodeIfPresent([Int].self, forKey: .quickRemindMinutesList) ?? defaults.quickRemindMinutesList
         let normRemind = Reminders.normalize(rawRemind)
         self.quickRemindMinutesList = normRemind.isEmpty ? QuickAddConfig.defaultRemindMinutes : normRemind
-        let rawPersistent = try c.decodeIfPresent([Int].self, forKey: .quickRemindPersistentMinutesList) ?? defaults.quickRemindPersistentMinutesList
+        let rawPersistent =
+            try c.decodeIfPresent([Int].self, forKey: .quickRemindPersistentMinutesList)
+            ?? defaults.quickRemindPersistentMinutesList
         let normPersistent = Reminders.normalize(rawPersistent)
-        self.quickRemindPersistentMinutesList = normPersistent.isEmpty ? QuickAddConfig.defaultRemindMinutes : normPersistent
-        self.quickRemindBangPersistent = try c.decodeIfPresent(Bool.self, forKey: .quickRemindBangPersistent) ?? defaults.quickRemindBangPersistent
+        self.quickRemindPersistentMinutesList =
+            normPersistent.isEmpty ? QuickAddConfig.defaultRemindMinutes : normPersistent
+        self.quickRemindBangPersistent =
+            try c.decodeIfPresent(Bool.self, forKey: .quickRemindBangPersistent) ?? defaults.quickRemindBangPersistent
         self.shiftPersonName = try c.decodeIfPresent(String.self, forKey: .shiftPersonName) ?? defaults.shiftPersonName
-        self.workStudyHourlyWage = try c.decodeIfPresent(Double.self, forKey: .workStudyHourlyWage) ?? defaults.workStudyHourlyWage
+        self.workStudyHourlyWage =
+            try c.decodeIfPresent(Double.self, forKey: .workStudyHourlyWage) ?? defaults.workStudyHourlyWage
         self.workStudyJobId = try c.decodeIfPresent(String.self, forKey: .workStudyJobId) ?? defaults.workStudyJobId
-        self.workStudyOnePeriodOneHour = try c.decodeIfPresent(Bool.self, forKey: .workStudyOnePeriodOneHour) ?? defaults.workStudyOnePeriodOneHour
-        self.workStudyBalanceEnabled = try c.decodeIfPresent(Bool.self, forKey: .workStudyBalanceEnabled) ?? defaults.workStudyBalanceEnabled
-        self.workStudyWeeklyCapHours = try c.decodeIfPresent(Double.self, forKey: .workStudyWeeklyCapHours) ?? defaults.workStudyWeeklyCapHours
-        self.workStudyMonthlyCapHours = try c.decodeIfPresent(Double.self, forKey: .workStudyMonthlyCapHours) ?? defaults.workStudyMonthlyCapHours
-        self.workStudyCarryoverJson = try c.decodeIfPresent(String.self, forKey: .workStudyCarryoverJson) ?? defaults.workStudyCarryoverJson
+        self.workStudyOnePeriodOneHour =
+            try c.decodeIfPresent(Bool.self, forKey: .workStudyOnePeriodOneHour) ?? defaults.workStudyOnePeriodOneHour
+        self.workStudyBalanceEnabled =
+            try c.decodeIfPresent(Bool.self, forKey: .workStudyBalanceEnabled) ?? defaults.workStudyBalanceEnabled
+        self.workStudyWeeklyCapHours =
+            try c.decodeIfPresent(Double.self, forKey: .workStudyWeeklyCapHours) ?? defaults.workStudyWeeklyCapHours
+        self.workStudyMonthlyCapHours =
+            try c.decodeIfPresent(Double.self, forKey: .workStudyMonthlyCapHours) ?? defaults.workStudyMonthlyCapHours
+        self.workStudyCarryoverJson =
+            try c.decodeIfPresent(String.self, forKey: .workStudyCarryoverJson) ?? defaults.workStudyCarryoverJson
         self.telemetryEnabled = try c.decodeIfPresent(Bool.self, forKey: .telemetryEnabled) ?? defaults.telemetryEnabled
-        self.telemetryNoticeSeen = try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
-        self.lastTelemetryPingDay = try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
-        self.autoGradeCheckEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoGradeCheckEnabled) ?? defaults.autoGradeCheckEnabled
+        self.telemetryNoticeSeen =
+            try c.decodeIfPresent(Bool.self, forKey: .telemetryNoticeSeen) ?? defaults.telemetryNoticeSeen
+        self.lastTelemetryPingDay =
+            try c.decodeIfPresent(String.self, forKey: .lastTelemetryPingDay) ?? defaults.lastTelemetryPingDay
+        self.autoGradeCheckEnabled =
+            try c.decodeIfPresent(Bool.self, forKey: .autoGradeCheckEnabled) ?? defaults.autoGradeCheckEnabled
     }
 
     public static let `default` = AppSettings()

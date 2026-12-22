@@ -48,7 +48,8 @@ public extension JxfwParse {
         var bestByCourse: [String: JxfwGrade] = [:]
         for g in candidates {
             let trimmedCode = g.code.trimmingCharacters(in: .whitespacesAndNewlines)
-            let courseKey = trimmedCode.isEmpty
+            let courseKey =
+                trimmedCode.isEmpty
                 ? g.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 : trimmedCode
             if let current = bestByCourse[courseKey] {

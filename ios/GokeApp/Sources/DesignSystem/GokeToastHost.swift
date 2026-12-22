@@ -28,10 +28,11 @@ struct GokeToastHost: ViewModifier {
                             message: toast.message,
                             actionTitle: toast.canUndo ? toast.actionTitle : nil,
                             duration: 4.5,
-                            onAction: toast.canUndo ? {
-                                let opId = toast.opId
-                                Task { _ = await actions.undo(opId: opId) }
-                            } : nil,
+                            onAction: toast.canUndo
+                                ? {
+                                    let opId = toast.opId
+                                    Task { _ = await actions.undo(opId: opId) }
+                                } : nil,
                             onDismiss: { actions.dismissToast() }
                         )
                         .id(toast.id)

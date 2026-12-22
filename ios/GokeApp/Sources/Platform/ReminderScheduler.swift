@@ -1,13 +1,13 @@
 import Foundation
 import GokeCore
 #if canImport(AudioToolbox)
-import AudioToolbox
+    import AudioToolbox
 #endif
 #if canImport(AVFoundation)
-import AVFoundation
+    import AVFoundation
 #endif
 #if canImport(UserNotifications)
-import UserNotifications
+    import UserNotifications
 #endif
 
 extension Notification.Name {
@@ -50,7 +50,8 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
 
     static func current(from defaults: UserDefaults = .standard) -> ReminderChime {
         guard let raw = defaults.string(forKey: userDefaultsKey),
-              let chime = ReminderChime(rawValue: raw) else {
+            let chime = ReminderChime(rawValue: raw)
+        else {
             return .systemDefault
         }
         return chime
@@ -61,22 +62,22 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
     }
 
     #if canImport(UserNotifications)
-    var notificationSound: UNNotificationSound? {
-        switch self {
-        case .silent:
-            return nil
-        case .systemDefault, .mintBell, .gentleChime, .focusPulse:
-            if let fileName = bundledSoundFileName {
-                if Bundle.main.url(forResource: fileName, withExtension: "caf") != nil {
-                    return UNNotificationSound(named: UNNotificationSoundName("\(fileName).caf"))
+        var notificationSound: UNNotificationSound? {
+            switch self {
+            case .silent:
+                return nil
+            case .systemDefault, .mintBell, .gentleChime, .focusPulse:
+                if let fileName = bundledSoundFileName {
+                    if Bundle.main.url(forResource: fileName, withExtension: "caf") != nil {
+                        return UNNotificationSound(named: UNNotificationSoundName("\(fileName).caf"))
+                    }
+                    if Bundle.main.url(forResource: fileName, withExtension: "caf", subdirectory: "Sounds") != nil {
+                        return UNNotificationSound(named: UNNotificationSoundName("Sounds/\(fileName).caf"))
+                    }
                 }
-                if Bundle.main.url(forResource: fileName, withExtension: "caf", subdirectory: "Sounds") != nil {
-                    return UNNotificationSound(named: UNNotificationSoundName("Sounds/\(fileName).caf"))
-                }
+                return .default
             }
-            return .default
         }
-    }
     #endif
 
     private var bundledSoundFileName: String? {
@@ -100,58 +101,59 @@ enum ReminderChime: String, CaseIterable, Identifiable, Sendable, Hashable, Coda
     func playPreview() {
         if self == .silent { return }
         #if canImport(AVFoundation)
-        if let url = bundledSoundURL {
-            Task { @MainActor in
-                ReminderChimePreviewPlayer.shared.play(url: url)
+            if let url = bundledSoundURL {
+                Task { @MainActor in
+                    ReminderChimePreviewPlayer.shared.play(url: url)
+                }
+                return
             }
-            return
-        }
         #endif
         #if canImport(AudioToolbox)
-        let soundID: SystemSoundID? = switch self {
-        case .systemDefault: 1007 // Tri-tone
-        case .mintBell: 1013      // Bell fallback
-        case .gentleChime: 1016   // Tweet / Chime fallback
-        case .focusPulse: 1057    // Tink fallback
-        case .silent: nil
-        }
-        if let soundID {
-            AudioServicesPlaySystemSound(soundID)
-        }
+            let soundID: SystemSoundID? =
+                switch self {
+                case .systemDefault: 1007  // Tri-tone
+                case .mintBell: 1013  // Bell fallback
+                case .gentleChime: 1016  // Tweet / Chime fallback
+                case .focusPulse: 1057  // Tink fallback
+                case .silent: nil
+                }
+            if let soundID {
+                AudioServicesPlaySystemSound(soundID)
+            }
         #endif
     }
 }
 
 #if canImport(AVFoundation)
-@MainActor
-private final class ReminderChimePreviewPlayer {
-    static let shared = ReminderChimePreviewPlayer()
+    @MainActor
+    private final class ReminderChimePreviewPlayer {
+        static let shared = ReminderChimePreviewPlayer()
 
-    private var audioSessionConfigured = false
-    private var activePlayer: AVAudioPlayer?
+        private var audioSessionConfigured = false
+        private var activePlayer: AVAudioPlayer?
 
-    func play(url: URL) {
-        if !audioSessionConfigured {
-            audioSessionConfigured = true
-            #if os(iOS)
-            do {
-                try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-            } catch {
-                // Non-fatal: fall back to default session behavior.
+        func play(url: URL) {
+            if !audioSessionConfigured {
+                audioSessionConfigured = true
+                #if os(iOS)
+                    do {
+                        try AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                    } catch {
+                        // Non-fatal: fall back to default session behavior.
+                    }
+                #endif
             }
-            #endif
-        }
-        do {
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.volume = 0.85
-            player.prepareToPlay()
-            activePlayer = player
-            player.play()
-        } catch {
-            // Non-fatal preview failure.
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.volume = 0.85
+                player.prepareToPlay()
+                activePlayer = player
+                player.play()
+            } catch {
+                // Non-fatal preview failure.
+            }
         }
     }
-}
 #endif
 
 /// Payload delivered to `QuickSnoozeOverlayView` when a reminder notification is tapped.
@@ -311,60 +313,60 @@ actor ReminderScheduler {
     /// Registers interactive categories (`COMPLETE_TASK`, `SNOOZE_15M`, `SNOOZE_1H`).
     func registerCategories() {
         #if canImport(UserNotifications)
-        let completeAction = UNNotificationAction(
-            identifier: ReminderAction.completeTask.rawValue,
-            title: "完成任务",
-            options: []
-        )
-        let snooze15Action = UNNotificationAction(
-            identifier: ReminderAction.snooze15m.rawValue,
-            title: "15分钟后再提醒",
-            options: []
-        )
-        let snooze1hAction = UNNotificationAction(
-            identifier: ReminderAction.snooze1h.rawValue,
-            title: "1小时后再提醒",
-            options: []
-        )
+            let completeAction = UNNotificationAction(
+                identifier: ReminderAction.completeTask.rawValue,
+                title: "完成任务",
+                options: []
+            )
+            let snooze15Action = UNNotificationAction(
+                identifier: ReminderAction.snooze15m.rawValue,
+                title: "15分钟后再提醒",
+                options: []
+            )
+            let snooze1hAction = UNNotificationAction(
+                identifier: ReminderAction.snooze1h.rawValue,
+                title: "1小时后再提醒",
+                options: []
+            )
 
-        let taskCategory = UNNotificationCategory(
-            identifier: ReminderCategory.task.rawValue,
-            actions: [completeAction, snooze15Action, snooze1hAction],
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        let courseCategory = UNNotificationCategory(
-            identifier: ReminderCategory.course.rawValue,
-            actions: [snooze15Action],
-            intentIdentifiers: [],
-            options: []
-        )
-        let examCategory = UNNotificationCategory(
-            identifier: ReminderCategory.exam.rawValue,
-            actions: [snooze15Action, snooze1hAction],
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        let eventCategory = UNNotificationCategory(
-            identifier: ReminderCategory.event.rawValue,
-            actions: [snooze15Action, snooze1hAction],
-            intentIdentifiers: [],
-            options: []
-        )
-        let digestCategory = UNNotificationCategory(
-            identifier: ReminderCategory.dailyDigest.rawValue,
-            actions: [],
-            intentIdentifiers: [],
-            options: []
-        )
+            let taskCategory = UNNotificationCategory(
+                identifier: ReminderCategory.task.rawValue,
+                actions: [completeAction, snooze15Action, snooze1hAction],
+                intentIdentifiers: [],
+                options: [.customDismissAction]
+            )
+            let courseCategory = UNNotificationCategory(
+                identifier: ReminderCategory.course.rawValue,
+                actions: [snooze15Action],
+                intentIdentifiers: [],
+                options: []
+            )
+            let examCategory = UNNotificationCategory(
+                identifier: ReminderCategory.exam.rawValue,
+                actions: [snooze15Action, snooze1hAction],
+                intentIdentifiers: [],
+                options: [.customDismissAction]
+            )
+            let eventCategory = UNNotificationCategory(
+                identifier: ReminderCategory.event.rawValue,
+                actions: [snooze15Action, snooze1hAction],
+                intentIdentifiers: [],
+                options: []
+            )
+            let digestCategory = UNNotificationCategory(
+                identifier: ReminderCategory.dailyDigest.rawValue,
+                actions: [],
+                intentIdentifiers: [],
+                options: []
+            )
 
-        UNUserNotificationCenter.current().setNotificationCategories([
-            taskCategory,
-            courseCategory,
-            examCategory,
-            eventCategory,
-            digestCategory,
-        ])
+            UNUserNotificationCenter.current().setNotificationCategories([
+                taskCategory,
+                courseCategory,
+                examCategory,
+                eventCategory,
+                digestCategory,
+            ])
         #endif
     }
 
@@ -372,31 +374,31 @@ actor ReminderScheduler {
     @discardableResult
     func requestAuthorization() async throws -> Bool {
         #if canImport(UserNotifications)
-        registerCategories()
-        return try await UNUserNotificationCenter.current().requestAuthorization(
-            options: [.alert, .sound, .badge]
-        )
+            registerCategories()
+            return try await UNUserNotificationCenter.current().requestAuthorization(
+                options: [.alert, .sound, .badge]
+            )
         #else
-        return false
+            return false
         #endif
     }
 
     /// Queries the current OS notification settings snapshot.
     func authorizationStatus() async -> ReminderAuthorizationSnapshot {
         #if canImport(UserNotifications)
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        let authorized = settings.authorizationStatus == .authorized
-        let provisional = settings.authorizationStatus == .provisional
-        let timeSensitive = settings.timeSensitiveSetting == .enabled
-        return ReminderAuthorizationSnapshot(
-            isAuthorized: authorized || provisional,
-            isProvisional: provisional,
-            timeSensitiveEnabled: timeSensitive,
-            alertEnabled: settings.alertSetting == .enabled,
-            soundEnabled: settings.soundSetting == .enabled
-        )
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            let authorized = settings.authorizationStatus == .authorized
+            let provisional = settings.authorizationStatus == .provisional
+            let timeSensitive = settings.timeSensitiveSetting == .enabled
+            return ReminderAuthorizationSnapshot(
+                isAuthorized: authorized || provisional,
+                isProvisional: provisional,
+                timeSensitiveEnabled: timeSensitive,
+                alertEnabled: settings.alertSetting == .enabled,
+                soundEnabled: settings.soundSetting == .enabled
+            )
         #else
-        return .denied
+            return .denied
         #endif
     }
 
@@ -415,7 +417,7 @@ actor ReminderScheduler {
         var candidates: [PlannedReminder] = []
 
         // 1. Course & Exam-Course reminders (multi-offset)
-        if (settings.remindCourse || settings.remindExam), let sem = live.currentSemester {
+        if settings.remindCourse || settings.remindExam, let sem = live.currentSemester {
             let occurrences = CourseExpander.occurrences(
                 semester: sem,
                 courses: live.courses,
@@ -427,11 +429,15 @@ actor ReminderScheduler {
                 let isExam = occ.course.isExam
                 let isShift = occ.course.isShift
                 let isHighPriority = isExam || isShift
-                let enabled = isExam ? settings.remindExam : (isShift ? (settings.remindExam || settings.remindCourse) : settings.remindCourse)
+                let enabled =
+                    isExam
+                    ? settings.remindExam
+                    : (isShift ? (settings.remindExam || settings.remindCourse) : settings.remindCourse)
                 guard enabled else { continue }
 
                 let rawLeads = occ.course.effectiveRemindMinutes
-                let leads = rawLeads.isEmpty
+                let leads =
+                    rawLeads.isEmpty
                     ? (isExam ? settings.effectiveExamRemindMinutes : settings.effectiveCourseRemindMinutes)
                     : rawLeads
                 let roomPart = occ.room.isEmpty ? "" : " · \(occ.room)"
@@ -460,7 +466,8 @@ actor ReminderScheduler {
                     } else {
                         leadText = lead == 0 ? "即将开始" : "\(Self.formatLeadTime(lead))后上课"
                     }
-                    let urgent = isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes
+                    let urgent =
+                        isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes
                     let idSegment = isExam ? "exam.course" : (isShift ? "shift.course" : "course")
                     // Explicitly omit `occ.course.notes` from notification title/subtitle/body for clean alert parity.
                     candidates.append(
@@ -493,7 +500,8 @@ actor ReminderScheduler {
                 let isShift = occ.event.kind == .SHIFT
                 let isImportant = occ.event.important
                 let isHighPriority = isExam || isShift
-                let enabled = (isExam && settings.remindExam)
+                let enabled =
+                    (isExam && settings.remindExam)
                     || (isShift && (settings.remindExam || settings.remindCourse))
                     || (isImportant && (settings.remindEvent || settings.remindExam))
                     || settings.remindEvent
@@ -523,7 +531,8 @@ actor ReminderScheduler {
                     } else {
                         leadText = lead == 0 ? "日程即将开始" : "\(Self.formatLeadTime(lead))后开始"
                     }
-                    let urgent = isImportant
+                    let urgent =
+                        isImportant
                         || (isHighPriority && settings.examRemindPersistent && lead <= Self.examPersistentMaxMinutes)
                     let idSegment = isExam ? "exam.event" : (isShift ? "shift.event" : "event")
                     candidates.append(
@@ -534,7 +543,9 @@ actor ReminderScheduler {
                             fireAt: fireAt,
                             targetAt: occ.start,
                             title: title,
-                            subtitle: isExam ? "考试 · \(occ.start.time.description)\(locPart)" : "\(occ.start.time.description)\(locPart)",
+                            subtitle: isExam
+                                ? "考试 · \(occ.start.time.description)\(locPart)"
+                                : "\(occ.start.time.description)\(locPart)",
                             body: "\(leadText)\(locPart)",
                             timeSensitive: urgent,
                             deepLink: "goke://today"
@@ -552,7 +563,8 @@ actor ReminderScheduler {
                 let isExam = task.isExam
                 let isShow = task.isShow
                 let isImportant = task.isImportant
-                let enabled = (isExam && settings.remindExam)
+                let enabled =
+                    (isExam && settings.remindExam)
                     || (isShow && (settings.remindEvent || settings.remindExam))
                     || (isImportant && (settings.remindTask || settings.remindEvent || settings.remindExam))
                     || settings.remindTask
@@ -583,7 +595,8 @@ actor ReminderScheduler {
                 }()
 
                 for lead in leads where lead >= 0 {
-                    let urgent = task.remindPersistent
+                    let urgent =
+                        task.remindPersistent
                         || task.priority >= 3
                         || task.important
                         || task.extra["important"] == "true"
@@ -592,17 +605,19 @@ actor ReminderScheduler {
 
                     // Show tasks anchor all reminders to show start (`blockStart`); skip redundant `due` (+2h) reminders.
                     if !(isShow && task.blockStart != nil),
-                       let due = effDue,
-                       (task.dueHasTime || task.dueBeforeNextClass)
+                        let due = effDue,
+                        task.dueHasTime || task.dueBeforeNextClass
                     {
                         let fireAt = due.addingMinutes(-lead)
                         if fireAt > now && fireAt <= horizonCutoff {
-                            let body = lead == 0
+                            let body =
+                                lead == 0
                                 ? (isExam ? "考试即将开始" : "任务已到截止时间")
                                 : (isExam ? "\(Self.formatLeadTime(lead))后开始考试" : "距离截止还有 \(Self.formatLeadTime(lead))")
                             candidates.append(
                                 PlannedReminder(
-                                    identifier: "\(Self.managedPrefix)\(isExam ? "exam.task" : "task").due.\(task.id).\(lead)",
+                                    identifier:
+                                        "\(Self.managedPrefix)\(isExam ? "exam.task" : "task").due.\(task.id).\(lead)",
                                     category: cat,
                                     entityId: task.id,
                                     fireAt: fireAt,
@@ -634,7 +649,8 @@ actor ReminderScheduler {
                             }
                             candidates.append(
                                 PlannedReminder(
-                                    identifier: "\(Self.managedPrefix)\(isExam ? "exam.task" : "task").block.\(task.id).\(lead)",
+                                    identifier:
+                                        "\(Self.managedPrefix)\(isExam ? "exam.task" : "task").block.\(task.id).\(lead)",
                                     category: cat,
                                     entityId: task.id,
                                     fireAt: fireAt,
@@ -705,150 +721,154 @@ actor ReminderScheduler {
 
         if !force && signature == lastScheduleSignature {
             #if canImport(UserNotifications)
-            if hasNewlyClosedTasks {
-                let center = UNUserNotificationCenter.current()
-                let pending = await center.pendingNotificationRequests()
-                let staleSnoozeIds = Self.staleSnoozeIdentifiers(
-                    in: pending,
-                    closedTaskIds: closedTaskIds,
-                    liveUndoneTaskIds: liveUndoneTaskIds
-                )
-                if !staleSnoozeIds.isEmpty {
-                    center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
+                if hasNewlyClosedTasks {
+                    let center = UNUserNotificationCenter.current()
+                    let pending = await center.pendingNotificationRequests()
+                    let staleSnoozeIds = Self.staleSnoozeIdentifiers(
+                        in: pending,
+                        closedTaskIds: closedTaskIds,
+                        liveUndoneTaskIds: liveUndoneTaskIds
+                    )
+                    if !staleSnoozeIds.isEmpty {
+                        center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
+                    }
                 }
-            }
             #endif
             return planned.count + (settings.dailyDigest ? 1 : 0)
         }
 
         #if canImport(UserNotifications)
-        let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
-        let staleSnoozeIds = Self.staleSnoozeIdentifiers(
-            in: pending,
-            closedTaskIds: closedTaskIds,
-            liveUndoneTaskIds: liveUndoneTaskIds
-        )
-        if !staleSnoozeIds.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
-        }
-        let managedIds = pending
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.managedPrefix) }
-        let pendingIdSet = Set(managedIds)
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            let staleSnoozeIds = Self.staleSnoozeIdentifiers(
+                in: pending,
+                closedTaskIds: closedTaskIds,
+                liveUndoneTaskIds: liveUndoneTaskIds
+            )
+            if !staleSnoozeIds.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: staleSnoozeIds)
+            }
+            let managedIds =
+                pending
+                .map(\.identifier)
+                .filter { $0.hasPrefix(Self.managedPrefix) }
+            let pendingIdSet = Set(managedIds)
 
-        let canDiff = !force
-            && lastScheduledChime == chime
-            && lastScheduledTimeZoneId == timeZone.identifier
-            && !lastScheduledItems.isEmpty
+            let canDiff =
+                !force
+                && lastScheduledChime == chime
+                && lastScheduledTimeZoneId == timeZone.identifier
+                && !lastScheduledItems.isEmpty
 
-        let sound = chime.notificationSound
-        let gregorian = Calendar(identifier: .gregorian)
-        var scheduledItems: [String: PlannedReminder] = [:]
-        scheduledItems.reserveCapacity(planned.count)
-        var scheduledCount = 0
+            let sound = chime.notificationSound
+            let gregorian = Calendar(identifier: .gregorian)
+            var scheduledItems: [String: PlannedReminder] = [:]
+            scheduledItems.reserveCapacity(planned.count)
+            var scheduledCount = 0
 
-        if canDiff {
-            let plannedById = Dictionary(planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
-            var idsToRemove: [String] = []
-            for id in managedIds {
-                if id == Self.dailyDigestIdentifier {
-                    if !settings.dailyDigest {
+            if canDiff {
+                let plannedById = Dictionary(
+                    planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+                var idsToRemove: [String] = []
+                for id in managedIds {
+                    if id == Self.dailyDigestIdentifier {
+                        if !settings.dailyDigest {
+                            idsToRemove.append(id)
+                        }
+                    } else if plannedById[id] == nil {
                         idsToRemove.append(id)
                     }
-                } else if plannedById[id] == nil {
-                    idsToRemove.append(id)
                 }
-            }
-            if !idsToRemove.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
-            }
+                if !idsToRemove.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
+                }
 
-            for item in planned {
-                if pendingIdSet.contains(item.identifier), lastScheduledItems[item.identifier] == item {
-                    scheduledItems[item.identifier] = item
-                    scheduledCount += 1
-                    continue
+                for item in planned {
+                    if pendingIdSet.contains(item.identifier), lastScheduledItems[item.identifier] == item {
+                        scheduledItems[item.identifier] = item
+                        scheduledCount += 1
+                        continue
+                    }
+                    let request = Self.buildRequest(
+                        for: item,
+                        sound: sound,
+                        calendar: gregorian,
+                        timeZone: timeZone
+                    )
+                    do {
+                        try await center.add(request)
+                        scheduledItems[item.identifier] = item
+                        scheduledCount += 1
+                    } catch {
+                        continue
+                    }
                 }
-                let request = Self.buildRequest(
-                    for: item,
-                    sound: sound,
-                    calendar: gregorian,
-                    timeZone: timeZone
-                )
-                do {
-                    try await center.add(request)
-                    scheduledItems[item.identifier] = item
-                    scheduledCount += 1
-                } catch {
-                    continue
-                }
-            }
-        } else {
-            if !managedIds.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: managedIds)
-            }
-            for item in planned {
-                let request = Self.buildRequest(
-                    for: item,
-                    sound: sound,
-                    calendar: gregorian,
-                    timeZone: timeZone
-                )
-                do {
-                    try await center.add(request)
-                    scheduledItems[item.identifier] = item
-                    scheduledCount += 1
-                } catch {
-                    continue
-                }
-            }
-        }
-
-        if settings.dailyDigest {
-            let digestSpec = Self.buildDailyDigestSpec(
-                snapshot: snapshot,
-                settings: settings,
-                today: now.date,
-                chime: chime,
-                timeZone: timeZone
-            )
-            if canDiff,
-               pendingIdSet.contains(Self.dailyDigestIdentifier),
-               lastDailyDigestSignature == digestSpec.signature
-            {
-                scheduledCount += 1
             } else {
-                let digestRequest = Self.buildDailyDigestRequest(
-                    body: digestSpec.body,
-                    settings: settings,
-                    sound: sound,
-                    calendar: gregorian,
-                    timeZone: timeZone
-                )
-                do {
-                    try await center.add(digestRequest)
-                    lastDailyDigestSignature = digestSpec.signature
-                    scheduledCount += 1
-                } catch {
-                    // Keep remaining scheduled reminders intact.
+                if !managedIds.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: managedIds)
+                }
+                for item in planned {
+                    let request = Self.buildRequest(
+                        for: item,
+                        sound: sound,
+                        calendar: gregorian,
+                        timeZone: timeZone
+                    )
+                    do {
+                        try await center.add(request)
+                        scheduledItems[item.identifier] = item
+                        scheduledCount += 1
+                    } catch {
+                        continue
+                    }
                 }
             }
-        } else {
-            lastDailyDigestSignature = nil
-        }
 
-        lastScheduleSignature = signature
-        lastScheduledItems = scheduledItems
-        lastScheduledChime = chime
-        lastScheduledTimeZoneId = timeZone.identifier
-        return scheduledCount
+            if settings.dailyDigest {
+                let digestSpec = Self.buildDailyDigestSpec(
+                    snapshot: snapshot,
+                    settings: settings,
+                    today: now.date,
+                    chime: chime,
+                    timeZone: timeZone
+                )
+                if canDiff,
+                    pendingIdSet.contains(Self.dailyDigestIdentifier),
+                    lastDailyDigestSignature == digestSpec.signature
+                {
+                    scheduledCount += 1
+                } else {
+                    let digestRequest = Self.buildDailyDigestRequest(
+                        body: digestSpec.body,
+                        settings: settings,
+                        sound: sound,
+                        calendar: gregorian,
+                        timeZone: timeZone
+                    )
+                    do {
+                        try await center.add(digestRequest)
+                        lastDailyDigestSignature = digestSpec.signature
+                        scheduledCount += 1
+                    } catch {
+                        // Keep remaining scheduled reminders intact.
+                    }
+                }
+            } else {
+                lastDailyDigestSignature = nil
+            }
+
+            lastScheduleSignature = signature
+            lastScheduledItems = scheduledItems
+            lastScheduledChime = chime
+            lastScheduledTimeZoneId = timeZone.identifier
+            return scheduledCount
         #else
-        lastScheduleSignature = signature
-        lastScheduledItems = Dictionary(planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
-        lastScheduledChime = chime
-        lastScheduledTimeZoneId = timeZone.identifier
-        return planned.count + (settings.dailyDigest ? 1 : 0)
+            lastScheduleSignature = signature
+            lastScheduledItems = Dictionary(
+                planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
+            lastScheduledChime = chime
+            lastScheduledTimeZoneId = timeZone.identifier
+            return planned.count + (settings.dailyDigest ? 1 : 0)
         #endif
     }
 
@@ -865,33 +885,33 @@ actor ReminderScheduler {
         targetAt: LocalDateTime? = nil
     ) async {
         #if canImport(UserNotifications)
-        let chime = ReminderChime.current()
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.subtitle = subtitle
-        content.body = body
-        content.sound = chime.notificationSound
-        content.categoryIdentifier = category.rawValue
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = timeSensitive ? .timeSensitive : .active
-        }
-        var info: [String: Any] = [
-            "entityId": entityId,
-            "category": category.rawValue,
-            "deepLink": deepLink,
-            "timeSensitive": timeSensitive,
-        ]
-        if let targetAt {
-            info["targetAt"] = targetAt.description
-        }
-        content.userInfo = info
-        let trigger = UNTimeIntervalNotificationTrigger(
-            timeInterval: TimeInterval(max(60, minutes * 60)),
-            repeats: false
-        )
-        let identifier = "\(Self.snoozePrefix)\(entityId).\(Int(Date().timeIntervalSince1970))"
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
+            let chime = ReminderChime.current()
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.subtitle = subtitle
+            content.body = body
+            content.sound = chime.notificationSound
+            content.categoryIdentifier = category.rawValue
+            if #available(iOS 15.0, *) {
+                content.interruptionLevel = timeSensitive ? .timeSensitive : .active
+            }
+            var info: [String: Any] = [
+                "entityId": entityId,
+                "category": category.rawValue,
+                "deepLink": deepLink,
+                "timeSensitive": timeSensitive,
+            ]
+            if let targetAt {
+                info["targetAt"] = targetAt.description
+            }
+            content.userInfo = info
+            let trigger = UNTimeIntervalNotificationTrigger(
+                timeInterval: TimeInterval(max(60, minutes * 60)),
+                repeats: false
+            )
+            let identifier = "\(Self.snoozePrefix)\(entityId).\(Int(Date().timeIntervalSince1970))"
+            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+            try? await UNUserNotificationCenter.current().add(request)
         #endif
     }
 
@@ -904,37 +924,38 @@ actor ReminderScheduler {
         lastDailyDigestSignature = nil
         lastClosedTaskIds = []
         #if canImport(UserNotifications)
-        let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
-        let ids = pending
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.managedPrefix) || $0.hasPrefix(Self.snoozePrefix) }
-        if !ids.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: ids)
-        }
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            let ids =
+                pending
+                .map(\.identifier)
+                .filter { $0.hasPrefix(Self.managedPrefix) || $0.hasPrefix(Self.snoozePrefix) }
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
         #endif
     }
 
     #if canImport(UserNotifications)
-    private static func staleSnoozeIdentifiers(
-        in pending: [UNNotificationRequest],
-        closedTaskIds: Set<String>,
-        liveUndoneTaskIds: Set<String>
-    ) -> [String] {
-        pending.compactMap { req in
-            guard req.identifier.hasPrefix(Self.snoozePrefix) else { return nil }
-            let info = req.content.userInfo
-            guard let entityId = info["entityId"] as? String, !entityId.isEmpty else { return nil }
-            if closedTaskIds.contains(entityId) {
-                return req.identifier
+        private static func staleSnoozeIdentifiers(
+            in pending: [UNNotificationRequest],
+            closedTaskIds: Set<String>,
+            liveUndoneTaskIds: Set<String>
+        ) -> [String] {
+            pending.compactMap { req in
+                guard req.identifier.hasPrefix(Self.snoozePrefix) else { return nil }
+                let info = req.content.userInfo
+                guard let entityId = info["entityId"] as? String, !entityId.isEmpty else { return nil }
+                if closedTaskIds.contains(entityId) {
+                    return req.identifier
+                }
+                let categoryRaw = (info["category"] as? String) ?? req.content.categoryIdentifier
+                if categoryRaw == ReminderCategory.task.rawValue && !liveUndoneTaskIds.contains(entityId) {
+                    return req.identifier
+                }
+                return nil
             }
-            let categoryRaw = (info["category"] as? String) ?? req.content.categoryIdentifier
-            if categoryRaw == ReminderCategory.task.rawValue && !liveUndoneTaskIds.contains(entityId) {
-                return req.identifier
-            }
-            return nil
         }
-    }
     #endif
 
     // MARK: - Helpers
@@ -973,211 +994,216 @@ actor ReminderScheduler {
     }
 
     #if canImport(UserNotifications)
-    private static func buildRequest(
-        for item: PlannedReminder,
-        sound: UNNotificationSound?,
-        calendar: Calendar,
-        timeZone: TimeZone
-    ) -> UNNotificationRequest {
-        let content = UNMutableNotificationContent()
-        content.title = item.title
-        content.subtitle = item.subtitle
-        content.body = item.body
-        content.sound = sound
-        content.categoryIdentifier = item.category.rawValue
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = item.timeSensitive ? .timeSensitive : .active
-            content.relevanceScore = item.timeSensitive ? 0.9 : 0.6
-        }
-        var info: [String: Any] = [
-            "entityId": item.entityId,
-            "category": item.category.rawValue,
-            "deepLink": item.deepLink,
-            "timeSensitive": item.timeSensitive,
-        ]
-        if let targetAt = item.targetAt {
-            info["targetAt"] = targetAt.description
-        }
-        content.userInfo = info
-
-        var comps = DateComponents()
-        comps.calendar = calendar
-        comps.timeZone = timeZone
-        comps.year = item.fireAt.year
-        comps.month = item.fireAt.month
-        comps.day = item.fireAt.day
-        comps.hour = item.fireAt.hour
-        comps.minute = item.fireAt.minute
-        comps.second = item.fireAt.second
-
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        return UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
-    }
-
-    private struct DailyDigestSpec {
-        let body: String
-        let signature: Int
-    }
-
-    private static func buildDailyDigestSpec(
-        snapshot: AppSnapshot,
-        settings: AppSettings,
-        today: LocalDate,
-        chime: ReminderChime,
-        timeZone: TimeZone
-    ) -> DailyDigestSpec {
-        let items = AgendaEngine.forDay(
-            snapshot: snapshot,
-            date: today,
-            defaultBlockMinutes: settings.defaultBlockMinutes,
-            includeDoneTasks: false
-        )
-        let courseCount = items.filter { if case .course = $0 { return true }; return false }.count
-        let taskCount = items.filter {
-            switch $0 {
-            case .task, .block: return true
-            default: return false
+        private static func buildRequest(
+            for item: PlannedReminder,
+            sound: UNNotificationSound?,
+            calendar: Calendar,
+            timeZone: TimeZone
+        ) -> UNNotificationRequest {
+            let content = UNMutableNotificationContent()
+            content.title = item.title
+            content.subtitle = item.subtitle
+            content.body = item.body
+            content.sound = sound
+            content.categoryIdentifier = item.category.rawValue
+            if #available(iOS 15.0, *) {
+                content.interruptionLevel = item.timeSensitive ? .timeSensitive : .active
+                content.relevanceScore = item.timeSensitive ? 0.9 : 0.6
             }
-        }.count
-        let body = (courseCount == 0 && taskCount == 0)
-            ? "打开 Goke 查看今日课程与待办安排。"
-            : "今日安排：\(courseCount) 节课程 · \(taskCount) 项待办。"
-        var hasher = Hasher()
-        hasher.combine(body)
-        hasher.combine(settings.digestHour)
-        hasher.combine(settings.digestMinute)
-        hasher.combine(chime)
-        hasher.combine(timeZone.identifier)
-        return DailyDigestSpec(body: body, signature: hasher.finalize())
-    }
+            var info: [String: Any] = [
+                "entityId": item.entityId,
+                "category": item.category.rawValue,
+                "deepLink": item.deepLink,
+                "timeSensitive": item.timeSensitive,
+            ]
+            if let targetAt = item.targetAt {
+                info["targetAt"] = targetAt.description
+            }
+            content.userInfo = info
 
-    private static func buildDailyDigestRequest(
-        body: String,
-        settings: AppSettings,
-        sound: UNNotificationSound?,
-        calendar: Calendar,
-        timeZone: TimeZone
-    ) -> UNNotificationRequest {
-        let content = UNMutableNotificationContent()
-        content.title = "今日工课简报"
-        content.body = body
-        content.sound = sound
-        content.categoryIdentifier = ReminderCategory.dailyDigest.rawValue
-        content.interruptionLevel = .active
-        content.userInfo = [
-            "entityId": "daily_digest",
-            "category": ReminderCategory.dailyDigest.rawValue,
-            "deepLink": "goke://today",
-        ]
+            var comps = DateComponents()
+            comps.calendar = calendar
+            comps.timeZone = timeZone
+            comps.year = item.fireAt.year
+            comps.month = item.fireAt.month
+            comps.day = item.fireAt.day
+            comps.hour = item.fireAt.hour
+            comps.minute = item.fireAt.minute
+            comps.second = item.fireAt.second
 
-        var comps = DateComponents()
-        comps.calendar = calendar
-        comps.timeZone = timeZone
-        comps.hour = settings.digestHour
-        comps.minute = settings.digestMinute
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            return UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
+        }
 
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-        return UNNotificationRequest(identifier: Self.dailyDigestIdentifier, content: content, trigger: trigger)
-    }
+        private struct DailyDigestSpec {
+            let body: String
+            let signature: Int
+        }
+
+        private static func buildDailyDigestSpec(
+            snapshot: AppSnapshot,
+            settings: AppSettings,
+            today: LocalDate,
+            chime: ReminderChime,
+            timeZone: TimeZone
+        ) -> DailyDigestSpec {
+            let items = AgendaEngine.forDay(
+                snapshot: snapshot,
+                date: today,
+                defaultBlockMinutes: settings.defaultBlockMinutes,
+                includeDoneTasks: false
+            )
+            let courseCount = items.filter {
+                if case .course = $0 { return true }; return false
+            }.count
+            let taskCount = items.filter {
+                switch $0 {
+                case .task, .block: return true
+                default: return false
+                }
+            }.count
+            let body =
+                (courseCount == 0 && taskCount == 0)
+                ? "打开 Goke 查看今日课程与待办安排。"
+                : "今日安排：\(courseCount) 节课程 · \(taskCount) 项待办。"
+            var hasher = Hasher()
+            hasher.combine(body)
+            hasher.combine(settings.digestHour)
+            hasher.combine(settings.digestMinute)
+            hasher.combine(chime)
+            hasher.combine(timeZone.identifier)
+            return DailyDigestSpec(body: body, signature: hasher.finalize())
+        }
+
+        private static func buildDailyDigestRequest(
+            body: String,
+            settings: AppSettings,
+            sound: UNNotificationSound?,
+            calendar: Calendar,
+            timeZone: TimeZone
+        ) -> UNNotificationRequest {
+            let content = UNMutableNotificationContent()
+            content.title = "今日工课简报"
+            content.body = body
+            content.sound = sound
+            content.categoryIdentifier = ReminderCategory.dailyDigest.rawValue
+            content.interruptionLevel = .active
+            content.userInfo = [
+                "entityId": "daily_digest",
+                "category": ReminderCategory.dailyDigest.rawValue,
+                "deepLink": "goke://today",
+            ]
+
+            var comps = DateComponents()
+            comps.calendar = calendar
+            comps.timeZone = timeZone
+            comps.hour = settings.digestHour
+            comps.minute = settings.digestMinute
+
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+            return UNNotificationRequest(identifier: Self.dailyDigestIdentifier, content: content, trigger: trigger)
+        }
     #endif
 }
 
 #if canImport(UserNotifications)
-/// `UNUserNotificationCenterDelegate` bridge forwarding interactive actions (`COMPLETE_TASK`, `SNOOZE_15M`, `SNOOZE_1H`)
-/// and foreground banner presentation under Swift 6 strict concurrency.
-///
-/// Safety invariant: all stored properties are immutable `Sendable` references (`ReminderScheduler` actor and `@Sendable` closure).
-final class ReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
-    private let scheduler: ReminderScheduler
-    private let onAction: @Sendable (ReminderActionEvent) async -> Void
+    /// `UNUserNotificationCenterDelegate` bridge forwarding interactive actions (`COMPLETE_TASK`, `SNOOZE_15M`, `SNOOZE_1H`)
+    /// and foreground banner presentation under Swift 6 strict concurrency.
+    ///
+    /// Safety invariant: all stored properties are immutable `Sendable` references (`ReminderScheduler` actor and `@Sendable` closure).
+    final class ReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+        private let scheduler: ReminderScheduler
+        private let onAction: @Sendable (ReminderActionEvent) async -> Void
 
-    init(
-        scheduler: ReminderScheduler = .shared,
-        onAction: @escaping @Sendable (ReminderActionEvent) async -> Void
-    ) {
-        self.scheduler = scheduler
-        self.onAction = onAction
-    }
+        init(
+            scheduler: ReminderScheduler = .shared,
+            onAction: @escaping @Sendable (ReminderActionEvent) async -> Void
+        ) {
+            self.scheduler = scheduler
+            self.onAction = onAction
+        }
 
-    func install() {
-        UNUserNotificationCenter.current().delegate = self
-    }
+        func install() {
+            UNUserNotificationCenter.current().delegate = self
+        }
 
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
-    }
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter,
+            willPresent notification: UNNotification
+        ) async -> UNNotificationPresentationOptions {
+            [.banner, .sound, .list]
+        }
 
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let actionId = response.actionIdentifier
-        let content = response.notification.request.content
-        let info = content.userInfo
-        let entityId = (info["entityId"] as? String) ?? ""
-        let categoryRaw = (info["category"] as? String) ?? content.categoryIdentifier
-        let category = ReminderCategory(rawValue: categoryRaw) ?? .task
-        let deepLinkStr = (info["deepLink"] as? String) ?? "goke://today"
-        let timeSensitive = (info["timeSensitive"] as? Bool) ?? false
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter,
+            didReceive response: UNNotificationResponse
+        ) async {
+            let actionId = response.actionIdentifier
+            let content = response.notification.request.content
+            let info = content.userInfo
+            let entityId = (info["entityId"] as? String) ?? ""
+            let categoryRaw = (info["category"] as? String) ?? content.categoryIdentifier
+            let category = ReminderCategory(rawValue: categoryRaw) ?? .task
+            let deepLinkStr = (info["deepLink"] as? String) ?? "goke://today"
+            let timeSensitive = (info["timeSensitive"] as? Bool) ?? false
 
-        switch actionId {
-        case ReminderAction.completeTask.rawValue:
-            if !entityId.isEmpty {
-                await onAction(.completeTask(taskId: entityId))
-            }
-
-        case ReminderAction.snooze15m.rawValue:
-            await scheduler.scheduleSnooze(
-                entityId: entityId,
-                category: category,
-                title: content.title,
-                subtitle: content.subtitle,
-                body: content.body,
-                minutes: 15,
-                timeSensitive: timeSensitive,
-                deepLink: deepLinkStr
-            )
-            await onAction(.snoozed(entityId: entityId, minutes: 15))
-
-        case ReminderAction.snooze1h.rawValue:
-            await scheduler.scheduleSnooze(
-                entityId: entityId,
-                category: category,
-                title: content.title,
-                subtitle: content.subtitle,
-                body: content.body,
-                minutes: 60,
-                timeSensitive: timeSensitive,
-                deepLink: deepLinkStr
-            )
-            await onAction(.snoozed(entityId: entityId, minutes: 60))
-
-        case UNNotificationDefaultActionIdentifier:
-            if category == .dailyDigest {
-                if let url = URL(string: deepLinkStr) {
-                    await onAction(.openDeepLink(url))
+            switch actionId {
+            case ReminderAction.completeTask.rawValue:
+                if !entityId.isEmpty {
+                    await onAction(.completeTask(taskId: entityId))
                 }
-            } else {
-                let targetAt: LocalDateTime? = (info["targetAt"] as? String).flatMap { LocalDateTime.parseLenient($0) }
-                let payload = QuickSnoozePayload(
+
+            case ReminderAction.snooze15m.rawValue:
+                await scheduler.scheduleSnooze(
                     entityId: entityId,
                     category: category,
                     title: content.title,
                     subtitle: content.subtitle,
                     body: content.body,
-                    targetAt: targetAt,
+                    minutes: 15,
                     timeSensitive: timeSensitive,
                     deepLink: deepLinkStr
                 )
-                await onAction(.presentQuickSnooze(payload))
-            }
+                await onAction(.snoozed(entityId: entityId, minutes: 15))
 
-        default:
-            break
+            case ReminderAction.snooze1h.rawValue:
+                await scheduler.scheduleSnooze(
+                    entityId: entityId,
+                    category: category,
+                    title: content.title,
+                    subtitle: content.subtitle,
+                    body: content.body,
+                    minutes: 60,
+                    timeSensitive: timeSensitive,
+                    deepLink: deepLinkStr
+                )
+                await onAction(.snoozed(entityId: entityId, minutes: 60))
+
+            case UNNotificationDefaultActionIdentifier:
+                if category == .dailyDigest {
+                    if let url = URL(string: deepLinkStr) {
+                        await onAction(.openDeepLink(url))
+                    }
+                } else {
+                    let targetAt: LocalDateTime? = (info["targetAt"] as? String).flatMap {
+                        LocalDateTime.parseLenient($0)
+                    }
+                    let payload = QuickSnoozePayload(
+                        entityId: entityId,
+                        category: category,
+                        title: content.title,
+                        subtitle: content.subtitle,
+                        body: content.body,
+                        targetAt: targetAt,
+                        timeSensitive: timeSensitive,
+                        deepLink: deepLinkStr
+                    )
+                    await onAction(.presentQuickSnooze(payload))
+                }
+
+            default:
+                break
+            }
         }
     }
-}
 #endif

@@ -75,7 +75,7 @@ public struct TimetableDiffView: View {
             .padding(.top, GokeSpacing.sm)
             .navigationTitle("课表变更预览")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -155,7 +155,8 @@ public struct TimetableDiffView: View {
                         .foregroundStyle(theme.accent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(
+                            theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
 
                 Text(entry.courseName)

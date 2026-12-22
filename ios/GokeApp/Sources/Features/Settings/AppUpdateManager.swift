@@ -2,7 +2,7 @@ import Foundation
 import GokeCore
 import Observation
 #if canImport(UIKit)
-import UIKit
+    import UIKit
 #endif
 
 /// Manages automatic (24h cooldown) and manual iOS update checks against GitHub Releases,
@@ -59,19 +59,19 @@ final class AppUpdateManager {
 
     var isSideStoreInstalled: Bool {
         #if canImport(UIKit)
-        guard let url = URL(string: "sidestore://") else { return false }
-        return UIApplication.shared.canOpenURL(url)
+            guard let url = URL(string: "sidestore://") else { return false }
+            return UIApplication.shared.canOpenURL(url)
         #else
-        return false
+            return false
         #endif
     }
 
     var isAltStoreInstalled: Bool {
         #if canImport(UIKit)
-        guard let url = URL(string: "altstore://") else { return false }
-        return UIApplication.shared.canOpenURL(url)
+            guard let url = URL(string: "altstore://") else { return false }
+            return UIApplication.shared.canOpenURL(url)
         #else
-        return false
+            return false
         #endif
     }
 
@@ -89,7 +89,7 @@ final class AppUpdateManager {
 
     func copySourceURLToPasteboard() {
         #if canImport(UIKit)
-        UIPasteboard.general.string = sourceJSONURLString
+            UIPasteboard.general.string = sourceJSONURLString
         #endif
     }
 
@@ -158,7 +158,7 @@ final class AppUpdateManager {
 
     private func restoreCachedUpdate() {
         guard let data = defaults.data(forKey: Self.cachedUpdateKey),
-              let cached = try? JSONDecoder().decode(AppUpdateInfo.self, from: data)
+            let cached = try? JSONDecoder().decode(AppUpdateInfo.self, from: data)
         else {
             return
         }
