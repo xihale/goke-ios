@@ -396,6 +396,8 @@ struct TimetableView: View {
         VStack(spacing: 0) {
             if let sem = currentSemester {
                 timetableBody(semester: sem)
+            } else if let bootstrapError = container.bootstrapError {
+                bootstrapErrorView(message: bootstrapError)
             } else if !container.isHydrated {
                 hydratingGridShell
             } else {
@@ -1391,6 +1393,26 @@ struct TimetableView: View {
                 // Silent background refresh; fallback title remains usable.
             }
         }
+    }
+
+    private func bootstrapErrorView(message: String) -> some View {
+        ContentUnavailableView {
+            Label("本地数据加载失败", systemImage: "externaldrive.badge.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button(container.isBootstrapping ? "重试中..." : "重试") {
+                Task { await container.retryBootstrap() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(container.isBootstrapping)
+
+            Button("数据与备份") {
+                router.push(.dataManagement)
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptySemesterView: some View {
