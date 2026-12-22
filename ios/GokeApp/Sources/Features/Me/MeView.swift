@@ -452,6 +452,14 @@ struct MeView: View {
         }
     }
 
+    private var timetableStyleDetailText: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
     private var settingsSection: some View {
         let neutralTint = GokeIconTint.neutral.color(in: theme)
         return Section("设置") {
@@ -461,6 +469,13 @@ struct MeView: View {
                 tint: neutralTint,
                 detail: appearanceName,
                 route: .appearance
+            )
+            navRow(
+                "课表样式",
+                systemImage: "paintbrush",
+                tint: neutralTint,
+                detail: timetableStyleDetailText,
+                route: .timetableStyle
             )
             navRow(
                 "显示与交互",

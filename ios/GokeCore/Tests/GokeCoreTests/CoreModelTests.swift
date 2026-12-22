@@ -402,4 +402,87 @@ struct CoreModelTests {
         #expect(JSONValue.double(1e30).int64Value == nil)
         #expect(JSONValue.double(-1e30).int64Value == nil)
     }
+
+    @Test("TimetableCardStyle normalization, transform reset, and backward-compatible AppSettings decoding")
+    func timetableCardStyleParityAndLegacyDecoding() throws {
+        // Legacy JSON missing `timetableCardStyle` decodes to default style
+        let legacyJSON = #"{"themeSource":"PRESET","preset":"mint","darkMode":"LIGHT","showTeacher":false}"#
+        let legacySettings = try MintJSON.decodeFromString(AppSettings.self, from: legacyJSON)
+        #expect(legacySettings.darkMode == .LIGHT)
+        #expect(!legacySettings.showTeacher)
+        #expect(legacySettings.timetableCardStyle == .default)
+        #expect(legacySettings.timetableCardStyle.isDefault)
+        #expect(!legacySettings.timetableCardStyle.hasWallpaper)
+        #expect(!legacySettings.timetableCardStyle.hasWallpaperTransform)
+
+        // Out-of-range values clamp cleanly to Android Settings.kt bounds
+        let extreme = TimetableCardStyle(
+            cornerRadius: 99,
+            cardInset: -4,
+            borderWidth: 10,
+            cardOpacity: 0.02,
+            fontScale: 2.5,
+            rowHeight: 12,
+            wallpaperUpdatedAt: -5,
+            wallpaperDim: 0.99,
+            wallpaperScaleMode: .fit,
+            wallpaperScale: 9.0,
+            wallpaperOffsetX: -5.0,
+            wallpaperOffsetY: 5.0,
+            showRoom: false,
+            showGridLines: true,
+            showOtherWeekCourses: true
+        ).normalized()
+
+        #expect(extreme.cornerRadius == TimetableCardStyle.maxCornerRadius)
+        #expect(extreme.cardInset == TimetableCardStyle.minCardInset)
+        #expect(extreme.borderWidth == TimetableCardStyle.maxBorderWidth)
+        #expect(extreme.cardOpacity == TimetableCardStyle.minCardOpacity)
+        #expect(extreme.fontScale == TimetableCardStyle.maxFontScale)
+        #expect(extreme.rowHeight == TimetableCardStyle.minRowHeight)
+        #expect(extreme.wallpaperUpdatedAt == 0)
+        #expect(extreme.wallpaperDim == TimetableCardStyle.maxWallpaperDim)
+        #expect(extreme.wallpaperScaleMode == .fit)
+        #expect(extreme.wallpaperScale == TimetableCardStyle.maxWallpaperScale)
+        #expect(extreme.wallpaperOffsetX == TimetableCardStyle.minWallpaperOffset)
+        #expect(extreme.wallpaperOffsetY == TimetableCardStyle.maxWallpaperOffset)
+        #expect(extreme.hasWallpaperTransform)
+        #expect(!extreme.showRoom)
+        #expect(extreme.showGridLines)
+        #expect(extreme.showOtherWeekCourses)
+
+        // One-tap wallpaper transform reset restores crop/1.0/0/0 while keeping other style properties
+        let reset = extreme.resetWallpaperTransform()
+        #expect(!reset.hasWallpaperTransform)
+        #expect(reset.wallpaperScaleMode == .crop)
+        #expect(reset.wallpaperScale == TimetableCardStyle.defaultWallpaperScale)
+        #expect(reset.wallpaperOffsetX == 0)
+        #expect(reset.wallpaperOffsetY == 0)
+        #expect(reset.showGridLines)
+
+        // Full AppSettings round-trip with custom timetableCardStyle
+        var styled = AppSettings.default
+        styled.timetableCardStyle = TimetableCardStyle(
+            cornerRadius: 8,
+            cardInset: 2.5,
+            borderWidth: 1.0,
+            cardOpacity: 0.72,
+            fontScale: 1.1,
+            rowHeight: 72,
+            wallpaperUpdatedAt: 1_700_000_000_000,
+            wallpaperDim: 0.35,
+            wallpaperScaleMode: .stretch,
+            wallpaperScale: 1.4,
+            wallpaperOffsetX: 0.25,
+            wallpaperOffsetY: -0.3,
+            showRoom: false,
+            showGridLines: true,
+            showOtherWeekCourses: true
+        )
+        let encoded = try MintJSON.encodeToString(styled)
+        let decoded = try MintJSON.decodeFromString(AppSettings.self, from: encoded)
+        #expect(decoded.timetableCardStyle == styled.timetableCardStyle)
+        #expect(decoded.timetableCardStyle.hasWallpaper)
+        #expect(decoded.timetableCardStyle.wallpaperScaleMode == .stretch)
+    }
 }

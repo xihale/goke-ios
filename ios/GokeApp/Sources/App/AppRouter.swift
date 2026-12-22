@@ -68,6 +68,7 @@ enum GokeRoute: Hashable, Sendable {
     case history
     case reliability
     case appearance
+    case timetableStyle
     case preferences
     case reminders
     case about
@@ -373,6 +374,10 @@ public final class AppRouter {
             if let weekStr = queryValue("week"), let week = Int(weekStr), week > 0 {
                 requestedTimetableWeek = week
             }
+            return true
+
+        case "timetable-style", "timetablestyle":
+            setRoutes([.timetableStyle], in: .timetable)
             return true
 
         case "calendar":
