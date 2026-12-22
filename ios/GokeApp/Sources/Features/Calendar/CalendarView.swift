@@ -565,6 +565,11 @@ struct CalendarView: View {
                 } label: {
                     Label("新建日程", systemImage: "calendar.badge.plus")
                 }
+                Button {
+                    router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
+                } label: {
+                    Label("手动添加考试", systemImage: "graduationcap")
+                }
             } label: {
                 Label("添加", systemImage: "plus")
             }

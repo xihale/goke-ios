@@ -443,6 +443,9 @@ struct QuickAddSheet: View {
         today: LocalDate,
         canSubmit: Bool
     ) -> some View {
+        let activeAnchorDate: LocalDate? =
+            hasDate ? Self.localDate(dueDate) : (defaults.dueDate ?? defaults.startDate ?? initialDate)
+
         VStack(alignment: .leading, spacing: GokeSpacing.sm) {
             TextField("新待办", text: $title)
                 .font(.title3.weight(.semibold))
@@ -510,6 +513,30 @@ struct QuickAddSheet: View {
                         .controlSize(.small)
                         .tint(.secondary)
                         .accessibilityLabel("打开详细编辑器")
+
+                        Button {
+                            switchToEventEdit(kind: .NORMAL, anchorDate: activeAnchorDate)
+                        } label: {
+                            Label("新建日程", systemImage: "calendar.badge.plus")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .accessibilityLabel("切换到新建日程")
+
+                        Button {
+                            switchToEventEdit(kind: .EXAM, anchorDate: activeAnchorDate)
+                        } label: {
+                            Label("手动添加考试", systemImage: "graduationcap")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.secondary)
+                        .accessibilityLabel("切换到手动添加考试")
                     }
                     .padding(.vertical, 2)
                 }
@@ -981,6 +1008,15 @@ struct QuickAddSheet: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
             router.present(.batchAdd(lines: lines))
+        }
+    }
+
+    private func switchToEventEdit(kind: EventKind, anchorDate: LocalDate?) {
+        titleFocused = false
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            router.present(.eventEdit(initialDate: anchorDate, initialKind: kind))
         }
     }
 

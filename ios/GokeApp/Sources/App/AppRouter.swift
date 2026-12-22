@@ -46,7 +46,7 @@ enum GokeRoute: Hashable, Sendable {
         initialDate: LocalDate? = nil,
         courseId: String? = nil
     )
-    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil)
+    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
     case jxfw
     case jxfwNotices
     case courseSelection
@@ -84,7 +84,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
         initialDate: LocalDate? = nil,
         courseId: String? = nil
     )
-    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil)
+    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
     case morningTidy
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
@@ -100,8 +100,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "courseEdit:\(courseId ?? "new")"
         case .todoEdit(let taskId, let title, let date, let courseId):
             "todoEdit:\(taskId ?? "new"):\(title ?? ""):\(date?.description ?? ""):\(courseId ?? "")"
-        case .eventEdit(let eventId, let date):
-            "eventEdit:\(eventId ?? "new"):\(date?.description ?? "")"
+        case .eventEdit(let eventId, let date, let initialKind):
+            "eventEdit:\(eventId ?? "new"):\(date?.description ?? ""):\(initialKind.rawValue)"
         case .morningTidy:
             "morningTidy"
         case .rescheduleTask(let taskId):
