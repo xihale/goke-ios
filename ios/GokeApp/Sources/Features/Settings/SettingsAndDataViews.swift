@@ -6,6 +6,9 @@ import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
 #endif
+#if canImport(PhotosUI)
+import PhotosUI
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -205,6 +208,7 @@ public struct AppearanceSettingsView: View {
     public var body: some View {
         Form {
             darkModeSection
+            timetableStyleSection
         }
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
@@ -212,6 +216,26 @@ public struct AppearanceSettingsView: View {
         .gokeDetailScreen(title: "外观")
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
+        }
+    }
+
+    private var timetableStyleSummary: String {
+        let style = settingsStore.settings.timetableCardStyle
+        if style.hasWallpaper {
+            return "自定义壁纸"
+        }
+        return style.isDefault ? "默认" : "已自定义"
+    }
+
+    private var timetableStyleSection: some View {
+        Section {
+            NavigationLink(value: GokeRoute.timetableStyle) {
+                LabeledContent("课表样式", value: timetableStyleSummary)
+            }
+        } header: {
+            Text("课表")
+        } footer: {
+            Text("自定义课表背景图、卡片透明度、圆角、行高与网格显示，并同步至本周课表小组件。")
         }
     }
 
@@ -1117,6 +1141,10 @@ public struct DataManagementView: View {
     @State private var exportJSONURL: URL?
     @State private var exportICSURL: URL?
     @State private var exportXLSXURL: URL?
+    @State private var exportJSONError: String?
+    @State private var exportICSError: String?
+    @State private var exportXLSXError: String?
+    @State private var exportRetryToken: Int = 0
     @State private var isPreparingExports: Bool = false
     @State private var showResetPrefsConfirm: Bool = false
     @State private var pendingDeleteBackup: BackupFileItem?
@@ -1178,10 +1206,16 @@ public struct DataManagementView: View {
             if let file = pendingDeleteBackup {
                 Button("删除「\(file.name)」", role: .destructive) {
                     GokeHaptics.destructiveConfirm()
-                    try? FileManager.default.removeItem(at: file.url)
                     pendingDeleteBackup = nil
-                    reloadBackupFiles()
-                    actions.showToast(message: "已删除本地备份")
+                    do {
+                        try DataExportFileService.deleteBackupFile(at: file.url)
+                        reloadBackupFiles()
+                        actions.showToast(message: "已删除本地备份")
+                    } catch {
+                        container.recordError(source: "DataManagement.DeleteBackup", error: error)
+                        reloadBackupFiles()
+                        actions.showToast(message: "删除本地备份失败：\(error.localizedDescription)")
+                    }
                 }
             }
             Button("取消", role: .cancel) {
@@ -1190,7 +1224,7 @@ public struct DataManagementView: View {
         } message: {
             Text("删除后将无法通过该本地备份恢复数据。")
         }
-        .task(id: container.snapshotRevision) {
+        .task(id: "\(container.snapshotRevision)-\(exportRetryToken)") {
             reloadBackupFiles()
             await prepareExportFiles()
         }
@@ -1241,6 +1275,12 @@ public struct DataManagementView: View {
                     Label("导出 Excel (.xlsx)", systemImage: "tablecells")
                         .foregroundStyle(.primary)
                 }
+            } else if let xlsxError = exportXLSXError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出 Excel (.xlsx)",
+                    systemImage: "tablecells",
+                    errorMessage: xlsxError
+                )
             } else {
                 LabeledContent {
                     Text(hasCurrentSemester ? (isPreparingExports ? "准备中..." : "暂无课表数据") : "需先创建学期")
@@ -1257,6 +1297,12 @@ public struct DataManagementView: View {
                     Label("导出日历 (.ics)", systemImage: "calendar.badge.plus")
                         .foregroundStyle(.primary)
                 }
+            } else if let icsError = exportICSError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出日历 (.ics)",
+                    systemImage: "calendar.badge.plus",
+                    errorMessage: icsError
+                )
             } else {
                 LabeledContent {
                     Text(isPreparingExports ? "准备中..." : "暂不可用")
@@ -1273,6 +1319,12 @@ public struct DataManagementView: View {
                     Label("导出备份 (JSON)", systemImage: "doc.badge.arrow.up")
                         .foregroundStyle(.primary)
                 }
+            } else if let jsonError = exportJSONError, !isPreparingExports {
+                exportErrorRow(
+                    title: "导出备份 (JSON)",
+                    systemImage: "doc.badge.arrow.up",
+                    errorMessage: jsonError
+                )
             } else {
                 LabeledContent {
                     Text(isPreparingExports ? "准备中..." : "暂不可用")
@@ -1296,6 +1348,10 @@ public struct DataManagementView: View {
         Section("导入与记录") {
             NavigationLink(value: GokeRoute.importFile()) {
                 Label("导入文件", systemImage: "square.and.arrow.down")
+            }
+
+            NavigationLink(value: GokeRoute.shareImport()) {
+                Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
             }
 
             NavigationLink(value: GokeRoute.trash) {
@@ -1409,9 +1465,37 @@ public struct DataManagementView: View {
         }
     }
 
+    private func exportErrorRow(
+        title: String,
+        systemImage: String,
+        errorMessage: String
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(.primary)
+                Text("准备失败：\(errorMessage)")
+                    .font(.caption)
+                    .foregroundStyle(theme.error)
+                    .lineLimit(3)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("重试") {
+                exportRetryToken += 1
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .disabled(isPreparingExports)
+        }
+        .padding(.vertical, 2)
+    }
+
     private func prepareExportFiles() async {
+        guard !Task.isCancelled else { return }
         isPreparingExports = true
-        defer { isPreparingExports = false }
 
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let today = LocalDate.today().description
@@ -1419,47 +1503,35 @@ public struct DataManagementView: View {
         let liveSnapshot = container.liveSnapshot
         let includeTeacher = settingsStore.settings.showTeacher
 
-        let result: (json: URL?, ics: URL?, xlsx: URL?) = await Task.detached(priority: .userInitiated) {
-            let tempDir = FileManager.default.temporaryDirectory
-            var jsonURL: URL?
-            var icsURL: URL?
-            var xlsxURL: URL?
-
-            let bundle = ExportBundle(exportedAt: nowMillis, snapshot: fullSnapshot)
-            if let encoded = try? BackupCodec.encode(bundle, pretty: true),
-               let data = encoded.data(using: .utf8) {
-                let url = tempDir.appendingPathComponent("goke-backup-\(today).json")
-                if (try? data.write(to: url, options: .atomic)) != nil {
-                    jsonURL = url
-                }
-            }
-
-            let icsText = ICSCodec.write(snapshot: liveSnapshot, nowMillis: nowMillis)
-            if let data = icsText.data(using: .utf8) {
-                let url = tempDir.appendingPathComponent("goke-calendar-\(today).ics")
-                if (try? data.write(to: url, options: .atomic)) != nil {
-                    icsURL = url
-                }
-            }
-
-            if liveSnapshot.currentSemester != nil,
-               let xlsxData = try? TimetableXlsxExporter.write(
-                   snapshot: liveSnapshot,
-                   includeTeacher: includeTeacher
-               ) {
-                let url = tempDir.appendingPathComponent("goke-timetable-\(today).xlsx")
-                if (try? xlsxData.write(to: url, options: .atomic)) != nil {
-                    xlsxURL = url
-                }
-            }
-
-            return (jsonURL, icsURL, xlsxURL)
+        let result = await Task.detached(priority: .userInitiated) {
+            DataExportFileService.prepareExportFiles(
+                fullSnapshot: fullSnapshot,
+                liveSnapshot: liveSnapshot,
+                includeTeacher: includeTeacher,
+                nowMillis: nowMillis,
+                dateStamp: today
+            )
         }.value
 
         guard !Task.isCancelled else { return }
-        exportJSONURL = result.json
-        exportICSURL = result.ics
-        exportXLSXURL = result.xlsx
+        isPreparingExports = false
+
+        exportJSONURL = result.json.url
+        exportICSURL = result.ics.url
+        exportXLSXURL = result.xlsx.url
+        exportJSONError = result.json.errorMessage
+        exportICSError = result.ics.errorMessage
+        exportXLSXError = result.xlsx.errorMessage
+
+        if let jsonErr = result.json.errorMessage {
+            container.recordError(source: "DataManagement.Export.JSON", summary: jsonErr)
+        }
+        if let icsErr = result.ics.errorMessage {
+            container.recordError(source: "DataManagement.Export.ICS", summary: icsErr)
+        }
+        if let xlsxErr = result.xlsx.errorMessage {
+            container.recordError(source: "DataManagement.Export.XLSX", summary: xlsxErr)
+        }
     }
 
     private func createLocalBackupNow() {
@@ -1560,13 +1632,16 @@ private struct ReminderLeadMultiPickerView: View {
 // MARK: - 4. ImportFileView
 
 public struct ImportFileView: View {
-    private enum ParsedPayload {
+    private static let maxImportBytes = 10 * 1024 * 1024
+
+    private enum ParsedPayload: Sendable {
         case backup(ExportBundle, filename: String)
         case ics(IcsCalendar, filename: String, warnings: [String])
         case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
+        case wakeup(WakeUpImport, filename: String, warnings: [String])
     }
 
-    private enum IcsImportMode: String, CaseIterable, Identifiable {
+    private enum IcsImportMode: String, CaseIterable, Identifiable, Sendable {
         case timetable
         case eventsAndTasks
 
@@ -1590,6 +1665,8 @@ public struct ImportFileView: View {
     @State private var parsedPayload: ParsedPayload?
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
+    @State private var applyWakeUpSemesterMetadata: Bool = false
+    @State private var isLoadingFile: Bool = false
     @State private var isImporting: Bool = false
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
@@ -1621,6 +1698,8 @@ public struct ImportFileView: View {
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
                     case .xlsx(let imported, let filename, let warnings, let autoSemester):
                         xlsxSections(imported: imported, filename: filename, warnings: warnings, autoSemester: autoSemester)
+                    case .wakeup(let imported, let filename, let warnings):
+                        wakeupSections(imported: imported, filename: filename, warnings: warnings)
                     }
                 }
             }
@@ -1628,11 +1707,13 @@ public struct ImportFileView: View {
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .overlay {
-            if parsedPayload == nil && errorMessage == nil {
+            if isLoadingFile {
+                ProgressView("正在解析文件...")
+            } else if parsedPayload == nil && errorMessage == nil {
                 ContentUnavailableView {
                     Label("导入文件", systemImage: "square.and.arrow.down")
                 } description: {
-                    Text("支持 JSON 备份、ICS 日历与 Excel 课表")
+                    Text("支持 .xlsx、.wakeup_schedule、.ics、JSON 备份及课表分享链接")
                 } actions: {
                     Button("选择文件") {
                         showFileImporter = true
@@ -1658,7 +1739,9 @@ public struct ImportFileView: View {
                 .json,
                 UTType(filenameExtension: "ics") ?? .calendarEvent,
                 UTType(filenameExtension: "xlsx") ?? .data,
+                UTType(filenameExtension: "wakeup_schedule") ?? .data,
                 .plainText,
+                .data,
             ],
             allowsMultipleSelection: false
         ) { result in
@@ -1896,6 +1979,97 @@ public struct ImportFileView: View {
         }
     }
 
+    @ViewBuilder
+    private func wakeupSections(imported: WakeUpImport, filename: String, warnings: [String]) -> some View {
+        Section("文件信息") {
+            LabeledContent("文件名", value: filename)
+            LabeledContent("类型", value: "WakeUp 课表 (.wakeup_schedule)")
+            if let tableName = imported.tableName, !tableName.isEmpty {
+                LabeledContent("课表名称", value: tableName)
+            }
+            if let sem = container.liveSnapshot.currentSemester {
+                LabeledContent("目标学期", value: sem.name)
+            }
+        }
+
+        Section {
+            LabeledContent("解析课程") {
+                Text("\(imported.timetable.courses.count) 门")
+                    .monospacedDigit()
+            }
+            LabeledContent("最大周次") {
+                Text("第 \(imported.timetable.maxWeek) 周")
+                    .monospacedDigit()
+            }
+            if let monday = imported.week1Monday {
+                LabeledContent("建议开学周一", value: monday.description)
+            }
+            if let tw = imported.totalWeeks {
+                LabeledContent("建议总周数") {
+                    Text("\(tw) 周")
+                        .monospacedDigit()
+                }
+            }
+            if !imported.periods.isEmpty {
+                LabeledContent("建议节次时间") {
+                    Text("\(imported.periods.count) 节")
+                        .monospacedDigit()
+                }
+            }
+        } header: {
+            Text("解析统计")
+        } footer: {
+            if !warnings.isEmpty {
+                let preview = warnings.prefix(3).joined(separator: "；")
+                Text("提示 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
+            }
+        }
+
+        if imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty {
+            Section("学期设置") {
+                Toggle("同时更新当前学期的开学日期、周数与节次时间", isOn: $applyWakeUpSemesterMetadata)
+            }
+        }
+
+        if !imported.timetable.courses.isEmpty {
+            Section("课程预览（前 \(min(imported.timetable.courses.count, 8)) 门）") {
+                ForEach(Array(imported.timetable.courses.prefix(8)), id: \.id) { course in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(course.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        let detail = [
+                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
+                            course.room.isEmpty ? nil : course.room,
+                            course.teacher.isEmpty ? nil : course.teacher,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        Text(detail)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+
+        Section {
+            Button {
+                Task { await commitWakeUpImport(imported) }
+            } label: {
+                HStack {
+                    Text(isImporting ? "正在导入..." : "确认导入")
+                        .font(.body.weight(.semibold))
+                    if isImporting {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isImporting)
+        }
+    }
+
     private func dayLabel(_ dow: Int) -> String {
         switch dow {
         case 1: "一"
@@ -1911,59 +2085,165 @@ public struct ImportFileView: View {
     private func loadFile(at url: URL) {
         errorMessage = nil
         parsedPayload = nil
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if didAccess {
-                url.stopAccessingSecurityScopedResource()
+        applyWakeUpSemesterMetadata = false
+        isLoadingFile = true
+
+        let semester = container.liveSnapshot.currentSemester
+        let maxBytes = Self.maxImportBytes
+
+        Task {
+            let outcome: Result<(ParsedPayload, IcsImportMode?), Error> = await Task.detached(priority: .userInitiated) {
+                let didAccess = url.startAccessingSecurityScopedResource()
+                defer {
+                    if didAccess {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
+
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                   let size = attrs[.size] as? NSNumber,
+                   size.intValue > maxBytes {
+                    return .failure(TimetableShareError("文件过大（超过 10 MB），无法导入。"))
+                }
+
+                let data: Data
+                do {
+                    data = try Data(contentsOf: url)
+                } catch {
+                    return .failure(TimetableShareError("读取文件失败：\(error.localizedDescription)"))
+                }
+                if data.count > maxBytes {
+                    return .failure(TimetableShareError("文件过大（超过 10 MB），无法导入。"))
+                }
+
+                let name = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                let isZipMagic = data.count >= 4
+                    && data[data.startIndex] == 0x50
+                    && data[data.startIndex + 1] == 0x4B
+                    && data[data.startIndex + 2] == 0x03
+                    && data[data.startIndex + 3] == 0x04
+
+                if ext == "xlsx" || isZipMagic {
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let targetSemester = semester ?? Semester.autoCreatedForImport(
+                        week1Monday: LocalDate.today().startOfWeekMonday,
+                        now: now
+                    )
+                    let res = TimetableXlsxImporter.import(data: data, semester: targetSemester, now: now)
+                    if let imported = res.value {
+                        var autoSem: Semester?
+                        if semester == nil {
+                            var created = targetSemester
+                            created.totalWeeks = max(20, imported.maxWeek)
+                            autoSem = created
+                        }
+                        return .success((.xlsx(imported, filename: name, warnings: res.warnings, autoSemester: autoSem), nil))
+                    } else {
+                        return .failure(TimetableShareError("XLSX 课表解析失败：\(res.error ?? "格式不受支持")"))
+                    }
+                }
+
+                let text = String(decoding: data, as: UTF8.self)
+
+                if ext == "wakeup_schedule" || WakeUpImporter.looksLikeWakeUp(text) {
+                    guard let semester else {
+                        return .failure(TimetableShareError("当前没有可用学期，请先创建学期后再导入课表。"))
+                    }
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let res = WakeUpImporter.import(text: text, semester: semester, now: now)
+                    if let imported = res.value {
+                        return .success((.wakeup(imported, filename: name, warnings: res.warnings), nil))
+                    } else {
+                        return .failure(TimetableShareError("WakeUp 课表解析失败：\(res.error ?? "格式不受支持")"))
+                    }
+                }
+
+                if text.contains("BEGIN:VCALENDAR") || ext == "ics" {
+                    let res = ICSCodec.parse(text)
+                    if let cal = res.value {
+                        let mode: IcsImportMode = ICSCodec.looksLikeTimetable(cal) ? .timetable : .eventsAndTasks
+                        return .success((.ics(cal, filename: name, warnings: res.warnings), mode))
+                    } else {
+                        return .failure(TimetableShareError("ICS 文件解析失败：\(res.error ?? "格式不受支持")"))
+                    }
+                }
+
+                do {
+                    let bundle = try BackupCodec.decode(text)
+                    return .success((.backup(bundle, filename: name), nil))
+                } catch {
+                    return .failure(TimetableShareError("无法识别该文件格式：\(error.localizedDescription)"))
+                }
+            }.value
+
+            isLoadingFile = false
+            switch outcome {
+            case .success(let (payload, mode)):
+                parsedPayload = payload
+                if let mode {
+                    icsMode = mode
+                }
+            case .failure(let err):
+                errorMessage = err.localizedDescription
             }
         }
-        do {
-            let data = try Data(contentsOf: url)
-            let name = url.lastPathComponent
-            let ext = url.pathExtension.lowercased()
-            let isZipMagic = data.count >= 4
-                && data[data.startIndex] == 0x50
-                && data[data.startIndex + 1] == 0x4B
-                && data[data.startIndex + 2] == 0x03
-                && data[data.startIndex + 3] == 0x04
+    }
 
-            if ext == "xlsx" || isZipMagic {
-                let now = Int64(Date().timeIntervalSince1970 * 1000)
-                let existingSemester = container.liveSnapshot.currentSemester
-                let targetSemester = existingSemester ?? Semester.autoCreatedForImport(
-                    week1Monday: LocalDate.today().startOfWeekMonday,
-                    now: now
-                )
-                let res = TimetableXlsxImporter.import(data: data, semester: targetSemester, now: now)
-                if let imported = res.value {
-                    var autoSem: Semester?
-                    if existingSemester == nil {
-                        var created = targetSemester
-                        created.totalWeeks = max(20, imported.maxWeek)
-                        autoSem = created
-                    }
-                    parsedPayload = .xlsx(imported, filename: name, warnings: res.warnings, autoSemester: autoSem)
-                } else {
-                    errorMessage = "XLSX 课表解析失败：\(res.error ?? "格式不受支持")"
-                }
-                return
-            }
+    private func commitWakeUpImport(_ imported: WakeUpImport) async {
+        guard let semester = container.liveSnapshot.currentSemester else {
+            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
+            return
+        }
+        isImporting = true
+        defer { isImporting = false }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
 
-            let text = String(decoding: data, as: UTF8.self)
-            if text.contains("BEGIN:VCALENDAR") || ext == "ics" {
-                let res = ICSCodec.parse(text)
-                if let cal = res.value {
-                    parsedPayload = .ics(cal, filename: name, warnings: res.warnings)
-                    icsMode = ICSCodec.looksLikeTimetable(cal) ? .timetable : .eventsAndTasks
-                } else {
-                    errorMessage = "ICS 文件解析失败：\(res.error ?? "格式不受支持")"
-                }
-            } else {
-                let bundle = try BackupCodec.decode(text)
-                parsedPayload = .backup(bundle, filename: name)
+        var changes: [Change] = []
+        if applyWakeUpSemesterMetadata {
+            var updatedSem = semester
+            var changed = false
+            if let monday = imported.week1Monday, monday != updatedSem.week1Monday {
+                updatedSem.week1Monday = monday
+                changed = true
             }
-        } catch {
-            errorMessage = "读取文件失败：\(error.localizedDescription)"
+            if let tw = imported.totalWeeks, tw != updatedSem.totalWeeks {
+                updatedSem.totalWeeks = tw
+                changed = true
+            }
+            if !imported.periods.isEmpty, imported.periods != updatedSem.periods {
+                updatedSem.periods = imported.periods
+                changed = true
+            }
+            if changed {
+                updatedSem.updatedAt = now
+                changes.append(.modify(before: .semester(semester), after: .semester(updatedSem)))
+            }
+        }
+
+        let coursePlan = ImportPlanner.planCourses(
+            snapshot: container.snapshot,
+            semester: semester,
+            imported: imported.timetable.courses,
+            now: now,
+            description: "导入 WakeUp 课表（\(imported.timetable.courses.count) 门）",
+            replaceImported: false
+        )
+        changes.append(contentsOf: coursePlan.changes)
+
+        guard !changes.isEmpty else {
+            actions.showToast(message: "课表内容与本地一致，无需变更")
+            dismiss()
+            return
+        }
+        let cs = ChangeSet(
+            description: "导入 WakeUp 课表（\(imported.timetable.courses.count) 门）",
+            source: .IMPORT,
+            createdAt: now,
+            changes: changes
+        )
+        if await actions.commit(cs, label: "已导入 \(imported.timetable.courses.count) 门课程") {
+            dismiss()
         }
     }
 
@@ -2096,6 +2376,311 @@ public struct ImportFileView: View {
             if await actions.commit(cs) {
                 dismiss()
             }
+        }
+    }
+}
+
+// MARK: - 4b. ShareImportView
+
+/// Imports a shared Goke timetable (`goke.timetable.v1`) via share link, share code, `goke://share/...` deep link, or QR code image.
+public struct ShareImportView: View {
+    public let initialInput: String?
+
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var inputText: String = ""
+    @State private var isFetching: Bool = false
+    @State private var isImporting: Bool = false
+    @State private var errorMessage: String?
+    @State private var fetchedImport: SharedTimetableImport?
+    @State private var fetchedCode: String?
+    @State private var applySemesterMetadata: Bool = false
+    @State private var didAutoFetchInitial: Bool = false
+    #if canImport(PhotosUI)
+    @State private var selectedQRPhoto: PhotosPickerItem?
+    #endif
+
+    public init(initialInput: String? = nil) {
+        self.initialInput = initialInput
+    }
+
+    public var body: some View {
+        Form {
+            Section {
+                TextField("粘贴 Goke 课表分享链接、分享码或口令", text: $inputText, axis: .vertical)
+                    .lineLimit(2...4)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+
+                HStack(spacing: 12) {
+                    #if canImport(UIKit)
+                    Button {
+                        if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !clip.isEmpty {
+                            inputText = clip
+                            errorMessage = nil
+                        } else {
+                            actions.showToast(message: "剪贴板为空")
+                        }
+                    } label: {
+                        Label("粘贴", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    #endif
+
+                    #if canImport(PhotosUI)
+                    PhotosPicker(selection: $selectedQRPhoto, matching: .images) {
+                        Label("识别二维码图片", systemImage: "qrcode.viewfinder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    #endif
+                }
+
+                Button {
+                    Task { await fetchShare() }
+                } label: {
+                    HStack {
+                        Text(isFetching ? "正在获取课表..." : "获取课表")
+                            .font(.body.weight(.semibold))
+                        if isFetching {
+                            Spacer()
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                .disabled(isFetching || inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } header: {
+                Text("分享链接 / 分享码")
+            } footer: {
+                Text("支持 goke.xeed.ink 分享链接、6-12 位分享码、goke:// 链接以及包含分享二维码的截图。")
+            }
+
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(theme.error)
+                }
+            }
+
+            if let imported = fetchedImport {
+                Section("分享信息") {
+                    if !imported.name.isEmpty {
+                        LabeledContent("分享名称", value: imported.name)
+                    }
+                    if let code = fetchedCode, !code.isEmpty {
+                        LabeledContent("分享码", value: code)
+                    }
+                    if !imported.semesterName.isEmpty {
+                        LabeledContent("来源学期", value: imported.semesterName)
+                    }
+                    if let sem = container.liveSnapshot.currentSemester {
+                        LabeledContent("目标学期", value: sem.name)
+                    }
+                }
+
+                Section {
+                    LabeledContent("课程数量") {
+                        Text("\(imported.courses.count) 门")
+                            .monospacedDigit()
+                    }
+                    if !imported.exceptions.isEmpty {
+                        LabeledContent("调停课记录") {
+                            Text("\(imported.exceptions.count) 条")
+                                .monospacedDigit()
+                        }
+                    }
+                    LabeledContent("最大周次") {
+                        Text("第 \(imported.maxWeek) 周")
+                            .monospacedDigit()
+                    }
+                    if let monday = imported.week1Monday {
+                        LabeledContent("来源开学周一", value: monday.description)
+                    }
+                } header: {
+                    Text("解析统计")
+                } footer: {
+                    if !imported.warnings.isEmpty {
+                        let preview = imported.warnings.prefix(3).joined(separator: "；")
+                        Text("提示 \(imported.warnings.count) 条：\(preview)\(imported.warnings.count > 3 ? "…" : "")")
+                    }
+                }
+
+                if imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty {
+                    Section("学期设置") {
+                        Toggle("同时更新当前学期的开学日期、周数与节次时间", isOn: $applySemesterMetadata)
+                    }
+                }
+
+                if !imported.courses.isEmpty {
+                    Section("课程预览（前 \(min(imported.courses.count, 8)) 门）") {
+                        ForEach(Array(imported.courses.prefix(8)), id: \.id) { course in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(course.name)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                let detail = [
+                                    "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
+                                    course.room.isEmpty ? nil : course.room,
+                                    course.teacher.isEmpty ? nil : course.teacher,
+                                ].compactMap { $0 }.joined(separator: " · ")
+                                Text(detail)
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await commitShareImport(imported) }
+                    } label: {
+                        HStack {
+                            Text(isImporting ? "正在导入..." : "确认导入")
+                                .font(.body.weight(.semibold))
+                            if isImporting {
+                                Spacer()
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isImporting)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .gokeDetailScreen(title: "分享链接导入")
+        #if canImport(PhotosUI)
+        .onChange(of: selectedQRPhoto) { _, newItem in
+            guard let newItem else { return }
+            Task { await decodeQRPhoto(newItem) }
+        }
+        #endif
+        .task {
+            if !didAutoFetchInitial, let initial = initialInput?.trimmingCharacters(in: .whitespacesAndNewlines), !initial.isEmpty {
+                didAutoFetchInitial = true
+                inputText = initial
+                await fetchShare()
+            }
+        }
+    }
+
+    private func dayLabel(_ dow: Int) -> String {
+        switch dow {
+        case 1: "一"
+        case 2: "二"
+        case 3: "三"
+        case 4: "四"
+        case 5: "五"
+        case 6: "六"
+        default: "日"
+        }
+    }
+
+    #if canImport(PhotosUI)
+    private func decodeQRPhoto(_ item: PhotosPickerItem) async {
+        errorMessage = nil
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                errorMessage = "无法读取所选图片。"
+                return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                TimetableQRCodeDecoder.decodeFirstQRString(from: data)
+            }.value
+            selectedQRPhoto = nil
+            guard let decoded, !decoded.isEmpty else {
+                errorMessage = "未在图片中识别到二维码。"
+                return
+            }
+            inputText = decoded
+            await fetchShare()
+        } catch {
+            selectedQRPhoto = nil
+            errorMessage = "读取二维码图片失败：\(error.localizedDescription)"
+        }
+    }
+    #endif
+
+    private func fetchShare() async {
+        errorMessage = nil
+        fetchedImport = nil
+        fetchedCode = nil
+
+        guard let semester = container.liveSnapshot.currentSemester else {
+            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
+            return
+        }
+
+        let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = TimetableShareClient.parseShareInput(trimmed) else {
+            errorMessage = "未识别到有效的 Goke 课表分享链接或分享码。"
+            return
+        }
+
+        let configured = TimetableShareStorage.loadCustomServerURL()
+        guard let allowedServer = TimetableShareClient.resolveAllowedServer(
+            parsedServerURL: parsed.serverURL,
+            configuredServerURL: configured.isEmpty ? nil : configured
+        ) else {
+            errorMessage = "该分享链接指向未受信任的服务器；如需使用自建服务，请先在「导出与分享」中配置自定义服务器地址。"
+            return
+        }
+
+        isFetching = true
+        defer { isFetching = false }
+
+        do {
+            let client = try TimetableShareClient(baseURL: allowedServer)
+            let payload = try await client.getShare(code: parsed.code)
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let converted = await Task.detached(priority: .userInitiated) {
+                SharedTimetable.toImport(payload: payload, semester: semester, now: now)
+            }.value
+            if let imported = converted.value {
+                fetchedImport = imported
+                fetchedCode = payload.code ?? parsed.code
+            } else {
+                errorMessage = "课表数据解析失败：\(converted.error ?? "格式不受支持")"
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func commitShareImport(_ imported: SharedTimetableImport) async {
+        guard let semester = container.liveSnapshot.currentSemester else {
+            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
+            return
+        }
+        isImporting = true
+        defer { isImporting = false }
+
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let cs = SharedTimetable.planImport(
+            snapshot: container.snapshot,
+            semester: semester,
+            imported: imported,
+            now: now,
+            applySemesterMetadata: applySemesterMetadata,
+            replaceImported: false
+        )
+        guard !cs.isEmpty else {
+            actions.showToast(message: "课表内容与本地一致，无需变更")
+            dismiss()
+            return
+        }
+        if await actions.commit(cs, label: "已导入 \(imported.courses.count) 门课程") {
+            dismiss()
         }
     }
 }
@@ -2562,8 +3147,56 @@ public struct ReliabilityView: View {
     @State private var eventKitAuth: EventKitAuthorizationState = .notDetermined
     @State private var liveActivitiesEnabled: Bool = false
     @State private var activeLiveCourseId: String?
-    @State private var bgRefreshUnavailableReason: String?
-    @State private var bgRefreshSubmitDenied: Bool = false
+    private enum BackgroundRefreshDiagnosticState: Equatable {
+        case available
+        case denied
+        case restricted
+        case taskNotPermitted
+        case unknown
+
+        var detail: String {
+            switch self {
+            case .available:
+                "已开启 · 支持课前提醒续期与小组件校准"
+            case .denied:
+                "已关闭，请在「设置 → 通用 → 后台 App 刷新」中为 Goke 开启"
+            case .restricted:
+                "当前受低电量模式或系统策略限制，关闭低电量模式或检查「屏幕使用时间」后可恢复"
+            case .taskNotPermitted:
+                "系统拒绝了后台任务提交（常见于自签重签权限受限或低电量模式）。前台打开、课前本地通知和小组件时间线仍可正常使用。"
+            case .unknown:
+                "状态未知，请在系统设置中检查"
+            }
+        }
+
+        var statusText: String {
+            switch self {
+            case .available: "正常"
+            case .denied: "未开启"
+            case .restricted: "受限"
+            case .taskNotPermitted: "自签受限"
+            case .unknown: "未知"
+            }
+        }
+
+        var status: DiagnosticStatus {
+            switch self {
+            case .available: .ok
+            case .denied, .restricted, .unknown: .warning
+            case .taskNotPermitted: .neutral
+            }
+        }
+
+        var actionTitle: String? {
+            switch self {
+            case .available: "重新提交"
+            case .denied, .unknown: "去设置"
+            case .restricted, .taskNotPermitted: nil
+            }
+        }
+    }
+
+    @State private var bgRefreshState: BackgroundRefreshDiagnosticState = .available
     @State private var plannedReminderCount: Int = 0
     @State private var widgetSnapshotMillis: Int64?
     @State private var showDiagnosticSheet: Bool = false
@@ -2592,7 +3225,15 @@ public struct ReliabilityView: View {
             await runDiagnostics()
         }
         .task {
+            if container.bootstrapError != nil {
+                showAdvancedDiagnostics = true
+            }
             await runDiagnostics()
+        }
+        .onChange(of: container.bootstrapError) { _, newError in
+            if newError != nil {
+                showAdvancedDiagnostics = true
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -2618,21 +3259,48 @@ public struct ReliabilityView: View {
     }
 
     private var summarySection: some View {
-        let bgRefreshHealthy = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
-        let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && container.bootstrapError == nil
+        let bgRefreshHealthy = bgRefreshState == .available
+        let bootstrapError = container.bootstrapError
+        let hasBootstrapError = bootstrapError != nil
+        let healthy = reminderAuth.isAuthorized && bgRefreshHealthy && container.isBootstrapped && !hasBootstrapError
+        let iconName = healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+        let iconColor = healthy ? theme.success : (hasBootstrapError ? theme.error : theme.modified)
+        let titleText = healthy
+            ? "核心服务运行正常"
+            : (hasBootstrapError ? "本地数据库加载失败" : "部分权限待开启")
+        let subtitleText = healthy
+            ? "已就绪"
+            : (bootstrapError ?? "请检查下方未授权项")
+
         return Section {
             HStack(spacing: 14) {
-                Image(systemName: healthy ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                Image(systemName: iconName)
                     .font(.title2)
-                    .foregroundStyle(healthy ? theme.success : theme.modified)
+                    .foregroundStyle(iconColor)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(healthy ? "核心服务运行正常" : "部分权限待开启")
+                    Text(titleText)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text(healthy ? "已就绪" : "请检查下方未授权项")
+                    Text(subtitleText)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+
+                if hasBootstrapError {
+                    Spacer(minLength: 8)
+                    Button(container.isBootstrapping ? "重试中..." : "重试") {
+                        Task {
+                            await container.retryBootstrap()
+                            await runDiagnostics()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.error)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(container.isBootstrapping)
                 }
             }
             .padding(.vertical, 4)
@@ -2728,39 +3396,27 @@ public struct ReliabilityView: View {
                 }
             }
 
-            let bgOk = bgRefreshUnavailableReason == nil && !bgRefreshSubmitDenied
-            let bgDetail: String = if let reason = bgRefreshUnavailableReason {
-                reason
-            } else if bgRefreshSubmitDenied {
-                "系统拒绝提交后台任务（请检查后台刷新、低电量模式或自签权限）"
-            } else {
-                "已开启 · 支持课前提醒续期与小组件校准"
-            }
-            let bgStatusText: String = if bgRefreshUnavailableReason != nil {
-                "未开启"
-            } else if bgRefreshSubmitDenied {
-                "未授权"
-            } else {
-                "正常"
-            }
             diagnosticRow(
                 title: "后台 App 刷新",
-                detail: bgDetail,
-                statusText: bgStatusText,
-                status: bgOk ? .ok : .warning,
-                actionTitle: bgOk ? "重新提交" : "去设置"
+                detail: bgRefreshState.detail,
+                statusText: bgRefreshState.statusText,
+                status: bgRefreshState.status,
+                actionTitle: bgRefreshState.actionTitle
             ) {
-                if bgOk {
+                switch bgRefreshState {
+                case .available:
                     container.scheduleBackgroundRefresh()
                     Task {
                         try? await Task.sleep(for: .milliseconds(300))
                         await runDiagnostics()
                         actions.showToast(
-                            message: bgRefreshSubmitDenied ? "系统拒绝提交后台任务" : "已重新提交后台刷新"
+                            message: bgRefreshState == .taskNotPermitted ? "系统拒绝提交后台任务" : "已重新提交后台刷新"
                         )
                     }
-                } else {
+                case .denied, .unknown:
                     SettingsUIHelpers.openAppSettings()
+                case .restricted, .taskNotPermitted:
+                    break
                 }
             }
         }
@@ -2778,17 +3434,22 @@ public struct ReliabilityView: View {
                     status: container.appGroup.isAppGroupAvailable ? .ok : .warning,
                     actionTitle: "刷新快照"
                 ) {
-                    try? container.appGroup.writeWidgetSnapshot(
-                        container.snapshot,
-                        settings: settingsStore.settings,
-                        reloadTimelines: true
-                    )
-                    Task {
-                        await HotWaterStore(keychain: container.keychain, appGroup: container.appGroup)
-                            .syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+                    do {
+                        try container.appGroup.writeWidgetSnapshot(
+                            container.snapshot,
+                            settings: settingsStore.settings,
+                            reloadTimelines: true
+                        )
+                        Task {
+                            await HotWaterStore(keychain: container.keychain, appGroup: container.appGroup)
+                                .syncWidgetSnapshotFromPersistence(reloadTimelines: true)
+                        }
+                        widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
+                        actions.showToast(message: "已刷新小组件快照")
+                    } catch {
+                        container.recordError(source: "Reliability.WidgetSnapshot", error: error)
+                        actions.showToast(message: "刷新小组件快照失败：\(error.localizedDescription)")
                     }
-                    widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
-                    actions.showToast(message: "已刷新小组件快照")
                 }
 
                 diagnosticRow(
@@ -2805,8 +3466,16 @@ public struct ReliabilityView: View {
                     detail: container.bootstrapError ?? "正常 · \(container.liveSnapshot.allRecords().count) 条记录",
                     statusText: container.bootstrapError == nil ? "健康" : "异常",
                     status: container.bootstrapError == nil ? .ok : .error,
-                    actionTitle: nil
-                ) {}
+                    actionTitle: container.bootstrapError == nil
+                        ? nil
+                        : (container.isBootstrapping ? "重试中..." : "重试")
+                ) {
+                    guard !container.isBootstrapping else { return }
+                    Task {
+                        await container.retryBootstrap()
+                        await runDiagnostics()
+                    }
+                }
             }
         }
     }
@@ -3022,21 +3691,21 @@ public struct ReliabilityView: View {
         eventKitAuth = await container.eventKitBridge.authorizationStatus()
         liveActivitiesEnabled = await container.liveActivityManager.areActivitiesEnabled()
         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+        let submitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         #if canImport(UIKit)
         switch UIApplication.shared.backgroundRefreshStatus {
         case .available:
-            bgRefreshUnavailableReason = nil
+            bgRefreshState = submitDenied ? .taskNotPermitted : .available
         case .denied:
-            bgRefreshUnavailableReason = "已关闭，请在「设置 → 通用 → 后台 App 刷新」中为 Goke 开启"
+            bgRefreshState = .denied
         case .restricted:
-            bgRefreshUnavailableReason = "受低电量模式或系统策略限制"
+            bgRefreshState = .restricted
         @unknown default:
-            bgRefreshUnavailableReason = "状态未知，请在系统设置中检查"
+            bgRefreshState = .unknown
         }
         #else
-        bgRefreshUnavailableReason = nil
+        bgRefreshState = submitDenied ? .taskNotPermitted : .available
         #endif
-        bgRefreshSubmitDenied = await container.backgroundOrchestrator.isLastSubmissionDenied
         plannedReminderCount = container.reminderScheduler.planReminders(
             snapshot: container.snapshot,
             settings: settingsStore.settings

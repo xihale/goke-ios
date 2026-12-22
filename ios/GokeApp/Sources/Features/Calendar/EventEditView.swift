@@ -10,6 +10,7 @@ import GokeShared
 public struct EventEditView: View {
     public let eventId: String?
     public let initialDate: LocalDate?
+    public let initialKind: EventKind
     public let isSheet: Bool
 
     @Environment(AppContainer.self) private var container
@@ -56,11 +57,14 @@ public struct EventEditView: View {
     public init(
         eventId: String? = nil,
         initialDate: LocalDate? = nil,
+        initialKind: EventKind = .NORMAL,
         isSheet: Bool = false
     ) {
         self.eventId = eventId
         self.initialDate = initialDate
+        self.initialKind = initialKind
         self.isSheet = isSheet
+        self._kind = State(initialValue: initialKind)
     }
 
     private var existingEvent: Event? {
@@ -72,7 +76,10 @@ public struct EventEditView: View {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var navTitle: String { existingEvent == nil ? "新建日程" : "编辑日程" }
+    private var navTitle: String {
+        if existingEvent != nil { return "编辑日程" }
+        return kind == .EXAM ? "新建考试" : "新建日程"
+    }
 
     private var signature: String {
         [
@@ -547,6 +554,10 @@ public struct EventEditView: View {
                 }
             }
         } else {
+            kind = initialKind
+            if initialKind == .COUNTDOWN {
+                allDay = true
+            }
             let baseDate = initialDate ?? LocalDate.today()
             let nowTime = LocalDateTime.now().time
             let nextHour = min(22, max(8, nowTime.hour + 1))

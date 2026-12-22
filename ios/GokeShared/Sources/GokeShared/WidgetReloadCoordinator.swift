@@ -10,6 +10,7 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
     case nextClass = "app.goke.widget.nextClass"
     case weeklyTimetable = "app.goke.widget.weeklyTimetable"
     case todoChecklist = "app.goke.widget.todoChecklist"
+    case examCountdown = "app.goke.widget.examCountdown"
     case hotWater = "app.goke.widget.hotWater"
 
     /// All schedule/task widgets backed by `widget-snapshot.json`.
@@ -18,12 +19,14 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
         .nextClass,
         .weeklyTimetable,
         .todoChecklist,
+        .examCountdown,
     ]
 
     /// Widgets affected by non-course-linked task mutations.
     public static let taskKinds: Set<GokeWidgetKind> = [
         .today,
         .todoChecklist,
+        .examCountdown,
     ]
 
     /// Widgets affected by course-linked task mutations.
@@ -31,6 +34,7 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
         .today,
         .todoChecklist,
         .nextClass,
+        .examCountdown,
     ]
 }
 

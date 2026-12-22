@@ -441,7 +441,8 @@ public struct UnavailableRepairAdapter: RepairAdapter, Sendable {
         RepairError(CampusAdapterErrorMessages.unsupported, kind: .unsupported)
     }
 
-    public func login(username: String, password: String) async throws {
+    public func login(username: String, password: String, allowCleartextLogin: Bool) async throws {
+        _ = allowCleartextLogin
         throw unsupported()
     }
 

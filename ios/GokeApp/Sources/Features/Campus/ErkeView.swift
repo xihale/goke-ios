@@ -234,14 +234,24 @@ public struct ErkeView: View {
 
     private func errorBannerSection(_ message: String) -> some View {
         Section {
-            Label {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.error)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(theme.error)
+            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                Label {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.error)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(theme.error)
+                }
+                Button("重试") {
+                    Task { await refreshCurrentSegment(allowInteractiveLogin: true) }
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .disabled(state.phase == .loading || isLoadingSquare)
             }
+            .padding(.vertical, 2)
         }
         .listRowBackground(theme.errorContainer)
     }
@@ -755,7 +765,7 @@ public struct ErkeView: View {
                 await refreshDashboardAndMyActivities()
             } catch {
                 if !hasData {
-                    errorMessage = error.localizedDescription
+                    errorMessage = CampusHelpers.campusErrorMessage(error)
                 }
             }
         }
@@ -774,7 +784,7 @@ public struct ErkeView: View {
                     await container.saveErkeCredentials(account: account, password: password, token: token)
                     isAuthenticatedSession = true
                 } catch {
-                    errorMessage = error.localizedDescription
+                    errorMessage = CampusHelpers.campusErrorMessage(error)
                     if allowInteractiveLogin { showLoginSheet = true }
                     return
                 }
@@ -827,12 +837,12 @@ public struct ErkeView: View {
                 await refreshDashboardAndMyActivities()
             } else {
                 state.phase = .error
-                errorMessage = err.localizedDescription
+                errorMessage = CampusHelpers.campusErrorMessage(err)
                 showLoginSheet = true
             }
         } catch {
             state.phase = .error
-            errorMessage = error.localizedDescription
+            errorMessage = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -851,7 +861,7 @@ public struct ErkeView: View {
             state.myActivitiesTotal = max(state.myActivitiesTotal, page.total)
             persistState(state)
         } catch {
-            actions.showToast(message: "加载更多失败：\(error.localizedDescription)")
+            actions.showToast(message: "加载更多失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 
@@ -930,14 +940,14 @@ public struct ErkeView: View {
                 if await trySilentRelogin() {
                     continue
                 } else {
-                    errorMessage = err.localizedDescription
+                    errorMessage = CampusHelpers.campusErrorMessage(err)
                     showLoginSheet = true
                     break
                 }
             } catch is CancellationError {
                 break
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = CampusHelpers.campusErrorMessage(error)
                 break
             }
         }
@@ -1083,7 +1093,7 @@ private struct ErkeLoginSheet: View {
             onSuccess()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            errorText = CampusHelpers.campusErrorMessage(error)
         }
     }
 }
@@ -1283,7 +1293,7 @@ private struct ErkeActivityDetailSheet: View {
         do {
             detail = try await container.erkeClient.fetchActivityDetail(activityId: activity.id)
         } catch {
-            loadError = error.localizedDescription
+            loadError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -1296,7 +1306,7 @@ private struct ErkeActivityDetailSheet: View {
             detail?.isApplied = true
             onApplied()
         } catch {
-            actions.showToast(message: "报名失败：\(error.localizedDescription)")
+            actions.showToast(message: "报名失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 

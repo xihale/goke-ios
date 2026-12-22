@@ -58,7 +58,8 @@ struct CourseEditPlannerTests {
         colorIndex: Int? = nil,
         kind: EventKind? = nil,
         note: String? = nil,
-        syncOther: Bool = false
+        syncOther: Bool = false,
+        weeks: Set<Int>? = nil
     ) -> SingleCoursePatch {
         SingleCoursePatch(
             name: name ?? c.name,
@@ -75,7 +76,8 @@ struct CourseEditPlannerTests {
             note: note ?? c.note,
             startTime: c.startTime,
             endTime: c.endTime,
-            syncNameColorToOtherSlots: syncOther
+            syncNameColorToOtherSlots: syncOther,
+            weeks: weeks
         )
     }
 
@@ -255,5 +257,119 @@ struct CourseEditPlannerTests {
         #expect(!CourseNotes.isWeekLine("带计算器"))
         #expect(CourseNotes.isCurrentWeekLine("第1-3周：导论", week: 2))
         #expect(!CourseNotes.isCurrentWeekLine("第1-3周：导论", week: 4))
+    }
+
+    @Test("Editing allSimilar updates week set atomically and migrates tasks and exceptions")
+    func editAllSimilarUpdatesWeekSetAtomicallyAndMigratesTasksAndExceptions() throws {
+        let seg1 = baseCourse(id: "c1", room: "教1-101", weeks: Set(1...8), source: .IMPORT)
+        let seg2 = baseCourse(id: "c2", room: "教2-202", weeks: Set(9...16), source: .MANUAL)
+        let exKept = CourseException(id: "ex-kept", courseId: seg2.id, week: 10, type: .CANCEL)
+        let exDropped = CourseException(id: "ex-drop", courseId: seg2.id, week: 15, type: .CANCEL)
+        let taskKept = GokeTask(id: "t-kept", title: "第10周作业").withCourseLink(courseId: seg2.id, courseWeek: 10)
+        let taskGeneral = GokeTask(id: "t-gen", title: "课程总作业").withCourseLink(courseId: seg2.id, courseWeek: nil)
+        let snap = AppSnapshot(
+            semesters: [sem],
+            courses: [seg1, seg2],
+            exceptions: [exKept, exDropped],
+            tasks: [taskKept, taskGeneral]
+        )
+
+        let desiredWeeks = Set(1...12).union([18])
+        let changes = CourseEditPlanner.planSave(
+            snapshot: snap,
+            targetId: seg1.id,
+            focusWeek: 4,
+            scope: .allSimilar,
+            patch: patchOf(seg1, room: "教3-303", weeks: desiredWeeks),
+            idGenerator: makeSeqIds(prefix: "wk")
+        )
+        let after = snap.applying(ChangeSet(id: "cs-wk", changes: changes), at: 1000)
+
+        let liveCourses = after.courses.filter { $0.deletedAt == nil }
+        #expect(liveCourses.count == 1)
+        let merged = try #require(liveCourses.first)
+        #expect(merged.id == seg1.id)
+        #expect(merged.room == "教3-303")
+        #expect(merged.weeks == desiredWeeks)
+        #expect(merged.userModified)
+
+        let liveExceptions = after.exceptions.filter { $0.deletedAt == nil }
+        #expect(liveExceptions.count == 1)
+        #expect(liveExceptions[0].id == "ex-kept")
+        #expect(liveExceptions[0].courseId == seg1.id)
+
+        let tKept = try #require(after.tasks.first(where: { $0.id == "t-kept" }))
+        let tGen = try #require(after.tasks.first(where: { $0.id == "t-gen" }))
+        #expect(tKept.courseId == seg1.id)
+        #expect(tKept.courseWeek == 10)
+        #expect(tGen.courseId == seg1.id)
+    }
+
+    @Test("Custom weeks are ignored on splitting scopes and allowed on single-week courses")
+    func customWeeksIgnoredOnSplittingScopesAndAllowedOnSingleWeekCourse() throws {
+        let multi = baseCourse(id: "c1", weeks: Set(1...8))
+        let snapMulti = AppSnapshot(semesters: [sem], courses: [multi])
+
+        let splitChanges = CourseEditPlanner.planSave(
+            snapshot: snapMulti,
+            targetId: multi.id,
+            focusWeek: 3,
+            scope: .thisWeek,
+            patch: patchOf(multi, room: "教9-901", weeks: Set(1...16)),
+            idGenerator: makeSeqIds(prefix: "sp")
+        )
+        let afterSplit = snapMulti.applying(ChangeSet(id: "cs-sp", changes: splitChanges), at: 1000)
+        let liveMulti = afterSplit.courses.filter { $0.deletedAt == nil }
+        #expect(liveMulti.count == 2)
+        #expect(liveMulti.first(where: { $0.id == multi.id })?.weeks == Set(1...8).subtracting([3]))
+        #expect(liveMulti.first(where: { $0.id == "sp-1" })?.weeks == [3])
+
+        let emptyChanges = CourseEditPlanner.planSave(
+            snapshot: snapMulti,
+            targetId: multi.id,
+            focusWeek: 3,
+            scope: .allSimilar,
+            patch: patchOf(multi, weeks: [])
+        )
+        #expect(emptyChanges.isEmpty)
+
+        let single = baseCourse(id: "s1", weeks: [5])
+        let snapSingle = AppSnapshot(semesters: [sem], courses: [single])
+        let expandChanges = CourseEditPlanner.planSave(
+            snapshot: snapSingle,
+            targetId: single.id,
+            focusWeek: 5,
+            scope: .thisWeek,
+            patch: patchOf(single, weeks: [5, 6, 7])
+        )
+        let afterExpand = snapSingle.applying(ChangeSet(id: "cs-exp", changes: expandChanges), at: 2000)
+        let liveSingle = afterExpand.courses.filter { $0.deletedAt == nil }
+        #expect(liveSingle.count == 1)
+        #expect(liveSingle[0].id == single.id)
+        #expect(liveSingle[0].weeks == [5, 6, 7])
+    }
+
+    @Test("Custom weeks under allSimilar auto-coalesces with identical non-overlapping course")
+    func editAllSimilarCustomWeeksCoalescesWithIdenticalNonOverlappingCourse() throws {
+        let c1 = baseCourse(id: "c1", room: "教1-101", dow: 1, weeks: [1, 2], source: .IMPORT)
+        let c2 = baseCourse(id: "c2", room: "教1-101", dow: 2, weeks: [5, 6], source: .MANUAL)
+        let taskC2 = GokeTask(id: "t5", title: "第5周作业").withCourseLink(courseId: c2.id, courseWeek: 5)
+        let exC2 = CourseException(id: "ex5", courseId: c2.id, week: 5, type: .CANCEL)
+        let snap = AppSnapshot(semesters: [sem], courses: [c1, c2], exceptions: [exC2], tasks: [taskC2])
+
+        let changes = CourseEditPlanner.planSave(
+            snapshot: snap,
+            targetId: c2.id,
+            focusWeek: 5,
+            scope: .allSimilar,
+            patch: patchOf(c2, dow: 1, weeks: [3, 4, 5])
+        )
+        let after = snap.applying(ChangeSet(id: "cs-coal", changes: changes), at: 1000)
+        let live = after.courses.filter { $0.deletedAt == nil }
+        #expect(live.count == 1)
+        #expect(live[0].id == c1.id)
+        #expect(live[0].weeks == [1, 2, 3, 4, 5])
+        #expect(after.exceptions.first(where: { $0.deletedAt == nil })?.courseId == c1.id)
+        #expect(after.tasks.first(where: { $0.id == "t5" })?.courseId == c1.id)
     }
 }

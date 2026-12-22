@@ -148,6 +148,16 @@ private struct ShareErrorBody: Decodable {
     let message: String?
 }
 
+public struct ParsedShareReference: Sendable, Hashable {
+    public let code: String
+    public let serverURL: String?
+
+    public init(code: String, serverURL: String? = nil) {
+        self.code = code
+        self.serverURL = serverURL
+    }
+}
+
 // MARK: - HTTP Client (`goke.xeed.ink` `/api/v1/share`)
 
 public struct TimetableShareClient: Sendable {
@@ -187,8 +197,124 @@ public struct TimetableShareClient: Sendable {
         return trimmed
     }
 
+    public static func isValidShareCode(_ code: String) -> Bool {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (6...32).contains(trimmed.count) else { return false }
+        return trimmed.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 48 && v <= 57) // 0-9
+                || (v >= 65 && v <= 90) // A-Z
+                || (v >= 97 && v <= 122) // a-z
+                || v == 45 // -
+                || v == 95 // _
+        }
+    }
+
+    /// Parses a Goke share code, share URL (`https://goke.xeed.ink/s/<code>`, `/s/view?code=<code>`,
+    /// `/api/v1/share/<code>`), `goke://share/...` deep link, or pasted share text containing a URL.
+    public static func parseShareInput(_ rawInput: String) -> ParsedShareReference? {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Direct share code
+        if isValidShareCode(trimmed) {
+            return ParsedShareReference(code: trimmed, serverURL: nil)
+        }
+
+        // Extract first http(s):// or goke:// URL using ASCII URL characters so trailing CJK text is not absorbed
+        if let urlString = extractFirstURL(from: trimmed),
+           let parsed = parseShareURL(urlString) {
+            return parsed
+        }
+
+        // Fallback: try treating the whole input as a URL
+        if let parsed = parseShareURL(trimmed) {
+            return parsed
+        }
+
+        return nil
+    }
+
+    /// Resolves the allowed share server URL for a parsed reference.
+    /// Security constraint: only the default `https://goke.xeed.ink` or a user-configured custom server
+    /// validated by `normalizeServerURL` may be contacted. Returns `nil` if the link points to an untrusted host.
+    public static func resolveAllowedServer(
+        parsedServerURL: String?,
+        configuredServerURL: String? = nil
+    ) -> String? {
+        let normalizedConfigured = configuredServerURL.flatMap { normalizeServerURL($0) }
+        let fallback = normalizedConfigured ?? defaultServerURL
+
+        guard let parsedServerURL, !parsedServerURL.isEmpty else {
+            return fallback
+        }
+        guard let normalizedParsed = normalizeServerURL(parsedServerURL) else {
+            return nil
+        }
+
+        let allowedOrigins = Set(
+            [defaultServerURL, normalizedConfigured]
+                .compactMap { $0 }
+                .compactMap { normalizedOrigin($0) }
+        )
+        guard let parsedOrigin = normalizedOrigin(normalizedParsed),
+              allowedOrigins.contains(parsedOrigin)
+        else {
+            return nil
+        }
+        return normalizedParsed
+    }
+
     public func putShare(_ request: PutShareRequest) async throws -> PutShareResponse {
         try await send(method: "PUT", path: "/share", body: request)
+    }
+
+    public func getShare(code: String) async throws -> SharedTimetablePayload {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidShareCode(trimmed) else {
+            throw TimetableShareError("分享码格式不正确")
+        }
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(baseURL)/api/v1/share/\(encoded)")
+        else {
+            throw TimetableShareError("服务器地址不正确")
+        }
+
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "GET"
+        urlRequest.timeoutInterval = 30
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: urlRequest)
+        } catch {
+            throw TimetableShareError("无法连接到服务器：\(error.localizedDescription)")
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw TimetableShareError("服务器返回了无效响应")
+        }
+        if http.statusCode == 404 || http.statusCode == 410 {
+            throw TimetableShareError("分享链接不存在或已过期，请向对方重新获取。", status: http.statusCode)
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let errBody = try? JSONDecoder().decode(ShareErrorBody.self, from: data)
+            let msg = errBody?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw TimetableShareError(
+                (msg?.isEmpty == false ? msg! : "服务器返回 \(http.statusCode)"),
+                status: http.statusCode
+            )
+        }
+        guard !data.isEmpty else {
+            throw TimetableShareError("服务器返回了空响应", status: http.statusCode)
+        }
+        do {
+            return try JSONDecoder().decode(SharedTimetablePayload.self, from: data)
+        } catch {
+            throw TimetableShareError("解析课表分享数据失败：\(error.localizedDescription)", status: http.statusCode)
+        }
     }
 
     public func status(_ request: ShareStatusRequest) async throws -> ShareStatusResponse {
@@ -197,6 +323,106 @@ public struct TimetableShareClient: Sendable {
 
     public func delete(_ request: DeleteShareRequest) async throws -> DeleteShareResponse {
         try await send(method: "DELETE", path: "/share", body: request)
+    }
+
+    private static func extractFirstURL(from text: String) -> String? {
+        let pattern = "(?:https?|goke)://[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]+"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              let swiftRange = Range(match.range, in: text)
+        else {
+            return nil
+        }
+        var found = String(text[swiftRange])
+        while let last = found.last, ".,;:!?)]}>".contains(last) {
+            found.removeLast()
+        }
+        return found
+    }
+
+    private static func parseShareURL(_ rawURL: String) -> ParsedShareReference? {
+        guard let comps = URLComponents(string: rawURL),
+              let scheme = comps.scheme?.lowercased()
+        else {
+            return nil
+        }
+
+        func queryValue(_ name: String) -> String? {
+            comps.queryItems?
+                .first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?
+                .value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let segments = comps.path
+            .split(separator: "/")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        if scheme == "goke" {
+            let host = (comps.host ?? "").lowercased()
+            guard host == "share" else { return nil }
+            let server = queryValue("server")
+            if let code = queryValue("code"), isValidShareCode(code) {
+                return ParsedShareReference(code: code, serverURL: server)
+            }
+            if let seg = segments.first, isValidShareCode(seg) {
+                return ParsedShareReference(code: seg, serverURL: server)
+            }
+            return nil
+        }
+
+        guard scheme == "http" || scheme == "https",
+              let host = comps.host, !host.isEmpty
+        else {
+            return nil
+        }
+
+        let origin: String
+        if let port = comps.port {
+            origin = "\(scheme)://\(host):\(port)"
+        } else {
+            origin = "\(scheme)://\(host)"
+        }
+
+        if let code = queryValue("code"), isValidShareCode(code) {
+            return ParsedShareReference(code: code, serverURL: origin)
+        }
+
+        // /s/<code>
+        if segments.count >= 2 && segments[0].lowercased() == "s" && isValidShareCode(segments[1]) {
+            return ParsedShareReference(code: segments[1], serverURL: origin)
+        }
+        // /api/v1/share/<code>
+        if segments.count >= 4
+            && segments[0].lowercased() == "api"
+            && segments[1].lowercased() == "v1"
+            && segments[2].lowercased() == "share"
+            && isValidShareCode(segments[3])
+        {
+            return ParsedShareReference(code: segments[3], serverURL: origin)
+        }
+        // /share/<code>
+        if segments.count >= 2 && segments[0].lowercased() == "share" && isValidShareCode(segments[1]) {
+            return ParsedShareReference(code: segments[1], serverURL: origin)
+        }
+        return nil
+    }
+
+    private static func normalizedOrigin(_ normalizedURL: String) -> String? {
+        guard let comps = URLComponents(string: normalizedURL),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(), !host.isEmpty
+        else {
+            return nil
+        }
+        if let port = comps.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
     }
 
     private func send<Req: Encodable, Res: Decodable>(
@@ -350,5 +576,31 @@ public enum TimetableQRCodeGenerator {
         }
         return image
     }
+    #endif
+}
+
+// MARK: - CoreImage QR Code Decoder
+
+public enum TimetableQRCodeDecoder {
+    #if canImport(UIKit) && canImport(CoreImage)
+    public static func decodeFirstQRString(from imageData: Data) -> String? {
+        guard let ciImage = CIImage(data: imageData) else { return nil }
+        let detector = CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: nil,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        )
+        guard let features = detector?.features(in: ciImage) else { return nil }
+        for feature in features {
+            if let qr = feature as? CIQRCodeFeature,
+               let msg = qr.messageString?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !msg.isEmpty {
+                return msg
+            }
+        }
+        return nil
+    }
+    #else
+    public static func decodeFirstQRString(from imageData: Data) -> String? { nil }
     #endif
 }

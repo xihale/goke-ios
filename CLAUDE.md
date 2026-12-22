@@ -25,5 +25,7 @@
 (cd ios/GokeCore && swift test)
 (cd ios/GokeAdapterLoader && swift test)
 python3 scripts/sync_ios_version.py --check
+python3 -m json.tool altstore.json >/dev/null
+python3 -m py_compile scripts/*.py
 (cd ios && xtool dev build)
 ```

@@ -57,7 +57,7 @@ struct GokeRouteDestinationView: View {
         switch route {
         case .courseDetail(_, let zoomSourceId): zoomSourceId
         case .todoEdit(let taskId?, _, _, _): "todo-\(taskId)"
-        case .eventEdit(let eventId?, _): "event-\(eventId)"
+        case .eventEdit(let eventId?, _, _): "event-\(eventId)"
         default: nil
         }
     }
@@ -86,14 +86,16 @@ struct GokeRouteDestinationView: View {
                 courseId: courseId,
                 isSheet: false
             )
-        case .eventEdit(let eventId, let initialDate):
-            EventEditView(eventId: eventId, initialDate: initialDate, isSheet: false)
+        case .eventEdit(let eventId, let initialDate, let initialKind):
+            EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: false)
         case .jxfw:
             JxfwImportView()
         case .jxfwNotices:
             JxfwNoticesView()
         case .courseSelection:
             CourseSelectionView()
+        case .exams:
+            ExamsView()
         case .grades:
             GradesView()
         case .evaluation(let courseName):
@@ -120,6 +122,8 @@ struct GokeRouteDestinationView: View {
             DataManagementView()
         case .importFile(let url):
             ImportFileView(initialURL: url)
+        case .shareImport(let initialInput):
+            ShareImportView(initialInput: initialInput)
         case .trash:
             TrashView()
         case .history:
@@ -128,6 +132,8 @@ struct GokeRouteDestinationView: View {
             ReliabilityView()
         case .appearance:
             AppearanceSettingsView()
+        case .timetableStyle:
+            TimetableStyleView()
         case .preferences:
             PreferencesSettingsView()
         case .reminders:
@@ -161,8 +167,8 @@ struct GokeSheetContentView: View {
                 isSheet: true
             )
             .gokeSheet(detents: [.large])
-        case .eventEdit(let eventId, let initialDate):
-            EventEditView(eventId: eventId, initialDate: initialDate, isSheet: true)
+        case .eventEdit(let eventId, let initialDate, let initialKind):
+            EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: true)
                 .gokeSheet(detents: [.large])
         case .morningTidy:
             MorningTidySheet()
@@ -172,6 +178,9 @@ struct GokeSheetContentView: View {
                 .gokeSheet(detents: [.medium, .large])
         case .importFile(let url):
             ImportFileSheetHost(url: url)
+                .gokeSheet(detents: [.large])
+        case .shareImport(let initialInput):
+            ShareImportSheetHost(initialInput: initialInput)
                 .gokeSheet(detents: [.large])
         case .timetableExport:
             TimetableExportSheet()
@@ -187,6 +196,24 @@ private struct ImportFileSheetHost: View {
     var body: some View {
         NavigationStack {
             ImportFileView(initialURL: url)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+    }
+}
+
+private struct ShareImportSheetHost: View {
+    let initialInput: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ShareImportView(initialInput: initialInput)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") {

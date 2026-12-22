@@ -62,7 +62,8 @@ struct AttachmentFileStoreTests {
         #expect(pngAtt.mime == "image/png")
         #expect(pngAtt.file.hasSuffix(".png"))
         #expect(pngAtt.isImage)
-        #expect(try Data(contentsOf: AttachmentFileStore.fileURL(for: pngAtt, in: dir)) == pngBytes)
+        let pngURL = try #require(AttachmentFileStore.fileURL(for: pngAtt, in: dir))
+        #expect(try Data(contentsOf: pngURL) == pngBytes)
 
         let jpgBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
         let jpgAtt = try #require(
@@ -75,7 +76,8 @@ struct AttachmentFileStoreTests {
         #expect(jpgAtt.name == "图片.jpg")
         #expect(jpgAtt.mime == "image/jpeg")
         #expect(jpgAtt.file.hasSuffix(".jpg"))
-        #expect(try Data(contentsOf: AttachmentFileStore.fileURL(for: jpgAtt, in: dir)) == jpgBytes)
+        let jpgURL = try #require(AttachmentFileStore.fileURL(for: jpgAtt, in: dir))
+        #expect(try Data(contentsOf: jpgURL) == jpgBytes)
 
         let emptyResult = await AttachmentFileStore.importImageDataAsync(Data(), in: dir)
         #expect(emptyResult == nil)
@@ -102,7 +104,8 @@ struct AttachmentFileStoreTests {
         #expect(att.mime == "application/pdf")
         #expect(att.file.hasSuffix(".pdf"))
         #expect(!att.isImage)
-        #expect(try Data(contentsOf: AttachmentFileStore.fileURL(for: att, in: storageDir)) == payload)
+        let attURL = try #require(AttachmentFileStore.fileURL(for: att, in: storageDir))
+        #expect(try Data(contentsOf: attURL) == payload)
 
         let missingURL = dir.appendingPathComponent("does-not-exist.txt")
         #expect(await AttachmentFileStore.importFileURLAsync(missingURL, in: storageDir) == nil)
@@ -135,7 +138,8 @@ struct AttachmentFileStoreTests {
         #expect(pngAtt.name == "剪贴板图片.png")
         #expect(pngAtt.mime == "image/png")
         #expect(pngAtt.file.hasSuffix(".png"))
-        #expect(try Data(contentsOf: AttachmentFileStore.fileURL(for: pngAtt, in: dir)) == pngPayload)
+        let pngURL = try #require(AttachmentFileStore.fileURL(for: pngAtt, in: dir))
+        #expect(try Data(contentsOf: pngURL) == pngPayload)
 
         let jpegPayload = Data([0xFF, 0xD8, 0xFF, 0xD9])
         let jpegAtt = try #require(
@@ -148,7 +152,8 @@ struct AttachmentFileStoreTests {
         #expect(jpegAtt.name == "剪贴板图片.jpg")
         #expect(jpegAtt.mime == "image/jpeg")
         #expect(jpegAtt.file.hasSuffix(".jpg"))
-        #expect(try Data(contentsOf: AttachmentFileStore.fileURL(for: jpegAtt, in: dir)) == jpegPayload)
+        let jpegURL = try #require(AttachmentFileStore.fileURL(for: jpegAtt, in: dir))
+        #expect(try Data(contentsOf: jpegURL) == jpegPayload)
 
         let noneAtt = await AttachmentFileStore.importEncodedImageAsync(
             in: dir,

@@ -115,8 +115,8 @@ enum TodoAttachmentStore {
         cachedDirectoryURL
     }
 
-    static func fileURL(for attachment: Attachment) -> URL {
-        cachedDirectoryURL.appendingPathComponent(attachment.file)
+    static func fileURL(for attachment: Attachment) -> URL? {
+        AttachmentFileStore.fileURL(for: attachment, in: cachedDirectoryURL)
     }
 
     static func fileExists(for attachment: Attachment) -> Bool {
@@ -142,8 +142,8 @@ enum TodoAttachmentStore {
         if let cached = TodoAttachmentMemoryCache.shared.aspectRatio(for: attachment.file) {
             return cached
         }
-        let url = fileURL(for: attachment)
-        guard FileManager.default.fileExists(atPath: url.path),
+        guard let url = fileURL(for: attachment),
+              FileManager.default.fileExists(atPath: url.path),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
@@ -229,14 +229,14 @@ enum TodoAttachmentStore {
 
     static func delete(_ attachment: Attachment) {
         TodoAttachmentMemoryCache.shared.removeAspectRatio(for: attachment.file)
-        let url = fileURL(for: attachment)
+        guard let url = fileURL(for: attachment) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
     /// Safely saves an attachment image into the user's Photos library via `PHPhotoLibrary`.
     static func saveToPhotoLibrary(_ attachment: Attachment) async -> (ok: Bool, message: String) {
-        let url = fileURL(for: attachment)
-        guard await fileExistsAsync(for: attachment) else {
+        guard let url = fileURL(for: attachment),
+              await fileExistsAsync(for: attachment) else {
             return (false, "图片文件不存在")
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -266,8 +266,8 @@ enum TodoAttachmentStore {
         if let cached = TodoAttachmentMemoryCache.shared.image(forKey: key) {
             return cached
         }
-        let url = fileURL(for: attachment)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let url = fileURL(for: attachment),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
         ]
@@ -498,8 +498,9 @@ struct TodoAttachmentEditorView: View {
                             Label(file.name, systemImage: "doc")
                                 .lineLimit(1)
                             Spacer(minLength: 0)
-                            if existingFiles.contains(file.file) {
-                                ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
+                            if existingFiles.contains(file.file),
+                               let fileURL = TodoAttachmentStore.fileURL(for: file) {
+                                ShareLink(item: fileURL) {
                                     Image(systemName: "square.and.arrow.up")
                                 }
                                 .buttonStyle(.borderless)
@@ -878,9 +879,11 @@ struct TodoImageViewerSheet: View {
                 .accessibilityLabel("重置缩放至 1.0 倍")
             }
         }
-        if let current = currentAttachment, existingImageFiles.contains(current.file) {
+        if let current = currentAttachment,
+           existingImageFiles.contains(current.file),
+           let currentURL = TodoAttachmentStore.fileURL(for: current) {
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: TodoAttachmentStore.fileURL(for: current)) {
+                ShareLink(item: currentURL) {
                     Label("分享", systemImage: "square.and.arrow.up")
                 }
             }
