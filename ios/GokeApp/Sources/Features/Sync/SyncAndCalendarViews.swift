@@ -91,14 +91,30 @@ public struct CalendarSyncView: View {
         Form {
             if let errorMessage {
                 Section {
-                    Label {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Label {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+                        Button("重试") {
+                            Task {
+                                if authState == .fullAccess && syncEnabled {
+                                    await runBidirectionalSync()
+                                } else {
+                                    await reloadEventKitState()
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .disabled(isSyncing || isExportingCourses)
                     }
+                    .padding(.vertical, 2)
                 }
                 .listRowBackground(theme.errorContainer)
             }
@@ -491,7 +507,7 @@ public struct CalendarSyncView: View {
             _ = try await container.eventKitBridge.requestFullAccess()
             await reloadEventKitState()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = CampusErrorPresentation.campusErrorMessage(error)
         }
     }
 
@@ -504,7 +520,7 @@ public struct CalendarSyncView: View {
             persistSelection()
             actions.showToast(message: "已就绪专属「\(created.title)」系统日历")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = CampusErrorPresentation.campusErrorMessage(error)
         }
     }
 
@@ -530,7 +546,7 @@ public struct CalendarSyncView: View {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = CampusErrorPresentation.campusErrorMessage(error)
         }
     }
 
@@ -548,7 +564,7 @@ public struct CalendarSyncView: View {
             linkedCount = await container.eventKitBridge.loadLinks().count
             actions.showToast(message: "已导出 \(count) 节课程到系统日历")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = CampusErrorPresentation.campusErrorMessage(error)
         }
     }
 }
