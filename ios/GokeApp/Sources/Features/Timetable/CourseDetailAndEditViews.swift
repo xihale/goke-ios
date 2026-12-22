@@ -1701,6 +1701,12 @@ struct EditTimetableView: View {
                             }
 
                             Button {
+                                router.push(.shareImport())
+                            } label: {
+                                Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
+                            }
+
+                            Button {
                                 activeSheet = .copySemester(current)
                             } label: {
                                 Label("复制到下学期", systemImage: "doc.on.doc")

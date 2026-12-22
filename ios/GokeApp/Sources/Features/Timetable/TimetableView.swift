@@ -760,6 +760,16 @@ struct TimetableView: View {
                             Label("显示周末", systemImage: "calendar")
                         }
                         Button {
+                            router.push(.importFile())
+                        } label: {
+                            Label("导入课表文件", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            router.push(.shareImport())
+                        } label: {
+                            Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
+                        }
+                        Button {
                             activeSheet = .importShift
                         } label: {
                             Label("导入排班表", systemImage: "person.badge.clock")
@@ -1094,7 +1104,7 @@ struct TimetableView: View {
                     Text("本学期还没有课程")
                         .font(GokeTypography.bodyMedium.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                    Text("点按空白格添加，或从教务/文件导入")
+                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics) / 分享链接导入")
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                 }
@@ -1128,6 +1138,15 @@ struct TimetableView: View {
                     router.push(.importFile())
                 } label: {
                     Label("导入文件", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+
+                Button {
+                    router.push(.shareImport())
+                } label: {
+                    Label("分享导入", systemImage: "link.badge.plus")
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
@@ -1389,13 +1408,15 @@ struct TimetableView: View {
         ContentUnavailableView {
             Label("还没有课表", systemImage: "calendar.day.timeline.left")
         } description: {
-            Text("可登录教务导入、手动新建学期，或从本地文件导入课表")
+            Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics 文件及课表分享链接导入")
         } actions: {
             Button("登录教务") { router.push(.jxfw) }
                 .buttonStyle(.borderedProminent)
             Button("新建学期") { activeSheet = .createSemester }
                 .buttonStyle(.bordered)
             Button("导入文件") { router.push(.importFile()) }
+                .buttonStyle(.bordered)
+            Button("分享链接导入") { router.push(.shareImport()) }
                 .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
