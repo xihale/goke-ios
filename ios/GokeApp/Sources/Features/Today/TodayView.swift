@@ -1573,6 +1573,12 @@ struct TodayView: View {
                 router.present(.eventEdit(initialDate: data.date))
             }
             .buttonStyle(.bordered)
+            if container.liveSnapshot.currentSemester == nil || container.liveSnapshot.courses.isEmpty {
+                Button("导入教务课表") {
+                    router.push(.jxfw)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

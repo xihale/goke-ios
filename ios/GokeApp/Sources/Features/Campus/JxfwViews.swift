@@ -139,6 +139,7 @@ public struct JxfwImportView: View {
     }
 
     @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,6 +149,7 @@ public struct JxfwImportView: View {
     @State private var savedPassword: String = ""
     @State private var rememberCredentials: Bool = true
     @State private var hasSavedCredentials: Bool = false
+    @State private var isAdvancedSyncExpanded: Bool = false
 
     @State private var termCode: String = JxfwParse.currentTerm(today: .today())
     @State private var showCustomTermAlert: Bool = false
@@ -172,6 +174,7 @@ public struct JxfwImportView: View {
     public init() {}
 
     private var currentSemester: Semester? { container.liveSnapshot.currentSemester }
+    private var isFirstRun: Bool { currentSemester == nil && !hasSavedCredentials }
     private var effectivePassword: String {
         if !password.isEmpty { return password }
         return hasSavedCredentials ? savedPassword : ""
@@ -201,30 +204,11 @@ public struct JxfwImportView: View {
                 }
                 .listRowBackground(theme.surface)
             }
-            if currentSemester == nil {
-                Section {
-                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                        Label {
-                            Text("尚未创建学期，请先创建学期后再导入教务课表")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.ink)
-                        } icon: {
-                            Image(systemName: "calendar.badge.exclamationmark")
-                                .foregroundStyle(theme.modified)
-                        }
-                        NavigationLink(value: GokeRoute.editTimetable) {
-                            Text("前往创建学期")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 2)
-                }
-                .listRowBackground(theme.surface)
-            }
             credentialsSection
-            syncConfigSection
+
+            if !isFirstRun {
+                syncConfigSection
+            }
 
             if let progressMessage {
                 Section {
@@ -269,11 +253,18 @@ public struct JxfwImportView: View {
                 .listRowBackground(theme.errorContainer)
             }
 
-            if let plan = pendingPlan {
-                planPreviewSection(plan)
+            if isFirstRun {
+                fetchActionSection
+                if let plan = pendingPlan {
+                    planPreviewSection(plan)
+                }
+                advancedSyncDisclosureSection
+            } else {
+                if let plan = pendingPlan {
+                    planPreviewSection(plan)
+                }
+                fetchActionSection
             }
-
-            fetchActionSection
 
             Section("更多") {
                 NavigationLink(value: GokeRoute.courseSelection) {
@@ -373,65 +364,84 @@ public struct JxfwImportView: View {
         .listRowBackground(theme.surface)
     }
 
+    @ViewBuilder
+    private var syncConfigControls: some View {
+        Picker("同步模式", selection: $syncMode) {
+            ForEach(SyncMode.allCases) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+
+        Picker("学期", selection: $termCode) {
+            ForEach(termOptions, id: \.self) { code in
+                Text(JxfwParse.termLabel(code)).tag(code)
+            }
+        }
+
+        LabeledContent("学期代码") {
+            Button("自定义（\(termCode)）") {
+                customTermInput = termCode
+                showCustomTermAlert = true
+            }
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(theme.accent)
+        }
+
+        if syncMode == .weekly {
+            Stepper(value: $selectedWeek, in: 1...maxWeeks) {
+                LabeledContent("目标周次") {
+                    Text("第 \(selectedWeek) 周")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+            }
+        }
+
+        Toggle("同时同步考试", isOn: $includeExams)
+
+        Toggle(isOn: Binding(
+            get: { container.settingsStore.settings.autoGradeCheckEnabled },
+            set: { enabled in
+                container.settingsStore.update { $0.autoGradeCheckEnabled = enabled }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("考后自动查成绩")
+                    .font(.body)
+                    .foregroundStyle(theme.ink)
+                Text("考试结束 7 天后每日检测未出分科目并提醒")
+                    .font(.caption)
+                    .foregroundStyle(theme.muted)
+            }
+        }
+    }
+
+    private var syncConfigFooterText: String {
+        if let sem = currentSemester {
+            return "写入「\(sem.name)」，保留手动课程"
+        }
+        return "将自动创建「\(JxfwParse.termLabel(termCode))」学期并导入课表"
+    }
+
     private var syncConfigSection: some View {
         Section {
-            Picker("同步模式", selection: $syncMode) {
-                ForEach(SyncMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-
-            Picker("学期", selection: $termCode) {
-                ForEach(termOptions, id: \.self) { code in
-                    Text(JxfwParse.termLabel(code)).tag(code)
-                }
-            }
-
-            LabeledContent("学期代码") {
-                Button("自定义（\(termCode)）") {
-                    customTermInput = termCode
-                    showCustomTermAlert = true
-                }
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(theme.accent)
-            }
-
-            if syncMode == .weekly {
-                Stepper(value: $selectedWeek, in: 1...maxWeeks) {
-                    LabeledContent("目标周次") {
-                        Text("第 \(selectedWeek) 周")
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                    }
-                }
-            }
-
-            Toggle("同时同步考试", isOn: $includeExams)
-
-            Toggle(isOn: Binding(
-                get: { container.settingsStore.settings.autoGradeCheckEnabled },
-                set: { enabled in
-                    container.settingsStore.update { $0.autoGradeCheckEnabled = enabled }
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("考后自动查成绩")
-                        .font(.body)
-                        .foregroundStyle(theme.ink)
-                    Text("考试结束 7 天后每日检测未出分科目并提醒")
-                        .font(.caption)
-                        .foregroundStyle(theme.muted)
-                }
-            }
+            syncConfigControls
         } header: {
             Text("同步配置")
         } footer: {
-            if let sem = currentSemester {
-                Text("写入「\(sem.name)」，保留手动课程")
-            } else {
-                Text("请先创建学期后再导入")
+            Text(syncConfigFooterText)
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private var advancedSyncDisclosureSection: some View {
+        Section {
+            DisclosureGroup("高级同步选项", isExpanded: $isAdvancedSyncExpanded) {
+                syncConfigControls
             }
+        } footer: {
+            Text(syncConfigFooterText)
         }
         .listRowBackground(theme.surface)
     }
@@ -526,6 +536,12 @@ public struct JxfwImportView: View {
         .listRowBackground(theme.surface)
     }
 
+    private var fetchButtonTitle: String {
+        if isBusy { return "获取中…" }
+        if syncMode == .weekly { return "校准第 \(selectedWeek) 周" }
+        return isFirstRun ? "登录并导入课表" : "获取课表"
+    }
+
     private var fetchActionSection: some View {
         Section {
             Button {
@@ -535,19 +551,14 @@ public struct JxfwImportView: View {
                     if isBusy {
                         ProgressView().controlSize(.small)
                     }
-                    Text(
-                        isBusy
-                            ? "获取中…"
-                            : (syncMode == .full ? "获取课表" : "校准第 \(selectedWeek) 周")
-                    )
-                    .font(.body.weight(.semibold))
+                    Text(fetchButtonTitle)
+                        .font(.body.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
             }
             .disabled(
                 isBusy
                     || isPreparingCaptcha
-                    || currentSemester == nil
                     || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || effectivePassword.isEmpty
             )
@@ -596,10 +607,6 @@ public struct JxfwImportView: View {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let pwd = effectivePassword
         guard !user.isEmpty, !pwd.isEmpty else { return }
-        guard currentSemester != nil else {
-            errorMessage = "当前没有可用学期，请先在课表管理中创建一个学期。"
-            return
-        }
 
         isPreparingCaptcha = true
         defer { isPreparingCaptcha = false }
@@ -618,19 +625,21 @@ public struct JxfwImportView: View {
         let pwd = effectivePassword
         let term = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !pwd.isEmpty else { return }
-        guard let semester = currentSemester else {
-            errorMessage = "当前没有可用学期，请先在课表管理中创建一个学期。"
-            return
-        }
 
         isBusy = true
         errorMessage = nil
         pendingPlan = nil
         pendingDiffBefore = nil
         fetchedWeek1Monday = nil
+        var didSaveCredentials = false
         defer {
             isBusy = false
             progressMessage = nil
+            if didSaveCredentials {
+                savedPassword = pwd
+                password = ""
+                hasSavedCredentials = true
+            }
         }
 
         do {
@@ -643,9 +652,7 @@ public struct JxfwImportView: View {
             if rememberCredentials {
                 try? await container.keychain.set(user, for: .jxfwAccount)
                 try? await container.keychain.set(pwd, for: .jxfwPassword)
-                savedPassword = pwd
-                password = ""
-                hasSavedCredentials = true
+                didSaveCredentials = true
             } else if hasSavedCredentials {
                 try? await container.keychain.delete(.jxfwPassword)
                 savedPassword = ""
@@ -683,20 +690,33 @@ public struct JxfwImportView: View {
                 }
 
                 let beforeSnap = container.snapshot
+                let isFirstEverImport = beforeSnap.live().courses.isEmpty
                 let plan = JxfwSyncMapper.fullImport(
                     snapshot: beforeSnap,
-                    semester: semester,
+                    semester: currentSemester,
                     term: term,
                     lessons: lessons,
                     exams: exams,
                     week1Monday: monday,
                     weekInstances: weekInstances
                 )
+                if !plan.isNoop && isFirstEverImport {
+                    let ok = await actions.commit(plan.changeSet, label: plan.changeSet.description)
+                    if ok {
+                        GokeFeedback.play(.success)
+                        router.selectTab(.timetable, popToRoot: true)
+                        return
+                    }
+                }
                 pendingDiffBefore = beforeSnap
                 pendingPlan = plan
                 GokeFeedback.play(.success)
 
             case .weekly:
+                guard let semester = currentSemester else {
+                    errorMessage = "单周校准需要先有学期，请改用「全量同步」自动创建学期并导入课表。"
+                    return
+                }
                 progressMessage = "正在拉取第 \(selectedWeek) 周课表..."
                 let weekData = try await container.jxfwClient.fetchWeek(term: term, week: selectedWeek)
                 let beforeSnap = container.snapshot
@@ -776,6 +796,8 @@ public struct JxfwImportView: View {
         if ok {
             pendingPlan = nil
             pendingDiffBefore = nil
+            showDiffSheet = false
+            router.selectTab(.timetable, popToRoot: true)
         }
     }
 }
