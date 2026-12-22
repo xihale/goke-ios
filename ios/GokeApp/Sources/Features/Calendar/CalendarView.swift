@@ -7,6 +7,39 @@ import SwiftUI
 private enum CalendarDisplayMode: String, Hashable, Sendable {
     case month
     case week
+    case threeDay
+    case day
+
+    var isTimeline: Bool {
+        self == .day || self == .threeDay
+    }
+
+    var subtitle: String {
+        switch self {
+        case .month: "月视图"
+        case .week: "周视图"
+        case .threeDay: "3日视图"
+        case .day: "日视图"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .month: "月"
+        case .week: "周"
+        case .threeDay: "3日"
+        case .day: "日"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .month: "calendar"
+        case .week: "calendar.day.timeline.left"
+        case .threeDay: "rectangle.split.3x1"
+        case .day: "calendar.day.timeline.leading"
+        }
+    }
 }
 
 private struct CalendarPreviewDate: Identifiable, Equatable, Sendable {
@@ -44,6 +77,14 @@ private struct CalendarGridData: Equatable, Sendable {
                 return "\(first.month)月\(first.day)日 – \(last.day)日"
             }
             return "\(first.month)月\(first.day)日 – \(last.month)月\(last.day)日"
+        case .threeDay:
+            let last = anchorDate.addingDays(2)
+            if anchorDate.month == last.month {
+                return "\(anchorDate.month)月\(anchorDate.day)日 – \(last.day)日"
+            }
+            return "\(anchorDate.month)月\(anchorDate.day)日 – \(last.month)月\(last.day)日"
+        case .day:
+            return "\(anchorDate.month)月\(anchorDate.day)日 \(TodayFormatters.weekdayLabel(anchorDate.dayOfWeek))"
         }
     }
 
@@ -97,6 +138,16 @@ private struct CalendarGridData: Equatable, Sendable {
             startDate = anchorDate.addingDays(-offset)
             rowCount = 1
             totalCells = 7
+
+        case .threeDay:
+            startDate = anchorDate
+            rowCount = 1
+            totalCells = 3
+
+        case .day:
+            startDate = anchorDate
+            rowCount = 1
+            totalCells = 1
         }
 
         let endDate = startDate.addingDays(totalCells - 1)
@@ -112,7 +163,7 @@ private struct CalendarGridData: Equatable, Sendable {
         cells.reserveCapacity(totalCells)
         for index in 0..<totalCells {
             let d = startDate.addingDays(index)
-            let inPeriod = mode == .week || (d.year == anchorDate.year && d.month == anchorDate.month)
+            let inPeriod = mode != .month || (d.year == anchorDate.year && d.month == anchorDate.month)
             let marks = marksMap[d] ?? DayMarks(courses: 0, events: 0, tasks: 0, doneTasks: 0)
             cells.append(
                 CalendarCellData(
@@ -305,6 +356,10 @@ struct CalendarView: View {
                 .addingMonths(offset)
         case .week:
             return weekStart(of: pageAnchorBase).addingDays(offset * 7)
+        case .threeDay:
+            return pageAnchorBase.addingDays(offset * 3)
+        case .day:
+            return pageAnchorBase.addingDays(offset)
         }
     }
 
@@ -314,6 +369,11 @@ struct CalendarView: View {
             return (date.year - pageAnchorBase.year) * 12 + (date.month - pageAnchorBase.month)
         case .week:
             return weekStart(of: pageAnchorBase).daysUntil(weekStart(of: date)) / 7
+        case .threeDay:
+            let diff = pageAnchorBase.daysUntil(date)
+            return diff >= 0 ? (diff / 3) : ((diff - 2) / 3)
+        case .day:
+            return pageAnchorBase.daysUntil(date)
         }
     }
 
@@ -344,27 +404,46 @@ struct CalendarView: View {
         )
         let listColors = cachedListColors
 
-        VStack(spacing: 0) {
-            calendarGridCard(activeGrid: grid)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-
-            List {
-                dayAgendaSection(
-                    date: selectedDate,
-                    items: dayItems,
+        Group {
+            if mode.isTimeline {
+                let start = anchorDate(forPageOffset: pageOffset, mode: mode)
+                let count = mode == .threeDay ? 3 : 1
+                let timelineDates = (0..<count).map { start.addingDays($0) }
+                CalendarTimelineView(
+                    dates: timelineDates,
+                    selectedDate: selectedDate,
+                    today: today,
                     now: now,
-                    listColors: listColors
+                    simplifyMotion: simplifyMotion,
+                    onSelectDate: { goto($0) },
+                    onStepPage: { stepPage(by: $0) },
+                    onGotoToday: { goto(today) },
+                    onOpenEvent: { event in activeSheet = .eventDetail(event) }
                 )
+            } else {
+                VStack(spacing: 0) {
+                    calendarGridCard(activeGrid: grid)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 6)
+
+                    List {
+                        dayAgendaSection(
+                            date: selectedDate,
+                            items: dayItems,
+                            now: now,
+                            listColors: listColors
+                        )
+                    }
+                    .listStyle(.insetGrouped)
+                    .contentMargins(.top, 6, for: .scrollContent)
+                }
             }
-            .listStyle(.insetGrouped)
-            .contentMargins(.top, 6, for: .scrollContent)
         }
-        .gokeRootScreen()
+        .gokeRootScreen(background: mode.isTimeline ? .plain : .grouped)
         .navigationTitle(grid.headerTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .gokeNavigationSubtitle(mode == .month ? "月视图" : "周视图")
+        .gokeNavigationSubtitle(mode.subtitle)
         .toolbarTitleMenu { calendarTitleMenu() }
         .toolbar { calendarToolbar() }
         .task(id: container.snapshotRevision) {
@@ -526,32 +605,54 @@ struct CalendarView: View {
         Button {
             stepPage(by: -1)
         } label: {
-            Label(mode == .month ? "上个月" : "上一周", systemImage: "chevron.left")
+            Label(previousPeriodLabel, systemImage: "chevron.left")
         }
         Button {
             stepPage(by: 1)
         } label: {
-            Label(mode == .month ? "下个月" : "下一周", systemImage: "chevron.right")
+            Label(nextPeriodLabel, systemImage: "chevron.right")
         }
         Divider()
         Picker("视图", selection: $mode) {
             Label("月视图", systemImage: "calendar").tag(CalendarDisplayMode.month)
             Label("周视图", systemImage: "calendar.day.timeline.left").tag(CalendarDisplayMode.week)
+            Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
+            Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
+        }
+    }
+
+    private var previousPeriodLabel: String {
+        switch mode {
+        case .month: "上个月"
+        case .week: "上一周"
+        case .threeDay: "前三天"
+        case .day: "前一天"
+        }
+    }
+
+    private var nextPeriodLabel: String {
+        switch mode {
+        case .month: "下个月"
+        case .week: "下一周"
+        case .threeDay: "后三天"
+        case .day: "后一天"
         }
     }
 
     @ToolbarContentBuilder
     private func calendarToolbar() -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button {
-                mode = (mode == .month) ? .week : .month
+            Menu {
+                Picker("视图", selection: $mode) {
+                    Label("月视图", systemImage: "calendar").tag(CalendarDisplayMode.month)
+                    Label("周视图", systemImage: "calendar.day.timeline.left").tag(CalendarDisplayMode.week)
+                    Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
+                    Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
+                }
             } label: {
-                Label(
-                    mode == .month ? "周" : "月",
-                    systemImage: mode == .month ? "calendar.day.timeline.left" : "calendar"
-                )
+                Label(mode.shortLabel, systemImage: mode.systemImage)
             }
-            .accessibilityLabel(mode == .month ? "切换到周视图" : "切换到月视图")
+            .accessibilityLabel("切换日历视图，当前为\(mode.subtitle)")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -879,6 +980,15 @@ struct CalendarView: View {
                 let dayIndex = weekStart(of: selectedDate).daysUntil(selectedDate)
                 let clampedIndex = min(6, max(0, dayIndex))
                 selectedDate = nextWeekStart.addingDays(clampedIndex)
+            }
+        case .threeDay:
+            let end = pageAnchor.addingDays(2)
+            if selectedDate < pageAnchor || selectedDate > end {
+                selectedDate = pageAnchor
+            }
+        case .day:
+            if selectedDate != pageAnchor {
+                selectedDate = pageAnchor
             }
         }
     }
