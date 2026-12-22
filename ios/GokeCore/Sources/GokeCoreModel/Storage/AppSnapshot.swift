@@ -51,6 +51,8 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         return count
     }
 
+    public static let defaultWidgetWindowDays = 14
+
     public func live() -> AppSnapshot {
         guard hasDeletedRecords else { return self }
         return AppSnapshot(
@@ -61,6 +63,87 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
             tasks: tasks.filter { $0.deletedAt == nil },
             lists: lists.filter { $0.deletedAt == nil }
         )
+    }
+
+    /// Projects this snapshot down to only the live records required by widgets and Live Activities,
+    /// matching the active-semester and ±`windowDays` window rules from `LaunchTimetableCache.buildPayload`:
+    /// - active semester (`currentSemester`)
+    /// - live courses belonging to that semester and live exceptions for those courses
+    /// - live events overlapping `[today - windowDays, today + windowDays]` (plus active recurring events)
+    /// - live top-level open non-parcel tasks and live top-level non-parcel timed block tasks in the window
+    /// - live task lists
+    public func widgetProjected(
+        now: Date = Date(),
+        timeZone: TimeZone = .current,
+        windowDays: Int = AppSnapshot.defaultWidgetWindowDays
+    ) -> AppSnapshot {
+        let activeSem = currentSemester
+        let today = LocalDateTime.fromDate(now, in: timeZone).date
+        let windowStart = today.addingDays(-windowDays)
+        let windowEnd = today.addingDays(windowDays)
+
+        let activeCourses: [Course]
+        let activeExceptions: [CourseException]
+        if let activeSem {
+            activeCourses = courses.filter { $0.deletedAt == nil && $0.semesterId == activeSem.id }
+            let courseIds = Set(activeCourses.map(\.id))
+            activeExceptions = exceptions.filter { $0.deletedAt == nil && courseIds.contains($0.courseId) }
+        } else {
+            activeCourses = []
+            activeExceptions = []
+        }
+
+        let activeEvents = events.filter { ev in
+            guard ev.deletedAt == nil else { return false }
+            return Self.isWidgetRelevantEvent(ev, windowStart: windowStart, windowEnd: windowEnd)
+        }
+
+        let activeTasks = tasks.filter { task in
+            guard task.deletedAt == nil else { return false }
+            return Self.isWidgetRelevantTask(task, windowStart: windowStart, windowEnd: windowEnd)
+        }
+
+        let activeLists = lists.filter { $0.deletedAt == nil }
+
+        return AppSnapshot(
+            semesters: activeSem.map { [$0] } ?? [],
+            courses: activeCourses,
+            exceptions: activeExceptions,
+            events: activeEvents,
+            tasks: activeTasks,
+            lists: activeLists
+        )
+    }
+
+    internal static func isWidgetRelevantEvent(
+        _ ev: Event,
+        windowStart: LocalDate,
+        windowEnd: LocalDate
+    ) -> Bool {
+        if let rec = ev.recurrence {
+            if let until = rec.until, until < windowStart { return false }
+            return ev.start.date <= windowEnd
+        }
+        return ev.end.date >= windowStart && ev.start.date <= windowEnd
+    }
+
+    internal static func isWidgetRelevantTask(
+        _ task: GokeTask,
+        windowStart: LocalDate,
+        windowEnd: LocalDate
+    ) -> Bool {
+        guard task.parentId == nil else { return false }
+        if !task.done && task.source != .PARCEL {
+            return true
+        }
+        if !TimetableLayout.isParcelTask(task), let blockStart = task.blockStart {
+            if let rec = task.repeat {
+                if let until = rec.until, until < windowStart { return false }
+                return blockStart.date <= windowEnd
+            }
+            return blockStart.date >= windowStart && blockStart.date <= windowEnd
+        }
+        return false
     }
 
     public func allRecords() -> [Record] {
@@ -166,29 +249,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         at timestamp: Int64? = nil
     ) -> (snapshot: AppSnapshot, upserts: [Record]) {
         guard !changeSet.changes.isEmpty else { return (self, []) }
-        let at = timestamp ?? changeSet.createdAt
-        var orderedIds: [String] = []
-        orderedIds.reserveCapacity(changeSet.changes.count)
-        var latestById: [String: Record] = [:]
-        latestById.reserveCapacity(changeSet.changes.count)
-
-        for change in changeSet.changes {
-            let stamped: Record
-            switch change {
-            case .add(let after):
-                stamped = after.withMeta(updatedAt: at, deletedAt: nil)
-            case .modify(_, let after):
-                stamped = after.withMeta(updatedAt: at, deletedAt: after.deletedAt)
-            case .remove(let before):
-                stamped = before.withMeta(updatedAt: at, deletedAt: at)
-            }
-            if latestById[stamped.id] == nil {
-                orderedIds.append(stamped.id)
-            }
-            latestById[stamped.id] = stamped
-        }
-
-        let upserts = orderedIds.compactMap { latestById[$0] }
+        let upserts = changeSet.stampedUpserts(at: timestamp)
         return (putBatch(upserts), upserts)
     }
 

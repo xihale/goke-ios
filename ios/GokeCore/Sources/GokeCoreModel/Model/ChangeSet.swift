@@ -105,6 +105,34 @@ public struct ChangeSet: Sendable, Hashable, Codable, Identifiable {
         try MintJSON.encodeToString(self)
     }
 
+    /// Computes the deduplicated stamped records to upsert when applying this `ChangeSet` at `timestamp`.
+    public func stampedUpserts(at timestamp: Int64? = nil) -> [Record] {
+        guard !changes.isEmpty else { return [] }
+        let at = timestamp ?? createdAt
+        var orderedIds: [String] = []
+        orderedIds.reserveCapacity(changes.count)
+        var latestById: [String: Record] = [:]
+        latestById.reserveCapacity(changes.count)
+
+        for change in changes {
+            let stamped: Record
+            switch change {
+            case .add(let after):
+                stamped = after.withMeta(updatedAt: at, deletedAt: nil)
+            case .modify(_, let after):
+                stamped = after.withMeta(updatedAt: at, deletedAt: after.deletedAt)
+            case .remove(let before):
+                stamped = before.withMeta(updatedAt: at, deletedAt: at)
+            }
+            if latestById[stamped.id] == nil {
+                orderedIds.append(stamped.id)
+            }
+            latestById[stamped.id] = stamped
+        }
+
+        return orderedIds.compactMap { latestById[$0] }
+    }
+
     public static func fromJSON(_ text: String) throws -> ChangeSet {
         try MintJSON.decodeFromString(ChangeSet.self, from: text)
     }

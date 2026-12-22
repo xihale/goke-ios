@@ -697,6 +697,11 @@ struct CourseEditView: View {
     let initialStartPeriod: Int?
     let initialEndPeriod: Int?
     let initialWeek: Int?
+    let initialTitle: String?
+    let initialRoom: String?
+    let initialWeeks: Set<Int>?
+    let initialKind: EventKind?
+    let initialColorIndex: Int?
     let isSheet: Bool
 
     @Environment(AppContainer.self) private var container
@@ -746,6 +751,11 @@ struct CourseEditView: View {
         initialStartPeriod: Int? = nil,
         initialEndPeriod: Int? = nil,
         initialWeek: Int? = nil,
+        initialTitle: String? = nil,
+        initialRoom: String? = nil,
+        initialWeeks: Set<Int>? = nil,
+        initialKind: EventKind? = nil,
+        initialColorIndex: Int? = nil,
         isSheet: Bool = false
     ) {
         self.courseId = courseId
@@ -754,6 +764,11 @@ struct CourseEditView: View {
         self.initialStartPeriod = initialStartPeriod
         self.initialEndPeriod = initialEndPeriod
         self.initialWeek = initialWeek
+        self.initialTitle = initialTitle
+        self.initialRoom = initialRoom
+        self.initialWeeks = initialWeeks
+        self.initialKind = initialKind
+        self.initialColorIndex = initialColorIndex
         self.isSheet = isSheet
     }
 
@@ -1407,7 +1422,23 @@ struct CourseEditView: View {
             if let initialWeek, initialWeek >= 1, initialWeek <= totalWeeks {
                 defaultWeeks.insert(initialWeek)
             }
-            colorIndex = container.liveSnapshot.courses.count % theme.courseColors.count
+            let resolvedWeeks: Set<Int>
+            if let initialWeeks {
+                let filtered = Set(initialWeeks.filter { $0 >= 1 && $0 <= totalWeeks })
+                resolvedWeeks = filtered.isEmpty ? defaultWeeks : filtered
+            } else {
+                resolvedWeeks = defaultWeeks
+            }
+            name = initialTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let resolvedKind = initialKind ?? .NORMAL
+            kind = resolvedKind
+            remindPersistent = resolvedKind == .EXAM
+            let colorCount = max(1, theme.courseColors.count)
+            if let initialColorIndex {
+                colorIndex = ((initialColorIndex % colorCount) + colorCount) % colorCount
+            } else {
+                colorIndex = container.liveSnapshot.courses.count % colorCount
+            }
             slots = [
                 SlotDraft(
                     id: UUID().uuidString.lowercased(),
@@ -1415,8 +1446,8 @@ struct CourseEditView: View {
                     dayOfWeek: dow,
                     startPeriod: sp,
                     endPeriod: ep,
-                    weeks: defaultWeeks,
-                    room: "",
+                    weeks: resolvedWeeks,
+                    room: initialRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
                     remindMinutesList: [],
                     startTime: nil,
                     endTime: nil
