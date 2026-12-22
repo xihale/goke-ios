@@ -26,6 +26,9 @@ public struct RepairView: View {
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
+    @Environment(\.openURL) private var openURL
+
+    private static let repairPortalURL = URL(string: "http://hqgl.gdut.edu.cn/wechat/")!
 
     @State private var state: RepairState = RepairState()
     @State private var prefs: RepairQuickDraftPrefs = RepairQuickDraftPrefs()
@@ -35,6 +38,8 @@ public struct RepairView: View {
     @State private var showLoginSheet: Bool = false
     @State private var showLogoutConfirm: Bool = false
     @State private var showSubmitSheet: Bool = false
+    @State private var showCleartextConsentAlert: Bool = false
+    @State private var pendingConsentOpenSubmit: Bool = false
     @State private var selectedOrder: RepairOrder?
 
     public init() {}
@@ -55,6 +60,8 @@ public struct RepairView: View {
         List {
             if !isSupported {
                 unsupportedBannerSection
+            } else if !isAuthenticatedSession {
+                cleartextNoticeSection
             }
 
             if let errorMessage, !errorMessage.isEmpty {
@@ -118,12 +125,22 @@ public struct RepairView: View {
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "校园报修")
         .refreshable {
-            await refreshOrders(allowInteractiveLogin: false)
+            if isAuthenticatedSession {
+                await refreshOrders()
+            } else {
+                await requestCleartextSync(openSubmitAfter: false)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    Task { await refreshOrders(allowInteractiveLogin: true) }
+                    Task {
+                        if isAuthenticatedSession {
+                            await refreshOrders()
+                        } else {
+                            await requestCleartextSync(openSubmitAfter: false)
+                        }
+                    }
                 } label: {
                     if state.phase == .loading {
                         ProgressView().controlSize(.small)
@@ -136,7 +153,7 @@ public struct RepairView: View {
 
                 Button {
                     if !isAuthenticatedSession && isSupported {
-                        showLoginSheet = true
+                        Task { await requestCleartextSync(openSubmitAfter: true) }
                     } else {
                         showSubmitSheet = true
                     }
@@ -170,7 +187,14 @@ public struct RepairView: View {
         .sheet(isPresented: $showLoginSheet) {
             RepairLoginSheet {
                 isAuthenticatedSession = true
-                Task { await refreshOrders(allowInteractiveLogin: false) }
+                let openSubmit = pendingConsentOpenSubmit
+                pendingConsentOpenSubmit = false
+                Task {
+                    await refreshOrders()
+                    if openSubmit && isAuthenticatedSession {
+                        showSubmitSheet = true
+                    }
+                }
             }
             .gokeSheet(detents: [.medium, .large])
         }
@@ -180,7 +204,7 @@ public struct RepairView: View {
                 prefs: $prefs,
                 onPrefsChanged: { savePrefs($0) },
                 onSubmitted: {
-                    Task { await refreshOrders(allowInteractiveLogin: false) }
+                    Task { await refreshOrders() }
                 }
             )
             .gokeSheet(detents: [.large])
@@ -188,15 +212,30 @@ public struct RepairView: View {
         .sheet(item: $selectedOrder) { order in
             RepairOrderDetailSheet(
                 order: order,
+                isAuthenticatedSession: isAuthenticatedSession,
                 isLocallyCompleted: prefs.locallyCompletedOrderIds.contains(String(order.id)),
                 onToggleLocalCompleted: { completed in
                     toggleLocalCompleted(orderId: order.id, completed: completed)
                 },
                 onMutated: {
-                    Task { await refreshOrders(allowInteractiveLogin: false) }
+                    Task { await refreshOrders() }
                 }
             )
             .gokeSheet(detents: [.large])
+        }
+        .alert("确认使用明文 HTTP 登录？", isPresented: $showCleartextConsentAlert) {
+            Button("继续登录") {
+                Task { await confirmCleartextLoginAndSync() }
+            }
+            Button("浏览器打开") {
+                pendingConsentOpenSubmit = false
+                openURL(Self.repairPortalURL)
+            }
+            Button("取消", role: .cancel) {
+                pendingConsentOpenSubmit = false
+            }
+        } message: {
+            Text("学校后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下继续，也可改在浏览器中访问。")
         }
         .confirmationDialog("退出校园报修登录", isPresented: $showLogoutConfirm, titleVisibility: .visible) {
             Button("退出并清除本地缓存", role: .destructive) {
@@ -208,7 +247,6 @@ public struct RepairView: View {
         }
         .task {
             loadLocalCache()
-            await bootstrapSessionIfPossible()
         }
     }
 
@@ -228,6 +266,38 @@ public struct RepairView: View {
         .listRowBackground(theme.surface)
     }
 
+    private var cleartextNoticeSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Label {
+                    Text("学校后勤系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接。为避免静默明文发送统一认证密码，当前仅展示本地缓存。")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.ink)
+                } icon: {
+                    Image(systemName: "lock.open.trianglebadge.exclamationmark")
+                        .foregroundStyle(.orange)
+                }
+
+                HStack(spacing: 12) {
+                    Button("确认并同步") {
+                        Task { await requestCleartextSync(openSubmitAfter: false) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(state.phase == .loading)
+
+                    Button("浏览器打开") {
+                        openURL(Self.repairPortalURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .listRowBackground(theme.surface)
+    }
+
     private var emptyOrdersSection: some View {
         Section {
             ContentUnavailableView {
@@ -238,16 +308,16 @@ public struct RepairView: View {
             } description: {
                 Text(
                     isSupported
-                        ? "登录统一身份认证后可查看历史工单或点击右上角 + 提交新宿舍报修。"
+                        ? "确认明文 HTTP 风险并登录后可同步历史工单或点击右上角 + 提交新宿舍报修。"
                         : "当前构建未包含适配器，无法在线查询或提交报修。"
                 )
             } actions: {
                 if isSupported {
-                    Button(isAuthenticatedSession ? "新建报修" : "登录并同步") {
+                    Button(isAuthenticatedSession ? "新建报修" : "确认并同步") {
                         if isAuthenticatedSession {
                             showSubmitSheet = true
                         } else {
-                            showLoginSheet = true
+                            Task { await requestCleartextSync(openSubmitAfter: false) }
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -390,45 +460,53 @@ public struct RepairView: View {
         actions.showToast(message: completed ? "已标记为本地完工" : "已移回进行中")
     }
 
-    private func bootstrapSessionIfPossible() async {
+    private func requestCleartextSync(openSubmitAfter: Bool) async {
         guard isSupported else { return }
+        let creds = await container.repairCredentials()
+        if let account = creds.account, let password = creds.password,
+           !account.isEmpty, !password.isEmpty
+        {
+            pendingConsentOpenSubmit = openSubmitAfter
+            showCleartextConsentAlert = true
+        } else {
+            pendingConsentOpenSubmit = openSubmitAfter
+            showLoginSheet = true
+        }
+    }
+
+    private func confirmCleartextLoginAndSync() async {
+        guard isSupported else { return }
+        let openSubmit = pendingConsentOpenSubmit
+        pendingConsentOpenSubmit = false
         let creds = await container.repairCredentials()
         guard let account = creds.account, let password = creds.password,
               !account.isEmpty, !password.isEmpty
         else {
+            showLoginSheet = true
             return
         }
+        state.phase = .loading
+        errorMessage = nil
         do {
-            try await container.repairClient.login(username: account, password: password)
+            try await container.repairClient.login(
+                username: account,
+                password: password,
+                allowCleartextLogin: true
+            )
             isAuthenticatedSession = true
-            await refreshOrders(allowInteractiveLogin: false)
-        } catch {
-            if state.orders.isEmpty {
-                errorMessage = error.localizedDescription
+            await refreshOrders()
+            if openSubmit && isAuthenticatedSession {
+                showSubmitSheet = true
             }
+        } catch {
+            isAuthenticatedSession = false
+            state.phase = .error
+            errorMessage = error.localizedDescription
         }
     }
 
-    private func refreshOrders(allowInteractiveLogin: Bool) async {
-        guard isSupported else { return }
-        if !isAuthenticatedSession {
-            let creds = await container.repairCredentials()
-            if let account = creds.account, let password = creds.password,
-               !account.isEmpty, !password.isEmpty
-            {
-                do {
-                    try await container.repairClient.login(username: account, password: password)
-                    isAuthenticatedSession = true
-                } catch {
-                    errorMessage = error.localizedDescription
-                    if allowInteractiveLogin { showLoginSheet = true }
-                    return
-                }
-            } else {
-                if allowInteractiveLogin { showLoginSheet = true }
-                return
-            }
-        }
+    private func refreshOrders() async {
+        guard isSupported, isAuthenticatedSession else { return }
 
         state.phase = .loading
         errorMessage = nil
@@ -445,7 +523,6 @@ public struct RepairView: View {
             isAuthenticatedSession = false
             state.phase = .error
             errorMessage = err.localizedDescription
-            if allowInteractiveLogin { showLoginSheet = true }
         } catch {
             state.phase = .error
             errorMessage = error.localizedDescription
@@ -475,6 +552,7 @@ private struct RepairLoginSheet: View {
     @State private var account: String = ""
     @State private var password: String = ""
     @State private var isSubmitting: Bool = false
+    @State private var showCleartextConfirm: Bool = false
     @State private var errorText: String?
 
     var body: some View {
@@ -499,7 +577,7 @@ private struct RepairLoginSheet: View {
                 } header: {
                     Text("统一身份认证登录")
                 } footer: {
-                    Text("后勤报修系统仅在前台操作时连接，凭据加密保存在本机钥匙串中。")
+                    Text("提示：后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下登录；凭据加密保存在本机钥匙串中。")
                 }
 
                 if let errorText {
@@ -512,7 +590,7 @@ private struct RepairLoginSheet: View {
 
                 Section {
                     Button {
-                        Task { await submitLogin() }
+                        showCleartextConfirm = true
                     } label: {
                         HStack {
                             Spacer()
@@ -540,6 +618,14 @@ private struct RepairLoginSheet: View {
                     Button("取消") { dismiss() }
                 }
             }
+            .alert("确认使用明文 HTTP 登录？", isPresented: $showCleartextConfirm) {
+                Button("继续登录") {
+                    Task { await submitLogin() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("登录请求将通过未加密的 HTTP 发送至 hqgl.gdut.edu.cn。请确认当前网络可信。")
+            }
             .task {
                 let creds = await container.repairCredentials()
                 if account.isEmpty, let savedAccount = creds.account {
@@ -559,7 +645,11 @@ private struct RepairLoginSheet: View {
         errorText = nil
         defer { isSubmitting = false }
         do {
-            try await container.repairClient.login(username: trimmedAccount, password: password)
+            try await container.repairClient.login(
+                username: trimmedAccount,
+                password: password,
+                allowCleartextLogin: true
+            )
             await container.saveRepairCredentials(account: trimmedAccount, password: password)
             actions.showToast(message: "校园报修登录成功")
             onSuccess()
@@ -574,6 +664,7 @@ private struct RepairLoginSheet: View {
 
 private struct RepairOrderDetailSheet: View {
     let order: RepairOrder
+    let isAuthenticatedSession: Bool
     let isLocallyCompleted: Bool
     let onToggleLocalCompleted: (Bool) -> Void
     let onMutated: () -> Void
@@ -795,7 +886,7 @@ private struct RepairOrderDetailSheet: View {
     }
 
     private func loadDetailAndRatings() async {
-        guard container.repairClient.isSupported else { return }
+        guard container.repairClient.isSupported, isAuthenticatedSession else { return }
         isLoading = true
         defer { isLoading = false }
         do {

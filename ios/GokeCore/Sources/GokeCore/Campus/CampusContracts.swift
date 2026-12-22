@@ -557,7 +557,7 @@ public extension ErkeAdapter {
 public protocol RepairAdapter: Sendable {
     var isSupported: Bool { get }
 
-    func login(username: String, password: String) async throws
+    func login(username: String, password: String, allowCleartextLogin: Bool) async throws
     func resetSession() async
 
     func fetchOrders() async throws -> [RepairOrder]
@@ -577,6 +577,10 @@ public protocol RepairAdapter: Sendable {
 public typealias RepairAdapterClient = RepairAdapter
 
 public extension RepairAdapter {
+    func login(username: String, password: String, allowCleartextLogin: Bool = false) async throws {
+        try await login(username: username, password: password, allowCleartextLogin: allowCleartextLogin)
+    }
+
     func fetchSchools(forceRefresh: Bool = false) async throws -> [RepairSchool] {
         try await fetchSchools(forceRefresh: forceRefresh)
     }
