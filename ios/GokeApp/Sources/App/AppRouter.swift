@@ -65,6 +65,7 @@ enum GokeRoute: Hashable, Sendable {
     case calendarSync
     case dataManagement
     case importFile(url: URL? = nil)
+    case shareImport(initialInput: String? = nil)
     case trash
     case history
     case reliability
@@ -90,6 +91,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
     case morningTidy
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
+    case shareImport(initialInput: String? = nil)
     case timetableExport
 
     var id: String {
@@ -110,6 +112,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "rescheduleTask:\(taskId)"
         case .importFile(let url):
             "importFile:\(url.absoluteString)"
+        case .shareImport(let initialInput):
+            "shareImport:\(initialInput ?? "")"
         case .timetableExport:
             "timetableExport"
         }
@@ -375,6 +379,11 @@ public final class AppRouter {
             if let weekStr = queryValue("week"), let week = Int(weekStr), week > 0 {
                 requestedTimetableWeek = week
             }
+            return true
+
+        case "share":
+            selectTab(.timetable, popToRoot: false)
+            present(.shareImport(initialInput: url.absoluteString))
             return true
 
         case "timetable-style", "timetablestyle":

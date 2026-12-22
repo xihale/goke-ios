@@ -518,6 +518,8 @@ public struct SharedCourse: Sendable, Hashable, Codable {
     public let colorIndex: Int
     public let kind: String
     public let note: String
+    public let startTime: String?
+    public let endTime: String?
 
     public init(
         name: String,
@@ -529,7 +531,9 @@ public struct SharedCourse: Sendable, Hashable, Codable {
         weeks: [Int],
         colorIndex: Int,
         kind: String,
-        note: String
+        note: String,
+        startTime: String? = nil,
+        endTime: String? = nil
     ) {
         self.name = name
         self.teacher = teacher
@@ -541,6 +545,8 @@ public struct SharedCourse: Sendable, Hashable, Codable {
         self.colorIndex = colorIndex
         self.kind = kind
         self.note = note
+        self.startTime = startTime
+        self.endTime = endTime
     }
 }
 
@@ -659,7 +665,9 @@ public enum SharedTimetable {
                 weeks: c.weeks.sorted(),
                 colorIndex: c.colorIndex,
                 kind: c.kind.rawValue,
-                note: c.note
+                note: c.note,
+                startTime: c.startTime,
+                endTime: c.endTime
             )
         }
 
@@ -684,6 +692,391 @@ public enum SharedTimetable {
 
     public static func fromJSON(_ raw: String) throws -> SharedTimetablePayload {
         try JSONDecoder().decode(SharedTimetablePayload.self, from: Data(raw.utf8))
+    }
+
+    /// Converts a `SharedTimetablePayload` (`goke.timetable.v1`) into `Course` and `CourseException`
+    /// records ready for preview and `planImport(...)`.
+    public static func toImport(
+        payload: SharedTimetablePayload,
+        semester: Semester,
+        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        idGenerator: () -> String = { UUID().uuidString.lowercased() }
+    ) -> ImportResult<SharedTimetableImport> {
+        guard payload.schema.isEmpty || payload.schema == SharedTimetablePayload.schemaV1 else {
+            return .failure("unsupported_schema:\(payload.schema)")
+        }
+
+        var warnings: [String] = []
+
+        let week1Monday: LocalDate?
+        let rawMonday = payload.semester.week1Monday.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawMonday.isEmpty {
+            if let parsed = LocalDate.parse(rawMonday) {
+                week1Monday = parsed.startOfWeekMonday
+            } else {
+                warnings.append("bad_week1_monday:\(rawMonday)")
+                week1Monday = nil
+            }
+        } else {
+            week1Monday = nil
+        }
+
+        let totalWeeks: Int? = (1...60).contains(payload.semester.totalWeeks) ? payload.semester.totalWeeks : nil
+
+        var periodByIndex: [Int: PeriodTime] = [:]
+        for p in payload.semester.periods {
+            guard p.index >= 1,
+                  let start = LocalTime.parse(p.start),
+                  let end = LocalTime.parse(p.end),
+                  start < end
+            else {
+                continue
+            }
+            if periodByIndex[p.index] == nil {
+                periodByIndex[p.index] = PeriodTime(index: p.index, start: start, end: end)
+            }
+        }
+        let periods = periodByIndex.values.sorted { $0.index < $1.index }
+
+        let fallbackColors = Palette.assign(names: payload.courses.map {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        })
+
+        var courses: [Course] = []
+        var courseIdByIndex: [Int: String] = [:]
+        courses.reserveCapacity(payload.courses.count)
+
+        for (idx, sc) in payload.courses.enumerated() {
+            let name = sc.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else {
+                warnings.append("course_\(idx)_empty_name")
+                continue
+            }
+            let dow = min(max(sc.dayOfWeek, 1), 7)
+            let sp = max(1, sc.startPeriod)
+            let ep = max(sp, sc.endPeriod)
+            let validWeeks = Set(sc.weeks.filter { (1...60).contains($0) })
+            guard !validWeeks.isEmpty else {
+                warnings.append("\(name):empty_weeks")
+                continue
+            }
+            let kind = EventKind(rawValue: sc.kind.uppercased()) ?? .NORMAL
+            let colorIdx = (0..<Palette.size).contains(sc.colorIndex)
+                ? sc.colorIndex
+                : (fallbackColors[name] ?? 0)
+            let startTime = sc.startTime.flatMap(LocalTime.parse)?.description
+            let endTime = sc.endTime.flatMap(LocalTime.parse)?.description
+
+            let courseId = idGenerator()
+            courseIdByIndex[idx] = courseId
+            courses.append(
+                Course(
+                    id: courseId,
+                    semesterId: semester.id,
+                    name: name,
+                    teacher: sc.teacher.trimmingCharacters(in: .whitespacesAndNewlines),
+                    room: sc.room.trimmingCharacters(in: .whitespacesAndNewlines),
+                    dayOfWeek: dow,
+                    startPeriod: sp,
+                    endPeriod: ep,
+                    weeks: validWeeks,
+                    colorIndex: colorIdx,
+                    note: sc.note.trimmingCharacters(in: .whitespacesAndNewlines),
+                    source: .IMPORT,
+                    updatedAt: now,
+                    kind: kind,
+                    startTime: startTime,
+                    endTime: endTime
+                )
+            )
+        }
+
+        var exceptions: [CourseException] = []
+        for (idx, se) in payload.exceptions.enumerated() {
+            guard let courseId = courseIdByIndex[se.courseIndex] else {
+                warnings.append("exception_\(idx)_invalid_course_index")
+                continue
+            }
+            guard let exType = ExceptionType(rawValue: se.type.uppercased()) else {
+                warnings.append("exception_\(idx)_unknown_type")
+                continue
+            }
+            guard (1...60).contains(se.week) else {
+                warnings.append("exception_\(idx)_invalid_week")
+                continue
+            }
+            exceptions.append(
+                CourseException(
+                    id: idGenerator(),
+                    courseId: courseId,
+                    week: se.week,
+                    type: exType,
+                    newWeek: se.newWeek,
+                    newDayOfWeek: se.newDayOfWeek,
+                    newStartPeriod: se.newStartPeriod,
+                    newEndPeriod: se.newEndPeriod,
+                    newRoom: se.newRoom,
+                    updatedAt: now
+                )
+            )
+        }
+
+        if courses.isEmpty {
+            return .failure("no_courses", warnings: warnings)
+        }
+
+        let maxWeek = courses.flatMap(\.weeks).max() ?? 1
+        let imported = SharedTimetableImport(
+            name: payload.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            semesterName: payload.semester.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            week1Monday: week1Monday,
+            totalWeeks: totalWeeks,
+            periods: periods,
+            courses: courses,
+            exceptions: exceptions,
+            maxWeek: maxWeek,
+            warnings: warnings
+        )
+        return ImportResult(value: imported, warnings: warnings)
+    }
+
+    /// Plans an undoable `ChangeSet` for importing a `SharedTimetableImport` into `semester`,
+    /// using `ImportPlanner.planCourses` for course diffing and remapping imported `CourseException`s
+    /// to matched existing course IDs.
+    public static func planImport(
+        snapshot: AppSnapshot,
+        semester: Semester,
+        imported: SharedTimetableImport,
+        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        description: String? = nil,
+        applySemesterMetadata: Bool = false,
+        replaceImported: Bool = false
+    ) -> ChangeSet {
+        let desc = description ?? "导入分享课表（\(imported.courses.count) 门）"
+        let coursePlan = ImportPlanner.planCoursesWithIdMap(
+            snapshot: snapshot,
+            semester: semester,
+            imported: imported.courses,
+            now: now,
+            description: desc,
+            replaceImported: replaceImported
+        )
+
+        var changes: [Change] = []
+
+        if applySemesterMetadata {
+            var updated = semester
+            var changed = false
+            if let monday = imported.week1Monday, monday != updated.week1Monday {
+                updated.week1Monday = monday
+                changed = true
+            }
+            if let tw = imported.totalWeeks, tw != updated.totalWeeks {
+                updated.totalWeeks = tw
+                changed = true
+            }
+            if !imported.periods.isEmpty, imported.periods != updated.periods {
+                updated.periods = imported.periods
+                changed = true
+            }
+            if changed {
+                updated.updatedAt = now
+                changes.append(.modify(before: .semester(semester), after: .semester(updated)))
+            }
+        }
+
+        changes.append(contentsOf: coursePlan.changeSet.changes)
+
+        // Collect course IDs affected by removal or incoming exceptions so stale exceptions are replaced cleanly
+        let removedCourseIds: Set<String> = Set(coursePlan.changeSet.changes.compactMap { change in
+            if case .remove(let before) = change, case .course(let c) = before {
+                return c.id
+            }
+            return nil
+        })
+
+        let remappedExceptions: [CourseException] = imported.exceptions.compactMap { ex in
+            guard let finalCourseId = coursePlan.idMap[ex.courseId] else { return nil }
+            var copy = ex
+            copy.courseId = finalCourseId
+            copy.updatedAt = now
+            return copy
+        }
+        let touchedCourseIds = removedCourseIds.union(Set(remappedExceptions.map(\.courseId)))
+
+        let liveExceptions = snapshot.live().exceptions
+        for existingEx in liveExceptions where touchedCourseIds.contains(existingEx.courseId) {
+            changes.append(.remove(before: .courseException(existingEx)))
+        }
+        for ex in remappedExceptions {
+            changes.append(.add(after: .courseException(ex)))
+        }
+
+        return ChangeSet(
+            description: desc,
+            source: .IMPORT,
+            createdAt: now,
+            changes: changes
+        )
+    }
+}
+
+/// Converted result from a `SharedTimetablePayload` (`goke.timetable.v1`).
+public struct SharedTimetableImport: Sendable, Hashable {
+    public let name: String
+    public let semesterName: String
+    public let week1Monday: LocalDate?
+    public let totalWeeks: Int?
+    public let periods: [PeriodTime]
+    public let courses: [Course]
+    public let exceptions: [CourseException]
+    public let maxWeek: Int
+    public let warnings: [String]
+
+    public init(
+        name: String,
+        semesterName: String,
+        week1Monday: LocalDate? = nil,
+        totalWeeks: Int? = nil,
+        periods: [PeriodTime] = [],
+        courses: [Course],
+        exceptions: [CourseException] = [],
+        maxWeek: Int,
+        warnings: [String] = []
+    ) {
+        self.name = name
+        self.semesterName = semesterName
+        self.week1Monday = week1Monday
+        self.totalWeeks = totalWeeks
+        self.periods = periods
+        self.courses = courses
+        self.exceptions = exceptions
+        self.maxWeek = maxWeek
+        self.warnings = warnings
+    }
+}
+
+/// Diffs imported courses against an existing semester snapshot to produce an undoable `ChangeSet`,
+/// matching Android `ImportPlanner.planCourses`.
+public enum ImportPlanner {
+    private struct CourseMatchKey: Hashable {
+        let name: String
+        let dayOfWeek: Int
+        let startPeriod: Int
+        let endPeriod: Int
+    }
+
+    public static func planCourses(
+        snapshot: AppSnapshot,
+        semester: Semester,
+        imported: [Course],
+        now: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        description: String = "导入课程",
+        replaceImported: Bool = false
+    ) -> ChangeSet {
+        planCoursesWithIdMap(
+            snapshot: snapshot,
+            semester: semester,
+            imported: imported,
+            now: now,
+            description: description,
+            replaceImported: replaceImported
+        ).changeSet
+    }
+
+    internal static func planCoursesWithIdMap(
+        snapshot: AppSnapshot,
+        semester: Semester,
+        imported: [Course],
+        now: Int64,
+        description: String,
+        replaceImported: Bool
+    ) -> (changeSet: ChangeSet, idMap: [String: String]) {
+        let existingLive = snapshot.live().courses.filter { $0.semesterId == semester.id }
+        var buckets: [CourseMatchKey: [Course]] = [:]
+        for c in existingLive {
+            let key = CourseMatchKey(
+                name: c.name,
+                dayOfWeek: c.dayOfWeek,
+                startPeriod: c.startPeriod,
+                endPeriod: c.endPeriod
+            )
+            buckets[key, default: []].append(c)
+        }
+
+        var matchedExistingIds = Set<String>()
+        var idMap: [String: String] = [:]
+        var changes: [Change] = []
+
+        for incoming in imported {
+            let key = CourseMatchKey(
+                name: incoming.name,
+                dayOfWeek: incoming.dayOfWeek,
+                startPeriod: incoming.startPeriod,
+                endPeriod: incoming.endPeriod
+            )
+            if var list = buckets[key], !list.isEmpty {
+                let matched = list.removeFirst()
+                buckets[key] = list
+                matchedExistingIds.insert(matched.id)
+                idMap[incoming.id] = matched.id
+
+                if matched.userModified {
+                    continue
+                }
+
+                var updated = incoming
+                updated.id = matched.id
+                updated.semesterId = semester.id
+                updated.remindMinutes = matched.remindMinutes
+                updated.remindMinutesList = matched.remindMinutesList
+                updated.remindPersistent = matched.remindPersistent
+                updated.userId = matched.userId
+                updated.source = .IMPORT
+                updated.updatedAt = now
+
+                let contentSame = matched.name == updated.name
+                    && matched.teacher == updated.teacher
+                    && matched.room == updated.room
+                    && matched.dayOfWeek == updated.dayOfWeek
+                    && matched.startPeriod == updated.startPeriod
+                    && matched.endPeriod == updated.endPeriod
+                    && matched.weeks == updated.weeks
+                    && matched.kind == updated.kind
+                    && matched.startTime == updated.startTime
+                    && matched.endTime == updated.endTime
+                    && matched.note == updated.note
+
+                if !contentSame {
+                    changes.append(.modify(before: .course(matched), after: .course(updated)))
+                }
+            } else {
+                var added = incoming
+                added.semesterId = semester.id
+                added.source = .IMPORT
+                added.updatedAt = now
+                idMap[incoming.id] = added.id
+                changes.append(.add(after: .course(added)))
+            }
+        }
+
+        if replaceImported {
+            for existing in existingLive
+                where !matchedExistingIds.contains(existing.id)
+                && existing.source == .IMPORT
+                && !existing.userModified
+            {
+                changes.append(.remove(before: .course(existing)))
+            }
+        }
+
+        let cs = ChangeSet(
+            description: description,
+            source: .IMPORT,
+            createdAt: now,
+            changes: changes
+        )
+        return (cs, idMap)
     }
 }
 

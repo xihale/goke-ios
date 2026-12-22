@@ -122,6 +122,8 @@ struct GokeRouteDestinationView: View {
             DataManagementView()
         case .importFile(let url):
             ImportFileView(initialURL: url)
+        case .shareImport(let initialInput):
+            ShareImportView(initialInput: initialInput)
         case .trash:
             TrashView()
         case .history:
@@ -177,6 +179,9 @@ struct GokeSheetContentView: View {
         case .importFile(let url):
             ImportFileSheetHost(url: url)
                 .gokeSheet(detents: [.large])
+        case .shareImport(let initialInput):
+            ShareImportSheetHost(initialInput: initialInput)
+                .gokeSheet(detents: [.large])
         case .timetableExport:
             TimetableExportSheet()
                 .gokeSheet(detents: [.medium, .large])
@@ -191,6 +196,24 @@ private struct ImportFileSheetHost: View {
     var body: some View {
         NavigationStack {
             ImportFileView(initialURL: url)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") {
+                            dismiss()
+                        }
+                    }
+                }
+        }
+    }
+}
+
+private struct ShareImportSheetHost: View {
+    let initialInput: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ShareImportView(initialInput: initialInput)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") {
