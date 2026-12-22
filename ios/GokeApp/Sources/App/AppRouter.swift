@@ -50,6 +50,7 @@ enum GokeRoute: Hashable, Sendable {
     case jxfw
     case jxfwNotices
     case courseSelection
+    case exams
     case grades
     /// 教评页；`courseName` 非空表示从成绩页「去评教」跳进来，命中唯一同名课程时由教评页直接打开问卷。
     case evaluation(courseName: String? = nil)
@@ -460,6 +461,10 @@ public final class AppRouter {
 
         case "xsxk", "courseselection":
             setRoutes([.courseSelection], in: .me)
+            return true
+
+        case "exams", "exam":
+            setRoutes([.exams], in: .me)
             return true
 
         case "grades":

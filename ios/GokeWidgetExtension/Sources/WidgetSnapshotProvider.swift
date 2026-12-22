@@ -17,6 +17,7 @@ struct WidgetTimelineScope: OptionSet, Sendable {
     static let checklistTasks = WidgetTimelineScope(rawValue: 1 << 2)
     static let weekLayout     = WidgetTimelineScope(rawValue: 1 << 3)
     static let intraDayTicks  = WidgetTimelineScope(rawValue: 1 << 4)
+    static let examCountdown  = WidgetTimelineScope(rawValue: 1 << 5)
 
     static let all: WidgetTimelineScope = [
         .nextUp,
@@ -24,6 +25,7 @@ struct WidgetTimelineScope: OptionSet, Sendable {
         .checklistTasks,
         .weekLayout,
         .intraDayTicks,
+        .examCountdown,
     ]
 }
 
@@ -43,6 +45,7 @@ private final class WidgetTimelineBuilder {
     private var weekLayoutCache: [Int: TimetableWeekLayout] = [:]
     private var dayAgendaCache: [LocalDate: [AgendaItem]] = [:]
     private var upcomingCoursesCacheByDay: [LocalDate: [CourseOccurrence]] = [:]
+    private var allExamsCache: [WidgetExamItem]?
 
     init(
         payload: WidgetSnapshotPayload?,
@@ -281,6 +284,29 @@ private final class WidgetTimelineBuilder {
             checklistTasks = []
         }
 
+        let upcomingExams: [WidgetExamItem]
+        if scope.contains(.examCountdown) {
+            let allExams: [WidgetExamItem]
+            if let cached = allExamsCache {
+                allExams = cached
+            } else {
+                let built = Self.collectExams(snapshot: liveSnapshot, deferredKeys: settings.deferredExamKeys)
+                allExamsCache = built
+                allExams = built
+            }
+            upcomingExams = Array(
+                allExams
+                    .filter { $0.end > localNow }
+                    .sorted { lhs, rhs in
+                        if lhs.start != rhs.start { return lhs.start < rhs.start }
+                        return lhs.title < rhs.title
+                    }
+                    .prefix(6)
+            )
+        } else {
+            upcomingExams = []
+        }
+
         return GokeWidgetEntry(
             date: date,
             localNow: localNow,
@@ -300,8 +326,104 @@ private final class WidgetTimelineBuilder {
             checklistTasks: checklistTasks,
             effectiveDueByTaskId: effectiveDueByTaskId,
             overdueTaskIds: overdueTaskIds,
-            currentWeekLayout: weekLayout
+            currentWeekLayout: weekLayout,
+            upcomingExams: upcomingExams
         )
+    }
+
+    /// Lightweight exam collector built strictly on `GokeCoreModel` + `ExamTextHelper` (no `GokeCore` dependency).
+    static func collectExams(snapshot: AppSnapshot, deferredKeys: Set<String>) -> [WidgetExamItem] {
+        var out: [WidgetExamItem] = []
+        let activeCourses = snapshot.courses.filter { $0.deletedAt == nil && $0.isExam }
+        let activeExceptions = snapshot.exceptions.filter { $0.deletedAt == nil }
+
+        for sem in snapshot.semesters where sem.deletedAt == nil {
+            let semExamCourses = activeCourses.filter { $0.semesterId == sem.id }
+            guard !semExamCourses.isEmpty else { continue }
+            let cal = SemesterCalendar(semester: sem)
+            let allWeeks = semExamCourses.flatMap(\.weeks)
+            let minWeek = min(allWeeks.min() ?? 1, 1)
+            let maxWeek = max(allWeeks.max() ?? sem.totalWeeks, sem.totalWeeks)
+            let occs = CourseExpander
+                .occurrences(
+                    semester: sem,
+                    courses: semExamCourses,
+                    exceptions: activeExceptions,
+                    from: cal.weekStart(minWeek),
+                    to: cal.weekEnd(maxWeek)
+                )
+                .filter { $0.course.isExam }
+            for occ in occs {
+                let c = occ.course
+                let key = "course:\(c.id):\(occ.originalWeek)"
+                if deferredKeys.contains(key) { continue }
+                let display = WidgetFormat.splitExamDisplay(c.name)
+                out.append(
+                    WidgetExamItem(
+                        id: key,
+                        title: display.title,
+                        badgeShort: display.badgeShort,
+                        start: occ.start,
+                        end: occ.end,
+                        room: occ.room.trimmingCharacters(in: .whitespacesAndNewlines),
+                        seat: ExamTextHelper.extractExamSeat(from: c.note),
+                        note: c.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                )
+            }
+        }
+
+        for e in snapshot.events where e.deletedAt == nil && e.kind == .EXAM {
+            let key = "event:\(e.id)"
+            if deferredKeys.contains(key) { continue }
+            let display = WidgetFormat.splitExamDisplay(e.title)
+            out.append(
+                WidgetExamItem(
+                    id: key,
+                    title: display.title,
+                    badgeShort: display.badgeShort,
+                    start: e.start,
+                    end: e.end,
+                    room: e.location.trimmingCharacters(in: .whitespacesAndNewlines),
+                    seat: ExamTextHelper.extractExamSeat(from: e.note),
+                    note: e.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            )
+        }
+
+        for t in snapshot.tasks where t.deletedAt == nil && t.isExam && !t.dropped {
+            let key = "task:\(t.id)"
+            if deferredKeys.contains(key) { continue }
+            let start: LocalDateTime
+            let end: LocalDateTime
+            if let blockStart = t.blockStart {
+                start = blockStart
+                end = blockStart.addingMinutes(max(1, t.blockMinutes ?? 120))
+            } else if let due = t.due {
+                start = due
+                end = t.dueHasTime ? due.addingMinutes(120) : due.date.atTime(LocalTime(hour: 23, minute: 59))
+            } else if let startDate = t.startDate {
+                start = startDate.atTime(LocalTime(hour: 0, minute: 0))
+                end = startDate.atTime(LocalTime(hour: 23, minute: 59))
+            } else {
+                continue
+            }
+            let display = WidgetFormat.splitExamDisplay(t.title)
+            out.append(
+                WidgetExamItem(
+                    id: key,
+                    title: display.title,
+                    badgeShort: display.badgeShort,
+                    start: start,
+                    end: end,
+                    room: (t.extra["location"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                    seat: ExamTextHelper.extractExamSeat(from: t.note),
+                    note: t.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            )
+        }
+
+        return out
     }
 }
 
@@ -334,6 +456,8 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
     /// Precomputed overdue task IDs matching `TaskLogic.isOverdue(..., due: effectiveDue, now: localNow)`.
     let overdueTaskIds: Set<String>
     let currentWeekLayout: TimetableWeekLayout?
+    /// Upcoming / in-progress exams sorted chronologically for `ExamCountdownWidget`.
+    let upcomingExams: [WidgetExamItem]
 
     init(
         date: Date,
@@ -354,7 +478,8 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         checklistTasks: [GokeTask],
         effectiveDueByTaskId: [String: LocalDateTime] = [:],
         overdueTaskIds: Set<String> = [],
-        currentWeekLayout: TimetableWeekLayout?
+        currentWeekLayout: TimetableWeekLayout?,
+        upcomingExams: [WidgetExamItem] = []
     ) {
         self.date = date
         self.localNow = localNow
@@ -375,6 +500,7 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         self.effectiveDueByTaskId = effectiveDueByTaskId
         self.overdueTaskIds = overdueTaskIds
         self.currentWeekLayout = currentWeekLayout
+        self.upcomingExams = upcomingExams
     }
 
     init(
@@ -551,7 +677,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         let tomorrowStart = localNow.date.addingDays(1).atStartOfDay().toDate(in: timeZone)
 
         // WeeklyTimetableWidget only changes on midnight rollover (2 total entries: now + tomorrowStart).
-        if !scope.contains(.intraDayTicks) && !scope.contains(.checklistTasks) {
+        if !scope.contains(.intraDayTicks) && !scope.contains(.checklistTasks) && !scope.contains(.examCountdown) {
             return tomorrowStart > now ? [tomorrowStart] : []
         }
 
@@ -635,6 +761,24 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                 let dueDate = resolvedDue.toDate(in: timeZone)
                 if dueDate > now && dueDate < tomorrowStart {
                     boundaryCandidates.append(dueDate)
+                }
+            }
+        }
+
+        // Today's exam start/end boundaries so exams flip to in-progress / finished cleanly before midnight rollover.
+        if scope.contains(.examCountdown) {
+            let exams = WidgetTimelineBuilder.collectExams(
+                snapshot: snapshot,
+                deferredKeys: settings.deferredExamKeys
+            )
+            for exam in exams where exam.start.date == localNow.date || exam.end.date == localNow.date {
+                let startDate = exam.start.toDate(in: timeZone)
+                let endDate = exam.end.toDate(in: timeZone)
+                if startDate > now && startDate < tomorrowStart {
+                    boundaryCandidates.append(startDate)
+                }
+                if endDate > now && endDate < tomorrowStart {
+                    boundaryCandidates.append(endDate)
                 }
             }
         }
@@ -728,10 +872,30 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                 courseId: "preview-c2"
             ),
         ]
+        let events: [Event] = [
+            Event(
+                id: "preview-e1",
+                title: "期末考试：高等数学 A(1)",
+                start: today.addingDays(3).atTime(hour: 9, minute: 0),
+                end: today.addingDays(3).atTime(hour: 11, minute: 0),
+                location: "教2-301",
+                note: "座位号 18",
+                kind: .EXAM
+            ),
+            Event(
+                id: "preview-e2",
+                title: "期末考试：数据结构与算法",
+                start: today.addingDays(6).atTime(hour: 14, minute: 30),
+                end: today.addingDays(6).atTime(hour: 16, minute: 30),
+                location: "教4-205",
+                note: "座位号 07",
+                kind: .EXAM
+            ),
+        ]
         let snapshot = AppSnapshot(
             semesters: [sem],
             courses: courses,
-            events: [],
+            events: events,
             tasks: tasks
         )
         let payload = WidgetSnapshotPayload(snapshot: snapshot, settings: .default)
@@ -745,6 +909,7 @@ enum WidgetDeepLink {
     static let today = URL(string: "goke://today")!
     static let timetable = URL(string: "goke://timetable")!
     static let todo = URL(string: "goke://todo")!
+    static let exams = URL(string: "goke://exams")!
     static let quickAdd = URL(string: "goke://quickadd")!
 
     static func todoItem(_ id: String) -> URL {
@@ -1011,6 +1176,30 @@ struct WidgetExamDisplay: Sendable, Equatable, Hashable {
     let badgeFull: String
     let badgeShort: String
     let title: String
+}
+
+/// Lightweight exam entry projected strictly from `GokeCoreModel` + `ExamTextHelper` for `ExamCountdownWidget`.
+struct WidgetExamItem: Sendable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    let badgeShort: String
+    let start: LocalDateTime
+    let end: LocalDateTime
+    let room: String
+    let seat: String?
+    let note: String
+
+    var locationLine: String {
+        WidgetFormat.examLocationLine(room: room, note: note)
+    }
+
+    func isInProgress(at now: LocalDateTime) -> Bool {
+        start <= now && end > now
+    }
+
+    func daysUntil(from now: LocalDateTime) -> Int {
+        now.date.daysUntil(start.date)
+    }
 }
 
 /// Geometry helper ensuring circular widgets and `nxn` square slots render true 1:1 circles
