@@ -71,12 +71,17 @@ public final class WidgetReloadCoordinator: Sendable {
         return hash
     }
 
-    /// Computes a deterministic content hash over `WidgetSnapshotPayload` excluding `generatedAtMillis`.
-    public static func contentHash(snapshot: AppSnapshot, settings: AppSettings) -> UInt64 {
+    /// Computes a deterministic content hash over the windowed `WidgetSnapshotPayload` excluding `generatedAtMillis`.
+    public static func contentHash(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> UInt64 {
         let normalized = WidgetSnapshotPayload(
             schemaVersion: WidgetSnapshotPayload.currentSchemaVersion,
             generatedAtMillis: 0,
-            snapshot: snapshot.live(),
+            snapshot: snapshot.widgetProjected(now: now, timeZone: timeZone),
             settings: settings
         )
         let encoder = JSONEncoder()
@@ -120,13 +125,14 @@ public final class WidgetReloadCoordinator: Sendable {
         source: WidgetReloadSource = .userMutation,
         forceWrite: Bool = false,
         container: AppGroupContainer = .shared,
-        now: Date = Date()
+        now: Date = Date(),
+        timeZone: TimeZone = .current
     ) throws -> Bool {
-        let live = snapshot.live()
+        let projected = snapshot.widgetProjected(now: now, timeZone: timeZone)
         let normalized = WidgetSnapshotPayload(
             schemaVersion: WidgetSnapshotPayload.currentSchemaVersion,
             generatedAtMillis: 0,
-            snapshot: live,
+            snapshot: projected,
             settings: settings
         )
         let encoder = JSONEncoder()
