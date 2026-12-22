@@ -75,6 +75,7 @@ private struct EmptySlotDraft: Identifiable, Hashable {
 
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
+    case quickSettings
     case export
     case importShift
     case createSemester
@@ -90,6 +91,7 @@ private enum TimetableActiveSheet: Identifiable {
     var id: String {
         switch self {
         case .weekPicker: "weekPicker"
+        case .quickSettings: "quickSettings"
         case .export: "export"
         case .importShift: "importShift"
         case .createSemester: "createSemester"
@@ -109,6 +111,8 @@ private enum PendingTimetableSheetAction {
     case openTask(String)
     case openSingleCourseEdit(courseId: String, focusWeek: Int)
     case openCourseEdit(String)
+    case openPeriods(semesterId: String)
+    case openEditTimetable
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
 
@@ -449,6 +453,21 @@ struct TimetableView: View {
                 SemesterFormSheet(semester: nil)
                     .gokeSheet(detents: Set([.medium, .large]))
 
+            case .quickSettings:
+                TimetableQuickSettingsSheet(
+                    showWeekend: $showWeekend,
+                    currentSemester: currentSemester,
+                    onOpenPeriods: { semesterId in
+                        pendingSheetAction = .openPeriods(semesterId: semesterId)
+                        activeSheet = nil
+                    },
+                    onOpenEditTimetable: {
+                        pendingSheetAction = .openEditTimetable
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: Set([.medium, .large]))
+
             case .previewCourse(let occ):
                 CourseQuickPreviewSheet(
                     occurrence: occ,
@@ -751,13 +770,22 @@ struct TimetableView: View {
                     Label("添加课程", systemImage: "plus")
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    activeSheet = .quickSettings
+                } label: {
+                    Label("课表设置", systemImage: "slider.horizontal.3")
+                }
+            }
         }
         if currentSemester != nil || container.isHydrated {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if currentSemester != nil {
-                        Toggle(isOn: $showWeekend) {
-                            Label("显示周末", systemImage: "calendar")
+                        Button {
+                            activeSheet = .quickSettings
+                        } label: {
+                            Label("课表显示与设置", systemImage: "slider.horizontal.3")
                         }
                         Button {
                             activeSheet = .importShift
@@ -792,6 +820,10 @@ struct TimetableView: View {
             activeSheet = .singleCourseEdit(courseId: courseId, focusWeek: focusWeek)
         case .openCourseEdit(let courseId):
             router.push(.courseEdit(courseId: courseId))
+        case .openPeriods(let semesterId):
+            router.push(.periods(semesterId: semesterId))
+        case .openEditTimetable:
+            router.push(.editTimetable)
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
             beginReschedulePicking(
                 course: course,
@@ -4734,6 +4766,79 @@ private struct TimetableGridTouchOverlay: UIViewRepresentable {
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             true
+        }
+    }
+}
+
+// MARK: - TimetableQuickSettingsSheet
+
+private struct TimetableQuickSettingsSheet: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(AppSettingsStore.self) private var settingsStore
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.dismiss) private var dismiss
+
+    @Binding var showWeekend: Bool
+    let currentSemester: Semester?
+    let onOpenPeriods: (String) -> Void
+    let onOpenEditTimetable: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("显示选项") {
+                    Toggle("显示周末", isOn: $showWeekend)
+
+                    Toggle(
+                        "显示教师",
+                        isOn: Binding(
+                            get: { settingsStore.settings.showTeacher },
+                            set: { val in settingsStore.update { $0.showTeacher = val } }
+                        )
+                    )
+
+                    Toggle(
+                        "周一开头",
+                        isOn: Binding(
+                            get: { settingsStore.settings.weekStartsMonday },
+                            set: { val in settingsStore.update { $0.weekStartsMonday = val } }
+                        )
+                    )
+                }
+
+                Section("课表与作息") {
+                    if let current = currentSemester {
+                        Button {
+                            onOpenPeriods(current.id)
+                        } label: {
+                            LabeledContent {
+                                Text("\(current.periods.count) 节")
+                                    .monospacedDigit()
+                            } label: {
+                                Label("节次时间", systemImage: "clock")
+                            }
+                        }
+                    }
+
+                    Button {
+                        onOpenEditTimetable()
+                    } label: {
+                        Label("编辑课表与学期管理", systemImage: "pencil")
+                    }
+                }
+            }
+            .navigationTitle("课表设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        dismiss()
+                    }
+                }
+            }
+            .onChange(of: settingsStore.settings) { _, _ in
+                actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
+            }
         }
     }
 }

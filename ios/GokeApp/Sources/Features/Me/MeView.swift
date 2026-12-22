@@ -456,16 +456,10 @@ struct MeView: View {
         let neutralTint = GokeIconTint.neutral.color(in: theme)
         return Section("设置") {
             navRow(
-                "外观",
-                systemImage: "circle.lefthalf.filled",
-                tint: neutralTint,
-                detail: appearanceName,
-                route: .appearance
-            )
-            navRow(
                 "显示与交互",
                 systemImage: "slider.horizontal.3",
                 tint: neutralTint,
+                detail: appearanceName,
                 route: .preferences
             )
             navRow(
@@ -997,19 +991,19 @@ private enum MeSettingsSearchCatalog {
         MeSettingsSearchItem(
             id: "appearance",
             title: "外观",
-            section: "设置",
+            section: "显示与交互",
             subtitle: "跟随系统 / 浅色 / 深色",
             keywords: ["外观", "深色", "浅色", "暗黑", "夜间", "appearance", "dark", "light"],
             systemImage: "circle.lefthalf.filled",
-            route: .appearance,
-            isTopLevel: true
+            route: .preferences,
+            isTopLevel: false
         ),
         MeSettingsSearchItem(
             id: "preferences",
             title: "显示与交互",
             section: "设置",
-            subtitle: "课表、手势与流畅度",
-            keywords: ["显示与交互", "通用偏好", "偏好", "设置", "教师", "周一", "时间块", "手势", "震动", "音效", "流畅", "省电", "preferences"],
+            subtitle: "外观、课表、手势与流畅度",
+            keywords: ["显示与交互", "通用偏好", "偏好", "设置", "外观", "深色", "浅色", "暗黑", "教师", "周一", "时间块", "手势", "震动", "音效", "流畅", "省电", "preferences", "appearance"],
             systemImage: "slider.horizontal.3",
             route: .preferences,
             isTopLevel: true

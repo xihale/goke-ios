@@ -496,11 +496,7 @@ public final class AppRouter {
             }
             return true
 
-        case "appearance":
-            setRoutes([.appearance], in: .me)
-            return true
-
-        case "preferences", "prefs":
+        case "appearance", "preferences", "prefs":
             setRoutes([.preferences], in: .me)
             return true
 
