@@ -83,6 +83,46 @@ struct AttachmentSafetyTests {
         #expect(FileManager.default.fileExists(atPath: sentinel.path))
     }
 
+    @Test("AttachmentFileStore rejects traversal and symlink escape in fileURL and existence checks")
+    func attachmentFileStoreEnforcesContainment() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-att-store-test-\(UUID().uuidString)", isDirectory: true)
+        let attachmentsDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sentinel = root.appendingPathComponent("sentinel.txt")
+        try Data("secret".utf8).write(to: sentinel)
+
+        let symlinkURL = attachmentsDir.appendingPathComponent("escape.txt")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: sentinel)
+
+        let validName = "550e8400-e29b-41d4-a716-446655440000.txt"
+        try Data("ok".utf8).write(to: attachmentsDir.appendingPathComponent(validName))
+
+        let traversal = Attachment(name: "bad", mime: "text/plain", file: "../sentinel.txt")
+        let symlink = Attachment(name: "link", mime: "text/plain", file: "escape.txt")
+        let valid = Attachment(name: "good", mime: "text/plain", file: validName)
+
+        #expect(AttachmentFileStore.fileURL(for: traversal, in: attachmentsDir) == nil)
+        #expect(AttachmentFileStore.fileURL(for: symlink, in: attachmentsDir) == nil)
+        #expect(AttachmentFileStore.fileURL(for: valid, in: attachmentsDir) != nil)
+
+        #expect(!AttachmentFileStore.fileExists(for: traversal, in: attachmentsDir))
+        #expect(!AttachmentFileStore.fileExists(for: symlink, in: attachmentsDir))
+        #expect(AttachmentFileStore.fileExists(for: valid, in: attachmentsDir))
+
+        #expect(!(await AttachmentFileStore.fileExistsAsync(for: traversal, in: attachmentsDir)))
+        #expect(!(await AttachmentFileStore.fileExistsAsync(for: symlink, in: attachmentsDir)))
+        #expect(await AttachmentFileStore.fileExistsAsync(for: valid, in: attachmentsDir))
+
+        let existing = await AttachmentFileStore.existingFilesAsync(
+            for: [traversal, symlink, valid],
+            in: attachmentsDir
+        )
+        #expect(existing == Set([validName]))
+    }
+
     @Test("BackupCodec.decode filters unsafe attachments in v1 and legacy backups")
     func backupCodecFiltersUnsafeAttachments() throws {
         let safeAtt = Attachment(name: "ok.jpg", mime: "image/jpeg", file: "550e8400-e29b-41d4-a716-446655440000.jpg")

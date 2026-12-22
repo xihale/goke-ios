@@ -289,12 +289,14 @@ public final class AppGroupContainer: Sendable {
         cachedUserDefaults
     }
 
-    /// Atomically writes the shared widget snapshot JSON (stripping soft-deleted tombstones)
+    /// Atomically writes the windowed shared widget snapshot JSON (active semester, ±14-day window, open tasks)
     /// and triggers deduplicated WidgetKit timeline reload via `WidgetReloadCoordinator`.
     public func writeWidgetSnapshot(
         _ snapshot: AppSnapshot,
         settings: AppSettings,
-        reloadTimelines: Bool = true
+        reloadTimelines: Bool = true,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
     ) throws {
         if reloadTimelines {
             _ = try WidgetReloadCoordinator.shared.syncIfChanged(
@@ -302,10 +304,16 @@ public final class AppGroupContainer: Sendable {
                 settings: settings,
                 kinds: GokeWidgetKind.allScheduleKinds,
                 source: .userMutation,
-                container: self
+                container: self,
+                now: now,
+                timeZone: timeZone
             )
         } else {
-            let payload = WidgetSnapshotPayload(snapshot: snapshot.live(), settings: settings)
+            let payload = WidgetSnapshotPayload(
+                generatedAtMillis: Int64(now.timeIntervalSince1970 * 1000),
+                snapshot: snapshot.widgetProjected(now: now, timeZone: timeZone),
+                settings: settings
+            )
             try writeWidgetPayload(payload, reloadTimelines: false)
         }
     }
