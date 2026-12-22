@@ -809,9 +809,19 @@ public struct GradesView: View {
     @State private var hasSavedCredentials: Bool = false
     @State private var showLoginSheet: Bool = false
     @State private var inspectedGrade: IdentifiableGrade?
+    private enum GradesLoadAction {
+        case refresh
+        case transcript
+    }
+
     @State private var isLoading: Bool = false
+    @State private var isTranscriptLoading: Bool = false
+    @State private var showTranscriptConfirmSheet: Bool = false
+    @State private var lastFailedAction: GradesLoadAction = .refresh
     @State private var errorMessage: String?
     @State private var finishedExamsExpanded: Bool = false
+
+    private var isBusy: Bool { isLoading || isTranscriptLoading }
 
     /// 统一认证滑块验证码挑战；`showCaptchaSheet` 挂在登录面板上，`showRootCaptchaSheet` 挂在成绩页根上。
     @State private var captchaChallenge: JxfwSliderChallenge?
@@ -962,7 +972,7 @@ public struct GradesView: View {
 
     public var body: some View {
         Group {
-            if grades.isEmpty && !isLoading && errorMessage == nil {
+            if grades.isEmpty && !isBusy && errorMessage == nil {
                 ContentUnavailableView {
                     Label(
                         container.jxfwClient.isSupported ? "暂无成绩" : "半开源构建未包含教务适配器",
@@ -980,6 +990,11 @@ public struct GradesView: View {
                             Task { await refreshGrades(allowPrompt: true) }
                         }
                         .buttonStyle(.borderedProminent)
+
+                        Button("成绩单直查") {
+                            requestTranscriptLookup()
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -999,6 +1014,19 @@ public struct GradesView: View {
                         .listRowBackground(theme.surface)
                     }
 
+                    if isTranscriptLoading {
+                        Section {
+                            HStack(spacing: GokeSpacing.md) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("正在通过成绩单直查获取隐藏成绩…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.muted)
+                            }
+                        }
+                        .listRowBackground(theme.surface)
+                    }
+
                     if let errorMessage {
                         Section {
                             VStack(alignment: .leading, spacing: GokeSpacing.sm) {
@@ -1013,11 +1041,19 @@ public struct GradesView: View {
                                 }
                                 HStack(spacing: GokeSpacing.md) {
                                     Button("重试") {
-                                        Task { await refreshGrades(allowPrompt: false) }
+                                        Task {
+                                            switch lastFailedAction {
+                                            case .refresh:
+                                                await refreshGrades(allowPrompt: false)
+                                            case .transcript:
+                                                await fetchGradesViaTranscript()
+                                            }
+                                        }
                                     }
                                     .buttonStyle(.bordered)
                                     .buttonBorderShape(.capsule)
                                     .controlSize(.small)
+                                    .disabled(isBusy)
 
                                     Button("重新登录") {
                                         showLoginSheet = true
@@ -1078,6 +1114,16 @@ public struct GradesView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if container.jxfwClient.isSupported {
+                    Button {
+                        requestTranscriptLookup()
+                    } label: {
+                        Image(systemName: "note.text")
+                    }
+                    .disabled(isBusy)
+                    .accessibilityLabel(isTranscriptLoading ? "正在直查成绩单" : "成绩单直查")
+                }
+
                 Button {
                     showLoginSheet = true
                 } label: {
@@ -1091,13 +1137,17 @@ public struct GradesView: View {
                     Image(systemName: "arrow.clockwise")
                         .gokeSpinningSymbol(isActive: isLoading)
                 }
-                .disabled(isLoading)
+                .disabled(isBusy)
                 .accessibilityLabel(isLoading ? "正在刷新成绩" : "刷新成绩")
             }
         }
         .sheet(isPresented: $showLoginSheet) {
             casLoginSheet
                 .gokeSheet(detents: [.medium, .large])
+        }
+        .sheet(isPresented: $showTranscriptConfirmSheet) {
+            transcriptConfirmSheet
+                .gokeSheet(detents: [.medium])
         }
         .sheet(item: $inspectedGrade) { item in
             gradeDetailSheet(item.grade)
@@ -1206,6 +1256,27 @@ public struct GradesView: View {
             .padding(.vertical, 4)
 
             Toggle("绩点试算", isOn: $isSimulatorMode.animation(GokeMotion.snappy(reduceMotion: simplifyMotion)))
+
+            if container.jxfwClient.isSupported {
+                Button {
+                    requestTranscriptLookup()
+                } label: {
+                    HStack {
+                        Label("成绩单直查", systemImage: "note.text")
+                            .foregroundStyle(theme.ink)
+                        Spacer()
+                        if isTranscriptLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text("补齐未评教成绩")
+                                .font(.footnote)
+                                .foregroundStyle(theme.muted)
+                        }
+                    }
+                }
+                .disabled(isBusy)
+            }
 
             if isSimulatorMode && !categories.isEmpty {
                 DisclosureGroup("按类别排除（已排除 \(excludedCategories.count)）") {
@@ -1755,6 +1826,59 @@ public struct GradesView: View {
         hasSavedCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
+    private var transcriptConfirmSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Text("用于补齐因尚未评教而被教务系统隐藏的课程成绩。")
+                            .font(.body)
+                            .foregroundStyle(theme.ink)
+                        Text("每次直查都会在教务门户生成一条成绩单申请草稿（仅发起、不提交），仅在你确认后才会执行。")
+                            .font(.footnote)
+                            .foregroundStyle(theme.muted)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(theme.surface)
+
+                Section {
+                    Button {
+                        showTranscriptConfirmSheet = false
+                        Task { await fetchGradesViaTranscript() }
+                    } label: {
+                        Text("开始直查")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(isBusy)
+                }
+                .listRowBackground(theme.surface)
+            }
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .navigationTitle("成绩单直查")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showTranscriptConfirmSheet = false }
+                }
+            }
+        }
+        .tint(theme.accent)
+    }
+
+    private func requestTranscriptLookup() {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hasSavedCredentials || user.isEmpty || password.isEmpty {
+            showLoginSheet = true
+            return
+        }
+        showTranscriptConfirmSheet = true
+    }
+
     private func refreshGrades(allowPrompt: Bool) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         if user.isEmpty || password.isEmpty {
@@ -1764,7 +1888,9 @@ public struct GradesView: View {
             return
         }
 
+        guard !isBusy else { return }
         isLoading = true
+        lastFailedAction = .refresh
         errorMessage = nil
         defer { isLoading = false }
 
@@ -1780,6 +1906,36 @@ public struct GradesView: View {
             await retryLoginWithCaptcha(user: user)
         } catch {
             handleLoadError(error)
+        }
+    }
+
+    private func fetchGradesViaTranscript() async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if user.isEmpty || password.isEmpty {
+            showLoginSheet = true
+            return
+        }
+
+        guard !isBusy else { return }
+        isTranscriptLoading = true
+        lastFailedAction = .transcript
+        errorMessage = nil
+        defer { isTranscriptLoading = false }
+
+        do {
+            let rows = try await container.jxfwClient.fetchGradesViaTranscript(
+                username: user,
+                password: password
+            )
+            let merged = JxfwParse.mergeTranscript(rows, into: grades)
+            grades = merged
+            saveGradesCache(merged)
+            loadCachedStudyPlan()
+            NotificationCenter.default.post(name: .gokeCampusGradesCacheDidChange, object: nil)
+            GokeFeedback.play(.success)
+            actions.showToast(message: "成绩单直查完成，已合并 \(rows.count) 门成绩")
+        } catch {
+            handleLoadError(error, source: "Jxfw.transcript")
         }
     }
 
@@ -1810,10 +1966,10 @@ public struct GradesView: View {
         actions.showToast(message: "已更新 \(fetched.count) 门课程成绩")
     }
 
-    private func handleLoadError(_ error: Error) {
+    private func handleLoadError(_ error: Error, source: String = "Jxfw.grades") {
         errorMessage = CampusHelpers.jxfwErrorMessage(error)
         if CampusHelpers.isUnexpectedJxfwError(error) {
-            container.recordError(source: "Jxfw.grades", error: error)
+            container.recordError(source: source, error: error)
         }
     }
 
