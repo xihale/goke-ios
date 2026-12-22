@@ -66,6 +66,15 @@ public enum TaskLogic {
 
     public static func isOverdue(
         _ task: GokeTask,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> Bool {
+        let resolvedDue = effectiveDue(task: task, index: index, now: now)
+        return isOverdue(task, due: resolvedDue, now: now)
+    }
+
+    public static func isOverdue(
+        _ task: GokeTask,
         semester: Semester?,
         courses: [Course],
         exceptions: [CourseException],
@@ -168,6 +177,18 @@ public enum TaskLogic {
             .map(\.task)
     }
 
+    /// Smart-list filter that resolves `dueBeforeNextClass` deadlines using a prebuilt `CourseOccurrenceIndex`.
+    public static func filter(
+        _ tasks: [GokeTask],
+        smartList: SmartList,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> [GokeTask] {
+        filter(tasks, smartList: smartList, now: now) { task in
+            effectiveDue(task: task, index: index, now: now)
+        }
+    }
+
     /// Smart-list filter that resolves `dueBeforeNextClass` deadlines against the active semester timetable.
     public static func filter(
         _ tasks: [GokeTask],
@@ -177,14 +198,20 @@ public enum TaskLogic {
         exceptions: [CourseException],
         now: LocalDateTime
     ) -> [GokeTask] {
-        filter(tasks, smartList: smartList, now: now) { task in
-            effectiveDue(
-                task: task,
-                semester: semester,
-                courses: courses,
-                exceptions: exceptions,
-                now: now
-            )
+        var courseIndex: CourseOccurrenceIndex?
+        return filter(tasks, smartList: smartList, now: now) { task in
+            if task.dueBeforeNextClass, task.courseId != nil, let semester {
+                let idx: CourseOccurrenceIndex
+                if let existing = courseIndex {
+                    idx = existing
+                } else {
+                    let built = CourseOccurrenceIndex(semester: semester, courses: courses, exceptions: exceptions)
+                    courseIndex = built
+                    idx = built
+                }
+                return effectiveDue(task: task, index: idx, now: now)
+            }
+            return task.due
         }
     }
 
@@ -351,6 +378,29 @@ public enum TaskLogic {
         }
     }
 
+    /// Resolves the single concrete `CourseOccurrence` that `task` belongs to using a prebuilt `CourseOccurrenceIndex`.
+    public static func targetOccurrence(
+        task: GokeTask,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> CourseOccurrence? {
+        guard let cid = task.courseId, let idx = index else { return nil }
+        if let cw = task.courseWeek {
+            return idx.occurrence(courseId: cid, originalWeek: cw)
+        }
+        if task.dueBeforeNextClass || (task.due == nil && task.blockStart == nil) {
+            return idx.nextOccurrence(courseId: cid, after: now)
+        }
+        guard let anchor = task.blockStart ?? task.due else { return nil }
+        let onDate = idx.occurrencesOnDate(courseId: cid, date: anchor.date)
+        if !onDate.isEmpty {
+            let sameSlot = onDate.filter { $0.course.id == cid }
+            let pool = sameSlot.isEmpty ? onDate : sameSlot
+            return pool.first { $0.end >= anchor } ?? pool.first
+        }
+        return idx.nextOccurrence(courseId: cid, after: anchor.addingSeconds(-1))
+    }
+
     /// Resolves the single concrete `CourseOccurrence` that `task` belongs to, or `nil` if unlinked/cancelled.
     public static func targetOccurrence(
         task: GokeTask,
@@ -410,6 +460,23 @@ public enum TaskLogic {
         )
     }
 
+    /// Checks whether `task` belongs to the specific concrete class session `occ` using a prebuilt `CourseOccurrenceIndex`.
+    public static func matchesOccurrence(
+        task: GokeTask,
+        occurrence occ: CourseOccurrence,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> Bool {
+        guard let cid = task.courseId else { return false }
+        if let cw = task.courseWeek {
+            return cid == occ.course.id && cw == occ.originalWeek
+        }
+        guard let target = targetOccurrence(task: task, index: index, now: now) else {
+            return false
+        }
+        return target.course.id == occ.course.id && target.originalWeek == occ.originalWeek
+    }
+
     /// Checks whether `task` belongs to the specific concrete class session `occ`.
     public static func matchesOccurrence(
         task: GokeTask,
@@ -435,6 +502,22 @@ public enum TaskLogic {
         return target.course.id == occ.course.id && target.originalWeek == occ.originalWeek
     }
 
+    /// Lists top-level tasks scoped to the concrete class session `occ` using a prebuilt `CourseOccurrenceIndex`.
+    public static func forOccurrence(
+        _ tasks: [GokeTask],
+        index: CourseOccurrenceIndex?,
+        occurrence occ: CourseOccurrence,
+        now: LocalDateTime,
+        includeDone: Bool = false
+    ) -> [GokeTask] {
+        tasks.filter { t in
+            t.deletedAt == nil
+                && t.parentId == nil
+                && (includeDone || !t.done)
+                && matchesOccurrence(task: t, occurrence: occ, index: index, now: now)
+        }
+    }
+
     /// Lists top-level tasks scoped to the concrete class session `occ`.
     public static func forOccurrence(
         _ tasks: [GokeTask],
@@ -445,19 +528,63 @@ public enum TaskLogic {
         now: LocalDateTime,
         includeDone: Bool = false
     ) -> [GokeTask] {
-        tasks.filter { t in
-            t.deletedAt == nil
-                && t.parentId == nil
-                && (includeDone || !t.done)
-                && matchesOccurrence(
-                    task: t,
-                    occurrence: occ,
-                    semester: semester,
-                    courses: courses,
-                    exceptions: exceptions,
-                    now: now
-                )
+        var courseIndex: CourseOccurrenceIndex?
+        return tasks.filter { t in
+            guard t.deletedAt == nil, t.parentId == nil, includeDone || !t.done else { return false }
+            guard let cid = t.courseId else { return false }
+            if let cw = t.courseWeek {
+                return cid == occ.course.id && cw == occ.originalWeek
+            }
+            guard let sem = semester else { return false }
+            let idx: CourseOccurrenceIndex
+            if let existing = courseIndex {
+                idx = existing
+            } else {
+                let built = CourseOccurrenceIndex(semester: sem, courses: courses, exceptions: exceptions)
+                courseIndex = built
+                idx = built
+            }
+            return matchesOccurrence(task: t, occurrence: occ, index: idx, now: now)
         }
+    }
+
+    /// Groups top-level course-linked tasks by their target concrete session `(courseId, originalWeek)`
+    /// using a single shared `CourseOccurrenceIndex`.
+    public static func tasksByOccurrence(
+        _ tasks: [GokeTask],
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime,
+        includeDone: Bool = false
+    ) -> [CourseOccurrenceKey: [GokeTask]] {
+        guard let idx = index else { return [:] }
+        var result: [CourseOccurrenceKey: [GokeTask]] = [:]
+        for t in tasks {
+            guard t.deletedAt == nil, t.parentId == nil else { continue }
+            if !includeDone && t.done { continue }
+            guard t.courseId != nil else { continue }
+            guard let occ = targetOccurrence(task: t, index: idx, now: now) else { continue }
+            let key = CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)
+            result[key, default: []].append(t)
+        }
+        return result
+    }
+
+    /// Counts unfinished top-level course tasks per concrete class session `(courseId, originalWeek)`
+    /// using a prebuilt `CourseOccurrenceIndex`.
+    public static func occurrenceCounts(
+        _ tasks: [GokeTask],
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> [CourseOccurrenceKey: Int] {
+        guard let idx = index else { return [:] }
+        var counts: [CourseOccurrenceKey: Int] = [:]
+        for t in tasks {
+            guard t.deletedAt == nil, t.parentId == nil, !t.done, t.courseId != nil else { continue }
+            guard let occ = targetOccurrence(task: t, index: idx, now: now) else { continue }
+            let key = CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)
+            counts[key, default: 0] += 1
+        }
+        return counts
     }
 
     /// Counts unfinished top-level course tasks per concrete class session `(courseId, originalWeek)`.
@@ -469,66 +596,27 @@ public enum TaskLogic {
         now: LocalDateTime
     ) -> [CourseOccurrenceKey: Int] {
         guard let sem = semester else { return [:] }
-        let cal = SemesterCalendar(semester: sem)
-        var byId: [String: Course] = [:]
-        byId.reserveCapacity(courses.count)
-        for c in courses where c.deletedAt == nil {
-            byId[c.id] = c
-        }
-        var exByKey: [CourseExpander.ExceptionKey: CourseException] = [:]
-        if !exceptions.isEmpty {
-            exByKey.reserveCapacity(exceptions.count)
-            for ex in exceptions where ex.deletedAt == nil {
-                exByKey[CourseExpander.ExceptionKey(courseId: ex.courseId, week: ex.week)] = ex
+        return occurrenceCounts(
+            tasks,
+            index: CourseOccurrenceIndex(semester: sem, courses: courses, exceptions: exceptions),
+            now: now
+        )
+    }
+
+    public static func effectiveDue(
+        task: GokeTask,
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> LocalDateTime? {
+        if task.dueBeforeNextClass, let courseId = task.courseId, let index {
+            if let cw = task.courseWeek {
+                return index.occurrence(courseId: courseId, originalWeek: cw)?.start ?? task.due
+            }
+            if let next = index.nextOccurrence(courseId: courseId, after: now) {
+                return next.start
             }
         }
-        var nextCache: [String: CourseOccurrence?] = [:]
-        var counts: [CourseOccurrenceKey: Int] = [:]
-        for t in tasks {
-            guard t.deletedAt == nil, t.parentId == nil, !t.done, let cid = t.courseId else { continue }
-            let occ: CourseOccurrence?
-            if let cw = t.courseWeek {
-                if let c = byId[cid], c.semesterId == sem.id, c.weeks.contains(cw) {
-                    let ex = exByKey.isEmpty ? nil : exByKey[CourseExpander.ExceptionKey(courseId: c.id, week: cw)]
-                    occ = CourseExpander.expandOne(cal: cal, course: c, week: cw, exception: ex)
-                } else {
-                    occ = nil
-                }
-            } else if t.dueBeforeNextClass || (t.due == nil && t.blockStart == nil) {
-                let cacheKey: String
-                if let c = byId[cid] {
-                    cacheKey = "\(c.semesterId)|\(c.name.trimmingCharacters(in: .whitespacesAndNewlines))"
-                } else {
-                    cacheKey = "id:\(cid)"
-                }
-                if let cached = nextCache[cacheKey] {
-                    occ = cached
-                } else {
-                    let resolved = CourseExpander.nextOccurrence(
-                        semester: sem,
-                        courses: courses,
-                        exceptions: exceptions,
-                        courseId: cid,
-                        after: now
-                    )
-                    nextCache[cacheKey] = resolved
-                    occ = resolved
-                }
-            } else {
-                occ = targetOccurrence(
-                    task: t,
-                    semester: sem,
-                    courses: courses,
-                    exceptions: exceptions,
-                    now: now
-                )
-            }
-            if let occ {
-                let key = CourseOccurrenceKey(courseId: occ.course.id, originalWeek: occ.originalWeek)
-                counts[key, default: 0] += 1
-            }
-        }
-        return counts
+        return task.due
     }
 
     public static func effectiveDue(
@@ -669,15 +757,24 @@ public enum AgendaEngine {
             }
         }
 
+        var courseIndex: CourseOccurrenceIndex?
+        let fromStart = from.atStartOfDay()
         for t in s.tasks where t.parentId == nil {
             if t.done && !includeDoneTasks { continue }
-            let due = TaskLogic.effectiveDue(
-                task: t,
-                semester: sem,
-                courses: s.courses,
-                exceptions: s.exceptions,
-                now: from.atStartOfDay()
-            )
+            let due: LocalDateTime?
+            if t.dueBeforeNextClass, t.courseId != nil, let sem {
+                let idx: CourseOccurrenceIndex
+                if let existing = courseIndex {
+                    idx = existing
+                } else {
+                    let built = CourseOccurrenceIndex(semester: sem, courses: s.courses, exceptions: s.exceptions)
+                    courseIndex = built
+                    idx = built
+                }
+                due = TaskLogic.effectiveDue(task: t, index: idx, now: fromStart)
+            } else {
+                due = t.due
+            }
             let blockEnd = t.blockStart != nil ? TaskLogic.blockEnd(task: t, defaultMinutes: defaultBlockMinutes) : nil
             var emittedBlocks: [LocalDate: (start: LocalDateTime, end: LocalDateTime)]?
             if let blockStart = t.blockStart, let blockEnd {
