@@ -1,52 +1,38 @@
+import Dispatch
 import Foundation
 import Testing
 @testable import GokeCore
 
-private final class SignalGate: @unchecked Sendable {
-    private let condition = NSCondition()
-    private var signaled = false
+private final class MainQueueMarker: @unchecked Sendable {
+    private let key = DispatchSpecificKey<Bool>()
 
-    func signal() {
-        condition.lock()
-        signaled = true
-        condition.broadcast()
-        condition.unlock()
+    func markMainQueue() {
+        DispatchQueue.main.setSpecific(key: key, value: true)
     }
 
-    func wait() {
-        condition.lock()
-        while !signaled {
-            condition.wait()
-        }
-        condition.unlock()
+    func clearMainQueue() {
+        DispatchQueue.main.setSpecific(key: key, value: nil)
+    }
+
+    var isCurrentlyOnMainQueue: Bool {
+        DispatchQueue.getSpecific(key: key) == true
     }
 }
 
-private final class AsyncSignal: @unchecked Sendable {
+private final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()
-    private var fired = false
-    private var continuation: CheckedContinuation<Void, Never>?
+    private var _value: Bool = false
 
-    func signal() {
+    func set(_ newValue: Bool) {
         lock.lock()
-        fired = true
-        let cont = continuation
-        continuation = nil
+        _value = newValue
         lock.unlock()
-        cont?.resume()
     }
 
-    func wait() async {
-        await withCheckedContinuation { cont in
-            lock.lock()
-            if fired {
-                lock.unlock()
-                cont.resume()
-            } else {
-                continuation = cont
-                lock.unlock()
-            }
-        }
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _value
     }
 }
 
@@ -122,36 +108,30 @@ struct AttachmentFileStoreTests {
         #expect(await AttachmentFileStore.importFileURLAsync(missingURL, in: storageDir) == nil)
     }
 
-    @Test("importEncodedImageAsync executes encoding off MainActor and falls back to JPEG")
+    @Test("importEncodedImageAsync executes encoding off main queue and falls back to JPEG")
     @MainActor
     func importEncodedImageAsyncOffMainActorAndFallback() async throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let encodingStarted = AsyncSignal()
-        let allowFinish = SignalGate()
-        var mainActorProgressedWhileEncoding = false
+        let marker = MainQueueMarker()
+        marker.markMainQueue()
+        defer { marker.clearMainQueue() }
+
+        let encoderRanOnMainQueue = LockedFlag()
         let pngPayload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
-        let importTask = Task {
+        let pngAtt = try #require(
             await AttachmentFileStore.importEncodedImageAsync(
                 in: dir,
                 encodePNG: {
-                    encodingStarted.signal()
-                    allowFinish.wait()
+                    encoderRanOnMainQueue.set(marker.isCurrentlyOnMainQueue)
                     return pngPayload
                 },
                 encodeJPEG: { nil }
             )
-        }
-
-        await encodingStarted.wait()
-        // If encoding were running on @MainActor, this code could never execute while allowFinish is blocked.
-        mainActorProgressedWhileEncoding = true
-        allowFinish.signal()
-
-        let pngAtt = try #require(await importTask.value)
-        #expect(mainActorProgressedWhileEncoding)
+        )
+        #expect(!encoderRanOnMainQueue.value)
         #expect(pngAtt.name == "剪贴板图片.png")
         #expect(pngAtt.mime == "image/png")
         #expect(pngAtt.file.hasSuffix(".png"))
