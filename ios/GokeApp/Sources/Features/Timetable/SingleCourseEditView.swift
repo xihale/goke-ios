@@ -3,29 +3,34 @@ import GokeCore
 import GokeShared
 import SwiftUI
 
-/// Native iOS HIG direct single-course editor sheet (matches Android `SingleCourseEditScreen.kt`).
+/// Native iOS HIG direct single-course editor (matches Android `SingleCourseEditScreen.kt`).
 ///
-/// Allows editing a single concrete class occurrence directly without navigating through the
-/// multi-slot course overview. Defaults to editing only `focusWeek` (splitting on save and
-/// auto-coalescing when attributes match again), with segmented scope switching to
-/// `thisAndFollowing` or `allSimilar`. All mutations commit as a single atomic `ChangeSet`.
+/// Allows editing a concrete class occurrence directly without navigating through the
+/// multi-slot course overview. Defaults to editing all matching weeks (`.allSimilar`) when
+/// multiple weeks exist, with segmented scope switching to `.thisWeek` or `.thisAndFollowing`,
+/// inline week-range editing, and one-tap `CourseException` recovery. All mutations commit as
+/// a single atomic `ChangeSet`.
 struct SingleCourseEditView: View {
     let courseId: String
     let focusWeek: Int
-    var onManageAllSlots: ((String) -> Void)?
+    var embeddedInNavigationStack: Bool = false
+    var onCancel: (() -> Void)? = nil
+    var onComplete: (() -> Void)? = nil
+    var onManageAllSlots: ((String) -> Void)? = nil
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    @State private var scope: CourseEditScope = .thisWeek
+    @State private var scope: CourseEditScope = .allSimilar
     @State private var name: String = ""
     @State private var teacher: String = ""
     @State private var room: String = ""
     @State private var dayOfWeek: Int = 1
     @State private var startPeriod: Int = 1
     @State private var endPeriod: Int = 2
+    @State private var selectedWeeks: Set<Int> = []
     @State private var colorIndex: Int = 0
     @State private var kind: EventKind = .NORMAL
     @State private var remindMinutesList: [Int] = []
@@ -41,6 +46,7 @@ struct SingleCourseEditView: View {
     @State private var initStartPeriod: Int = 1
     @State private var initEndPeriod: Int = 2
     @State private var initRoom: String = ""
+    @State private var initWeeks: Set<Int> = []
     @State private var didInit: Bool = false
     @State private var isUpdatingNoteFromScope: Bool = false
     @State private var showDeleteConfirm: Bool = false
@@ -83,7 +89,14 @@ struct SingleCourseEditView: View {
         return CourseEditPlanner.otherNamedSlots(snapshot: live, target: target).count
     }
 
+    private var canEditWeeks: Bool {
+        scope == .allSimilar || availableScopes.count == 1
+    }
+
     private var affectedWeeks: Set<Int> {
+        if canEditWeeks {
+            return selectedWeeks
+        }
         guard let target else { return [focusWeek] }
         return CourseEditPlanner.affectedWeeksForScope(
             snapshot: live,
@@ -105,7 +118,9 @@ struct SingleCourseEditView: View {
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && target != nil
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && target != nil
+            && (!canEditWeeks || !selectedWeeks.isEmpty)
     }
 
     private var isDirty: Bool {
@@ -125,6 +140,7 @@ struct SingleCourseEditView: View {
             || startTime != target.startTime
             || endTime != target.endTime
             || note.trimmingCharacters(in: .whitespacesAndNewlines) != expectedScopeNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            || (canEditWeeks && selectedWeeks != initWeeks)
             || (syncOtherSlots && otherSlotsCount > 0)
     }
 
@@ -216,36 +232,63 @@ struct SingleCourseEditView: View {
         }
     }
 
+    private func closeEditor() {
+        if let onComplete {
+            onComplete()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func cancelEditor() {
+        if let onCancel {
+            onCancel()
+        } else {
+            dismiss()
+        }
+    }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if let target {
-                    editorForm(target: target)
-                } else {
-                    ContentUnavailableView {
-                        Label("课程已不存在", systemImage: "book.closed")
-                    } description: {
-                        Text("该课程可能已被删除或移除")
-                    } actions: {
-                        Button("关闭") { dismiss() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if embeddedInNavigationStack {
+                editorContent
+            } else {
+                NavigationStack {
+                    editorContent
                 }
             }
-            .navigationTitle("编辑课程")
-            .navigationBarTitleDisplayMode(.inline)
-            .gokeEditorToolbar(
-                title: nil,
-                canSave: canSave && !isSaving,
-                isDirty: isDirty,
-                onCancel: { dismiss() },
-                onSave: { saveCourse() }
-            )
         }
         .onAppear {
             initializeIfNeeded()
         }
+    }
+
+    private var editorContent: some View {
+        Group {
+            if let target {
+                editorForm(target: target)
+            } else {
+                ContentUnavailableView {
+                    Label("课程已不存在", systemImage: "book.closed")
+                } description: {
+                    Text("该课程可能已被删除或移除")
+                } actions: {
+                    Button("关闭") { closeEditor() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle("编辑课程")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(embeddedInNavigationStack)
+        .gokeEditorToolbar(
+            title: nil,
+            canSave: canSave && !isSaving,
+            isDirty: isDirty,
+            onCancel: { cancelEditor() },
+            onSave: { saveCourse() }
+        )
     }
 
     private func editorForm(target: Course) -> some View {
@@ -411,6 +454,41 @@ struct SingleCourseEditView: View {
                 }
             }
 
+            if canEditWeeks {
+                Section {
+                    HStack(spacing: 6) {
+                        weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks))
+                        weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)))
+                        weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks))
+                        weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks))
+                    }
+
+                    let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
+                    LazyVGrid(columns: gridCols, spacing: 6) {
+                        ForEach(1...totalWeeks, id: \.self) { w in
+                            weekCellButton(week: w, selected: selectedWeeks.contains(w))
+                        }
+                    }
+
+                    if !selectedWeeks.isEmpty {
+                        Button("清空", role: .destructive) {
+                            selectedWeeks = []
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                } header: {
+                    Text("上课周次")
+                } footer: {
+                    Text(
+                        selectedWeeks.isEmpty
+                            ? "请至少选 1 周"
+                            : "第 \(WeekSets.format(selectedWeeks)) 周 · 共 \(selectedWeeks.count) 周"
+                    )
+                    .monospacedDigit()
+                    .foregroundStyle(selectedWeeks.isEmpty ? theme.error : .secondary)
+                }
+            }
+
             Section("课程配色") {
                 HStack(spacing: 0) {
                     ForEach(theme.courseColors, id: \.index) { pair in
@@ -440,16 +518,65 @@ struct SingleCourseEditView: View {
                     }
             }
 
+            let exceptions = courseExceptions(for: target)
+            if !exceptions.isEmpty {
+                let coursesById = Dictionary(live.courses.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                Section("单周调停课") {
+                    ForEach(exceptions) { ex in
+                        let baseCourse = coursesById[ex.courseId] ?? target
+                        HStack(spacing: GokeSpacing.md) {
+                            Text(ex.type == .CANCEL ? "停课" : "调课")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ex.type == .CANCEL ? theme.error : .secondary)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("原第 \(ex.week) 周")
+                                    .font(.body.weight(.medium))
+                                    .monospacedDigit()
+
+                                if ex.type == .RESCHEDULE {
+                                    Text(rescheduleSummary(ex: ex, course: baseCourse))
+                                        .font(.footnote)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            Spacer(minLength: GokeSpacing.xs)
+
+                            Button("恢复", role: .destructive) {
+                                restoreException(ex, courseName: target.name)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .accessibilityLabel("恢复第 \(ex.week) 周原安排")
+                        }
+                    }
+                }
+            }
+
             Section {
                 if let onManageAllSlots {
                     Button {
-                        if isDirty && canSave {
-                            saveCourse {
+                        if embeddedInNavigationStack {
+                            if isDirty && canSave {
+                                saveCourse {
+                                    onManageAllSlots(target.id)
+                                }
+                            } else {
                                 onManageAllSlots(target.id)
                             }
                         } else {
-                            dismiss()
-                            onManageAllSlots(target.id)
+                            if isDirty && canSave {
+                                saveCourse {
+                                    dismiss()
+                                    onManageAllSlots(target.id)
+                                }
+                            } else {
+                                dismiss()
+                                onManageAllSlots(target.id)
+                            }
                         }
                     } label: {
                         Label("管理本课全部时段", systemImage: "calendar.badge.clock")
@@ -478,25 +605,130 @@ struct SingleCourseEditView: View {
         }
     }
 
+    @ViewBuilder
+    private func weekPresetPill(title: String, target: Set<Int>) -> some View {
+        let isActive = selectedWeeks == target
+        if isActive {
+            Button(title) {
+                selectedWeeks = target
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        } else {
+            Button(title) {
+                selectedWeeks = target
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func weekCellButton(week: Int, selected: Bool) -> some View {
+        let action = {
+            if selected {
+                selectedWeeks.remove(week)
+            } else {
+                selectedWeeks.insert(week)
+            }
+        }
+        if selected {
+            Button(action: action) {
+                Text("\(week)")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Button(action: action) {
+                Text("\(week)")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private func courseExceptions(for target: Course) -> [CourseException] {
+        var ids = Set(
+            live.courses
+                .filter { $0.semesterId == target.semesterId && $0.name == target.name }
+                .map(\.id)
+        )
+        ids.insert(target.id)
+        return live.exceptions
+            .filter { ids.contains($0.courseId) }
+            .sorted { lhs, rhs in
+                if lhs.week != rhs.week { return lhs.week < rhs.week }
+                return lhs.id < rhs.id
+            }
+    }
+
+    private func rescheduleSummary(ex: CourseException, course: Course) -> String {
+        let w = ex.newWeek ?? ex.week
+        let d = ex.newDayOfWeek ?? course.dayOfWeek
+        let sp = ex.newStartPeriod ?? course.startPeriod
+        let ep = ex.newEndPeriod ?? course.endPeriod
+        var parts = ["调至第 \(w) 周 \(TodayFormatters.weekdayLabel(d)) 第\(sp)–\(ep)节"]
+        if let room = ex.newRoom, !room.isEmpty {
+            parts.append(room)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func restoreException(_ ex: CourseException, courseName: String) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let cs = ChangeSet(
+            description: "恢复第 \(ex.week) 周「\(courseName)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.remove(before: .courseException(ex))]
+        )
+        Task { _ = await actions.commit(cs, label: "已恢复第 \(ex.week) 周安排") }
+    }
+
     private func initializeIfNeeded() {
         guard !didInit, let target else { return }
         let periodCount = max(1, periods.last?.index ?? periods.count)
+        let scopes = CourseEditPlanner.availableScopes(snapshot: live, target: target, focusWeek: focusWeek)
+        let defaultScope: CourseEditScope = scopes.contains(.allSimilar) ? .allSimilar : .thisWeek
         let weekException = live.exceptions.first(where: {
             $0.courseId == target.id && $0.week == focusWeek && $0.type == .RESCHEDULE
         })
 
-        let resolvedDow = weekException?.newDayOfWeek ?? target.dayOfWeek
-        let resolvedStart = min(max(1, weekException?.newStartPeriod ?? target.startPeriod), periodCount)
-        let resolvedEnd = min(max(resolvedStart, weekException?.newEndPeriod ?? target.endPeriod), periodCount)
-        let resolvedRoom = weekException?.newRoom ?? target.room
+        let resolvedDow = defaultScope == .thisWeek ? (weekException?.newDayOfWeek ?? target.dayOfWeek) : target.dayOfWeek
+        let resolvedStart = min(
+            max(1, defaultScope == .thisWeek ? (weekException?.newStartPeriod ?? target.startPeriod) : target.startPeriod),
+            periodCount
+        )
+        let resolvedEnd = min(
+            max(resolvedStart, defaultScope == .thisWeek ? (weekException?.newEndPeriod ?? target.endPeriod) : target.endPeriod),
+            periodCount
+        )
+        let resolvedRoom = defaultScope == .thisWeek ? (weekException?.newRoom ?? target.room) : target.room
+        let initialWeeks = CourseEditPlanner.affectedWeeksForScope(
+            snapshot: live,
+            target: target,
+            focusWeek: focusWeek,
+            scope: defaultScope
+        )
 
-        scope = .thisWeek
+        scope = defaultScope
         name = target.name
         teacher = target.teacher
         room = resolvedRoom
         dayOfWeek = resolvedDow
         startPeriod = resolvedStart
         endPeriod = resolvedEnd
+        selectedWeeks = initialWeeks
         colorIndex = target.colorIndex
         kind = target.kind
         remindMinutesList = target.effectiveRemindMinutes
@@ -509,7 +741,7 @@ struct SingleCourseEditView: View {
             snapshot: live,
             target: target,
             focusWeek: focusWeek,
-            scope: .thisWeek,
+            scope: defaultScope,
             maxWeeks: totalWeeks
         )
         isUpdatingNoteFromScope = false
@@ -520,6 +752,7 @@ struct SingleCourseEditView: View {
         initStartPeriod = resolvedStart
         initEndPeriod = resolvedEnd
         initRoom = resolvedRoom
+        initWeeks = initialWeeks
         didInit = true
     }
 
@@ -539,15 +772,19 @@ struct SingleCourseEditView: View {
             note: note,
             startTime: startTime,
             endTime: endTime,
-            syncNameColorToOtherSlots: syncOtherSlots && otherSlotsCount > 0
+            syncNameColorToOtherSlots: syncOtherSlots && otherSlotsCount > 0,
+            weeks: canEditWeeks ? selectedWeeks : nil
         )
     }
 
-    private func saveCourse(afterDismiss: (() -> Void)? = nil) {
+    private func saveCourse(afterSave: (() -> Void)? = nil) {
         guard !isSaving, let target else { return }
         guard isDirty else {
-            dismiss()
-            afterDismiss?()
+            if let afterSave {
+                afterSave()
+            } else {
+                closeEditor()
+            }
             return
         }
         let changes = CourseEditPlanner.planSave(
@@ -559,8 +796,11 @@ struct SingleCourseEditView: View {
             maxWeeks: totalWeeks
         )
         guard !changes.isEmpty else {
-            dismiss()
-            afterDismiss?()
+            if let afterSave {
+                afterSave()
+            } else {
+                closeEditor()
+            }
             return
         }
         isSaving = true
@@ -576,8 +816,11 @@ struct SingleCourseEditView: View {
             let ok = await actions.commit(cs, label: "已保存「\(cleanName)」")
             isSaving = false
             if ok {
-                dismiss()
-                afterDismiss?()
+                if let afterSave {
+                    afterSave()
+                } else {
+                    closeEditor()
+                }
             }
         }
     }
@@ -592,7 +835,7 @@ struct SingleCourseEditView: View {
             maxWeeks: totalWeeks
         )
         guard !changes.isEmpty else {
-            dismiss()
+            closeEditor()
             return
         }
         isSaving = true
@@ -607,7 +850,7 @@ struct SingleCourseEditView: View {
             let ok = await actions.commit(cs, label: "已删除「\(target.name)」")
             isSaving = false
             if ok {
-                dismiss()
+                closeEditor()
             }
         }
     }

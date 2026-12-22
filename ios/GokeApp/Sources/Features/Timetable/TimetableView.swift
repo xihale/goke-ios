@@ -71,7 +71,6 @@ private enum TimetableActiveSheet: Identifiable {
     case importShift
     case createSemester
     case previewCourse(CourseOccurrence)
-    case singleCourseEdit(courseId: String, focusWeek: Int)
     case emptySlot(QuickSlotCourseHandoff)
     case todoDraft(TodoEditDraft)
     case boxSelectTodo(BoxSelectTodoDraft)
@@ -87,7 +86,6 @@ private enum TimetableActiveSheet: Identifiable {
         case .importShift: "importShift"
         case .createSemester: "createSemester"
         case .previewCourse(let occ): "preview:\(occ.id)"
-        case .singleCourseEdit(let courseId, let focusWeek): "singleCourseEdit:\(courseId):\(focusWeek)"
         case .emptySlot(let handoff): "empty:\(handoff.id)"
         case .todoDraft(let draft): "todoDraft:\(draft.id.uuidString)"
         case .boxSelectTodo(let draft): "box:\(draft.id)"
@@ -101,8 +99,6 @@ private enum TimetableActiveSheet: Identifiable {
 
 private enum PendingTimetableSheetAction {
     case openTask(String)
-    case openSingleCourseEdit(courseId: String, focusWeek: Int)
-    case openCourseEdit(String)
     case openCourseDraft(QuickSlotCourseHandoff)
     case openTodoDraft(TodoEditDraft)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
@@ -460,10 +456,6 @@ struct TimetableView: View {
                 CourseQuickPreviewSheet(
                     occurrence: occ,
                     semester: currentSemester,
-                    onEditCourse: { courseId, focusWeek in
-                        pendingSheetAction = .openSingleCourseEdit(courseId: courseId, focusWeek: focusWeek)
-                        activeSheet = nil
-                    },
                     onCancelWeek: { targetOcc in
                         activeSheet = nil
                         cancelSingleWeek(targetOcc)
@@ -486,17 +478,6 @@ struct TimetableView: View {
                     }
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
-
-            case .singleCourseEdit(let courseId, let focusWeek):
-                SingleCourseEditView(
-                    courseId: courseId,
-                    focusWeek: focusWeek,
-                    onManageAllSlots: { id in
-                        pendingSheetAction = .openCourseEdit(id)
-                        activeSheet = nil
-                    }
-                )
-                .gokeSheet(detents: Set([.large]))
 
             case .emptySlot(let handoff):
                 let maxP = currentSemester?.periods.last?.index ?? 12
@@ -775,6 +756,16 @@ struct TimetableView: View {
                             Label("显示周末", systemImage: "calendar")
                         }
                         Button {
+                            router.push(.importFile())
+                        } label: {
+                            Label("导入课表文件", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            router.push(.shareImport())
+                        } label: {
+                            Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
+                        }
+                        Button {
                             activeSheet = .importShift
                         } label: {
                             Label("导入排班表", systemImage: "person.badge.clock")
@@ -808,10 +799,6 @@ struct TimetableView: View {
         switch action {
         case .openTask(let taskId):
             router.present(.todoEdit(taskId: taskId))
-        case .openSingleCourseEdit(let courseId, let focusWeek):
-            activeSheet = .singleCourseEdit(courseId: courseId, focusWeek: focusWeek)
-        case .openCourseEdit(let courseId):
-            router.push(.courseEdit(courseId: courseId))
         case .openCourseDraft(let handoff):
             activeSheet = .emptySlot(handoff)
         case .openTodoDraft(let draft):
@@ -1127,7 +1114,7 @@ struct TimetableView: View {
                     Text("本学期还没有课程")
                         .font(GokeTypography.bodyMedium.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                    Text("点按空白格添加，或从教务/文件导入")
+                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics) / 分享链接导入")
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                 }
@@ -1161,6 +1148,15 @@ struct TimetableView: View {
                     router.push(.importFile())
                 } label: {
                     Label("导入文件", systemImage: "doc.badge.plus")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+
+                Button {
+                    router.push(.shareImport())
+                } label: {
+                    Label("分享导入", systemImage: "link.badge.plus")
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
@@ -1442,13 +1438,15 @@ struct TimetableView: View {
         ContentUnavailableView {
             Label("还没有课表", systemImage: "calendar.day.timeline.left")
         } description: {
-            Text("可登录教务导入、手动新建学期，或从本地文件导入课表")
+            Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics 文件及课表分享链接导入")
         } actions: {
             Button("登录教务") { router.push(.jxfw) }
                 .buttonStyle(.borderedProminent)
             Button("新建学期") { activeSheet = .createSemester }
                 .buttonStyle(.bordered)
             Button("导入文件") { router.push(.importFile()) }
+                .buttonStyle(.bordered)
+            Button("分享链接导入") { router.push(.shareImport()) }
                 .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3772,9 +3770,14 @@ private enum TimetableTextFitter {
 // MARK: - Course Quick-Preview Sheet (Android CourseSheet 1:1 Parity)
 
 private struct CourseQuickPreviewSheet: View {
+    private enum PreviewRoute: Hashable {
+        case edit(courseId: String, focusWeek: Int)
+        case detail(courseId: String)
+        case manageAllSlots(courseId: String)
+    }
+
     let occurrence: CourseOccurrence
     let semester: Semester?
-    let onEditCourse: (String, Int) -> Void
     let onCancelWeek: (CourseOccurrence) -> Void
     let onStartReschedule: (CourseOccurrence) -> Void
     let onRestoreOriginal: (CourseOccurrence) -> Void
@@ -3791,11 +3794,14 @@ private struct CourseQuickPreviewSheet: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
+    @State private var navPath: [PreviewRoute] = []
     @State private var isBindingTodos: Bool = false
     @State private var bindSearchText: String = ""
     @State private var showQuickAddTodo: Bool = false
     @State private var copiedNoteToast: Bool = false
     @State private var showCancelWeekConfirm: Bool = false
+    @State private var showDeleteCourseConfirm: Bool = false
+    @State private var isDeletingCourse: Bool = false
 
     private var live: AppSnapshot { container.liveSnapshot }
 
@@ -3853,7 +3859,7 @@ private struct CourseQuickPreviewSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navPath) {
             Group {
                 if isBindingTodos {
                     bindingTodosView
@@ -3861,6 +3867,31 @@ private struct CourseQuickPreviewSheet: View {
                 } else {
                     previewContentView
                         .transition(.opacity)
+                }
+            }
+            .navigationDestination(for: PreviewRoute.self) { route in
+                switch route {
+                case .edit(let courseId, let focusWeek):
+                    SingleCourseEditView(
+                        courseId: courseId,
+                        focusWeek: focusWeek,
+                        embeddedInNavigationStack: true,
+                        onCancel: {
+                            if !navPath.isEmpty {
+                                navPath.removeLast()
+                            }
+                        },
+                        onComplete: {
+                            dismiss()
+                        },
+                        onManageAllSlots: { id in
+                            navPath.append(.manageAllSlots(courseId: id))
+                        }
+                    )
+                case .detail(let courseId):
+                    CourseDetailView(courseId: courseId)
+                case .manageAllSlots(let courseId):
+                    CourseEditView(courseId: courseId, isSheet: false)
                 }
             }
         }
@@ -4067,6 +4098,13 @@ private struct CourseQuickPreviewSheet: View {
             // Section 5: Native full-width schedule action rows
             Section {
                 Button {
+                    navPath.append(.detail(courseId: currentCourse.id))
+                } label: {
+                    Label("课程详情", systemImage: "info.circle")
+                }
+                .tint(theme.accent)
+
+                Button {
                     onStartReschedule(occurrence)
                 } label: {
                     Label("调课", systemImage: "arrow.left.arrow.right")
@@ -4088,6 +4126,13 @@ private struct CourseQuickPreviewSheet: View {
                 } label: {
                     Label("本周停课", systemImage: "calendar.badge.minus")
                 }
+
+                Button(role: .destructive) {
+                    showDeleteCourseConfirm = true
+                } label: {
+                    Label("删除课程", systemImage: "trash")
+                }
+                .disabled(isDeletingCourse)
             }
         }
         .listStyle(.insetGrouped)
@@ -4105,15 +4150,59 @@ private struct CourseQuickPreviewSheet: View {
         } message: {
             Text("可在课程详情中随时恢复。")
         }
+        .confirmationDialog(
+            "删除「\(currentCourse.name)」？",
+            isPresented: $showDeleteCourseConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("确认删除", role: .destructive) {
+                deleteCourse()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将移除该课程本时段全部同类周次及调停课记录，可通过撤销恢复。")
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 previewCloseButton
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("编辑") {
-                    onEditCourse(currentCourse.id, occurrence.originalWeek)
+                    navPath.append(.edit(courseId: currentCourse.id, focusWeek: occurrence.originalWeek))
                 }
                 .fontWeight(.semibold)
+            }
+        }
+    }
+
+    private func deleteCourse() {
+        guard !isDeletingCourse else { return }
+        let target = currentCourse
+        let maxW = semester?.totalWeeks ?? CourseNotes.defaultMaxWeeks
+        let changes = CourseEditPlanner.planDelete(
+            snapshot: live,
+            targetId: target.id,
+            focusWeek: occurrence.originalWeek,
+            scope: .allSimilar,
+            maxWeeks: maxW
+        )
+        guard !changes.isEmpty else {
+            dismiss()
+            return
+        }
+        isDeletingCourse = true
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let cs = ChangeSet(
+            description: "删除课程「\(target.name)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            let ok = await actions.commit(cs, label: "已删除「\(target.name)」")
+            isDeletingCourse = false
+            if ok {
+                dismiss()
             }
         }
     }
