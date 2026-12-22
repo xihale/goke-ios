@@ -1692,6 +1692,19 @@ struct EditTimetableView: View {
                         }
                     }
 
+                    if trimmedQuery.isEmpty, let current = live.currentSemester {
+                        Section("作息与节次") {
+                            NavigationLink(value: GokeRoute.periods(semesterId: current.id)) {
+                                LabeledContent {
+                                    Text("\(current.periods.count) 节")
+                                        .monospacedDigit()
+                                } label: {
+                                    Label("节次时间", systemImage: "clock")
+                                }
+                            }
+                        }
+                    }
+
                     if !groupedCurrentSemesterCourses.isEmpty {
                         Section("当前学期课程（\(groupedCurrentSemesterCourses.count) 门）") {
                             ForEach(groupedCurrentSemesterCourses) { group in
@@ -1710,15 +1723,6 @@ struct EditTimetableView: View {
 
                     if trimmedQuery.isEmpty, let current = live.currentSemester {
                         Section("工具") {
-                            NavigationLink(value: GokeRoute.periods(semesterId: current.id)) {
-                                LabeledContent {
-                                    Text("\(current.periods.count) 节")
-                                        .monospacedDigit()
-                                } label: {
-                                    Label("节次时间", systemImage: "clock")
-                                }
-                            }
-
                             Button {
                                 router.present(.timetableExport)
                             } label: {

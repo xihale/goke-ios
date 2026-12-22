@@ -178,81 +178,13 @@ private enum SettingsUIHelpers {
 
 }
 
-// MARK: - 1. AppearanceSettingsView
+// MARK: - 1. AppearanceSettingsView (delegates to unified PreferencesSettingsView)
 
 public struct AppearanceSettingsView: View {
-    @Environment(AppContainer.self) private var container
-    @Environment(AppSettingsStore.self) private var settingsStore
-    @Environment(ActionDispatcher.self) private var actions
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.gokePerformance) private var performance
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     public init() {}
 
-    private var simplifyMotion: Bool {
-        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
-    }
-
-    private var darkModeBinding: Binding<DarkMode> {
-        Binding(
-            get: { settingsStore.settings.darkMode },
-            set: { newMode in
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    settingsStore.update { $0.darkMode = newMode }
-                }
-            }
-        )
-    }
-
     public var body: some View {
-        Form {
-            darkModeSection
-            timetableStyleSection
-        }
-        .scrollContentBackground(.hidden)
-        .gokeRootScreen(background: .grouped)
-        .scrollDismissesKeyboard(.interactively)
-        .gokeDetailScreen(title: "外观")
-        .onChange(of: settingsStore.settings) { _, _ in
-            actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
-        }
-    }
-
-    private var timetableStyleSummary: String {
-        let style = settingsStore.settings.timetableCardStyle
-        if style.hasWallpaper {
-            return "自定义壁纸"
-        }
-        return style.isDefault ? "默认" : "已自定义"
-    }
-
-    private var timetableStyleSection: some View {
-        Section {
-            NavigationLink(value: GokeRoute.timetableStyle) {
-                LabeledContent("课表样式", value: timetableStyleSummary)
-            }
-        } header: {
-            Text("课表")
-        } footer: {
-            Text("自定义课表背景图、卡片透明度、圆角、行高与网格显示，并同步至本周课表小组件。")
-        }
-    }
-
-    private var darkModeSection: some View {
-        Section {
-            Picker("外观", selection: darkModeBinding) {
-                Text("跟随系统").tag(DarkMode.SYSTEM)
-                Text("浅色").tag(DarkMode.LIGHT)
-                Text("深色").tag(DarkMode.DARK)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } header: {
-            Text("外观")
-        } footer: {
-            Text("“跟随系统”将与 iOS 的浅色/深色外观保持一致。")
-        }
+        PreferencesSettingsView()
     }
 }
 
@@ -270,6 +202,21 @@ public struct PreferencesSettingsView: View {
     private let blockDurationPresets = [15, 20, 25, 30, 45, 60, 90, 120]
 
     public init() {}
+
+    private var simplifyMotion: Bool {
+        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
+    }
+
+    private var darkModeBinding: Binding<DarkMode> {
+        Binding(
+            get: { settingsStore.settings.darkMode },
+            set: { newMode in
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    settingsStore.update { $0.darkMode = newMode }
+                }
+            }
+        )
+    }
 
     private var selectedPerformanceMode: GokePerformanceMode {
         GokePerformanceMode(rawValue: performanceModeRaw) ?? .auto
@@ -300,6 +247,7 @@ public struct PreferencesSettingsView: View {
 
     public var body: some View {
         Form {
+            darkModeSection
             scheduleSection
             todoSection
             feedbackSection
@@ -311,6 +259,22 @@ public struct PreferencesSettingsView: View {
         .gokeDetailScreen(title: "显示与交互")
         .onChange(of: settingsStore.settings) { _, _ in
             actions.refreshSideEffects(snapshot: container.liveSnapshot, triggerSync: false)
+        }
+    }
+
+    private var darkModeSection: some View {
+        Section {
+            Picker("外观", selection: darkModeBinding) {
+                Text("跟随系统").tag(DarkMode.SYSTEM)
+                Text("浅色").tag(DarkMode.LIGHT)
+                Text("深色").tag(DarkMode.DARK)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("外观")
+        } footer: {
+            Text("“跟随系统”将与 iOS 的浅色/深色外观保持一致。")
         }
     }
 

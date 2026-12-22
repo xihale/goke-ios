@@ -130,12 +130,10 @@ struct GokeRouteDestinationView: View {
             ChangeHistoryView()
         case .reliability:
             ReliabilityView()
-        case .appearance:
-            AppearanceSettingsView()
+        case .appearance, .preferences:
+            PreferencesSettingsView()
         case .timetableStyle:
             TimetableStyleView()
-        case .preferences:
-            PreferencesSettingsView()
         case .reminders:
             ReminderSettingsView()
         case .about:
