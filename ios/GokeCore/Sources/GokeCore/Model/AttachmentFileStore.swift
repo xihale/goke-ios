@@ -5,12 +5,13 @@ import Foundation
 /// All `Async` variants execute disk reads, atomic writes, image encoding, and existence probes
 /// inside `Task.detached` so callers on `@MainActor` (such as SwiftUI views) never block the main thread.
 public enum AttachmentFileStore {
-    public static func fileURL(for attachment: Attachment, in directoryURL: URL) -> URL {
-        directoryURL.appendingPathComponent(attachment.file)
+    public static func fileURL(for attachment: Attachment, in directoryURL: URL) -> URL? {
+        attachment.resolvedFileURL(in: directoryURL)
     }
 
     public static func fileExists(for attachment: Attachment, in directoryURL: URL) -> Bool {
-        FileManager.default.fileExists(atPath: fileURL(for: attachment, in: directoryURL).path)
+        guard let url = fileURL(for: attachment, in: directoryURL) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     /// Checks whether a single attachment file exists on disk off `@MainActor`.
