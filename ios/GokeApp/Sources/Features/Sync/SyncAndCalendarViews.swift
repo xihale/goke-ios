@@ -543,7 +543,7 @@ public struct CalendarSyncView: View {
             lastSyncResult = result
             linkedCount = await container.eventKitBridge.loadLinks().count
             if !result.changeSet.isEmpty {
-                _ = await actions.commit(result.changeSet, label: "系统日历同步")
+                _ = await actions.commit(result.changeSet, label: "系统日历同步", record: false, undoable: false)
             } else {
                 actions.showToast(
                     message: "系统日历同步完成：推送 \(result.pushedAdded + result.pushedUpdated) 项"

@@ -10,6 +10,7 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
     case nextClass = "app.goke.widget.nextClass"
     case weeklyTimetable = "app.goke.widget.weeklyTimetable"
     case todoChecklist = "app.goke.widget.todoChecklist"
+    case examCountdown = "app.goke.widget.examCountdown"
     case hotWater = "app.goke.widget.hotWater"
 
     /// All schedule/task widgets backed by `widget-snapshot.json`.
@@ -18,12 +19,14 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
         .nextClass,
         .weeklyTimetable,
         .todoChecklist,
+        .examCountdown,
     ]
 
     /// Widgets affected by non-course-linked task mutations.
     public static let taskKinds: Set<GokeWidgetKind> = [
         .today,
         .todoChecklist,
+        .examCountdown,
     ]
 
     /// Widgets affected by course-linked task mutations.
@@ -31,6 +34,7 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
         .today,
         .todoChecklist,
         .nextClass,
+        .examCountdown,
     ]
 }
 
@@ -71,12 +75,17 @@ public final class WidgetReloadCoordinator: Sendable {
         return hash
     }
 
-    /// Computes a deterministic content hash over `WidgetSnapshotPayload` excluding `generatedAtMillis`.
-    public static func contentHash(snapshot: AppSnapshot, settings: AppSettings) -> UInt64 {
+    /// Computes a deterministic content hash over the windowed `WidgetSnapshotPayload` excluding `generatedAtMillis`.
+    public static func contentHash(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> UInt64 {
         let normalized = WidgetSnapshotPayload(
             schemaVersion: WidgetSnapshotPayload.currentSchemaVersion,
             generatedAtMillis: 0,
-            snapshot: snapshot.live(),
+            snapshot: snapshot.widgetProjected(now: now, timeZone: timeZone),
             settings: settings
         )
         let encoder = JSONEncoder()
@@ -120,13 +129,14 @@ public final class WidgetReloadCoordinator: Sendable {
         source: WidgetReloadSource = .userMutation,
         forceWrite: Bool = false,
         container: AppGroupContainer = .shared,
-        now: Date = Date()
+        now: Date = Date(),
+        timeZone: TimeZone = .current
     ) throws -> Bool {
-        let live = snapshot.live()
+        let projected = snapshot.widgetProjected(now: now, timeZone: timeZone)
         let normalized = WidgetSnapshotPayload(
             schemaVersion: WidgetSnapshotPayload.currentSchemaVersion,
             generatedAtMillis: 0,
-            snapshot: live,
+            snapshot: projected,
             settings: settings
         )
         let encoder = JSONEncoder()

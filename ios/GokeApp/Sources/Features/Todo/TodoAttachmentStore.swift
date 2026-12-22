@@ -115,12 +115,20 @@ enum TodoAttachmentStore {
         cachedDirectoryURL
     }
 
-    static func fileURL(for attachment: Attachment) -> URL {
-        cachedDirectoryURL.appendingPathComponent(attachment.file)
+    static func fileURL(for attachment: Attachment) -> URL? {
+        AttachmentFileStore.fileURL(for: attachment, in: cachedDirectoryURL)
     }
 
     static func fileExists(for attachment: Attachment) -> Bool {
-        FileManager.default.fileExists(atPath: fileURL(for: attachment).path)
+        AttachmentFileStore.fileExists(for: attachment, in: cachedDirectoryURL)
+    }
+
+    static func fileExistsAsync(for attachment: Attachment) async -> Bool {
+        await AttachmentFileStore.fileExistsAsync(for: attachment, in: cachedDirectoryURL)
+    }
+
+    static func existingFilesAsync(for attachments: [Attachment]) async -> Set<String> {
+        await AttachmentFileStore.existingFilesAsync(for: attachments, in: cachedDirectoryURL)
     }
 
     /// O(1) memory-only aspect-ratio lookup (never hits disk; safe in SwiftUI `body`).
@@ -134,8 +142,8 @@ enum TodoAttachmentStore {
         if let cached = TodoAttachmentMemoryCache.shared.aspectRatio(for: attachment.file) {
             return cached
         }
-        let url = fileURL(for: attachment)
-        guard FileManager.default.fileExists(atPath: url.path),
+        guard let url = fileURL(for: attachment),
+              FileManager.default.fileExists(atPath: url.path),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
@@ -165,78 +173,70 @@ enum TodoAttachmentStore {
         suggestedName: String? = nil,
         contentType: UTType? = nil
     ) -> Attachment? {
-        guard !data.isEmpty else { return nil }
-        let ext: String
-        let mime: String
-        if let contentType {
-            ext = contentType.preferredFilenameExtension ?? "jpg"
-            mime = contentType.preferredMIMEType ?? "image/jpeg"
-        } else if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-            ext = "png"
-            mime = "image/png"
-        } else {
-            ext = "jpg"
-            mime = "image/jpeg"
-        }
-        let fileName = "\(UUID().uuidString.lowercased()).\(ext)"
-        let target = cachedDirectoryURL.appendingPathComponent(fileName)
-        do {
-            try data.write(to: target, options: .atomic)
-            let displayName = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalName = (displayName?.isEmpty == false) ? displayName! : "图片.\(ext)"
-            return Attachment(name: finalName, mime: mime, file: fileName)
-        } catch {
-            return nil
-        }
+        let preferredExt = contentType.map { $0.preferredFilenameExtension ?? "jpg" }
+        let preferredMime = contentType.map { $0.preferredMIMEType ?? "image/jpeg" }
+        return AttachmentFileStore.importImageData(
+            data,
+            in: cachedDirectoryURL,
+            suggestedName: suggestedName,
+            preferredExtension: preferredExt,
+            preferredMIME: preferredMime
+        )
+    }
+
+    /// Writes raw image bytes into the private attachments directory off `@MainActor`.
+    static func importImageDataAsync(
+        _ data: Data,
+        suggestedName: String? = nil,
+        contentType: UTType? = nil
+    ) async -> Attachment? {
+        let preferredExt = contentType.map { $0.preferredFilenameExtension ?? "jpg" }
+        let preferredMime = contentType.map { $0.preferredMIMEType ?? "image/jpeg" }
+        return await AttachmentFileStore.importImageDataAsync(
+            data,
+            in: cachedDirectoryURL,
+            suggestedName: suggestedName,
+            preferredExtension: preferredExt,
+            preferredMIME: preferredMime
+        )
     }
 
     /// Copies a user-selected file URL (e.g. from `.fileImporter`) into private attachment storage.
     static func importFileURL(_ url: URL) -> Attachment? {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let ext = url.pathExtension.isEmpty ? "bin" : url.pathExtension.lowercased()
-        let utType = UTType(filenameExtension: ext)
-        let mime = utType?.preferredMIMEType ?? "application/octet-stream"
-        let fileName = "\(UUID().uuidString.lowercased()).\(ext)"
-        let target = cachedDirectoryURL.appendingPathComponent(fileName)
-        do {
-            try data.write(to: target, options: .atomic)
-            let displayName = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalName = displayName.isEmpty ? "附件.\(ext)" : displayName
-            return Attachment(name: finalName, mime: mime, file: fileName)
-        } catch {
-            return nil
+        AttachmentFileStore.importFileURL(url, in: cachedDirectoryURL) { ext in
+            UTType(filenameExtension: ext)?.preferredMIMEType
         }
     }
 
-    /// Imports an image from the system clipboard (`UIPasteboard.general`), if present.
+    /// Copies a user-selected file URL (e.g. from `.fileImporter`) into private attachment storage off `@MainActor`.
+    static func importFileURLAsync(_ url: URL) async -> Attachment? {
+        await AttachmentFileStore.importFileURLAsync(url, in: cachedDirectoryURL) { ext in
+            UTType(filenameExtension: ext)?.preferredMIMEType
+        }
+    }
+
+    /// Imports an image from the system clipboard (`UIPasteboard.general`), reading the image on `@MainActor`
+    /// and running PNG/JPEG encoding and atomic disk writes off `@MainActor`.
     @MainActor
-    static func importImageFromPasteboard() -> Attachment? {
+    static func importImageFromPasteboard() async -> Attachment? {
         guard let image = UIPasteboard.general.image else { return nil }
-        if let pngData = image.pngData() {
-            return importImageData(pngData, suggestedName: "剪贴板图片.png", contentType: .png)
-        }
-        if let jpegData = image.jpegData(compressionQuality: 0.9) {
-            return importImageData(jpegData, suggestedName: "剪贴板图片.jpg", contentType: .jpeg)
-        }
-        return nil
+        return await AttachmentFileStore.importEncodedImageAsync(
+            in: cachedDirectoryURL,
+            encodePNG: { image.pngData() },
+            encodeJPEG: { image.jpegData(compressionQuality: 0.9) }
+        )
     }
 
     static func delete(_ attachment: Attachment) {
         TodoAttachmentMemoryCache.shared.removeAspectRatio(for: attachment.file)
-        let url = fileURL(for: attachment)
+        guard let url = fileURL(for: attachment) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
     /// Safely saves an attachment image into the user's Photos library via `PHPhotoLibrary`.
     static func saveToPhotoLibrary(_ attachment: Attachment) async -> (ok: Bool, message: String) {
-        let url = fileURL(for: attachment)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard let url = fileURL(for: attachment),
+              await fileExistsAsync(for: attachment) else {
             return (false, "图片文件不存在")
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -266,8 +266,8 @@ enum TodoAttachmentStore {
         if let cached = TodoAttachmentMemoryCache.shared.image(forKey: key) {
             return cached
         }
-        let url = fileURL(for: attachment)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let url = fileURL(for: attachment),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
         ]
@@ -307,6 +307,7 @@ struct TodoAttachmentEditorView: View {
     var showFiles: Bool
 
     @Environment(\.gokePerformance) private var performance
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var isImporting: Bool = false
@@ -316,6 +317,8 @@ struct TodoAttachmentEditorView: View {
     @State private var viewerSelection: ImageViewerSelection?
     @State private var measuredWidth: CGFloat = 340
     @State private var aspectRatios: [String: CGFloat] = [:]
+    @State private var hasClipboardImage: Bool = false
+    @State private var existingFiles: Set<String> = []
 
     init(
         attachments: Binding<[Attachment]>,
@@ -365,8 +368,8 @@ struct TodoAttachmentEditorView: View {
     }
 
     var body: some View {
-        let hasClipboardImage = allowEditing && UIPasteboard.general.hasImages
-        let showHeaderBar = allowEditing && (showPrimaryPickers || hasClipboardImage || images.count > 1)
+        let canPasteFromClipboard = allowEditing && hasClipboardImage
+        let showHeaderBar = allowEditing && (showPrimaryPickers || canPasteFromClipboard || images.count > 1)
         let importingTitle = isImporting ? "正在导入…" : "图片"
 
         VStack(alignment: .leading, spacing: GokeSpacing.sm) {
@@ -395,21 +398,27 @@ struct TodoAttachmentEditorView: View {
                         .disabled(isImporting)
                     }
 
-                    if showPrimaryPickers || hasClipboardImage {
+                    if showPrimaryPickers || canPasteFromClipboard {
                         Button {
-                            if let pasted = TodoAttachmentStore.importImageFromPasteboard() {
-                                withAnimation(GokeMotion.snappy(policy: performance)) {
-                                    attachments.append(pasted)
+                            guard !isImporting else { return }
+                            isImporting = true
+                            Task {
+                                defer { isImporting = false }
+                                if let pasted = await TodoAttachmentStore.importImageFromPasteboard() {
+                                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                                        attachments.append(pasted)
+                                    }
+                                    pasteFeedback = nil
+                                } else {
+                                    pasteFeedback = "剪贴板无图片"
                                 }
-                                pasteFeedback = nil
-                            } else {
-                                pasteFeedback = "剪贴板无图片"
                             }
                         } label: {
                             Label("粘贴", systemImage: "doc.on.clipboard")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(isImporting)
                     }
 
                     Spacer(minLength: 0)
@@ -489,8 +498,9 @@ struct TodoAttachmentEditorView: View {
                             Label(file.name, systemImage: "doc")
                                 .lineLimit(1)
                             Spacer(minLength: 0)
-                            if TodoAttachmentStore.fileExists(for: file) {
-                                ShareLink(item: TodoAttachmentStore.fileURL(for: file)) {
+                            if existingFiles.contains(file.file),
+                               let fileURL = TodoAttachmentStore.fileURL(for: file) {
+                                ShareLink(item: fileURL) {
                                     Image(systemName: "square.and.arrow.up")
                                 }
                                 .buttonStyle(.borderless)
@@ -519,30 +529,31 @@ struct TodoAttachmentEditorView: View {
             case .failure:
                 pasteFeedback = "无法打开所选文件，请检查权限"
             case .success(let urls):
-                guard !urls.isEmpty else { return }
+                guard !urls.isEmpty, !isImporting else { return }
                 isImporting = true
                 Task {
+                    defer { isImporting = false }
                     var imported: [Attachment] = []
                     var failedCount = 0
                     for url in urls {
-                        if let att = TodoAttachmentStore.importFileURL(url) {
+                        if let att = await TodoAttachmentStore.importFileURLAsync(url) {
                             imported.append(att)
                         } else {
                             failedCount += 1
                         }
                     }
-                    await MainActor.run {
-                        if !imported.isEmpty {
-                            withAnimation(GokeMotion.snappy(policy: performance)) {
-                                attachments.append(contentsOf: imported)
-                            }
+                    if !imported.isEmpty {
+                        for att in imported where !att.isImage {
+                            existingFiles.insert(att.file)
                         }
-                        if failedCount > 0 {
-                            pasteFeedback = imported.isEmpty
-                                ? "附件导入失败，请检查文件权限或格式"
-                                : "已导入 \(imported.count) 个，\(failedCount) 个失败"
+                        withAnimation(GokeMotion.snappy(policy: performance)) {
+                            attachments.append(contentsOf: imported)
                         }
-                        isImporting = false
+                    }
+                    if failedCount > 0 {
+                        pasteFeedback = imported.isEmpty
+                            ? "附件导入失败，请检查文件权限或格式"
+                            : "已导入 \(imported.count) 个，\(failedCount) 个失败"
                     }
                 }
             }
@@ -551,14 +562,16 @@ struct TodoAttachmentEditorView: View {
             guard !newItems.isEmpty else { return }
             let itemsToLoad = newItems
             pickerItems = []
+            guard !isImporting else { return }
             isImporting = true
             Task {
+                defer { isImporting = false }
                 var imported: [Attachment] = []
                 var failedCount = 0
                 for item in itemsToLoad {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
-                        if let attachment = TodoAttachmentStore.importImageData(data, contentType: contentType) {
+                        if let attachment = await TodoAttachmentStore.importImageDataAsync(data, contentType: contentType) {
                             imported.append(attachment)
                         } else {
                             failedCount += 1
@@ -567,20 +580,45 @@ struct TodoAttachmentEditorView: View {
                         failedCount += 1
                     }
                 }
-                await MainActor.run {
-                    if !imported.isEmpty {
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
-                        }
+                if !imported.isEmpty {
+                    withAnimation(GokeMotion.snappy(policy: performance)) {
+                        attachments.append(contentsOf: imported)
                     }
-                    if failedCount > 0 {
-                        pasteFeedback = imported.isEmpty
-                            ? "图片导入失败，请重试"
-                            : "已导入 \(imported.count) 张，\(failedCount) 张失败"
-                    }
-                    isImporting = false
+                }
+                if failedCount > 0 {
+                    pasteFeedback = imported.isEmpty
+                        ? "图片导入失败，请重试"
+                        : "已导入 \(imported.count) 张，\(failedCount) 张失败"
                 }
             }
+        }
+        .onAppear {
+            refreshClipboardImageState()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                refreshClipboardImageState()
+            }
+        }
+        .onChange(of: allowEditing) { _, _ in
+            refreshClipboardImageState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            refreshClipboardImageState()
+        }
+        .task(id: showFiles ? files.map(\.file) : []) {
+            guard showFiles else {
+                existingFiles = []
+                return
+            }
+            let currentFiles = files
+            guard !currentFiles.isEmpty else {
+                existingFiles = []
+                return
+            }
+            let resolved = await TodoAttachmentStore.existingFilesAsync(for: currentFiles)
+            guard !Task.isCancelled else { return }
+            existingFiles = resolved
         }
         .task(id: activeColumns == 1 ? images.map(\.file) : []) {
             guard activeColumns == 1 else { return }
@@ -633,6 +671,14 @@ struct TodoAttachmentEditorView: View {
         withAnimation(GokeMotion.snappy(policy: performance)) {
             attachments.removeAll { $0.file == target.file }
         }
+    }
+
+    private func refreshClipboardImageState() {
+        guard allowEditing else {
+            hasClipboardImage = false
+            return
+        }
+        hasClipboardImage = UIPasteboard.general.hasImages
     }
 
     private func gridIconName(for cols: Int) -> String {
@@ -751,6 +797,7 @@ struct TodoImageViewerSheet: View {
     @State private var saveToastText: String?
     @State private var saveCount: Int = 0
     @State private var saveErrorCount: Int = 0
+    @State private var existingImageFiles: Set<String> = []
 
     init(
         images: [Attachment],
@@ -802,6 +849,16 @@ struct TodoImageViewerSheet: View {
         ) {
             Button("好", role: .cancel) {}
         }
+        .task(id: images.map(\.file)) {
+            let currentImages = images
+            guard !currentImages.isEmpty else {
+                existingImageFiles = []
+                return
+            }
+            let resolved = await TodoAttachmentStore.existingFilesAsync(for: currentImages)
+            guard !Task.isCancelled else { return }
+            existingImageFiles = resolved
+        }
     }
 
     @ToolbarContentBuilder
@@ -822,9 +879,11 @@ struct TodoImageViewerSheet: View {
                 .accessibilityLabel("重置缩放至 1.0 倍")
             }
         }
-        if let current = currentAttachment, TodoAttachmentStore.fileExists(for: current) {
+        if let current = currentAttachment,
+           existingImageFiles.contains(current.file),
+           let currentURL = TodoAttachmentStore.fileURL(for: current) {
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: TodoAttachmentStore.fileURL(for: current)) {
+                ShareLink(item: currentURL) {
                     Label("分享", systemImage: "square.and.arrow.up")
                 }
             }

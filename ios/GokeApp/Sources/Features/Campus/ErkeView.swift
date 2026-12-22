@@ -848,7 +848,7 @@ public struct ErkeView: View {
             state.myActivitiesTotal = max(state.myActivitiesTotal, page.total)
             persistState(state)
         } catch {
-            actions.showToast(message: "加载更多失败：\(error.localizedDescription)")
+            actions.showToast(message: "加载更多失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 
@@ -1080,7 +1080,7 @@ private struct ErkeLoginSheet: View {
             onSuccess()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            errorText = CampusHelpers.campusErrorMessage(error)
         }
     }
 }
@@ -1280,7 +1280,7 @@ private struct ErkeActivityDetailSheet: View {
         do {
             detail = try await container.erkeClient.fetchActivityDetail(activityId: activity.id)
         } catch {
-            loadError = error.localizedDescription
+            loadError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -1293,7 +1293,7 @@ private struct ErkeActivityDetailSheet: View {
             detail?.isApplied = true
             onApplied()
         } catch {
-            actions.showToast(message: "报名失败：\(error.localizedDescription)")
+            actions.showToast(message: "报名失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 

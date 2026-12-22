@@ -10,17 +10,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths:
-      - ios/**
-      - scripts/sync_ios_version.py
-      - scripts/restore_git_mtime.py
-      - .github/workflows/ios.yml
   pull_request:
-    paths:
-      - ios/**
-      - scripts/sync_ios_version.py
-      - scripts/restore_git_mtime.py
-      - .github/workflows/ios.yml
 
 permissions:
   contents: read
@@ -36,6 +26,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.release_gate.outputs.run }}
+      ios: ${{ steps.scope.outputs.ios }}
+      repo_checks: ${{ steps.scope.outputs.repo_checks }}
     steps:
       - name: Check if iOS release tag already triggers iOS Release workflow
         id: release_gate
@@ -58,20 +50,113 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
-  swift-tests:
+      - name: Checkout repository for change detection
+        if: steps.release_gate.outputs.run == 'true'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_RUN: ${{ steps.release_gate.outputs.run }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_RUN" != "true" ]; then
+            echo "ios=false" >> "$GITHUB_OUTPUT"
+            echo "repo_checks=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch event: enabling all iOS CI scopes."
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "repo_checks=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_BASE_SHA" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "${PR_BASE_SHA}...HEAD")
+            else
+              echo "Base commit unavailable for pull_request; enabling all iOS CI scopes."
+              echo "ios=true" >> "$GITHUB_OUTPUT"
+              echo "repo_checks=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE_SHA" HEAD)
+            else
+              echo "Base commit unavailable for push (first push or force push); enabling all iOS CI scopes."
+              echo "ios=true" >> "$GITHUB_OUTPUT"
+              echo "repo_checks=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "Unhandled event '$EVENT_NAME': enabling all iOS CI scopes."
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "repo_checks=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          IOS=false
+          REPO_CHECKS=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              ios/*|scripts/sync_ios_version.py|scripts/restore_git_mtime.py|.github/workflows/ios.yml)
+                IOS=true
+                ;;
+            esac
+            case "$file" in
+              ios/*|scripts/*|altstore.json|.github/workflows/ios*.yml)
+                REPO_CHECKS=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          echo "Detected scopes: ios=${IOS} repo_checks=${REPO_CHECKS}"
+          echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
+          echo "repo_checks=${REPO_CHECKS}" >> "$GITHUB_OUTPUT"
+
+  repo-checks:
     needs: gate
-    if: needs.gate.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # ADAPTERS_SSH_KEY 存放在 release 环境
-    environment: release
+    if: needs.gate.outputs.repo_checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      - name: Check iOS version sync
+        run: python3 scripts/sync_ios_version.py --check
+
+      - name: Validate altstore.json
+        run: python3 -m json.tool altstore.json >/dev/null
+
+      - name: Check Python script syntax
+        run: python3 -m py_compile scripts/*.py
+
+  swift-tests:
+    needs: gate
+    if: needs.gate.outputs.ios == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # ADAPTERS_SSH_KEY 存放在 release 环境
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: Setup Swift
-        uses: swift-actions/setup-swift@v2
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
           swift-version: "6.2"
 
@@ -91,7 +176,7 @@ jobs:
 
       - name: Checkout private adapters (optional)
         if: steps.adapters_secret.outputs.available == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -106,7 +191,7 @@ jobs:
           fi
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ios/GokeCore/.build
@@ -129,7 +214,7 @@ jobs:
 
   xcode-build:
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 25
     # ADAPTERS_SSH_KEY 存放在 release 环境
@@ -139,7 +224,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -156,7 +241,7 @@ jobs:
 
       - name: Checkout private adapters (optional)
         if: steps.adapters_secret.outputs.available == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -171,7 +256,7 @@ jobs:
           fi
 
       - name: Cache Homebrew downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Caches/Homebrew
           key: ${{ runner.os }}-brew-xcodegen-v1
@@ -187,7 +272,7 @@ jobs:
           (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Debug arm64)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Debug
           key: ${{ runner.os }}-dd-debug-arm64-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
@@ -253,7 +338,7 @@ jobs:
 
       - name: Upload unsigned .ipa artifact
         if: github.event_name == 'workflow_dispatch' && inputs.archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-unsigned-ipa
           path: app.goke.ios.ipa
@@ -261,9 +346,31 @@ jobs:
 
       - name: Upload xcodebuild logs on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-xcodebuild-logs
           path: ${{ runner.temp }}/xcodebuild-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  ios-ci-status:
+    needs: [gate, repo-checks, swift-tests, xcode-build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate iOS CI job results
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+          REPO_CHECKS_RESULT: ${{ needs.repo-checks.result }}
+          SWIFT_TESTS_RESULT: ${{ needs.swift-tests.result }}
+          XCODE_BUILD_RESULT: ${{ needs.xcode-build.result }}
+        run: |
+          set -euo pipefail
+          echo "gate=${GATE_RESULT} repo-checks=${REPO_CHECKS_RESULT} swift-tests=${SWIFT_TESTS_RESULT} xcode-build=${XCODE_BUILD_RESULT}"
+          for result in "$GATE_RESULT" "$REPO_CHECKS_RESULT" "$SWIFT_TESTS_RESULT" "$XCODE_BUILD_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::One or more required iOS CI jobs did not succeed."
+              exit 1
+            fi
+          done

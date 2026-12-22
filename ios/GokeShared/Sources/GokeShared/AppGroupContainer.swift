@@ -38,6 +38,8 @@ public final class AppGroupContainer: Sendable {
 
     public static let settingsStorageKey = "app.goke.ios.settings.v1"
     public static let externalMutationFileName = "external-mutation.ts"
+    public static let timetableWallpaperFileName = "timetable_wallpaper.jpg"
+    public static let timetableWidgetWallpaperFileName = "timetable_wallpaper_widget.jpg"
 
     private let cachedDatabaseURL: URL
     private let cachedWidgetSnapshotURL: URL
@@ -45,6 +47,8 @@ public final class AppGroupContainer: Sendable {
     private let cachedLaunchTimetableCacheURL: URL
     private let cachedExternalMutationURL: URL
     private let cachedAttachmentsDirectoryURL: URL
+    private let cachedTimetableWallpaperURL: URL
+    private let cachedTimetableWidgetWallpaperURL: URL
     private nonisolated(unsafe) let cachedUserDefaults: UserDefaults
     private let dirLock = NSLock()
     private nonisolated(unsafe) var ensuredDirectories: Set<String> = []
@@ -90,6 +94,14 @@ public final class AppGroupContainer: Sendable {
             isDirectory: false
         )
         self.cachedAttachmentsDirectoryURL = rootURL.appendingPathComponent("attachments", isDirectory: true)
+        self.cachedTimetableWallpaperURL = rootURL.appendingPathComponent(
+            Self.timetableWallpaperFileName,
+            isDirectory: false
+        )
+        self.cachedTimetableWidgetWallpaperURL = rootURL.appendingPathComponent(
+            Self.timetableWidgetWallpaperFileName,
+            isDirectory: false
+        )
         if isAppGroupAvailable, let suite = UserDefaults(suiteName: self.groupIdentifier) {
             self.cachedUserDefaults = suite
         } else {
@@ -274,6 +286,25 @@ public final class AppGroupContainer: Sendable {
         return cachedAttachmentsDirectoryURL
     }
 
+    /// Downsampled timetable wallpaper file for main app display (max 2048px longest edge).
+    public var timetableWallpaperURL: URL {
+        ensureDirectoryOnce(rootURL)
+        return cachedTimetableWallpaperURL
+    }
+
+    /// Compact downsampled timetable wallpaper file for WidgetKit (< 1024px longest edge, stays under 30 MB Jetsam cap).
+    public var timetableWidgetWallpaperURL: URL {
+        ensureDirectoryOnce(rootURL)
+        return cachedTimetableWidgetWallpaperURL
+    }
+
+    /// Removes both the app and widget timetable wallpaper files if present.
+    public func deleteTimetableWallpapers() {
+        let fm = FileManager.default
+        try? fm.removeItem(at: cachedTimetableWallpaperURL)
+        try? fm.removeItem(at: cachedTimetableWidgetWallpaperURL)
+    }
+
     /// User-visible auto-backup directory inside `Documents/Backups` (surfaced in Apple Files app).
     public var backupsDirectoryURL: URL {
         let docs =
@@ -289,12 +320,14 @@ public final class AppGroupContainer: Sendable {
         cachedUserDefaults
     }
 
-    /// Atomically writes the shared widget snapshot JSON (stripping soft-deleted tombstones)
+    /// Atomically writes the windowed shared widget snapshot JSON (active semester, ±14-day window, open tasks)
     /// and triggers deduplicated WidgetKit timeline reload via `WidgetReloadCoordinator`.
     public func writeWidgetSnapshot(
         _ snapshot: AppSnapshot,
         settings: AppSettings,
-        reloadTimelines: Bool = true
+        reloadTimelines: Bool = true,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
     ) throws {
         if reloadTimelines {
             _ = try WidgetReloadCoordinator.shared.syncIfChanged(
@@ -302,10 +335,16 @@ public final class AppGroupContainer: Sendable {
                 settings: settings,
                 kinds: GokeWidgetKind.allScheduleKinds,
                 source: .userMutation,
-                container: self
+                container: self,
+                now: now,
+                timeZone: timeZone
             )
         } else {
-            let payload = WidgetSnapshotPayload(snapshot: snapshot.live(), settings: settings)
+            let payload = WidgetSnapshotPayload(
+                generatedAtMillis: Int64(now.timeIntervalSince1970 * 1000),
+                snapshot: snapshot.widgetProjected(now: now, timeZone: timeZone),
+                settings: settings
+            )
             try writeWidgetPayload(payload, reloadTimelines: false)
         }
     }

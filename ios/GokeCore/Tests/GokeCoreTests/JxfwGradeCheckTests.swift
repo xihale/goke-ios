@@ -166,16 +166,92 @@ struct JxfwGradeCheckTests {
         #expect(diff == [g2Unlocked, g3New])
     }
 
-    @Test("AppSettings decodes autoGradeCheckEnabled with backward-compatible default true")
+    @Test("AppSettings decodes autoGradeCheckEnabled and deferred exam keys with backward-compatible defaults")
     func appSettingsBackwardCompatibleDecoding() throws {
         let legacyJSON = #"{"preset":"mint","remindExam":true}"#
         let decoded = try MintJSON.makeDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
         #expect(decoded.autoGradeCheckEnabled == true)
+        #expect(decoded.deferredExamKeys.isEmpty)
+        #expect(decoded.dismissedAutoDeferredExamKeys.isEmpty)
 
-        var disabled = AppSettings.default
-        disabled.autoGradeCheckEnabled = false
-        let encoded = try MintJSON.makeEncoder().encode(disabled)
+        var updated = AppSettings.default
+        updated.autoGradeCheckEnabled = false
+        updated.deferredExamKeys = ["event:e1", "course:c1:18"]
+        updated.dismissedAutoDeferredExamKeys = ["event:e2"]
+        let encoded = try MintJSON.makeEncoder().encode(updated)
         let roundTripped = try MintJSON.makeDecoder().decode(AppSettings.self, from: encoded)
         #expect(roundTripped.autoGradeCheckEnabled == false)
+        #expect(roundTripped.deferredExamKeys == ["event:e1", "course:c1:18"])
+        #expect(roundTripped.dismissedAutoDeferredExamKeys == ["event:e2"])
+    }
+
+    @Test("ExamSchedule supports manual deferred toggle, semestersWithExams, and daysUntil")
+    func examScheduleDeferredToggleAndHelpers() {
+        let semOld = Semester(
+            id: "sem-old",
+            name: "2025-2026 第二学期",
+            week1Monday: LocalDate(year: 2026, month: 3, day: 2),
+            totalWeeks: 18,
+            isCurrent: false,
+            updatedAt: 1
+        )
+        let semCurrent = Semester(
+            id: "sem-cur",
+            name: "2026-2027 第一学期",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: true,
+            updatedAt: 1
+        )
+        let c1 = Course(
+            id: "exam-c1",
+            semesterId: semOld.id,
+            name: "期末考试：线性代数",
+            room: "教1-202",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let c2 = Course(
+            id: "exam-c2",
+            semesterId: semCurrent.id,
+            name: "期末考试：高等数学",
+            room: "教2-301",
+            dayOfWeek: 3,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            note: "座位号 15",
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let e1 = examEvent(
+            id: "ev-1",
+            title: "考试：大学物理",
+            start: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 5), time: LocalTime(hour: 9, minute: 0)),
+            end: LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 5), time: LocalTime(hour: 11, minute: 0))
+        )
+        let snap = AppSnapshot(
+            semesters: [semOld, semCurrent],
+            courses: [c1, c2],
+            events: [e1]
+        )
+
+        let examSemesters = ExamSchedule.semestersWithExams(snapshot: snap)
+        #expect(examSemesters.map(\.id) == [semCurrent.id, semOld.id])
+
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 2), time: LocalTime(hour: 10, minute: 0))
+        #expect(ExamSchedule.daysUntil(now: now, start: e1.start) == 3)
+
+        let initial = ExamSchedule.build(snapshot: snap, now: now)
+        #expect(initial.upcoming.contains { $0.key == "event:ev-1" })
+        #expect(initial.deferred.isEmpty)
+
+        let afterDefer = ExamSchedule.build(snapshot: snap, now: now, manualDeferredKeys: ["event:ev-1"])
+        #expect(!afterDefer.upcoming.contains { $0.key == "event:ev-1" })
+        #expect(afterDefer.deferred.contains { $0.key == "event:ev-1" && $0.deferredManual })
     }
 }

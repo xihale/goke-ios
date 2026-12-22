@@ -43,15 +43,35 @@ public enum BackupCodec {
         let data = Data(text.utf8)
         let decoder = MintJSON.makeDecoder()
         let root = try decoder.decode(JSONValue.self, from: data)
+        let bundle: ExportBundle
         if let obj = root.objectValue {
             if obj["snapshot"] != nil {
-                return try decoder.decode(ExportBundle.self, from: data)
+                bundle = try decoder.decode(ExportBundle.self, from: data)
+            } else if obj["app"]?.stringValue == "mintcal-web", let recordsArray = obj["records"]?.arrayValue {
+                bundle = decodeLegacyWeb(rootObject: obj, recordsArray: recordsArray)
+            } else {
+                bundle = try decoder.decode(ExportBundle.self, from: data)
             }
-            if obj["app"]?.stringValue == "mintcal-web", let recordsArray = obj["records"]?.arrayValue {
-                return decodeLegacyWeb(rootObject: obj, recordsArray: recordsArray)
+        } else {
+            bundle = try decoder.decode(ExportBundle.self, from: data)
+        }
+        return sanitize(bundle)
+    }
+
+    private static func sanitize(_ bundle: ExportBundle) -> ExportBundle {
+        var sanitized = bundle
+        var changed = false
+        var tasks = sanitized.snapshot.tasks
+        for idx in tasks.indices {
+            if tasks[idx].attachments.contains(where: { !$0.hasSafeFileName }) {
+                tasks[idx].attachments = tasks[idx].attachments.filter(\.hasSafeFileName)
+                changed = true
             }
         }
-        return try decoder.decode(ExportBundle.self, from: data)
+        if changed {
+            sanitized.snapshot.tasks = tasks
+        }
+        return sanitized
     }
 
     private static func decodeLegacyWeb(

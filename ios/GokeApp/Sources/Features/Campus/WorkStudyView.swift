@@ -384,14 +384,15 @@ struct WorkStudyView: View {
                     Image(systemName: "icloud.slash")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("离线数据 · 云端 \(formatHours(remote.totalHours)) 小时")
+                    Text("网络连接失败 · 已显示云端缓存（\(formatHours(remote.totalHours)) 小时）")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("离线")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Button("重试") {
+                        Task { await refreshRemote(silent: false) }
+                    }
+                    .font(.caption.weight(.semibold))
                 } else if !hasLocalData {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.caption)
@@ -440,9 +441,14 @@ struct WorkStudyView: View {
                 Image(systemName: "icloud.slash")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("离线 · 暂无云端缓存")
+                Text("网络连接失败，请检查校园网或 VPN 后重试")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Spacer()
+                Button("重试") {
+                    Task { await refreshRemote(silent: false) }
+                }
+                .font(.caption.weight(.semibold))
             } else {
                 Image(systemName: "cloud")
                     .font(.caption)

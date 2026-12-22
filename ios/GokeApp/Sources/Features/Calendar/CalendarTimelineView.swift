@@ -1,0 +1,1132 @@
+import GokeCore
+import GokeShared
+import SwiftUI
+
+// MARK: - Timeline Drag State Models
+
+private struct TimelineDrawerDragSession: Equatable {
+    let task: GokeTask
+    let durationMinutes: Int
+    var rootLocation: CGPoint
+    var targetDate: LocalDate?
+    var snappedMinute: Int?
+}
+
+private struct TimelineBlockMoveSession: Equatable {
+    let task: GokeTask
+    let sourceDate: LocalDate
+    let originalStartMinute: Int
+    let durationMinutes: Int
+    var targetDate: LocalDate
+    var snappedMinute: Int
+    var translation: CGSize
+}
+
+private struct TimelineBlockResizeSession: Equatable {
+    let task: GokeTask
+    let startMinute: Int
+    let originalDurationMinutes: Int
+    var snappedDurationMinutes: Int
+}
+
+private struct TimelineViewportBoundsKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct TimelineColumnsBoundsKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct TimelineScrollOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+// MARK: - CalendarTimelineView (Day & 3-Day 24-Hour Timeline with Drag Time-Blocking)
+
+struct CalendarTimelineView: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppSettingsStore.self) private var settingsStore
+    @Environment(\.gokeTheme) private var theme
+
+    let dates: [LocalDate]
+    let selectedDate: LocalDate
+    let today: LocalDate
+    let now: LocalDateTime
+    let simplifyMotion: Bool
+    let onSelectDate: (LocalDate) -> Void
+    let onStepPage: (Int) -> Void
+    let onGotoToday: () -> Void
+    let onOpenEvent: (Event) -> Void
+
+    @State private var drawerExpanded: Bool = false
+    @State private var filter: UnscheduledTaskFilter = .today
+    @State private var tapToPlaceTask: GokeTask?
+    @State private var activeBlockTask: GokeTask?
+
+    @State private var drawerDrag: TimelineDrawerDragSession?
+    @State private var blockMove: TimelineBlockMoveSession?
+    @State private var blockResize: TimelineBlockResizeSession?
+    @State private var lastSnapKey: String?
+
+    @State private var viewportBounds: CGRect = .zero
+    @State private var columnsBounds: CGRect = .zero
+    @State private var scrollContentTopY: CGFloat = 0
+    @State private var autoScrollAnchorHour: Int?
+
+    private let hourHeight: CGFloat = 64
+    private let gutterWidth: CGFloat = 48
+    private let coordinateSpaceName = "gokeTimelineRoot"
+    private let durationPresets: [Int] = [15, 30, 45, 60, 90, 120]
+
+    private var minuteHeight: CGFloat { hourHeight / 60.0 }
+    private var totalGridHeight: CGFloat { hourHeight * 24.0 }
+    private var isAnyDragging: Bool { drawerDrag != nil || blockMove != nil || blockResize != nil }
+    private var dayCount: Int { max(1, dates.count) }
+    private var defaultBlockMinutes: Int { settingsStore.settings.defaultBlockMinutes }
+
+    private var layouts: [TimelineDayLayout] {
+        guard let first = dates.first, let last = dates.last else { return [] }
+        let agendaMap = AgendaEngine.range(
+            snapshot: container.liveSnapshot,
+            from: first,
+            to: last,
+            defaultBlockMinutes: defaultBlockMinutes
+        )
+        return dates.map { date in
+            TimelineLayout.layoutDay(date: date, items: agendaMap[date] ?? [])
+        }
+    }
+
+    private var unscheduledTasks: [GokeTask] {
+        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: filter, now: now)
+    }
+
+    private var totalUnscheduledCount: Int {
+        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: .all, now: now).count
+    }
+
+    var body: some View {
+        let dayLayouts = layouts
+        let hasAllDay = dayLayouts.contains { !$0.allDayItems.isEmpty }
+        let includesToday = dates.contains(today)
+
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                headerStrip(includesToday: includesToday)
+
+                if let pending = tapToPlaceTask {
+                    tapToPlaceBanner(pending)
+                }
+
+                if hasAllDay {
+                    allDayStrip(dayLayouts: dayLayouts)
+                }
+
+                Divider()
+
+                timelineScrollBody(dayLayouts: dayLayouts)
+
+                unscheduledDrawer()
+            }
+            .coordinateSpace(name: coordinateSpaceName)
+            .onPreferenceChange(TimelineViewportBoundsKey.self) { viewportBounds = $0 }
+            .onPreferenceChange(TimelineColumnsBoundsKey.self) { columnsBounds = $0 }
+            .onPreferenceChange(TimelineScrollOffsetKey.self) { scrollContentTopY = $0 }
+
+            if let session = drawerDrag {
+                floatingDragGhost(session: session)
+            }
+        }
+        .onChange(of: container.snapshotRevision) { _, _ in
+            guard let pending = tapToPlaceTask else { return }
+            let latest = container.liveSnapshot.tasks.first {
+                $0.id == pending.id && $0.deletedAt == nil && !$0.done && $0.blockStart == nil
+            }
+            tapToPlaceTask = latest
+        }
+        .sheet(item: $activeBlockTask) { task in
+            let latest = container.liveSnapshot.tasks.first { $0.id == task.id && $0.deletedAt == nil } ?? task
+            blockQuickActionSheet(task: latest)
+                .gokeSheet(detents: [.medium])
+        }
+    }
+
+    // MARK: - Day Header Strip
+
+    private func headerStrip(includesToday: Bool) -> some View {
+        VStack(spacing: 4) {
+            if !includesToday {
+                HStack {
+                    Spacer()
+                    Button("回今天", action: onGotoToday)
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+            }
+
+            HStack(spacing: 0) {
+                Color.clear.frame(width: gutterWidth, height: 1)
+                ForEach(dates, id: \.self) { date in
+                    let isToday = date == today
+                    let isSelected = date == selectedDate
+                    Button {
+                        onSelectDate(date)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(shortWeekdayLabel(date.dayOfWeek))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isToday ? Color.accentColor : Color.secondary)
+                            ZStack {
+                                if isToday {
+                                    Circle()
+                                        .fill(Color.accentColor)
+                                        .frame(width: 28, height: 28)
+                                } else if isSelected {
+                                    Circle()
+                                        .fill(Color.accentColor.opacity(0.16))
+                                        .frame(width: 28, height: 28)
+                                }
+                                Text("\(date.day)")
+                                    .font(.subheadline.weight((isToday || isSelected) ? .bold : .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
+                            }
+                            .frame(width: 28, height: 28)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .simultaneousGesture(headerSwipeGesture)
+        }
+        .background(Color(.systemBackground))
+    }
+
+    private var headerSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 28, coordinateSpace: .local)
+            .onEnded { value in
+                guard !isAnyDragging else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) >= 48, abs(dx) > abs(dy) * 1.5 else { return }
+                onStepPage(dx < 0 ? 1 : -1)
+            }
+    }
+
+    // MARK: - Tap-to-Place Banner
+
+    private func tapToPlaceBanner(_ task: GokeTask) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock.badge.checkmark")
+                .foregroundStyle(Color.accentColor)
+            Text("轻触时间格放置「\(task.title)」")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("取消") {
+                tapToPlaceTask = nil
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.12))
+    }
+
+    // MARK: - All-Day Strip
+
+    private func allDayStrip(dayLayouts: [TimelineDayLayout]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text("全天")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: gutterWidth, alignment: .trailing)
+                .padding(.trailing, 6)
+                .padding(.top, 4)
+
+            ForEach(dayLayouts) { layout in
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(layout.allDayItems.prefix(3)) { item in
+                        allDayChip(item)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 2)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color(.secondarySystemBackground).opacity(0.45))
+    }
+
+    @ViewBuilder
+    private func allDayChip(_ item: AgendaItem) -> some View {
+        switch item {
+        case .event(let event, _, _, _):
+            Button {
+                onOpenEvent(event)
+            } label: {
+                Text(event.title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.orange)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        case .task(let task, _, _):
+            Button {
+                router.present(.todoEdit(taskId: task.id))
+            } label: {
+                Text(task.title)
+                    .font(.caption2.weight(.medium))
+                    .strikethrough(task.done)
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        default:
+            EmptyView()
+        }
+    }
+
+    // MARK: - 24-Hour Scrollable Timeline Grid
+
+    private func timelineScrollBody(dayLayouts: [TimelineDayLayout]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                HStack(alignment: .top, spacing: 0) {
+                    // Left time gutter
+                    VStack(spacing: 0) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            Text(String(format: "%02d:00", hour))
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: gutterWidth, height: hourHeight, alignment: .topTrailing)
+                                .padding(.trailing, 6)
+                                .id("hour-\(hour)")
+                        }
+                    }
+
+                    // Day columns canvas + positioned items
+                    GeometryReader { geo in
+                        let colWidth = max(1, geo.size.width / CGFloat(dayCount))
+                        ZStack(alignment: .topLeading) {
+                            gridLinesCanvas(totalWidth: geo.size.width, colWidth: colWidth)
+
+                            HStack(spacing: 0) {
+                                ForEach(Array(dayLayouts.enumerated()), id: \.element.id) { colIndex, layout in
+                                    dayColumnView(
+                                        layout: layout,
+                                        colIndex: colIndex,
+                                        colWidth: colWidth
+                                    )
+                                    .frame(width: colWidth, height: totalGridHeight, alignment: .topLeading)
+                                }
+                            }
+                        }
+                        .background(
+                            GeometryReader { colsGeo in
+                                Color.clear
+                                    .preference(key: TimelineColumnsBoundsKey.self, value: colsGeo.frame(in: .named(coordinateSpaceName)))
+                            }
+                        )
+                    }
+                    .frame(height: totalGridHeight)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 16)
+                .background(
+                    GeometryReader { contentGeo in
+                        Color.clear
+                            .preference(key: TimelineScrollOffsetKey.self, value: contentGeo.frame(in: .named(coordinateSpaceName)).minY)
+                    }
+                )
+            }
+            .scrollDisabled(isAnyDragging)
+            .background(
+                GeometryReader { vpGeo in
+                    Color.clear
+                        .preference(key: TimelineViewportBoundsKey.self, value: vpGeo.frame(in: .named(coordinateSpaceName)))
+                }
+            )
+            .onAppear {
+                scrollToInitialHour(proxy: proxy, dayLayouts: dayLayouts, animated: false)
+            }
+            .onChange(of: dates) { _, _ in
+                scrollToInitialHour(proxy: proxy, dayLayouts: dayLayouts, animated: !simplifyMotion)
+            }
+            .onChange(of: autoScrollAnchorHour) { _, targetHour in
+                guard let targetHour else { return }
+                if simplifyMotion {
+                    proxy.scrollTo("hour-\(targetHour)", anchor: .top)
+                } else {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo("hour-\(targetHour)", anchor: .top)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func scrollToInitialHour(
+        proxy: ScrollViewProxy,
+        dayLayouts: [TimelineDayLayout],
+        animated: Bool
+    ) {
+        let initialMin = TimelineLayout.initialScrollMinute(layouts: dayLayouts, today: today, now: now)
+        let hour = min(23, max(0, initialMin / 60))
+        if animated {
+            withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                proxy.scrollTo("hour-\(hour)", anchor: .top)
+            }
+        } else {
+            proxy.scrollTo("hour-\(hour)", anchor: .top)
+        }
+    }
+
+    private func gridLinesCanvas(totalWidth: CGFloat, colWidth: CGFloat) -> some View {
+        Canvas { context, size in
+            if tapToPlaceTask != nil {
+                context.fill(
+                    Path(CGRect(origin: .zero, size: size)),
+                    with: .color(Color.accentColor.opacity(0.06))
+                )
+            }
+            let lineColor = Color(.separator).opacity(0.45)
+            let halfLineColor = Color(.separator).opacity(0.22)
+            for h in 0..<24 {
+                let y = CGFloat(h) * hourHeight
+                var p = Path()
+                p.move(to: CGPoint(x: 0, y: y))
+                p.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(p, with: .color(lineColor), lineWidth: 0.5)
+
+                let halfY = y + hourHeight / 2.0
+                var hp = Path()
+                hp.move(to: CGPoint(x: 0, y: halfY))
+                hp.addLine(to: CGPoint(x: size.width, y: halfY))
+                context.stroke(hp, with: .color(halfLineColor), style: StrokeStyle(lineWidth: 0.5, dash: [4, 4]))
+            }
+            for c in 1..<dayCount {
+                let x = CGFloat(c) * colWidth
+                var vp = Path()
+                vp.move(to: CGPoint(x: x, y: 0))
+                vp.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(vp, with: .color(lineColor), lineWidth: 0.5)
+            }
+        }
+        .frame(width: totalWidth, height: totalGridHeight)
+        .allowsHitTesting(false)
+    }
+
+    private func dayColumnView(
+        layout: TimelineDayLayout,
+        colIndex: Int,
+        colWidth: CGFloat
+    ) -> some View {
+        ZStack(alignment: .topLeading) {
+            // Tap-to-place target surface
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard let pending = tapToPlaceTask else { return }
+                    let duration = TimelineLayout.defaultBlockDuration(task: pending, defaultBlockMinutes: defaultBlockMinutes)
+                    let rawMin = Int((location.y / minuteHeight).rounded())
+                    let snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes: duration)
+                    commitSchedule(
+                        task: pending,
+                        targetDate: layout.date,
+                        startMinute: snapped,
+                        durationMinutes: duration,
+                        isReschedule: false
+                    )
+                    tapToPlaceTask = nil
+                }
+
+            // Positioned timed items
+            ForEach(layout.timedItems) { positioned in
+                let subWidth = colWidth / CGFloat(max(1, positioned.columnCount))
+                let x = CGFloat(positioned.columnIndex) * subWidth
+                let y = CGFloat(positioned.startMinute) * minuteHeight
+                let isBeingMoved = isBlock(positioned.item, matching: blockMove?.task.id)
+                let activeResize = isBlock(positioned.item, matching: blockResize?.task.id) ? blockResize : nil
+                let effectiveDuration = activeResize?.snappedDurationMinutes ?? positioned.durationMinutes
+                let cardHeight = max(24, CGFloat(effectiveDuration) * minuteHeight)
+
+                timelineItemCard(
+                    positioned: positioned,
+                    date: layout.date,
+                    colIndex: colIndex,
+                    colWidth: colWidth,
+                    durationMinutes: effectiveDuration,
+                    isBeingMoved: isBeingMoved,
+                    isResizing: activeResize != nil
+                )
+                .frame(width: max(24, subWidth - 2), height: cardHeight)
+                .offset(x: x + 1, y: y)
+            }
+
+            // Snap preview ghost for drawer drag or block move
+            if let preview = snapPreview(for: layout.date) {
+                let previewY = CGFloat(preview.startMinute) * minuteHeight
+                let previewH = max(24, CGFloat(preview.durationMinutes) * minuteHeight)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(formatHourMinute(preview.startMinute)) \(preview.title)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .frame(width: max(24, colWidth - 4), height: previewH, alignment: .topLeading)
+                .background(
+                    Color.accentColor.opacity(0.18),
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                )
+                .offset(x: 2, y: previewY)
+                .allowsHitTesting(false)
+            }
+
+            // Live current-time indicator line across today's column
+            if layout.date == today {
+                let nowY = CGFloat(now.hour * 60 + now.minute) * minuteHeight
+                HStack(spacing: 0) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 7, height: 7)
+                    Rectangle()
+                        .fill(Color.red)
+                        .frame(height: 1.5)
+                }
+                .offset(x: -3, y: nowY - 3.5)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func snapPreview(for date: LocalDate) -> (title: String, startMinute: Int, durationMinutes: Int)? {
+        if let drag = drawerDrag, drag.targetDate == date, let snapped = drag.snappedMinute {
+            return (drag.task.title, snapped, drag.durationMinutes)
+        }
+        if let move = blockMove, move.targetDate == date {
+            return (move.task.title, move.snappedMinute, move.durationMinutes)
+        }
+        return nil
+    }
+
+    private func isBlock(_ item: AgendaItem, matching taskId: String?) -> Bool {
+        guard let taskId else { return false }
+        if case .block(let task, _, _) = item {
+            return task.id == taskId
+        }
+        return false
+    }
+
+    // MARK: - Timeline Item Card (Course / Event / Block)
+
+    @ViewBuilder
+    private func timelineItemCard(
+        positioned: TimelinePositionedItem,
+        date: LocalDate,
+        colIndex: Int,
+        colWidth: CGFloat,
+        durationMinutes: Int,
+        isBeingMoved: Bool,
+        isResizing: Bool
+    ) -> some View {
+        switch positioned.item {
+        case .course(let occ):
+            let pair = theme.courseColor(index: occ.course.colorIndex)
+            Button {
+                router.pushCourseDetail(id: occ.course.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(occ.course.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pair.foreground)
+                        .lineLimit(durationMinutes >= 45 ? 2 : 1)
+                    if !occ.room.isEmpty && durationMinutes >= 35 {
+                        Text(occ.room)
+                            .font(.caption2)
+                            .foregroundStyle(pair.foreground.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(pair.background, in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+        case .event(let event, _, _, _):
+            Button {
+                onOpenEvent(event)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.orange)
+                        .lineLimit(durationMinutes >= 45 ? 2 : 1)
+                    if !event.location.isEmpty && durationMinutes >= 35 {
+                        Text(event.location)
+                            .font(.caption2)
+                            .foregroundStyle(Color.orange.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+        case .block(let task, _, _):
+            let endMin = min(TimelineLayout.minutesPerDay, positioned.startMinute + durationMinutes)
+            let timeRangeText = "\(formatHourMinute(positioned.startMinute))–\(formatHourMinute(endMin))"
+            let moveGesture = LongPressGesture(minimumDuration: 0.22)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName)))
+                .onChanged { value in
+                    switch value {
+                    case .first(true):
+                        if blockMove == nil {
+                            GokeHaptics.longPressStarted()
+                            blockMove = TimelineBlockMoveSession(
+                                task: task,
+                                sourceDate: date,
+                                originalStartMinute: positioned.startMinute,
+                                durationMinutes: positioned.durationMinutes,
+                                targetDate: date,
+                                snappedMinute: positioned.startMinute,
+                                translation: .zero
+                            )
+                        }
+                    case .second(true, let drag?):
+                        if blockMove == nil {
+                            GokeHaptics.longPressStarted()
+                            blockMove = TimelineBlockMoveSession(
+                                task: task,
+                                sourceDate: date,
+                                originalStartMinute: positioned.startMinute,
+                                durationMinutes: positioned.durationMinutes,
+                                targetDate: date,
+                                snappedMinute: positioned.startMinute,
+                                translation: .zero
+                            )
+                        }
+                        guard var session = blockMove else { return }
+                        session.translation = drag.translation
+                        let colShift = Int((drag.translation.width / max(1, colWidth)).rounded())
+                        let nextCol = min(dayCount - 1, max(0, colIndex + colShift))
+                        let nextDate = dates[nextCol]
+                        let deltaMin = Int((drag.translation.height / minuteHeight).rounded())
+                        let nextMin = TimelineLayout.snapStartForDuration(
+                            session.originalStartMinute + deltaMin,
+                            durationMinutes: session.durationMinutes
+                        )
+                        let key = "\(nextDate.description)#\(nextMin)"
+                        if key != lastSnapKey {
+                            lastSnapKey = key
+                            GokeHaptics.dragSnap()
+                        }
+                        session.targetDate = nextDate
+                        session.snappedMinute = nextMin
+                        blockMove = session
+                        maybeTriggerAutoScroll(rootY: drag.location.y)
+                    default:
+                        break
+                    }
+                }
+                .onEnded { _ in
+                    if let session = blockMove {
+                        blockMove = nil
+                        lastSnapKey = nil
+                        autoScrollAnchorHour = nil
+                        if session.targetDate != session.sourceDate || session.snappedMinute != session.originalStartMinute {
+                            commitSchedule(
+                                task: session.task,
+                                targetDate: session.targetDate,
+                                startMinute: session.snappedMinute,
+                                durationMinutes: session.durationMinutes,
+                                isReschedule: true
+                            )
+                        }
+                    }
+                }
+
+            ZStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(.caption.weight(.semibold))
+                        .strikethrough(task.done)
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(durationMinutes >= 45 ? 2 : 1)
+                    if durationMinutes >= 35 {
+                        Text(timeRangeText)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.accentColor.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    activeBlockTask = task
+                }
+                .simultaneousGesture(moveGesture)
+
+                // Bottom resize handle
+                Capsule()
+                    .fill(Color.accentColor.opacity(0.65))
+                    .frame(width: 24, height: 3.5)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { drag in
+                                if blockResize == nil {
+                                    GokeHaptics.prepareDragSession()
+                                    blockResize = TimelineBlockResizeSession(
+                                        task: task,
+                                        startMinute: positioned.startMinute,
+                                        originalDurationMinutes: positioned.durationMinutes,
+                                        snappedDurationMinutes: positioned.durationMinutes
+                                    )
+                                }
+                                guard var session = blockResize else { return }
+                                let deltaMin = Int((drag.translation.height / minuteHeight).rounded())
+                                let maxDur = min(
+                                    TimelineLayout.maxBlockMinutes,
+                                    max(TimelineLayout.minBlockMinutes, TimelineLayout.minutesPerDay - session.startMinute)
+                                )
+                                let nextDur = TimelineLayout.snapDuration(
+                                    session.originalDurationMinutes + deltaMin,
+                                    maxDuration: maxDur
+                                )
+                                if nextDur != session.snappedDurationMinutes {
+                                    GokeHaptics.dragSnap()
+                                    session.snappedDurationMinutes = nextDur
+                                    blockResize = session
+                                }
+                            }
+                            .onEnded { _ in
+                                if let session = blockResize {
+                                    blockResize = nil
+                                    if session.snappedDurationMinutes != session.originalDurationMinutes {
+                                        commitResize(task: session.task, durationMinutes: session.snappedDurationMinutes)
+                                    }
+                                }
+                            }
+                    )
+            }
+            .background(
+                Color.accentColor.opacity(isBeingMoved ? 0.08 : 0.14),
+                in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                    .strokeBorder(
+                        Color.accentColor,
+                        style: StrokeStyle(lineWidth: isResizing ? 2 : 1.2, dash: [5, 3])
+                    )
+            )
+
+        case .task:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Collapsible Unscheduled Todo Drawer
+
+    private func unscheduledDrawer() -> some View {
+        VStack(spacing: 8) {
+            Button {
+                withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                    drawerExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("未排期 (\(totalUnscheduledCount))")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("长按拖动或轻触放置")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: drawerExpanded ? "chevron.down" : "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if drawerExpanded {
+                VStack(spacing: 8) {
+                    Picker("筛选", selection: $filter) {
+                        Text("今天").tag(UnscheduledTaskFilter.today)
+                        Text("收集箱").tag(UnscheduledTaskFilter.inbox)
+                        Text("全部").tag(UnscheduledTaskFilter.all)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+
+                    if unscheduledTasks.isEmpty {
+                        Text("暂无未排期任务")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(unscheduledTasks) { task in
+                                    drawerTaskCard(task)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 10)
+                        }
+                    }
+                }
+                .transition(simplifyMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .overlay(alignment: .top) {
+            Divider()
+        }
+    }
+
+    private func drawerTaskCard(_ task: GokeTask) -> some View {
+        let isSelected = tapToPlaceTask?.id == task.id
+        let duration = TimelineLayout.defaultBlockDuration(task: task, defaultBlockMinutes: defaultBlockMinutes)
+
+        let dragToTimeline = LongPressGesture(minimumDuration: 0.2)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName)))
+            .onChanged { value in
+                switch value {
+                case .first(true):
+                    if drawerDrag == nil {
+                        GokeHaptics.longPressStarted()
+                        tapToPlaceTask = nil
+                    }
+                case .second(true, let drag?):
+                    let loc = drag.location
+                    let slot = computeDropSlot(rootLocation: loc, durationMinutes: duration)
+                    if let slot {
+                        let key = "\(slot.date.description)#\(slot.minute)"
+                        if key != lastSnapKey {
+                            lastSnapKey = key
+                            GokeHaptics.dragSnap()
+                        }
+                    }
+                    drawerDrag = TimelineDrawerDragSession(
+                        task: task,
+                        durationMinutes: duration,
+                        rootLocation: loc,
+                        targetDate: slot?.date,
+                        snappedMinute: slot?.minute
+                    )
+                    maybeTriggerAutoScroll(rootY: loc.y)
+                default:
+                    break
+                }
+            }
+            .onEnded { _ in
+                if let session = drawerDrag {
+                    drawerDrag = nil
+                    lastSnapKey = nil
+                    autoScrollAnchorHour = nil
+                    if let targetDate = session.targetDate, let snappedMin = session.snappedMinute {
+                        commitSchedule(
+                            task: session.task,
+                            targetDate: targetDate,
+                            startMinute: snappedMin,
+                            durationMinutes: session.durationMinutes,
+                            isReschedule: false
+                        )
+                    }
+                }
+            }
+
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(task.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .lineLimit(1)
+            Text("\(duration)分钟")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minWidth: 124, maxWidth: 184, alignment: .leading)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.14) : Color(.systemBackground),
+            in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if tapToPlaceTask?.id == task.id {
+                tapToPlaceTask = nil
+            } else {
+                tapToPlaceTask = task
+                withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                    drawerExpanded = false
+                }
+            }
+        }
+        .simultaneousGesture(dragToTimeline)
+    }
+
+    private func floatingDragGhost(session: TimelineDrawerDragSession) -> some View {
+        HStack(spacing: 6) {
+            Text(session.task.title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+            if let minute = session.snappedMinute {
+                Text(formatHourMinute(minute))
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
+        .shadow(radius: 6)
+        .position(x: session.rootLocation.x, y: max(36, session.rootLocation.y - 28))
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Block Quick Action Sheet
+
+    private func blockQuickActionSheet(task: GokeTask) -> some View {
+        let currentDur = TimelineLayout.defaultBlockDuration(task: task, defaultBlockMinutes: defaultBlockMinutes)
+        return NavigationStack {
+            List {
+                Section("调整时长") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(durationPresets, id: \.self) { preset in
+                                let selected = preset == currentDur
+                                Button("\(preset)分钟") {
+                                    activeBlockTask = nil
+                                    commitResize(task: task, durationMinutes: preset)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(selected ? Color.accentColor : Color.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section {
+                    Button {
+                        activeBlockTask = nil
+                        toggleTaskDone(task)
+                    } label: {
+                        Label(
+                            task.done ? "标记未完成" : "标记完成",
+                            systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                        )
+                    }
+
+                    Button {
+                        activeBlockTask = nil
+                        router.present(.todoEdit(taskId: task.id))
+                    } label: {
+                        Label("编辑任务", systemImage: "pencil")
+                    }
+
+                    Button(role: .destructive) {
+                        activeBlockTask = nil
+                        commitClearBlock(task: task)
+                    } label: {
+                        Label("移回未排期", systemImage: "tray.and.arrow.down")
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(task.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { activeBlockTask = nil }
+                }
+            }
+        }
+    }
+
+    // MARK: - Drop Math & Auto-Scroll
+
+    private func computeDropSlot(rootLocation: CGPoint, durationMinutes: Int) -> (date: LocalDate, minute: Int)? {
+        guard viewportBounds != .zero, columnsBounds != .zero else { return nil }
+        guard rootLocation.x >= columnsBounds.minX, rootLocation.x <= columnsBounds.maxX else { return nil }
+        guard rootLocation.y >= viewportBounds.minY - 24, rootLocation.y <= viewportBounds.maxY + 24 else { return nil }
+
+        let colWidth = max(1, columnsBounds.width / CGFloat(dayCount))
+        let colIndex = min(dayCount - 1, max(0, Int((rootLocation.x - columnsBounds.minX) / colWidth)))
+        let contentY = rootLocation.y - scrollContentTopY
+        let rawMin = Int((contentY / minuteHeight).rounded())
+        let snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes: durationMinutes)
+        return (dates[colIndex], snapped)
+    }
+
+    private func maybeTriggerAutoScroll(rootY: CGFloat) {
+        guard viewportBounds != .zero else { return }
+        let edgeThreshold: CGFloat = 52
+        let visibleTopMin = max(0, Int(((viewportBounds.minY - scrollContentTopY) / minuteHeight).rounded()))
+        let currentTopHour = min(23, max(0, visibleTopMin / 60))
+        if rootY < viewportBounds.minY + edgeThreshold && currentTopHour > 0 {
+            autoScrollAnchorHour = max(0, currentTopHour - 1)
+        } else if rootY > viewportBounds.maxY - edgeThreshold && currentTopHour < 20 {
+            autoScrollAnchorHour = min(23, currentTopHour + 1)
+        }
+    }
+
+    // MARK: - Atomic ChangeSet Commits
+
+    private func commitSchedule(
+        task: GokeTask,
+        targetDate: LocalDate,
+        startMinute: Int,
+        durationMinutes: Int,
+        isReschedule: Bool
+    ) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = task
+        updated.blockStart = TimelineLayout.dateTimeAtMinute(date: targetDate, minuteOfDay: startMinute)
+        updated.blockMinutes = durationMinutes
+        updated.updatedAt = nowMillis
+
+        let timeText = formatHourMinute(startMinute)
+        let desc = isReschedule ? "调整时间块「\(task.title)」" : "排期「\(task.title)」"
+        let label = isReschedule ? "已移至 \(timeText)" : "已排入 \(timeText) (\(durationMinutes)分钟)"
+        let cs = ChangeSet(
+            description: desc,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .task(task), after: .task(updated))]
+        )
+        GokeHaptics.swipeCommit()
+        Task {
+            await actions.commit(cs, label: label)
+        }
+    }
+
+    private func commitResize(task: GokeTask, durationMinutes: Int) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = task
+        updated.blockMinutes = durationMinutes
+        updated.updatedAt = nowMillis
+        let cs = ChangeSet(
+            description: "调整时长「\(task.title)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .task(task), after: .task(updated))]
+        )
+        GokeHaptics.swipeCommit()
+        Task {
+            await actions.commit(cs, label: "时长已调为 \(durationMinutes) 分钟")
+        }
+    }
+
+    private func commitClearBlock(task: GokeTask) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = task
+        updated.blockStart = nil
+        updated.blockMinutes = nil
+        updated.updatedAt = nowMillis
+        let cs = ChangeSet(
+            description: "清除时间块「\(task.title)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .task(task), after: .task(updated))]
+        )
+        Task {
+            await actions.commit(cs, label: "已移回未排期")
+        }
+    }
+
+    private func toggleTaskDone(_ task: GokeTask) {
+        let snap = container.liveSnapshot
+        let blockMins = defaultBlockMinutes
+        Task {
+            await GokeTaskToggle.toggle(
+                task: task,
+                done: !task.done,
+                snapshot: snap,
+                now: now,
+                defaultBlockMinutes: blockMins,
+                actions: actions
+            )
+        }
+    }
+
+    // MARK: - Formatting Helpers
+
+    private func shortWeekdayLabel(_ dayOfWeek: Int) -> String {
+        let labels = ["一", "二", "三", "四", "五", "六", "日"]
+        return labels[max(0, min(6, dayOfWeek - 1))]
+    }
+
+    private func formatHourMinute(_ minuteOfDay: Int) -> String {
+        let clamped = min(max(minuteOfDay, 0), TimelineLayout.minutesPerDay)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+}

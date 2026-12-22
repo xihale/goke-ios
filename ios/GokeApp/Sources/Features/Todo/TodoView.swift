@@ -156,12 +156,13 @@ private final class TodoDerivedCacheBox {
         var effectiveDueByTaskId: [String: LocalDateTime] = [:]
         effectiveDueByTaskId.reserveCapacity(filteredTasks.count)
         let currentSemester = live.currentSemester
+        let courseIndex = currentSemester.map {
+            CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
+        }
         for task in filteredTasks where task.parentId == nil {
             if let due = TaskLogic.effectiveDue(
                 task: task,
-                semester: currentSemester,
-                courses: live.courses,
-                exceptions: live.exceptions,
+                index: courseIndex,
                 now: nowMinute
             ) {
                 effectiveDueByTaskId[task.id] = due
@@ -200,9 +201,7 @@ private final class TodoDerivedCacheBox {
             let rawFiltered = TaskLogic.filter(
                 filteredTasks,
                 smartList: smartList,
-                semester: currentSemester,
-                courses: live.courses,
-                exceptions: live.exceptions,
+                index: courseIndex,
                 now: nowMinute
             )
             smartTasks = (smartList == .DONE || sortMode == .standard)

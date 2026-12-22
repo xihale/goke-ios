@@ -117,12 +117,16 @@ struct TimetableBlockChrome: View {
     let pair: CourseColorPair
     let phase: TimePhase
     var cornerRadius: CGFloat = GokeRadius.grouped
+    var cardOpacity: Double = TimetableCardStyle.defaultCardOpacity
+    var borderWidth: CGFloat = 0
+    var customBorderColor: Color? = nil
     var isDragging: Bool = false
     var diffKind: TimetableDiffCellKind? = nil
     var isHighlighted: Bool = false
 
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
+    @Environment(\.colorScheme) private var colorScheme
 
     private func diffAccentColor(for kind: TimetableDiffCellKind) -> Color {
         switch kind {
@@ -135,15 +139,17 @@ struct TimetableBlockChrome: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let clampedOpacity = min(max(cardOpacity, TimetableCardStyle.minCardOpacity), TimetableCardStyle.maxCardOpacity)
         let baseFill: Color = phase.isFinished
             ? CourseProgressStyle.finishedBackground(activeBg: pair.background, theme: theme)
             : pair.background
 
         ZStack(alignment: .leading) {
-            baseFill
+            baseFill.opacity(clampedOpacity)
 
             if case .ongoing(let progress) = phase {
                 pair.progressWipeGradient(progress: progress)
+                    .opacity(clampedOpacity)
             }
         }
         .clipShape(shape)
@@ -154,6 +160,9 @@ struct TimetableBlockChrome: View {
                 shape.stroke(diffAccentColor(for: diffKind), lineWidth: 2)
             } else if let diffKind, diffKind != .normal {
                 shape.stroke(diffAccentColor(for: diffKind).opacity(0.75), lineWidth: 1.25)
+            } else if borderWidth >= 0.1 {
+                let defaultStroke = pair.foreground.opacity(colorScheme == .dark ? 0.42 : 0.32)
+                shape.strokeBorder(customBorderColor ?? defaultStroke, lineWidth: borderWidth)
             }
         }
         .shadow(
