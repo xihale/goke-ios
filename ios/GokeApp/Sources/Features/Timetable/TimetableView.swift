@@ -1376,7 +1376,7 @@ struct TimetableView: View {
                             createdAt: nowMs,
                             changes: changes
                         )
-                        await actions.commit(cs, showToast: false)
+                        await actions.commit(cs, record: false, undoable: false, showToast: false)
                     }
                 }
             } catch {
