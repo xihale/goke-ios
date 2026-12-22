@@ -3,11 +3,11 @@ import GokeCoreModel
 
 /// Scope for direct single-course editing.
 public enum CourseEditScope: String, Sendable, Hashable, CaseIterable {
-    /// Edit only the currently focused week (default).
+    /// Edit only the currently focused week.
     case thisWeek
     /// Edit the currently focused week and all following matching weeks.
     case thisAndFollowing
-    /// Edit all matching weeks at the same slot (same name, weekday, periods).
+    /// Edit all matching weeks at the same slot (same name, weekday, periods; default for multi-week courses).
     case allSimilar
 }
 
@@ -31,6 +31,8 @@ public struct SingleCoursePatch: Sendable, Hashable {
     public var endTime: String?
     /// Whether to sync `name` and `colorIndex` to other weekday/period slots of the same course name in the same semester.
     public var syncNameColorToOtherSlots: Bool
+    /// Optional custom week set; applied only when scope covers all matching weeks (`.allSimilar` or single-week course).
+    public var weeks: Set<Int>?
 
     public init(
         name: String,
@@ -47,7 +49,8 @@ public struct SingleCoursePatch: Sendable, Hashable {
         note: String,
         startTime: String? = nil,
         endTime: String? = nil,
-        syncNameColorToOtherSlots: Bool = false
+        syncNameColorToOtherSlots: Bool = false,
+        weeks: Set<Int>? = nil
     ) {
         self.name = name
         self.teacher = teacher
@@ -64,6 +67,7 @@ public struct SingleCoursePatch: Sendable, Hashable {
         self.startTime = startTime
         self.endTime = endTime
         self.syncNameColorToOtherSlots = syncNameColorToOtherSlots
+        self.weeks = weeks
     }
 }
 
@@ -277,27 +281,39 @@ public enum CourseEditPlanner: Sendable {
 
         let group = similarGroup(snapshot: snapshot, target: target)
         let groupIds = Set(group.map(\.id))
+        var allGroupWeeks = Set<Int>()
+        for c in group { allGroupWeeks.formUnion(c.weeks) }
+        let useCustomWeeks = patch.weeks != nil
+            && (scope == .allSimilar || (scope == .thisWeek && allGroupWeeks.count <= 1))
 
         let affectedCourses: [Course]
-        let affectedWeeks: Set<Int>
-        switch scope {
-        case .thisWeek:
-            affectedCourses = [target]
-            affectedWeeks = [focusWeek]
-        case .thisAndFollowing:
-            affectedCourses = group.filter { c in c.weeks.contains(where: { $0 >= focusWeek }) }
-            var ws = Set<Int>()
-            for c in affectedCourses {
-                for w in c.weeks where w >= focusWeek { ws.insert(w) }
-            }
-            affectedWeeks = ws
-        case .allSimilar:
+        let origAffectedWeeks: Set<Int>
+        let targetWeeks: Set<Int>
+        if useCustomWeeks, let rawWeeks = patch.weeks {
+            let desired = Set(rawWeeks.filter { $0 >= 1 })
+            guard !desired.isEmpty else { return [] }
             affectedCourses = group
-            var ws = Set<Int>()
-            for c in group { ws.formUnion(c.weeks) }
-            affectedWeeks = ws
+            origAffectedWeeks = allGroupWeeks
+            targetWeeks = desired
+        } else {
+            switch scope {
+            case .thisWeek:
+                affectedCourses = [target]
+                origAffectedWeeks = [focusWeek]
+            case .thisAndFollowing:
+                affectedCourses = group.filter { c in c.weeks.contains(where: { $0 >= focusWeek }) }
+                var ws = Set<Int>()
+                for c in affectedCourses {
+                    for w in c.weeks where w >= focusWeek { ws.insert(w) }
+                }
+                origAffectedWeeks = ws
+            case .allSimilar:
+                affectedCourses = group
+                origAffectedWeeks = allGroupWeeks
+            }
+            targetWeeks = origAffectedWeeks
         }
-        guard !affectedWeeks.isEmpty else { return [] }
+        guard !targetWeeks.isEmpty else { return [] }
 
         var weekMigration: [CourseWeekPair: String] = [:]
         var courseMigration: [String: String] = [:]
@@ -305,30 +321,45 @@ public enum CourseEditPlanner: Sendable {
         if scope == .thisWeek {
             consumedExceptions.insert(CourseWeekPair(courseId: target.id, week: focusWeek))
         }
+        var droppedExceptionPairs: Set<CourseWeekPair> = []
+        let removedWeeks: Set<Int> = useCustomWeeks ? origAffectedWeeks.subtracting(targetWeeks) : []
 
-        let targetStayWeeks = target.weeks.subtracting(affectedWeeks)
+        let targetStayWeeks: Set<Int> = useCustomWeeks ? [] : target.weeks.subtracting(origAffectedWeeks)
         let reuseTarget = targetStayWeeks.isEmpty
         let editedId = reuseTarget ? target.id : idGenerator()
 
         // 1. Split or remove affected source courses.
         for c in affectedCourses {
-            let stayWeeks = c.weeks.subtracting(affectedWeeks)
-            let moveWeeks = c.weeks.intersection(affectedWeeks)
-            if !stayWeeks.isEmpty {
-                let split = CourseNotes.splitForWeeks(c.note, keptWeeks: stayWeeks, splitWeeks: moveWeeks, maxWeeks: maxWeeks)
-                var updatedStay = c
-                updatedStay.weeks = stayWeeks
-                updatedStay.note = split.kept
-                updatedStay.userModified = c.userModified || c.source == .IMPORT
-                courses[c.id] = updatedStay
-                for w in moveWeeks {
-                    weekMigration[CourseWeekPair(courseId: c.id, week: w)] = editedId
+            if useCustomWeeks {
+                for w in c.weeks.intersection(removedWeeks) {
+                    droppedExceptionPairs.insert(CourseWeekPair(courseId: c.id, week: w))
                 }
-            } else if c.id != editedId {
-                courses.removeValue(forKey: c.id)
-                courseMigration[c.id] = editedId
-                for w in moveWeeks {
-                    weekMigration[CourseWeekPair(courseId: c.id, week: w)] = editedId
+                if c.id != editedId {
+                    courses.removeValue(forKey: c.id)
+                    courseMigration[c.id] = editedId
+                    for w in c.weeks.intersection(targetWeeks) {
+                        weekMigration[CourseWeekPair(courseId: c.id, week: w)] = editedId
+                    }
+                }
+            } else {
+                let stayWeeks = c.weeks.subtracting(origAffectedWeeks)
+                let moveWeeks = c.weeks.intersection(origAffectedWeeks)
+                if !stayWeeks.isEmpty {
+                    let split = CourseNotes.splitForWeeks(c.note, keptWeeks: stayWeeks, splitWeeks: moveWeeks, maxWeeks: maxWeeks)
+                    var updatedStay = c
+                    updatedStay.weeks = stayWeeks
+                    updatedStay.note = split.kept
+                    updatedStay.userModified = c.userModified || c.source == .IMPORT
+                    courses[c.id] = updatedStay
+                    for w in moveWeeks {
+                        weekMigration[CourseWeekPair(courseId: c.id, week: w)] = editedId
+                    }
+                } else if c.id != editedId {
+                    courses.removeValue(forKey: c.id)
+                    courseMigration[c.id] = editedId
+                    for w in moveWeeks {
+                        weekMigration[CourseWeekPair(courseId: c.id, week: w)] = editedId
+                    }
                 }
             }
         }
@@ -343,7 +374,7 @@ public enum CourseEditPlanner: Sendable {
             next.dayOfWeek = patch.dayOfWeek
             next.startPeriod = patch.startPeriod
             next.endPeriod = patch.endPeriod
-            next.weeks = affectedWeeks
+            next.weeks = targetWeeks
             next.colorIndex = patch.colorIndex
             next.remindMinutes = savedRemindMinutes
             next.remindMinutesList = normalizedRemind
@@ -366,7 +397,7 @@ public enum CourseEditPlanner: Sendable {
                 dayOfWeek: patch.dayOfWeek,
                 startPeriod: patch.startPeriod,
                 endPeriod: patch.endPeriod,
-                weeks: affectedWeeks,
+                weeks: targetWeeks,
                 colorIndex: patch.colorIndex,
                 remindMinutes: savedRemindMinutes,
                 note: cleanNote,
@@ -457,7 +488,7 @@ public enum CourseEditPlanner: Sendable {
         for exId in origExceptionOrder {
             guard let ex = origExceptions[exId] else { continue }
             let pair = CourseWeekPair(courseId: ex.courseId, week: ex.week)
-            if consumedExceptions.contains(pair) {
+            if consumedExceptions.contains(pair) || droppedExceptionPairs.contains(pair) {
                 exceptions.removeValue(forKey: ex.id)
                 continue
             }
