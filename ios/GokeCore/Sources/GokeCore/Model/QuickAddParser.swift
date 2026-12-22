@@ -9,6 +9,7 @@ public enum QuickTokenKind: String, Sendable, Hashable, Codable {
     case tag
     case course
     case remind
+    case `repeat`
 }
 
 public struct QuickToken: Sendable, Hashable, Codable {
@@ -61,6 +62,8 @@ public struct QuickAddResult: Sendable, Hashable {
     public var remindMinutesList: [Int]
     /// Whether persistent reminder is enabled (only true when `remindMinutesList` is non-empty).
     public var remindPersistent: Bool
+    /// Parsed recurrence rule; `nil` when no recurrence phrase was recognized.
+    public var repeatRule: Recurrence?
     /// `true` only when non-whitespace body text remains after stripping parsed tokens,
     /// preventing token-only input like `"明天 !高"` from being submitted as a task title.
     public var hasBodyText: Bool
@@ -76,6 +79,7 @@ public struct QuickAddResult: Sendable, Hashable {
         tokens: [QuickToken] = [],
         remindMinutesList: [Int] = [],
         remindPersistent: Bool = false,
+        repeatRule: Recurrence? = nil,
         hasBodyText: Bool? = nil
     ) {
         self.title = title
@@ -88,6 +92,7 @@ public struct QuickAddResult: Sendable, Hashable {
         self.tokens = tokens
         self.remindMinutesList = remindMinutesList
         self.remindPersistent = remindPersistent
+        self.repeatRule = repeatRule
         self.hasBodyText = hasBodyText ?? !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -133,6 +138,49 @@ public enum QuickAddParser {
     private static let earlyMorningPeriods: Set<String> = ["凌晨", "半夜", "深夜"]
     private static let lateNightPeriods: Set<String> = ["半夜", "深夜"]
     private static let noonPeriods: Set<String> = ["中午", "午间"]
+    private static let workdaySet: Set<Int> = [1, 2, 3, 4, 5]
+    private static let enWeekdays: [String: Int] = [
+        "monday": 1, "mon": 1,
+        "tuesday": 2, "tue": 2, "tues": 2,
+        "wednesday": 3, "wed": 3,
+        "thursday": 4, "thu": 4, "thur": 4, "thurs": 4,
+        "friday": 5, "fri": 5,
+        "saturday": 6, "sat": 6,
+        "sunday": 7, "sun": 7,
+    ]
+    private static let enRepeatLB = "(?<![A-Za-z0-9_])"
+    private static let enRepeatRB = "(?![A-Za-z0-9_])"
+
+    private static func synthesizeAnchorDate(repeatRule: Recurrence, startDay: LocalDate) -> LocalDate {
+        switch repeatRule.freq {
+        case .DAILY, .YEARLY:
+            return startDay
+        case .WEEKLY:
+            guard !repeatRule.byDays.isEmpty else { return startDay }
+            for offset in 0...6 {
+                let candidate = startDay.addingDays(offset)
+                if repeatRule.byDays.contains(candidate.dayOfWeek) {
+                    return candidate
+                }
+            }
+            return startDay
+        case .MONTHLY:
+            let targets = repeatRule.byDays.filter { (1...31).contains($0) }.sorted()
+            guard !targets.isEmpty else { return startDay }
+            let baseFirst = LocalDate(year: startDay.year, month: startDay.month, day: 1)
+            for monthOffset in 0...12 {
+                let ym = baseFirst.addingMonths(monthOffset)
+                let maxDay = ym.lengthOfMonth
+                for day in targets where day <= maxDay {
+                    let candidate = LocalDate(year: ym.year, month: ym.month, day: day)
+                    if candidate >= startDay {
+                        return candidate
+                    }
+                }
+            }
+            return startDay
+        }
+    }
 
     public static func cnNumber(_ s: String) -> Int? {
         if let n = Int(s) { return n }
@@ -249,7 +297,8 @@ public enum QuickAddParser {
     public static func parse(
         _ input: String,
         now: LocalDateTime,
-        config: QuickAddConfig = .default
+        config: QuickAddConfig = .default,
+        ignoredTokens: Set<QuickToken> = []
     ) -> QuickAddResult {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         var priority = 0
@@ -362,23 +411,94 @@ public enum QuickAddParser {
 
         var date: LocalDate? = nil
         var time: LocalTime? = nil
+        var repeatRule: Recurrence? = nil
         var impliedPm = false
         let today = now.date
+        var scan = text
 
-        // 6. Dates
-        // 「周末」 before 「周X」
-        if let m = firstMatch("(下下|下|这|本)?周末", in: text) {
-            var d = today.startOfWeekMonday.addingDays(5) // Saturday
-            if d < today { d = d.addingWeeks(1) }
-            let mod = group(m, 1, in: text)
-            let offsetWeeks = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
-            date = d.addingWeeks(offsetWeeks)
-            eat(group(m, 0, in: text), kind: .date)
+        func consumeToken(_ nsRange: NSRange, kind: QuickTokenKind) -> Bool {
+            guard let swiftScanRange = Range(nsRange, in: scan) else { return false }
+            let raw = String(scan[swiftScanRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let tok = QuickToken(text: raw, kind: kind)
+            let blank = String(repeating: " ", count: nsRange.length)
+            scan.replaceSubrange(swiftScanRange, with: blank)
+            if ignoredTokens.contains(tok) {
+                return false
+            }
+            tokens.append(tok)
+            if let swiftTextRange = Range(nsRange, in: text) {
+                text.replaceSubrange(swiftTextRange, with: blank)
+            }
+            return true
         }
 
-        if let m = firstMatch("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])", in: text) {
+        func findRepeatToken(
+            _ pattern: String,
+            options: NSRegularExpression.Options = [],
+            groupIndex: Int = 0,
+            onMatch: (NSTextCheckingResult, String) -> Void
+        ) {
+            if repeatRule != nil { return }
+            while let m = firstMatch(pattern, in: scan, options: options) {
+                let snapshot = scan
+                let targetRange = groupIndex == 0 ? m.range : m.range(at: groupIndex)
+                if consumeToken(targetRange, kind: .repeat) {
+                    onMatch(m, snapshot)
+                    break
+                }
+            }
+        }
+
+        func findDateToken(
+            _ pattern: String,
+            onMatch: (NSTextCheckingResult, String) -> Void
+        ) {
+            var matchedText: String? = nil
+            while let m = firstMatch(pattern, in: scan) {
+                let snapshot = scan
+                if let matchedText {
+                    guard let swiftScanRange = Range(m.range, in: scan) else { break }
+                    let raw = String(scan[swiftScanRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if raw == matchedText {
+                        let blank = String(repeating: " ", count: m.range.length)
+                        scan.replaceSubrange(swiftScanRange, with: blank)
+                        if let swiftTextRange = Range(m.range, in: text) {
+                            text.replaceSubrange(swiftTextRange, with: blank)
+                        }
+                        continue
+                    }
+                    break
+                }
+                if consumeToken(m.range, kind: .date) {
+                    onMatch(m, snapshot)
+                    matchedText = tokens.last?.text
+                }
+            }
+        }
+
+        // 5b. Recurrence (before dates so partial phrases like 「周五」/「15号」 are never consumed as one-time dates)
+        do {
+            var offset = 0
+            while repeatRule == nil, offset <= (scan as NSString).length {
+                guard let m = firstMatch("每月(\\d{1,2})[号日]", in: scan, fromUtf16Offset: offset) else {
+                    break
+                }
+                let day = Int(group(m, 1, in: scan))
+                guard let validDay = day, (1...31).contains(validDay) else {
+                    offset = m.range.location + m.range.length
+                    continue
+                }
+                if consumeToken(m.range, kind: .repeat) {
+                    repeatRule = Recurrence(freq: .MONTHLY, byDays: [validDay])
+                    break
+                }
+                offset = m.range.location + m.range.length
+            }
+        }
+
+        findRepeatToken("每(?:周|星期|礼拜)([一二三四五六日天1-7])") { m, snapshot in
             let dow: Int
-            switch group(m, 3, in: text) {
+            switch group(m, 1, in: snapshot) {
             case "一", "1": dow = 1
             case "二", "2": dow = 2
             case "三", "3": dow = 3
@@ -387,16 +507,64 @@ public enum QuickAddParser {
             case "六", "6": dow = 6
             default: dow = 7
             }
-            let mod = group(m, 1, in: text)
+            repeatRule = Recurrence(freq: .WEEKLY, byDays: [dow])
+        }
+
+        findRepeatToken("\(remindLB)((?:每个?|每)?工作日)\(remindRB)", groupIndex: 2) { _, _ in
+            repeatRule = Recurrence(freq: .WEEKLY, byDays: workdaySet)
+        }
+
+        findRepeatToken("(每天|每日)") { _, _ in
+            repeatRule = Recurrence(freq: .DAILY)
+        }
+
+        findRepeatToken(
+            "\(enRepeatLB)every\\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\(enRepeatRB)",
+            options: [.caseInsensitive]
+        ) { m, snapshot in
+            if let dow = enWeekdays[group(m, 1, in: snapshot).lowercased()] {
+                repeatRule = Recurrence(freq: .WEEKLY, byDays: [dow])
+            }
+        }
+
+        findRepeatToken("\(enRepeatLB)every\\s+weekday\(enRepeatRB)", options: [.caseInsensitive]) { _, _ in
+            repeatRule = Recurrence(freq: .WEEKLY, byDays: workdaySet)
+        }
+
+        findRepeatToken("\(enRepeatLB)every\\s+day\(enRepeatRB)", options: [.caseInsensitive]) { _, _ in
+            repeatRule = Recurrence(freq: .DAILY)
+        }
+
+        // 6. Dates
+        // 「周末」 before 「周X」
+        findDateToken("(下下|下|这|本)?周末") { m, snapshot in
+            var d = today.startOfWeekMonday.addingDays(5) // Saturday
+            if d < today { d = d.addingWeeks(1) }
+            let mod = group(m, 1, in: snapshot)
+            let offsetWeeks = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
+            date = d.addingWeeks(offsetWeeks)
+        }
+
+        findDateToken("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])") { m, snapshot in
+            let dow: Int
+            switch group(m, 3, in: snapshot) {
+            case "一", "1": dow = 1
+            case "二", "2": dow = 2
+            case "三", "3": dow = 3
+            case "四", "4": dow = 4
+            case "五", "5": dow = 5
+            case "六", "6": dow = 6
+            default: dow = 7
+            }
+            let mod = group(m, 1, in: snapshot)
             let weekOffset = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
             var d = today.startOfWeekMonday.addingWeeks(weekOffset).addingDays(dow - 1)
             if weekOffset == 0 && d < today { d = d.addingWeeks(1) }
             date = d
-            eat(group(m, 0, in: text), kind: .date)
         }
 
-        if let m = firstMatch("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)", in: text) {
-            let val = group(m, 0, in: text)
+        findDateToken("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)") { m, snapshot in
+            let val = group(m, 0, in: snapshot)
             switch val {
             case "大后天": date = today.addingDays(3)
             case "后天": date = today.addingDays(2)
@@ -409,98 +577,115 @@ public enum QuickAddParser {
             } else if val.hasSuffix("早") {
                 time = LocalTime(hour: 8, minute: 0)
             }
-            eat(val, kind: .date)
         }
 
         // Bare 「下周」 / 「下下周」
-        if let m = firstMatch("(下下|下)周(?!\\s*[一二三四五六日天])", in: text) {
-            let mod = group(m, 1, in: text)
+        findDateToken("(下下|下)周(?!\\s*[一二三四五六日天])") { m, snapshot in
+            let mod = group(m, 1, in: snapshot)
             date = today.startOfWeekMonday.addingWeeks(mod == "下下" ? 2 : 1)
-            eat(group(m, 0, in: text), kind: .date)
         }
 
-        if let m = firstMatch("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后", in: text) {
-            if let days = cnNumber(group(m, 1, in: text)) {
+        findDateToken("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后") { m, snapshot in
+            if let days = cnNumber(group(m, 1, in: snapshot)) {
                 date = today.addingDays(days)
             }
-            eat(group(m, 0, in: text), kind: .date)
         }
 
-        if let m = firstMatch("(这|本)?月底", in: text) {
+        findDateToken("(这|本)?月底") { _, _ in
             date = today.withDayOfMonth(today.lengthOfMonth)
-            eat(group(m, 0, in: text), kind: .date)
         }
 
-        if let m = firstMatch("(\\d{1,2})月(\\d{1,2})[日号]?", in: text) {
-            if let mo = Int(group(m, 1, in: text)),
-               let da = Int(group(m, 2, in: text)),
+        findDateToken("(\\d{1,2})月(\\d{1,2})[日号]?") { m, snapshot in
+            if let mo = Int(group(m, 1, in: snapshot)),
+               let da = Int(group(m, 2, in: snapshot)),
                var d = LocalDate(validatingYear: today.year, month: mo, day: da) {
                 if d < today { d = d.addingYears(1) }
                 date = d
             }
-            eat(group(m, 0, in: text), kind: .date)
         }
 
-        if let m = firstMatch("(\\d{4})-(\\d{1,2})-(\\d{1,2})", in: text) {
-            if let y = Int(group(m, 1, in: text)),
-               let mo = Int(group(m, 2, in: text)),
-               let da = Int(group(m, 3, in: text)),
+        findDateToken("(\\d{4})-(\\d{1,2})-(\\d{1,2})") { m, snapshot in
+            if let y = Int(group(m, 1, in: snapshot)),
+               let mo = Int(group(m, 2, in: snapshot)),
+               let da = Int(group(m, 3, in: snapshot)),
                let d = LocalDate(validatingYear: y, month: mo, day: da) {
                 date = d
             }
-            eat(group(m, 0, in: text), kind: .date)
         }
 
         // M/D or M-D (after ISO YYYY-MM-DD)
-        if let m = firstMatch("(\\d{1,2})[/-](\\d{1,2})", in: text) {
-            if let mo = Int(group(m, 1, in: text)),
-               let da = Int(group(m, 2, in: text)),
+        findDateToken("(\\d{1,2})[/-](\\d{1,2})") { m, snapshot in
+            if let mo = Int(group(m, 1, in: snapshot)),
+               let da = Int(group(m, 2, in: snapshot)),
                var d = LocalDate(validatingYear: today.year, month: mo, day: da) {
                 if d < today { d = d.addingYears(1) }
                 date = d
             }
-            eat(group(m, 0, in: text), kind: .date)
         }
 
         // 「N号」
-        if let m = firstMatch("(\\d{1,2})\\s*号", in: text) {
-            if let da = Int(group(m, 1, in: text)),
-               var d = LocalDate(validatingYear: today.year, month: today.month, day: da) {
+        do {
+            var offset = 0
+            while offset <= (scan as NSString).length {
+                guard let m = firstMatch("(\\d{1,2})\\s*号", in: scan, fromUtf16Offset: offset) else {
+                    break
+                }
+                guard let da = Int(group(m, 1, in: scan)),
+                      var d = LocalDate(validatingYear: today.year, month: today.month, day: da) else {
+                    offset = m.range.location + m.range.length
+                    continue
+                }
                 if d <= today { d = d.addingMonths(1) }
-                date = d
-                eat(group(m, 0, in: text), kind: .date)
+                if consumeToken(m.range, kind: .date) {
+                    date = d
+                    break
+                }
+                offset = m.range.location + m.range.length
             }
         }
 
         // 7. Times: first 「差X分Y点」, then Chinese/mixed/colon time
         var parsedExplicitTime = false
-        let diffTimePattern = "\(periodPattern)?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*\(periodPattern)?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)"
-        if let m = firstMatch(diffTimePattern, in: text) {
-            let p1 = group(m, 1, in: text)
-            let p3 = group(m, 3, in: text)
-            let period = p1.isEmpty ? p3 : p1
-            let subStr = group(m, 2, in: text)
-            let subMin: Int? = switch subStr {
-            case "一刻": 15
-            case "半": 30
-            default: cnNumber(subStr)
-            }
-            let targetHour = cnNumber(group(m, 4, in: text)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
-            if let subMin, (1...59).contains(subMin), let targetHour {
-                let total = ((targetHour * 60 - subMin) % 1440 + 1440) % 1440
-                time = LocalTime(hour: total / 60, minute: total % 60)
-                eatNSRange(m.range, kind: .time)
-                parsedExplicitTime = true
+        do {
+            let diffTimePattern = "\(periodPattern)?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*\(periodPattern)?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)"
+            var offset = 0
+            while offset <= (scan as NSString).length {
+                guard let m = firstMatch(diffTimePattern, in: scan, fromUtf16Offset: offset) else {
+                    break
+                }
+                let p1 = group(m, 1, in: scan)
+                let p3 = group(m, 3, in: scan)
+                let period = p1.isEmpty ? p3 : p1
+                let subStr = group(m, 2, in: scan)
+                let subMin: Int? = switch subStr {
+                case "一刻": 15
+                case "半": 30
+                default: cnNumber(subStr)
+                }
+                let targetHour = cnNumber(group(m, 4, in: scan)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
+                if let subMin, (1...59).contains(subMin), let targetHour {
+                    if consumeToken(m.range, kind: .time) {
+                        let total = ((targetHour * 60 - subMin) % 1440 + 1440) % 1440
+                        time = LocalTime(hour: total / 60, minute: total % 60)
+                        parsedExplicitTime = true
+                        break
+                    }
+                }
+                offset = m.range.location + m.range.length
             }
         }
 
         if !parsedExplicitTime {
             let stdTimePattern = "\(periodPattern)?\\s*\(hourPart)\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:\(minPart)\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)"
-            if let m = firstMatch(stdTimePattern, in: text) {
-                let period = group(m, 1, in: text)
-                let hour = cnNumber(group(m, 2, in: text)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
-                let g3 = group(m, 3, in: text)
-                let g4 = group(m, 4, in: text)
+            var offset = 0
+            while offset <= (scan as NSString).length {
+                guard let m = firstMatch(stdTimePattern, in: scan, fromUtf16Offset: offset) else {
+                    break
+                }
+                let period = group(m, 1, in: scan)
+                let hour = cnNumber(group(m, 2, in: scan)).flatMap { adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) }
+                let g3 = group(m, 3, in: scan)
+                let g4 = group(m, 4, in: scan)
                 let minStr = g3.isEmpty ? g4 : g3
                 let mm: Int?
                 switch minStr {
@@ -516,20 +701,36 @@ public enum QuickAddParser {
                     }
                 }
                 if let hour, let mm {
-                    time = LocalTime(hour: hour, minute: mm)
-                    eatNSRange(m.range, kind: .time)
+                    if consumeToken(m.range, kind: .time) {
+                        time = LocalTime(hour: hour, minute: mm)
+                        break
+                    }
                 }
+                offset = m.range.location + m.range.length
             }
         }
 
         let hasTime = time != nil
         var due: LocalDateTime? = nil
-        if date != nil || time != nil {
-            var d = date ?? today
-            if date == nil, let t = time, LocalDateTime(date: d, time: t) < now {
-                d = d.addingDays(1)
+        if date != nil || time != nil || repeatRule != nil {
+            let baseTime = time ?? .midnight
+            let d: LocalDate
+            if let explicitDate = date {
+                d = explicitDate
+            } else if let rule = repeatRule {
+                var startDay = today
+                if let t = time, LocalDateTime(date: startDay, time: t) < now {
+                    startDay = startDay.addingDays(1)
+                }
+                d = synthesizeAnchorDate(repeatRule: rule, startDay: startDay)
+            } else {
+                var fallbackDay = today
+                if let t = time, LocalDateTime(date: fallbackDay, time: t) < now {
+                    fallbackDay = fallbackDay.addingDays(1)
+                }
+                d = fallbackDay
             }
-            due = LocalDateTime(date: d, time: time ?? .midnight)
+            due = LocalDateTime(date: d, time: baseTime)
         }
 
         let finalRemind = Reminders.normalize(remindOffsets)
@@ -550,6 +751,7 @@ public enum QuickAddParser {
             tokens: tokens,
             remindMinutesList: finalRemind,
             remindPersistent: finalPersistent,
+            repeatRule: repeatRule,
             hasBodyText: !collapsed.isEmpty
         )
     }
@@ -567,6 +769,27 @@ public enum QuickAddParser {
             || chars[end].isWhitespace
             || remindRightDelims.contains(chars[end])
         return leftOk && rightOk
+    }
+
+    private static func isAsciiWordChar(_ c: Character) -> Bool {
+        guard let scalar = c.unicodeScalars.first, c.unicodeScalars.count == 1 else { return false }
+        let v = scalar.value
+        return (v >= 0x30 && v <= 0x39)
+            || (v >= 0x41 && v <= 0x5A)
+            || (v >= 0x61 && v <= 0x7A)
+            || v == 0x5F
+    }
+
+    private static func isRepeatBoundaryMatch(chars: [Character], start: Int, end: Int, tokenText: String) -> Bool {
+        if tokenText.hasSuffix("工作日") {
+            return isRemindBoundaryMatch(chars: chars, start: start, end: end)
+        }
+        if let first = tokenText.first, isAsciiWordChar(first) {
+            let leftOk = start == 0 || !isAsciiWordChar(chars[start - 1])
+            let rightOk = end == chars.count || !isAsciiWordChar(chars[end])
+            return leftOk && rightOk
+        }
+        return true
     }
 
     /// Matches parsed `tokens` to non-overlapping character spans in `text`, enforcing remind-keyword
@@ -607,8 +830,15 @@ public enum QuickAddParser {
                     if matched {
                         let end = from + tokenChars.count
                         let overlaps = (from..<end).contains { used[$0] }
-                        let boundaryOk = token.kind != .remind
-                            || isRemindBoundaryMatch(chars: chars, start: from, end: end)
+                        let boundaryOk: Bool
+                        switch token.kind {
+                        case .remind:
+                            boundaryOk = isRemindBoundaryMatch(chars: chars, start: from, end: end)
+                        case .repeat:
+                            boundaryOk = isRepeatBoundaryMatch(chars: chars, start: from, end: end, tokenText: token.text)
+                        default:
+                            boundaryOk = true
+                        }
                         if !overlaps && boundaryOk {
                             for k in from..<end {
                                 used[k] = true
@@ -631,9 +861,10 @@ public enum QuickAddParser {
     public static func tokenRanges(
         for text: String,
         now: LocalDateTime = .now(),
-        config: QuickAddConfig = .default
+        config: QuickAddConfig = .default,
+        ignoredTokens: Set<QuickToken> = []
     ) -> [QuickTokenSpan] {
-        let parsed = parse(text, now: now, config: config)
+        let parsed = parse(text, now: now, config: config, ignoredTokens: ignoredTokens)
         return tokenRanges(in: text, tokens: parsed.tokens)
     }
 
@@ -735,7 +966,8 @@ public enum QuickAddParser {
     public static func parseLines(
         _ input: String,
         now: LocalDateTime,
-        config: QuickAddConfig = .default
+        config: QuickAddConfig = .default,
+        ignoredTokens: Set<QuickToken> = []
     ) -> [QuickBatchItem] {
         var out: [QuickBatchItem] = []
         var lastTop: Int? = nil
@@ -753,7 +985,7 @@ public enum QuickAddParser {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if body.isEmpty { continue }
             let parent = (indented || dash) ? lastTop : nil
-            out.append(QuickBatchItem(result: parse(body, now: now, config: config), parentIndex: parent))
+            out.append(QuickBatchItem(result: parse(body, now: now, config: config, ignoredTokens: ignoredTokens), parentIndex: parent))
             if parent == nil {
                 lastTop = out.count - 1
             }

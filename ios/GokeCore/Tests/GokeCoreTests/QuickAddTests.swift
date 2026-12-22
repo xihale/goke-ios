@@ -556,4 +556,137 @@ struct QuickAddTokenSpanAndRewriteTests {
         let added = QuickAddParser.toggleTag(current: "交作业 @考试", tokens: QuickAddParser.parse("交作业 @考试", now: now).tokens, tag: "复习")
         #expect(added.text == "交作业 @考试 @复习 ")
     }
+
+    // MARK: - Recurrence Parsing & Token Dismissal
+
+    @Test("Parses Chinese and English recurrence phrases and synthesizes default anchor due")
+    func parsesRecurrencePhrasesAndAnchorDue() {
+        // 2026-10-26 is Monday 09:00
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let dailyCn = QuickAddParser.parse("每天 吃维生素", now: monNow)
+        #expect(dailyCn.title == "吃维生素")
+        #expect(dailyCn.repeatRule == Recurrence(freq: .DAILY))
+        #expect(dailyCn.due == LocalDateTime(year: 2026, month: 10, day: 26, hour: 0, minute: 0))
+        #expect(!dailyCn.dueHasTime)
+        #expect(dailyCn.tokens == [QuickToken(text: "每天", kind: .repeat)])
+
+        let dailyEn = QuickAddParser.parse("Stretch every day", now: monNow)
+        #expect(dailyEn.title == "Stretch")
+        #expect(dailyEn.repeatRule == Recurrence(freq: .DAILY))
+        #expect(dailyEn.due == LocalDateTime(year: 2026, month: 10, day: 26, hour: 0, minute: 0))
+        #expect(dailyEn.tokens == [QuickToken(text: "every day", kind: .repeat)])
+
+        let workdayCn = QuickAddParser.parse("工作日 9:30 站会", now: monNow)
+        #expect(workdayCn.title == "站会")
+        #expect(workdayCn.repeatRule == Recurrence(freq: .WEEKLY, byDays: [1, 2, 3, 4, 5]))
+        #expect(workdayCn.due == LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 30))
+        #expect(workdayCn.dueHasTime)
+
+        let workdayEn = QuickAddParser.parse("Standup every weekday", now: LocalDateTime(year: 2026, month: 10, day: 31, hour: 9, minute: 0))
+        #expect(workdayEn.title == "Standup")
+        #expect(workdayEn.repeatRule == Recurrence(freq: .WEEKLY, byDays: [1, 2, 3, 4, 5]))
+        // Saturday 2026-10-31 -> next workday Monday 2026-11-02
+        #expect(workdayEn.due == LocalDateTime(year: 2026, month: 11, day: 2, hour: 0, minute: 0))
+
+        let weeklyCn = QuickAddParser.parse("每周五 下午3点 周报", now: monNow)
+        #expect(weeklyCn.title == "周报")
+        #expect(weeklyCn.repeatRule == Recurrence(freq: .WEEKLY, byDays: [5]))
+        #expect(weeklyCn.due == LocalDateTime(year: 2026, month: 10, day: 30, hour: 15, minute: 0))
+        #expect(weeklyCn.dueHasTime)
+
+        let weeklyEn = QuickAddParser.parse("Gym every Friday", now: monNow)
+        #expect(weeklyEn.title == "Gym")
+        #expect(weeklyEn.repeatRule == Recurrence(freq: .WEEKLY, byDays: [5]))
+        #expect(weeklyEn.due == LocalDateTime(year: 2026, month: 10, day: 30, hour: 0, minute: 0))
+
+        let monthlyHao = QuickAddParser.parse("每月15号 交房租", now: monNow)
+        #expect(monthlyHao.title == "交房租")
+        #expect(monthlyHao.repeatRule == Recurrence(freq: .MONTHLY, byDays: [15]))
+        #expect(monthlyHao.due == LocalDateTime(year: 2026, month: 11, day: 15, hour: 0, minute: 0))
+
+        let monthlyRi = QuickAddParser.parse("每月28日 还信用卡", now: monNow)
+        #expect(monthlyRi.title == "还信用卡")
+        #expect(monthlyRi.repeatRule == Recurrence(freq: .MONTHLY, byDays: [28]))
+        #expect(monthlyRi.due == LocalDateTime(year: 2026, month: 10, day: 28, hour: 0, minute: 0))
+    }
+
+    @Test("Recurrence coexists with explicit date and enforces word boundaries & valid monthly days")
+    func recurrenceCoexistenceAndBoundaries() {
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let withExplicitDate = QuickAddParser.parse("明天 每天 吃药", now: monNow)
+        #expect(withExplicitDate.title == "吃药")
+        #expect(withExplicitDate.repeatRule == Recurrence(freq: .DAILY))
+        #expect(withExplicitDate.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 0, minute: 0))
+
+        let workdayCalendar = QuickAddParser.parse("整理工作日历", now: monNow)
+        #expect(workdayCalendar.title == "整理工作日历")
+        #expect(workdayCalendar.repeatRule == nil)
+        #expect(workdayCalendar.due == nil)
+        #expect(workdayCalendar.tokens.isEmpty)
+
+        let everydayLiteral = QuickAddParser.parse("everyday carry", now: monNow)
+        #expect(everydayLiteral.title == "everyday carry")
+        #expect(everydayLiteral.repeatRule == nil)
+        #expect(everydayLiteral.due == nil)
+        #expect(everydayLiteral.tokens.isEmpty)
+
+        let outOfRangeMonthly = QuickAddParser.parse("每月32号 交水电费", now: monNow)
+        #expect(outOfRangeMonthly.title == "每月32号 交水电费")
+        #expect(outOfRangeMonthly.repeatRule == nil)
+        #expect(outOfRangeMonthly.due == nil)
+
+        let zeroMonthly = QuickAddParser.parse("每月0日 交水电费", now: monNow)
+        #expect(zeroMonthly.title == "每月0日 交水电费")
+        #expect(zeroMonthly.repeatRule == nil)
+        #expect(zeroMonthly.due == nil)
+
+        // tokenRanges respects boundaries for 工作日 when preceded by 工作日历
+        let mixedText = "工作日历 工作日 打卡"
+        let mixedSpans = QuickAddParser.tokenRanges(for: mixedText, now: monNow)
+        let repeatSpan = mixedSpans.first(where: { $0.token.kind == .repeat })
+        #expect(repeatSpan != nil)
+        if let repeatSpan {
+            #expect(String(mixedText[repeatSpan.range]) == "工作日")
+            #expect(repeatSpan.utf16Range.lowerBound == 5)
+        }
+    }
+
+    @Test("Dismissing recurrence token keeps literal text and does not rematch date substring")
+    func dismissRecurrenceDoesNotRematchDateSubstring() {
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let weekly = QuickAddParser.parse(
+            "每周五 复盘",
+            now: monNow,
+            ignoredTokens: [QuickToken(text: "每周五", kind: .repeat)]
+        )
+        #expect(weekly.title == "每周五 复盘")
+        #expect(weekly.repeatRule == nil)
+        #expect(weekly.due == nil)
+        #expect(weekly.tokens.isEmpty)
+
+        let monthly = QuickAddParser.parse(
+            "每月15号 复盘",
+            now: monNow,
+            ignoredTokens: [QuickToken(text: "每月15号", kind: .repeat)]
+        )
+        #expect(monthly.title == "每月15号 复盘")
+        #expect(monthly.repeatRule == nil)
+        #expect(monthly.due == nil)
+        #expect(monthly.tokens.isEmpty)
+
+        let batch = QuickAddParser.parseLines(
+            "每天 晨跑\n每周五 交周报",
+            now: monNow,
+            ignoredTokens: [QuickToken(text: "每周五", kind: .repeat)]
+        )
+        #expect(batch.count == 2)
+        #expect(batch[0].result.title == "晨跑")
+        #expect(batch[0].result.repeatRule == Recurrence(freq: .DAILY))
+        #expect(batch[1].result.title == "每周五 交周报")
+        #expect(batch[1].result.repeatRule == nil)
+        #expect(batch[1].result.due == nil)
+    }
 }
