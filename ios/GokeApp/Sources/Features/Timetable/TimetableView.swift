@@ -75,9 +75,12 @@ private struct EmptySlotDraft: Identifiable, Hashable {
 
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
+    case timetableSwitcher
     case export
     case importShift
     case createSemester
+    case createReferenceSemester
+    case editSemester(Semester)
     case previewCourse(CourseOccurrence)
     case singleCourseEdit(courseId: String, focusWeek: Int)
     case emptySlot(EmptySlotDraft)
@@ -90,9 +93,12 @@ private enum TimetableActiveSheet: Identifiable {
     var id: String {
         switch self {
         case .weekPicker: "weekPicker"
+        case .timetableSwitcher: "timetableSwitcher"
         case .export: "export"
         case .importShift: "importShift"
         case .createSemester: "createSemester"
+        case .createReferenceSemester: "createReferenceSemester"
+        case .editSemester(let sem): "editSemester:\(sem.id)"
         case .previewCourse(let occ): "preview:\(occ.id)"
         case .singleCourseEdit(let courseId, let focusWeek): "singleCourseEdit:\(courseId):\(focusWeek)"
         case .emptySlot(let draft): "empty:\(draft.id)"
@@ -116,6 +122,7 @@ private struct TimetableCacheBaseKey: Equatable, Sendable {
     let timetableRevision: UInt64
     let semesterId: String?
     let defaultBlockMinutes: Int
+    let includeTimedEvents: Bool
     let shiftPreviewToken: String?
     let syncDiffToken: String?
 }
@@ -180,7 +187,7 @@ private final class WeekLayoutCacheBox {
             semester: semester,
             week: week,
             defaultBlockMinutes: key.defaultBlockMinutes,
-            includeTimedEvents: true
+            includeTimedEvents: key.includeTimedEvents
         ) ?? Self.fallbackLayout(week: week, semester: semester)
         layouts[week] = built
         return built
@@ -260,7 +267,9 @@ struct TimetableView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("goke.timetable.showWeekend") private var showWeekend: Bool = true
-    /// `nil` follows the active semester's `clampedCurrentWeek` so Frame 1 renders directly on the real week
+    /// Local viewed timetable ID decoupled from global `currentSemester` (`nil` follows primary `currentSemester`).
+    @State private var viewedSemesterId: String? = nil
+    /// `nil` follows the viewed semester's `clampedCurrentWeek` so Frame 1 renders directly on the real week
     /// with zero Week-1 initial layout or `.onChange` jump.
     @State private var selectedWeekOverride: Int? = nil
     @State private var didRenderInitialFrame: Bool = false
@@ -287,22 +296,55 @@ struct TimetableView: View {
 
     init() {}
 
-    private var currentSemester: Semester? {
+    private var primarySemester: Semester? {
         container.liveSnapshot.currentSemester
     }
 
+    private var viewedSemester: Semester? {
+        if let id = viewedSemesterId,
+           let found = container.liveSnapshot.semesters.first(where: { $0.id == id }) {
+            return found
+        }
+        return primarySemester ?? container.liveSnapshot.semesters.first
+    }
+
+    private var isViewingPrimary: Bool {
+        guard let viewed = viewedSemester, let primary = primarySemester else { return false }
+        return viewed.id == primary.id
+    }
+
+    private var isViewingReference: Bool {
+        viewedSemester?.isReference == true
+    }
+
+    private var effectiveShowWeekend: Bool {
+        viewedSemester?.showWeekendOverride ?? showWeekend
+    }
+
+    private var effectiveSyncDiffPreview: TimetableSyncDiffSession? {
+        isViewingPrimary ? syncDiffPreview : nil
+    }
+
+    private var effectiveShiftPreview: ShiftPreviewSession? {
+        isViewingPrimary ? shiftPreview : nil
+    }
+
+    private var effectiveSessionTodoCounts: [CourseOccurrenceKey: Int] {
+        isViewingReference ? [:] : sessionTodoCounts
+    }
+
     private var hasSemesterCourses: Bool {
-        guard let sem = currentSemester else { return false }
+        guard let sem = viewedSemester else { return false }
         return container.liveSnapshot.courses.contains { $0.semesterId == sem.id }
     }
 
     private var totalWeeks: Int {
-        max(1, currentSemester?.totalWeeks ?? 20)
+        max(1, viewedSemester?.totalWeeks ?? 20)
     }
 
     /// Unclamped week number relative to `week1Monday` (can be `<= 0` before semester or `> totalWeeks` after semester).
     private var actualCurrentWeek: Int {
-        guard let sem = currentSemester else { return 1 }
+        guard let sem = viewedSemester else { return 1 }
         return SemesterCalendar(semester: sem).weekOf(today)
     }
 
@@ -326,7 +368,7 @@ struct TimetableView: View {
     }
 
     private var selectedWeekDateRangeText: String {
-        guard let sem = currentSemester else { return "" }
+        guard let sem = viewedSemester else { return "" }
         let cal = SemesterCalendar(semester: sem)
         let s = cal.weekStart(selectedWeek)
         let e = cal.weekEnd(selectedWeek)
@@ -334,7 +376,7 @@ struct TimetableView: View {
     }
 
     private var semesterBoundaryStatusText: String? {
-        guard let sem = currentSemester else { return nil }
+        guard let sem = viewedSemester else { return nil }
         if actualCurrentWeek < 1 {
             let daysUntilStart = max(1, today.daysUntil(sem.week1Monday))
             return "未开学 · 距第 1 周还有 \(daysUntilStart) 天"
@@ -345,7 +387,7 @@ struct TimetableView: View {
     }
 
     private var navigationSubtitleText: String {
-        guard currentSemester != nil else { return "" }
+        guard viewedSemester != nil else { return "" }
         if let boundary = semesterBoundaryStatusText {
             return "\(selectedWeekDateRangeText) · \(boundary)"
         }
@@ -353,16 +395,17 @@ struct TimetableView: View {
     }
 
     private var effectiveLiveSnapshot: AppSnapshot {
-        syncDiffPreview?.after ?? shiftPreview?.previewSnapshot ?? container.liveSnapshot
+        effectiveSyncDiffPreview?.after ?? effectiveShiftPreview?.previewSnapshot ?? container.liveSnapshot
     }
 
     private var cacheBaseKey: TimetableCacheBaseKey {
         TimetableCacheBaseKey(
             timetableRevision: container.timetableRevision,
-            semesterId: currentSemester?.id,
+            semesterId: viewedSemester?.id,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            shiftPreviewToken: shiftPreview.map { "\($0.selectedPerson)#\($0.plan.changeSet.id)" },
-            syncDiffToken: syncDiffPreview?.id
+            includeTimedEvents: !isViewingReference,
+            shiftPreviewToken: effectiveShiftPreview.map { "\($0.selectedPerson)#\($0.plan.changeSet.id)" },
+            syncDiffToken: effectiveSyncDiffPreview?.id
         )
     }
 
@@ -377,7 +420,7 @@ struct TimetableView: View {
     private var todoCountsKey: TimetableTodoCountsKey {
         TimetableTodoCountsKey(
             snapshotRevision: container.snapshotRevision,
-            semesterId: currentSemester?.id,
+            semesterId: isViewingReference ? nil : viewedSemester?.id,
             ready: didRenderInitialFrame
         )
     }
@@ -398,7 +441,7 @@ struct TimetableView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let sem = currentSemester {
+            if let sem = viewedSemester {
                 timetableBody(semester: sem)
             } else if !container.isHydrated {
                 hydratingGridShell
@@ -407,7 +450,7 @@ struct TimetableView: View {
             }
         }
         .gokeRootScreen(background: .plain)
-        .navigationTitle(currentSemester != nil ? "" : "课表")
+        .navigationTitle(viewedSemester != nil ? "" : "课表")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { timetableToolbar }
         .sheet(item: $activeSheet, onDismiss: flushPendingSheetAction) { sheet in
@@ -417,17 +460,49 @@ struct TimetableView: View {
                     selectedWeek: selectedWeekBinding,
                     currentWeek: actualCurrentWeek,
                     totalWeeks: totalWeeks,
-                    semester: currentSemester,
+                    semester: viewedSemester,
                     nonEmptyWeeks: pickerNonEmptyWeeks
                 )
                 .gokeSheet(detents: Set([.medium]))
+
+            case .timetableSwitcher:
+                TimetableSwitcherSheet(
+                    viewedSemesterId: viewedSemester?.id,
+                    primarySemesterId: primarySemester?.id,
+                    onSelect: { sem in
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            viewedSemesterId = sem.id == primarySemester?.id ? nil : sem.id
+                        }
+                    },
+                    onCreatePersonal: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            activeSheet = .createSemester
+                        }
+                    },
+                    onCreateReference: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            activeSheet = .createReferenceSemester
+                        }
+                    },
+                    onEditSemester: { sem in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            activeSheet = .editSemester(sem)
+                        }
+                    },
+                    onManageAll: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            router.push(.editTimetable)
+                        }
+                    }
+                )
+                .gokeSheet(detents: Set([.medium, .large]))
 
             case .export:
                 TimetableExportSheet(initialWeek: selectedWeek)
                     .gokeSheet(detents: Set([.large]))
 
             case .importShift:
-                if let sem = currentSemester {
+                if let sem = viewedSemester {
                     ShiftImportSheet(semester: sem) { session in
                         withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
                             shiftPreview = session
@@ -446,13 +521,29 @@ struct TimetableView: View {
                 }
 
             case .createSemester:
-                SemesterFormSheet(semester: nil)
+                SemesterFormSheet(semester: nil, defaultIsReference: false) { created in
+                    if !created.isCurrent {
+                        viewedSemesterId = created.id
+                    } else {
+                        viewedSemesterId = nil
+                    }
+                }
+                .gokeSheet(detents: Set([.medium, .large]))
+
+            case .createReferenceSemester:
+                SemesterFormSheet(semester: nil, defaultIsReference: true) { created in
+                    viewedSemesterId = created.id
+                }
+                .gokeSheet(detents: Set([.medium, .large]))
+
+            case .editSemester(let sem):
+                SemesterFormSheet(semester: sem)
                     .gokeSheet(detents: Set([.medium, .large]))
 
             case .previewCourse(let occ):
                 CourseQuickPreviewSheet(
                     occurrence: occ,
-                    semester: currentSemester,
+                    semester: viewedSemester,
                     onEditCourse: { courseId, focusWeek in
                         pendingSheetAction = .openSingleCourseEdit(courseId: courseId, focusWeek: focusWeek)
                         activeSheet = nil
@@ -494,6 +585,7 @@ struct TimetableView: View {
             case .emptySlot(let draft):
                 CourseEditView(
                     courseId: nil,
+                    semesterId: viewedSemester?.id,
                     initialDayOfWeek: draft.dayOfWeek,
                     initialStartPeriod: draft.startPeriod,
                     initialEndPeriod: draft.endPeriod,
@@ -507,7 +599,7 @@ struct TimetableView: View {
                     .gokeSheet(detents: Set([.medium]))
 
             case .quickSlot(let draft):
-                if let sem = currentSemester {
+                if let sem = viewedSemester {
                     let recentShift = container.liveSnapshot.courses
                         .filter { $0.semesterId == sem.id && $0.isShift && !$0.name.isEmpty }
                         .sorted { $0.updatedAt > $1.updatedAt }
@@ -560,7 +652,7 @@ struct TimetableView: View {
             case .rescheduleConfirm(let draft):
                 ReschedulePickConfirmSheet(
                     draft: draft,
-                    semester: currentSemester,
+                    semester: viewedSemester,
                     onPickOnGrid: {
                         pendingSheetAction = .startReschedule(
                             course: draft.course,
@@ -579,7 +671,7 @@ struct TimetableView: View {
                 .gokeSheet(detents: Set([.medium, .large]))
 
             case .syncDiffDetail:
-                if let session = syncDiffPreview {
+                if let session = effectiveSyncDiffPreview {
                     TimetableDiffView(
                         before: session.before,
                         after: session.after,
@@ -618,10 +710,17 @@ struct TimetableView: View {
                 selectedWeekOverride = clampedCurrentWeek
             }
         }
-        .onChange(of: currentSemester?.id) { oldId, newId in
+        .onChange(of: container.liveSnapshot.semesters.map(\.id)) { _, ids in
+            if let id = viewedSemesterId, !ids.contains(id) {
+                viewedSemesterId = nil
+            }
+        }
+        .onChange(of: viewedSemester?.id) { oldId, newId in
             guard oldId != newId else { return }
             selectedWeekOverride = nil
             isGridDragging = false
+            reschedulePickingCourse = nil
+            quickShiftBrush = nil
             weekCache.invalidate()
             dismissedEmptyBanner = false
         }
@@ -650,7 +749,7 @@ struct TimetableView: View {
     // MARK: - Native Toolbar
 
     private func openWeekPicker() {
-        if let sem = currentSemester {
+        if let sem = viewedSemester {
             pickerNonEmptyWeeks = TimetableLayout.nonEmptyWeeks(
                 snapshot: container.liveSnapshot,
                 semester: sem
@@ -662,13 +761,13 @@ struct TimetableView: View {
     }
 
     private var showsReturnToCurrentWeek: Bool {
-        currentSemester != nil && selectedWeek != actualCurrentWeek
+        viewedSemester != nil && selectedWeek != actualCurrentWeek
             && actualCurrentWeek >= 1 && actualCurrentWeek <= totalWeeks
     }
 
     @ToolbarContentBuilder
     private var timetableToolbar: some ToolbarContent {
-        if currentSemester != nil {
+        if viewedSemester != nil {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     if !selectedWeekDateRangeText.isEmpty {
@@ -743,26 +842,38 @@ struct TimetableView: View {
                 .accessibilityLabel("回到本周")
             }
         }
-        if currentSemester != nil {
+        if !container.liveSnapshot.semesters.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    router.present(.courseEdit())
+                    activeSheet = .timetableSwitcher
+                } label: {
+                    Label("切换课表", systemImage: "rectangle.stack")
+                }
+                .accessibilityLabel("切换课表")
+            }
+        }
+        if viewedSemester != nil {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    router.present(.courseEdit(semesterId: viewedSemester?.id))
                 } label: {
                     Label("添加课程", systemImage: "plus")
                 }
             }
         }
-        if currentSemester != nil || container.isHydrated {
+        if viewedSemester != nil || container.isHydrated {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if currentSemester != nil {
+                    if viewedSemester != nil {
                         Toggle(isOn: $showWeekend) {
                             Label("显示周末", systemImage: "calendar")
                         }
-                        Button {
-                            activeSheet = .importShift
-                        } label: {
-                            Label("导入排班表", systemImage: "person.badge.clock")
+                        if isViewingPrimary {
+                            Button {
+                                activeSheet = .importShift
+                            } label: {
+                                Label("导入排班表", systemImage: "person.badge.clock")
+                            }
                         }
                         Button {
                             activeSheet = .export
@@ -811,6 +922,10 @@ struct TimetableView: View {
         let currentToday = today
 
         return VStack(spacing: 0) {
+            if !isViewingPrimary {
+                viewingTimetableBanner(semester: semester)
+            }
+
             if let boundary = semesterBoundaryStatusText {
                 HStack(spacing: 6) {
                     Image(systemName: actualCurrentWeek < 1 ? "clock" : "checkmark.circle")
@@ -838,14 +953,14 @@ struct TimetableView: View {
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if let preview = shiftPreview {
+            if let preview = effectiveShiftPreview {
                 shiftPreviewBanner(session: preview, semester: semester)
                     .padding(.horizontal, GokeSpacing.md)
                     .padding(.vertical, GokeSpacing.xs)
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if let diff = syncDiffPreview {
+            if let diff = effectiveSyncDiffPreview {
                 let targets = diff.changedTargets(totalWeeks: totalWeeks)
                 SyncDiffStatusStrip(
                     report: diff.report,
@@ -871,7 +986,7 @@ struct TimetableView: View {
                 .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
-            if !hasSemesterCourses && !dismissedEmptyBanner && shiftPreview == nil && syncDiffPreview == nil {
+            if !hasSemesterCourses && !dismissedEmptyBanner && effectiveShiftPreview == nil && effectiveSyncDiffPreview == nil {
                 emptyTimetableBanner
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -883,11 +998,11 @@ struct TimetableView: View {
                 isLiveCurrentWeekVisible: liveVisible,
                 shouldTick: liveShouldTick,
                 intervalSeconds: liveInterval,
-                showWeekend: showWeekend,
+                showWeekend: effectiveShowWeekend,
                 showTeacher: settingsStore.settings.showTeacher,
-                sessionTodoCounts: sessionTodoCounts,
+                sessionTodoCounts: effectiveSessionTodoCounts,
                 reschedulePickingCourseId: reschedulePickingCourse?.id,
-                highlightedDiffTarget: highlightedDiffTarget
+                highlightedDiffTarget: isViewingPrimary ? highlightedDiffTarget : nil
             )
             GokeHorizontalPager(
                 selection: selectedWeekBinding,
@@ -905,12 +1020,12 @@ struct TimetableView: View {
                         layout: layout,
                         today: currentToday,
                         actualCurrentWeek: currentWeek,
-                        showWeekend: showWeekend,
+                        showWeekend: effectiveShowWeekend,
                         showTeacher: settingsStore.settings.showTeacher,
-                        sessionTodoCounts: sessionTodoCounts,
+                        sessionTodoCounts: effectiveSessionTodoCounts,
                         reschedulePickingCourse: reschedulePickingCourse,
-                        syncDiffPreview: syncDiffPreview,
-                        highlightedDiffTarget: highlightedDiffTarget,
+                        syncDiffPreview: effectiveSyncDiffPreview,
+                        highlightedDiffTarget: isViewingPrimary ? highlightedDiffTarget : nil,
                         onDayChanged: { nextDay in
                             if today != nextDay {
                                 today = nextDay
@@ -999,12 +1114,12 @@ struct TimetableView: View {
                         now: nil,
                         today: currentToday,
                         actualCurrentWeek: currentWeek,
-                        showWeekend: showWeekend,
+                        showWeekend: effectiveShowWeekend,
                         showTeacher: settingsStore.settings.showTeacher,
-                        sessionTodoCounts: sessionTodoCounts,
+                        sessionTodoCounts: effectiveSessionTodoCounts,
                         reschedulePickingCourse: reschedulePickingCourse,
-                        syncDiffPreview: syncDiffPreview,
-                        highlightedDiffTarget: highlightedDiffTarget,
+                        syncDiffPreview: effectiveSyncDiffPreview,
+                        highlightedDiffTarget: isViewingPrimary ? highlightedDiffTarget : nil,
                         onPreviewCourse: { occ in
                             activeSheet = .previewCourse(occ)
                         },
@@ -1087,6 +1202,58 @@ struct TimetableView: View {
         }
     }
 
+    private func viewingTimetableBanner(semester: Semester) -> some View {
+        let dotColor = semester.accentColorIndex.map { theme.courseColor(index: $0).foreground } ?? theme.accent
+        let tagText = semester.isReference ? "参考" : "归档"
+        return HStack(spacing: GokeSpacing.xs) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+
+            Text(tagText)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(semester.isReference ? theme.muted : theme.accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(
+                        semester.isReference
+                            ? theme.outlineVariant.opacity(0.45)
+                            : theme.accentContainer.opacity(0.85)
+                    )
+                )
+
+            Text("正在查看：\(semester.name)")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if primarySemester != nil {
+                Button("返回主课表") {
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        viewedSemesterId = nil
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, GokeSpacing.md)
+        .padding(.vertical, 6)
+        .background(theme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.outlineVariant.opacity(0.6))
+                .frame(height: 0.5)
+        }
+    }
+
     private var emptyTimetableBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: GokeSpacing.sm) {
@@ -1115,14 +1282,16 @@ struct TimetableView: View {
             }
 
             HStack(spacing: GokeSpacing.sm) {
-                Button {
-                    router.push(.jxfw)
-                } label: {
-                    Label("登录教务", systemImage: "arrow.down.doc")
+                if !isViewingReference {
+                    Button {
+                        router.push(.jxfw)
+                    } label: {
+                        Label("登录教务", systemImage: "arrow.down.doc")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
 
                 Button {
                     router.push(.importFile())
@@ -1485,7 +1654,7 @@ struct TimetableView: View {
 
     private func rebuildVisibleWeekLayouts() async {
         guard didRenderInitialFrame else { return }
-        guard let sem = currentSemester else {
+        guard let sem = viewedSemester else {
             weekCache.invalidate()
             return
         }
@@ -1511,7 +1680,7 @@ struct TimetableView: View {
                     semester: sem,
                     week: w,
                     defaultBlockMinutes: key.defaultBlockMinutes,
-                    includeTimedEvents: true
+                    includeTimedEvents: key.includeTimedEvents
                 ) {
                     results[w] = layout
                 }
@@ -1525,7 +1694,7 @@ struct TimetableView: View {
 
     private func rebuildSessionTodoCounts() async {
         guard didRenderInitialFrame else { return }
-        guard let sem = currentSemester else {
+        guard let sem = viewedSemester, !sem.isReference else {
             if !sessionTodoCounts.isEmpty {
                 sessionTodoCounts = [:]
             }
@@ -1798,6 +1967,7 @@ struct TimetableView: View {
     private func stageSyncDiffPreview(_ session: TimetableSyncDiffSession) {
         let targets = session.changedTargets(totalWeeks: totalWeeks)
         withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            viewedSemesterId = nil
             syncDiffPreview = session
             if let first = targets.first {
                 selectedWeekOverride = min(max(1, first.week), totalWeeks)
@@ -4735,5 +4905,271 @@ private struct TimetableGridTouchOverlay: UIViewRepresentable {
         ) -> Bool {
             true
         }
+    }
+}
+
+// MARK: - TimetableSwitcherSheet
+
+private struct TimetableSwitcherSheet: View {
+    let viewedSemesterId: String?
+    let primarySemesterId: String?
+    let onSelect: (Semester) -> Void
+    let onCreatePersonal: () -> Void
+    let onCreateReference: () -> Void
+    let onEditSemester: (Semester) -> Void
+    let onManageAll: () -> Void
+
+    @Environment(AppContainer.self) private var container
+    @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var promoteTarget: Semester?
+    @State private var deleteTarget: Semester?
+
+    private var live: AppSnapshot {
+        container.liveSnapshot
+    }
+
+    private var sortedSemesters: [Semester] {
+        live.semesters.sorted { lhs, rhs in
+            let lRank = lhs.id == primarySemesterId ? 0 : (lhs.isReference ? 2 : 1)
+            let rRank = rhs.id == primarySemesterId ? 0 : (rhs.isReference ? 2 : 1)
+            if lRank != rRank { return lRank < rRank }
+            if lhs.week1Monday != rhs.week1Monday { return lhs.week1Monday > rhs.week1Monday }
+            return lhs.name < rhs.name
+        }
+    }
+
+    private func courseCount(for semesterId: String) -> Int {
+        Set(live.courses.filter { $0.semesterId == semesterId }.map(\.name)).count
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(sortedSemesters) { sem in
+                        switcherRow(sem)
+                    }
+                } footer: {
+                    Text("点按任意课表立即切换查看，不会修改全局主课表。参考课表仅用于对照浏览，不影响今日、提醒、小组件与教务同步。")
+                }
+
+                Section {
+                    Button {
+                        dismiss()
+                        onCreateReference()
+                    } label: {
+                        Label("新建参考课表", systemImage: "person.2.crop.square.stack")
+                    }
+
+                    Button {
+                        dismiss()
+                        onCreatePersonal()
+                    } label: {
+                        Label("新建个人课表", systemImage: "calendar.badge.plus")
+                    }
+
+                    Button {
+                        dismiss()
+                        onManageAll()
+                    } label: {
+                        Label("管理全部学期与课程", systemImage: "slider.horizontal.3")
+                    }
+                }
+            }
+            .navigationTitle("切换课表")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .confirmationDialog(
+                "将「\(promoteTarget?.name ?? "")」设为主课表？",
+                isPresented: Binding(
+                    get: { promoteTarget != nil },
+                    set: { if !$0 { promoteTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("设为主课表") {
+                    if let target = promoteTarget {
+                        promoteToPrimary(target)
+                    }
+                    promoteTarget = nil
+                }
+                Button("取消", role: .cancel) {
+                    promoteTarget = nil
+                }
+            } message: {
+                Text("今日视图、提醒、小组件与教务同步将跟随此主课表。")
+            }
+            .confirmationDialog(
+                "删除课表「\(deleteTarget?.name ?? "")」？",
+                isPresented: Binding(
+                    get: { deleteTarget != nil },
+                    set: { if !$0 { deleteTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("移入回收站", role: .destructive) {
+                    if let target = deleteTarget {
+                        Task { _ = await actions.deleteSemester(target) }
+                    }
+                    deleteTarget = nil
+                }
+                Button("取消", role: .cancel) {
+                    deleteTarget = nil
+                }
+            } message: {
+                Text("该课表及其下所有课程记录将一并移入回收站，可在回收站恢复。")
+            }
+        }
+    }
+
+    private func switcherRow(_ sem: Semester) -> some View {
+        let isPrimary = sem.id == primarySemesterId && !sem.isReference
+        let isViewed = sem.id == viewedSemesterId
+        let count = courseCount(for: sem.id)
+        let dotColor = sem.accentColorIndex.map { theme.courseColor(index: $0).foreground } ?? (sem.isReference ? theme.muted : theme.accent)
+
+        return HStack(spacing: GokeSpacing.sm) {
+            Button {
+                onSelect(sem)
+                dismiss()
+            } label: {
+                HStack(spacing: GokeSpacing.sm) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 10, height: 10)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(sem.name)
+                                .font(.body.weight(isViewed ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            if isPrimary {
+                                Text("主课表")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(theme.accentContainer.opacity(0.85)))
+                            } else if sem.isReference {
+                                Text("参考")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.muted)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(theme.outlineVariant.opacity(0.45)))
+                            } else {
+                                Text("归档")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(theme.outlineVariant.opacity(0.3)))
+                            }
+                        }
+
+                        Text("第 1 周起 \(sem.week1Monday.description) · 共 \(sem.totalWeeks) 周 · \(count) 门课")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isViewed {
+                        Image(systemName: "checkmark")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                if !sem.isReference && !isPrimary {
+                    Button("设为主课表", systemImage: "star.circle") {
+                        promoteTarget = sem
+                    }
+                }
+                if sem.isReference {
+                    Button("转为个人课表", systemImage: "person.crop.circle") {
+                        toggleReference(sem, toReference: false)
+                    }
+                } else if !isPrimary {
+                    Button("标记为参考课表", systemImage: "person.2") {
+                        toggleReference(sem, toReference: true)
+                    }
+                }
+                Button("编辑课表", systemImage: "pencil") {
+                    dismiss()
+                    onEditSemester(sem)
+                }
+                if sortedSemesters.count > 1 {
+                    Divider()
+                    Button("删除课表", systemImage: "trash", role: .destructive) {
+                        deleteTarget = sem
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("更多操作")
+        }
+    }
+
+    private func promoteToPrimary(_ target: Semester) {
+        guard !target.isReference else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var changes: [Change] = []
+        for sem in live.semesters {
+            let shouldBeCurrent = sem.id == target.id
+            if sem.isCurrent != shouldBeCurrent {
+                var updated = sem
+                updated.isCurrent = shouldBeCurrent
+                updated.updatedAt = nowMillis
+                changes.append(.modify(before: .semester(sem), after: .semester(updated)))
+            }
+        }
+        guard !changes.isEmpty else { return }
+        let cs = ChangeSet(
+            description: "设「\(target.name)」为主课表",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task { _ = await actions.commit(cs, label: "已设「\(target.name)」为主课表") }
+    }
+
+    private func toggleReference(_ target: Semester, toReference: Bool) {
+        guard target.isReference != toReference else { return }
+        if toReference && target.id == primarySemesterId { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = target
+        updated.isReference = toReference
+        if toReference {
+            updated.isCurrent = false
+        }
+        updated.updatedAt = nowMillis
+        let label = toReference ? "已将「\(target.name)」标记为参考课表" : "已将「\(target.name)」转为个人课表"
+        let cs = ChangeSet(
+            description: label,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(target), after: .semester(updated))]
+        )
+        Task { _ = await actions.commit(cs, label: label) }
     }
 }

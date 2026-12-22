@@ -1590,6 +1590,8 @@ public struct ImportFileView: View {
     @State private var parsedPayload: ParsedPayload?
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
+    @State private var importAsReference: Bool = false
+    @State private var referenceTableName: String = ""
     @State private var isImporting: Bool = false
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
@@ -1788,11 +1790,21 @@ public struct ImportFileView: View {
                 }
             }
 
-            if icsMode == .timetable, let suggestedMonday {
-                Toggle(
-                    "将开学第 1 周周一调整为 \(suggestedMonday.description)",
-                    isOn: $updateWeek1Monday
-                )
+            if icsMode == .timetable {
+                Toggle("导入为独立参考课表", isOn: $importAsReference)
+                    .tint(theme.accent)
+                if importAsReference {
+                    LabeledContent("参考课表名称") {
+                        TextField("例如：室友课表", text: $referenceTableName)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                if let suggestedMonday {
+                    Toggle(
+                        "将开学第 1 周周一调整为 \(suggestedMonday.description)",
+                        isOn: $updateWeek1Monday
+                    )
+                }
             }
         }
 
@@ -1863,6 +1875,17 @@ public struct ImportFileView: View {
             }
         }
 
+        Section("导入方式") {
+            Toggle("导入为独立参考课表", isOn: $importAsReference)
+                .tint(theme.accent)
+            if importAsReference {
+                LabeledContent("参考课表名称") {
+                    TextField("例如：室友课表", text: $referenceTableName)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+        }
+
         Section {
             Button {
                 Task { await commitXlsxImport(imported) }
@@ -1896,6 +1919,9 @@ public struct ImportFileView: View {
     private func loadFile(at url: URL) {
         errorMessage = nil
         parsedPayload = nil
+        importAsReference = false
+        let baseName = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        referenceTableName = baseName.isEmpty ? "参考课表" : baseName
         let didAccess = url.startAccessingSecurityScopedResource()
         defer {
             if didAccess {
@@ -1949,18 +1975,44 @@ public struct ImportFileView: View {
         isImporting = true
         defer { isImporting = false }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let changes = imported.courses.map { Change.add(after: .course($0)) }
-        guard !changes.isEmpty else {
+        guard !imported.courses.isEmpty else {
             errorMessage = "未在文件中找到可导入的课程。"
             return
         }
+        var changes: [Change] = []
+        let label: String
+        if importAsReference {
+            let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
+            let baseSem = container.liveSnapshot.currentSemester
+            let refSemester = Semester(
+                name: resolvedName,
+                week1Monday: baseSem?.week1Monday ?? LocalDate.today().startOfWeekMonday,
+                totalWeeks: max(baseSem?.totalWeeks ?? 20, imported.maxWeek),
+                periods: baseSem?.periods ?? GdutPeriods.default,
+                isCurrent: false,
+                isReference: true,
+                updatedAt: now
+            )
+            changes.append(.add(after: .semester(refSemester)))
+            for course in imported.courses {
+                var remapped = course
+                remapped.semesterId = refSemester.id
+                remapped.updatedAt = now
+                changes.append(.add(after: .course(remapped)))
+            }
+            label = "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
+        } else {
+            changes = imported.courses.map { Change.add(after: .course($0)) }
+            label = "已导入 \(imported.courses.count) 门课程"
+        }
         let cs = ChangeSet(
-            description: "导入 XLSX 课表（\(imported.courses.count) 门）",
+            description: label,
             source: .IMPORT,
             createdAt: now,
             changes: changes
         )
-        if await actions.commit(cs, label: "已导入 \(imported.courses.count) 门课程") {
+        if await actions.commit(cs, label: label) {
             dismiss()
         }
     }
@@ -2013,6 +2065,44 @@ public struct ImportFileView: View {
         var changes: [Change] = []
         switch icsMode {
         case .timetable:
+            if importAsReference {
+                let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
+                let baseSem = container.liveSnapshot.currentSemester
+                let monday = (updateWeek1Monday ? suggestedMonday : nil)
+                    ?? suggestedMonday
+                    ?? baseSem?.week1Monday
+                    ?? LocalDate.today().startOfWeekMonday
+                let refSemester = Semester(
+                    name: resolvedName,
+                    week1Monday: monday,
+                    totalWeeks: baseSem?.totalWeeks ?? 20,
+                    periods: baseSem?.periods ?? GdutPeriods.default,
+                    isCurrent: false,
+                    isReference: true,
+                    updatedAt: now
+                )
+                let result = ICSCodec.toCourses(calendar, semester: refSemester, now: now)
+                guard let imported = result.value else {
+                    errorMessage = result.error ?? "课表转换失败"
+                    return
+                }
+                changes.append(.add(after: .semester(refSemester)))
+                for course in imported.courses {
+                    changes.append(.add(after: .course(course)))
+                }
+                let label = "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
+                let cs = ChangeSet(
+                    description: label,
+                    source: .IMPORT,
+                    createdAt: now,
+                    changes: changes
+                )
+                if await actions.commit(cs, label: label) {
+                    dismiss()
+                }
+                return
+            }
             guard var semester = container.liveSnapshot.currentSemester else {
                 errorMessage = "当前没有可用学期，请先创建学期。"
                 return

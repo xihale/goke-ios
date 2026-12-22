@@ -76,8 +76,8 @@ struct GokeRouteDestinationView: View {
             PeriodsEditView(semesterId: semesterId)
         case .courseDetail(let courseId, _):
             CourseDetailView(courseId: courseId)
-        case .courseEdit(let courseId):
-            CourseEditView(courseId: courseId, isSheet: false)
+        case .courseEdit(let courseId, let semesterId):
+            CourseEditView(courseId: courseId, semesterId: semesterId, isSheet: false)
         case .todoEdit(let taskId, let initialTitle, let initialDate, let courseId):
             TodoEditView(
                 taskId: taskId,
@@ -149,8 +149,8 @@ struct GokeSheetContentView: View {
         case .batchAdd(let lines):
             BatchAddSheet(lines: lines)
                 .gokeSheet(detents: [.large])
-        case .courseEdit(let courseId):
-            CourseEditView(courseId: courseId, isSheet: true)
+        case .courseEdit(let courseId, let semesterId):
+            CourseEditView(courseId: courseId, semesterId: semesterId, isSheet: true)
                 .gokeSheet(detents: [.large])
         case .todoEdit(let taskId, let initialTitle, let initialDate, let courseId):
             TodoEditView(

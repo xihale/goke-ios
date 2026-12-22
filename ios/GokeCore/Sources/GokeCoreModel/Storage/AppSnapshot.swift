@@ -26,8 +26,8 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
     }
 
     public var currentSemester: Semester? {
-        semesters.first { $0.isCurrent && $0.deletedAt == nil }
-            ?? semesters.first { $0.deletedAt == nil }
+        semesters.first { $0.isCurrent && !$0.isReference && $0.deletedAt == nil }
+            ?? semesters.first { !$0.isReference && $0.deletedAt == nil }
     }
 
     public var hasDeletedRecords: Bool {

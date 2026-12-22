@@ -135,6 +135,9 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
     public var totalWeeks: Int
     public var periods: [PeriodTime]
     public var isCurrent: BooleanLiteralType
+    public var isReference: Bool
+    public var accentColorIndex: Int?
+    public var showWeekendOverride: Bool?
     public var updatedAt: Int64
     public var deletedAt: Int64?
     public var userId: String?
@@ -146,6 +149,9 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         totalWeeks: Int = 20,
         periods: [PeriodTime] = GdutPeriods.default,
         isCurrent: Bool = true,
+        isReference: Bool = false,
+        accentColorIndex: Int? = nil,
+        showWeekendOverride: Bool? = nil,
         updatedAt: Int64 = 0,
         deletedAt: Int64? = nil,
         userId: String? = nil
@@ -156,6 +162,9 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         self.totalWeeks = totalWeeks
         self.periods = periods
         self.isCurrent = isCurrent
+        self.isReference = isReference
+        self.accentColorIndex = accentColorIndex
+        self.showWeekendOverride = showWeekendOverride
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.userId = userId
@@ -169,7 +178,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, week1Monday, totalWeeks, periods, isCurrent, updatedAt, deletedAt, userId
+        case id, name, week1Monday, totalWeeks, periods, isCurrent, isReference, accentColorIndex, showWeekendOverride, updatedAt, deletedAt, userId
     }
 
     public init(from decoder: Decoder) throws {
@@ -180,6 +189,9 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         self.totalWeeks = try c.decodeIfPresent(Int.self, forKey: .totalWeeks) ?? 20
         self.periods = try c.decodeIfPresent([PeriodTime].self, forKey: .periods) ?? GdutPeriods.default
         self.isCurrent = try c.decodeIfPresent(Bool.self, forKey: .isCurrent) ?? true
+        self.isReference = try c.decodeIfPresent(Bool.self, forKey: .isReference) ?? false
+        self.accentColorIndex = try c.decodeIfPresent(Int.self, forKey: .accentColorIndex)
+        self.showWeekendOverride = try c.decodeIfPresent(Bool.self, forKey: .showWeekendOverride)
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
         self.userId = try c.decodeIfPresent(String.self, forKey: .userId)
@@ -193,6 +205,9 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         try c.encode(totalWeeks, forKey: .totalWeeks)
         try c.encode(periods, forKey: .periods)
         try c.encode(isCurrent, forKey: .isCurrent)
+        try c.encode(isReference, forKey: .isReference)
+        try c.encode(accentColorIndex, forKey: .accentColorIndex)
+        try c.encode(showWeekendOverride, forKey: .showWeekendOverride)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deletedAt, forKey: .deletedAt)
         try c.encode(userId, forKey: .userId)

@@ -692,6 +692,7 @@ private struct CourseExceptionSheet: View {
 /// with live conflict clash detection, interactive week-grid picker, and 8 botanical colors.
 struct CourseEditView: View {
     let courseId: String?
+    let semesterId: String?
     let initialDayOfWeek: Int?
     let initialStartPeriod: Int?
     let initialEndPeriod: Int?
@@ -740,6 +741,7 @@ struct CourseEditView: View {
 
     init(
         courseId: String? = nil,
+        semesterId: String? = nil,
         initialDayOfWeek: Int? = nil,
         initialStartPeriod: Int? = nil,
         initialEndPeriod: Int? = nil,
@@ -747,6 +749,7 @@ struct CourseEditView: View {
         isSheet: Bool = false
     ) {
         self.courseId = courseId
+        self.semesterId = semesterId
         self.initialDayOfWeek = initialDayOfWeek
         self.initialStartPeriod = initialStartPeriod
         self.initialEndPeriod = initialEndPeriod
@@ -762,6 +765,10 @@ struct CourseEditView: View {
     private var targetSemester: Semester? {
         if let existing = existingCourse {
             return container.liveSnapshot.semesters.first(where: { $0.id == existing.semesterId })
+                ?? container.liveSnapshot.currentSemester
+        }
+        if let semesterId {
+            return container.liveSnapshot.semesters.first(where: { $0.id == semesterId })
                 ?? container.liveSnapshot.currentSemester
         }
         return container.liveSnapshot.currentSemester
@@ -1884,8 +1891,12 @@ struct EditTimetableView: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
-                        if sem.isCurrent {
-                            Text("当前")
+                        if sem.isReference {
+                            Text("参考")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.muted)
+                        } else if sem.isCurrent {
+                            Text("主课表")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(theme.accent)
                         }
@@ -1900,8 +1911,8 @@ struct EditTimetableView: View {
             }
             .buttonStyle(.plain)
 
-            if !sem.isCurrent {
-                Button("设为当前") {
+            if !sem.isCurrent && !sem.isReference {
+                Button("设为主课表") {
                     setCurrentSemester(sem)
                 }
                 .buttonStyle(.bordered)
@@ -1910,9 +1921,14 @@ struct EditTimetableView: View {
             }
 
             Menu {
-                if !sem.isCurrent {
-                    Button("设为当前课表", systemImage: "checkmark.circle") {
+                if !sem.isCurrent && !sem.isReference {
+                    Button("设为主课表", systemImage: "checkmark.circle") {
                         setCurrentSemester(sem)
+                    }
+                }
+                if sem.isReference {
+                    Button("转为个人课表", systemImage: "person.crop.circle") {
+                        convertReferenceToPersonal(sem)
                     }
                 }
                 Button("编辑学期", systemImage: "pencil") {
@@ -1937,9 +1953,14 @@ struct EditTimetableView: View {
             .accessibilityLabel("更多学期操作")
         }
         .contextMenu {
-            if !sem.isCurrent {
-                Button("设为当前课表", systemImage: "checkmark.circle") {
+            if !sem.isCurrent && !sem.isReference {
+                Button("设为主课表", systemImage: "checkmark.circle") {
                     setCurrentSemester(sem)
+                }
+            }
+            if sem.isReference {
+                Button("转为个人课表", systemImage: "person.crop.circle") {
+                    convertReferenceToPersonal(sem)
                 }
             }
             Button("编辑学期", systemImage: "pencil") {
@@ -2081,6 +2102,7 @@ struct EditTimetableView: View {
     }
 
     private func setCurrentSemester(_ target: Semester) {
+        guard !target.isReference else { return }
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         var changes: [Change] = []
         for sem in semesters {
@@ -2099,7 +2121,22 @@ struct EditTimetableView: View {
             createdAt: nowMillis,
             changes: changes
         )
-        Task { _ = await actions.commit(cs, label: "已切换到「\(target.name)」") }
+        Task { _ = await actions.commit(cs, label: "已设「\(target.name)」为主课表") }
+    }
+
+    private func convertReferenceToPersonal(_ target: Semester) {
+        guard target.isReference else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = target
+        updated.isReference = false
+        updated.updatedAt = nowMillis
+        let cs = ChangeSet(
+            description: "将参考课表「\(target.name)」转为个人课表",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(target), after: .semester(updated))]
+        )
+        Task { _ = await actions.commit(cs, label: "已将「\(target.name)」转为个人课表") }
     }
 
     private func deleteSemester(_ target: Semester) {
@@ -2260,6 +2297,8 @@ private struct CopySemesterSheet: View {
 
 struct SemesterFormSheet: View {
     let semester: Semester?
+    let defaultIsReference: Bool
+    let onSaved: ((Semester) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
@@ -2270,7 +2309,20 @@ struct SemesterFormSheet: View {
     @State private var week1Date: Date = GdutPeriods.week1Monday.atStartOfDay().toDate()
     @State private var totalWeeks: Int = 20
     @State private var makeCurrent: Bool = true
+    @State private var isReference: Bool = false
+    @State private var accentColorIndex: Int? = nil
+    @State private var showWeekendOverride: Bool? = nil
     @State private var didInit: Bool = false
+
+    init(
+        semester: Semester?,
+        defaultIsReference: Bool = false,
+        onSaved: ((Semester) -> Void)? = nil
+    ) {
+        self.semester = semester
+        self.defaultIsReference = defaultIsReference
+        self.onSaved = onSaved
+    }
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2279,9 +2331,9 @@ struct SemesterFormSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("学期信息") {
+                Section("课表信息") {
                     LabeledContent("名称") {
-                        TextField("学期名称", text: $name)
+                        TextField("课表名称", text: $name)
                             .multilineTextAlignment(.trailing)
                     }
 
@@ -2295,16 +2347,100 @@ struct SemesterFormSheet: View {
                     }
                 }
 
-                if semester == nil {
-                    Section {
-                        Toggle("创建后设为当前学期", isOn: $makeCurrent)
+                Section {
+                    Toggle("标记为参考课表", isOn: $isReference)
+                        .tint(theme.accent)
+                        .disabled(semester?.isCurrent == true && semester?.isReference == false)
+                        .onChange(of: isReference) { _, newValue in
+                            if newValue {
+                                makeCurrent = false
+                            }
+                        }
+
+                    if semester == nil && !isReference {
+                        Toggle("创建后设为主课表", isOn: $makeCurrent)
                             .tint(theme.accent)
                     }
+                } footer: {
+                    if semester?.isCurrent == true && semester?.isReference == false {
+                        Text("当前主课表不可直接标记为参考课表，请先将其他个人课表设为主课表。")
+                    } else {
+                        Text("参考课表（如室友、伴侣或备选方案）仅用于对照查看，不会影响今日课表、提醒、小组件或教务同步。")
+                    }
+                }
+
+                Section("显示偏好") {
+                    Picker("周末列显示", selection: Binding(
+                        get: {
+                            switch showWeekendOverride {
+                            case nil: 0
+                            case true: 1
+                            case false: 2
+                            }
+                        },
+                        set: { value in
+                            switch value {
+                            case 1: showWeekendOverride = true
+                            case 2: showWeekendOverride = false
+                            default: showWeekendOverride = nil
+                            }
+                        }
+                    )) {
+                        Text("跟随全局设置").tag(0)
+                        Text("始终显示周末").tag(1)
+                        Text("隐藏周末列").tag(2)
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("标识色")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Button {
+                                accentColorIndex = nil
+                            } label: {
+                                Circle()
+                                    .strokeBorder(theme.outline, lineWidth: 1.5)
+                                    .background(Circle().fill(theme.surfaceHigh))
+                                    .overlay {
+                                        if accentColorIndex == nil {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(theme.ink)
+                                        }
+                                    }
+                                    .frame(width: 26, height: 26)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("默认标识色")
+
+                            ForEach(0..<8, id: \.self) { idx in
+                                let pair = theme.courseColor(index: idx)
+                                Button {
+                                    accentColorIndex = idx
+                                } label: {
+                                    Circle()
+                                        .fill(pair.foreground)
+                                        .overlay {
+                                            if accentColorIndex == idx {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("标识色 \(idx + 1)")
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle(semester == nil ? "新建学期" : "编辑学期")
+            .navigationTitle(semester == nil ? (isReference ? "新建参考课表" : "新建课表") : "编辑课表")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -2324,12 +2460,18 @@ struct SemesterFormSheet: View {
                     week1Date = semester.week1Monday.atStartOfDay().toDate()
                     totalWeeks = semester.totalWeeks
                     makeCurrent = semester.isCurrent
+                    isReference = semester.isReference
+                    accentColorIndex = semester.accentColorIndex
+                    showWeekendOverride = semester.showWeekendOverride
                 } else {
                     let today = LocalDate.today()
-                    name = "\(today.year) 学期"
+                    isReference = defaultIsReference
+                    name = defaultIsReference ? "参考课表" : "\(today.year) 学期"
                     week1Date = today.startOfWeekMonday.atStartOfDay().toDate()
                     totalWeeks = 20
-                    makeCurrent = true
+                    makeCurrent = !defaultIsReference && container.liveSnapshot.currentSemester == nil
+                    accentColorIndex = nil
+                    showWeekendOverride = nil
                 }
             }
         }
@@ -2343,16 +2485,25 @@ struct SemesterFormSheet: View {
 
         var changes: [Change] = []
         let label: String
+        let savedSemester: Semester
         if let semester {
             var updated = semester
             updated.name = trimmed
             updated.week1Monday = monday
             updated.totalWeeks = totalWeeks
+            updated.isReference = isReference
+            if isReference {
+                updated.isCurrent = false
+            }
+            updated.accentColorIndex = accentColorIndex
+            updated.showWeekendOverride = showWeekendOverride
             updated.updatedAt = nowMillis
             changes.append(.modify(before: .semester(semester), after: .semester(updated)))
-            label = "已更新学期「\(trimmed)」"
+            label = "已更新课表「\(trimmed)」"
+            savedSemester = updated
         } else {
-            if makeCurrent {
+            let shouldBeCurrent = !isReference && (makeCurrent || container.liveSnapshot.currentSemester == nil)
+            if shouldBeCurrent {
                 for existing in container.liveSnapshot.semesters where existing.isCurrent {
                     var demoted = existing
                     demoted.isCurrent = false
@@ -2365,11 +2516,15 @@ struct SemesterFormSheet: View {
                 week1Monday: monday,
                 totalWeeks: totalWeeks,
                 periods: GdutPeriods.default,
-                isCurrent: makeCurrent || container.liveSnapshot.semesters.isEmpty,
+                isCurrent: shouldBeCurrent,
+                isReference: isReference,
+                accentColorIndex: accentColorIndex,
+                showWeekendOverride: showWeekendOverride,
                 updatedAt: nowMillis
             )
             changes.append(.add(after: .semester(created)))
-            label = "已创建学期「\(trimmed)」"
+            label = isReference ? "已创建参考课表「\(trimmed)」" : "已创建课表「\(trimmed)」"
+            savedSemester = created
         }
 
         let cs = ChangeSet(
@@ -2380,7 +2535,10 @@ struct SemesterFormSheet: View {
         )
         Task {
             let ok = await actions.commit(cs, label: label)
-            if ok { dismiss() }
+            if ok {
+                onSaved?(savedSemester)
+                dismiss()
+            }
         }
     }
 }
