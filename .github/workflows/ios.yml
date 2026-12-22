@@ -66,12 +66,12 @@ jobs:
     # ADAPTERS_SSH_KEY 存放在 release 环境
     environment: release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Swift
-        uses: swift-actions/setup-swift@v2
+        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
           swift-version: "6.2"
 
@@ -91,7 +91,7 @@ jobs:
 
       - name: Checkout private adapters (optional)
         if: steps.adapters_secret.outputs.available == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -106,7 +106,7 @@ jobs:
           fi
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ios/GokeCore/.build
@@ -139,7 +139,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -156,7 +156,7 @@ jobs:
 
       - name: Checkout private adapters (optional)
         if: steps.adapters_secret.outputs.available == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
@@ -171,7 +171,7 @@ jobs:
           fi
 
       - name: Cache Homebrew downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Caches/Homebrew
           key: ${{ runner.os }}-brew-xcodegen-v1
@@ -187,7 +187,7 @@ jobs:
           (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Debug arm64)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Debug
           key: ${{ runner.os }}-dd-debug-arm64-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
@@ -253,7 +253,7 @@ jobs:
 
       - name: Upload unsigned .ipa artifact
         if: github.event_name == 'workflow_dispatch' && inputs.archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-unsigned-ipa
           path: app.goke.ios.ipa
@@ -261,7 +261,7 @@ jobs:
 
       - name: Upload xcodebuild logs on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goke-ios-xcodebuild-logs
           path: ${{ runner.temp }}/xcodebuild-*.log
