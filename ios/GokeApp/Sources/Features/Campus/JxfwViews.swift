@@ -73,52 +73,19 @@ enum CampusHelpers {
     }
 
     static func jxfwErrorMessage(_ error: Error) -> String {
-        if let err = error as? JxfwError {
-            switch err.kind {
-            case .credentials:
-                return "学号或密码错误：\(err.message)"
-            case .captcha:
-                return "统一认证触发了图形验证码，请先在浏览器完成一次登录后重试。"
-            case .sms:
-                return "统一认证需要短信二次验证，请先在校园网或浏览器完成认证。"
-            case .blocked:
-                return "当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试"
-            case .session:
-                return "教务会话已过期，请重新登录。"
-            case .network:
-                return "网络连接失败（请检查校园网或 VPN）：\(err.message)"
-            case .unsupported:
-                return err.message.isEmpty ? CampusAdapterErrorMessages.unsupported : err.message
-            case .protocolError, .other:
-                return err.message
-            }
-        }
-        return error.localizedDescription
+        CampusErrorPresentation.jxfwErrorMessage(error)
     }
 
     static func isUnexpectedJxfwError(_ error: Error) -> Bool {
-        guard let err = error as? JxfwError else { return true }
-        switch err.kind {
-        case .network, .protocolError, .other:
-            return true
-        case .credentials, .captcha, .sms, .blocked, .session, .unsupported:
-            return false
-        }
+        CampusErrorPresentation.isUnexpectedJxfwError(error)
     }
 
     static func isUnexpectedBannerMessage(_ message: String) -> Bool {
-        let expectedPrefixes = [
-            "学号或密码错误",
-            "统一认证触发了图形验证码",
-            "统一认证需要短信二次验证",
-            "当前网络或 IP 触发了学校安全防护",
-            "教务会话已过期",
-            "当前半开源构建",
-            "需连接校园网",
-            "连接校园网方可使用",
-            "体测会话已过期",
-        ]
-        return !expectedPrefixes.contains { message.hasPrefix($0) }
+        CampusErrorPresentation.isUnexpectedBannerMessage(message)
+    }
+
+    static func campusErrorMessage(_ error: Error) -> String {
+        CampusErrorPresentation.campusErrorMessage(error)
     }
 }
 
@@ -252,17 +219,36 @@ public struct JxfwImportView: View {
                                 .foregroundStyle(theme.error)
                         }
                         if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                            Button {
-                                #if canImport(UIKit)
-                                UIPasteboard.general.string = errorMessage
-                                #endif
-                                actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                            } label: {
-                                Label("复制报错信息", systemImage: "doc.on.doc")
-                                    .font(.caption.weight(.medium))
+                            HStack(spacing: GokeSpacing.md) {
+                                Button("重试") {
+                                    Task { await runFetchAndPreview() }
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .disabled(isBusy || isPreparingCaptcha)
+
+                                Button {
+                                    #if canImport(UIKit)
+                                    UIPasteboard.general.string = errorMessage
+                                    #endif
+                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                                } label: {
+                                    Label("复制报错信息", systemImage: "doc.on.doc")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button("重试") {
+                                Task { await runFetchAndPreview() }
                             }
                             .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
                             .controlSize(.small)
+                            .disabled(isBusy || isPreparingCaptcha)
                         }
                     }
                 }
@@ -1994,17 +1980,36 @@ public struct PhysicalTestView: View {
                                 .foregroundStyle(theme.error)
                         }
                         if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                            Button {
-                                #if canImport(UIKit)
-                                UIPasteboard.general.string = errorMessage
-                                #endif
-                                actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                            } label: {
-                                Label("复制报错信息", systemImage: "doc.on.doc")
-                                    .font(.caption.weight(.medium))
+                            HStack(spacing: GokeSpacing.md) {
+                                Button("重试") {
+                                    Task { await refreshUsingSessionOrPrompt() }
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .disabled(isLoading)
+
+                                Button {
+                                    #if canImport(UIKit)
+                                    UIPasteboard.general.string = errorMessage
+                                    #endif
+                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
+                                } label: {
+                                    Label("复制报错信息", systemImage: "doc.on.doc")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button("重试") {
+                                Task { await refreshUsingSessionOrPrompt() }
                             }
                             .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
                             .controlSize(.small)
+                            .disabled(isLoading)
                         }
                     }
                 }
@@ -2418,7 +2423,7 @@ public struct PhysicalTestView: View {
             vercode = ""
         } catch {
             if errorMessage == nil {
-                errorMessage = error.localizedDescription
+                errorMessage = CampusHelpers.campusErrorMessage(error)
             }
         }
     }
@@ -2435,7 +2440,7 @@ public struct PhysicalTestView: View {
             actions.showToast(message: "体测成绩已刷新")
         } catch {
             showLoginCard = true
-            errorMessage = error.localizedDescription
+            errorMessage = CampusHelpers.campusErrorMessage(error)
             await loadCaptcha(clearError: false)
         }
     }
@@ -2462,7 +2467,7 @@ public struct PhysicalTestView: View {
             GokeFeedback.play(.success)
             actions.showToast(message: "已获取 \(fetched.count) 个学年体测报告")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = CampusHelpers.campusErrorMessage(error)
             if let tzErr = error as? TzcsError, tzErr.kind == .captcha {
                 await loadCaptcha(clearError: false)
             }

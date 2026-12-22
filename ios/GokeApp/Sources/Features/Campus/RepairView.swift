@@ -59,14 +59,24 @@ public struct RepairView: View {
 
             if let errorMessage, !errorMessage.isEmpty {
                 Section {
-                    Label {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Label {
+                            Text(errorMessage)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+                        Button("重试") {
+                            Task { await refreshOrders(allowInteractiveLogin: true) }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .disabled(state.phase == .loading)
                     }
+                    .padding(.vertical, 2)
                 }
                 .listRowBackground(theme.errorContainer)
             }
@@ -404,7 +414,7 @@ public struct RepairView: View {
             await refreshOrders(allowInteractiveLogin: false)
         } catch {
             if state.orders.isEmpty {
-                errorMessage = error.localizedDescription
+                errorMessage = CampusHelpers.campusErrorMessage(error)
             }
         }
     }
@@ -420,7 +430,7 @@ public struct RepairView: View {
                     try await container.repairClient.login(username: account, password: password)
                     isAuthenticatedSession = true
                 } catch {
-                    errorMessage = error.localizedDescription
+                    errorMessage = CampusHelpers.campusErrorMessage(error)
                     if allowInteractiveLogin { showLoginSheet = true }
                     return
                 }
@@ -444,11 +454,11 @@ public struct RepairView: View {
         } catch let err as RepairError where err.kind == .session || err.kind == .credentials {
             isAuthenticatedSession = false
             state.phase = .error
-            errorMessage = err.localizedDescription
+            errorMessage = CampusHelpers.campusErrorMessage(err)
             if allowInteractiveLogin { showLoginSheet = true }
         } catch {
             state.phase = .error
-            errorMessage = error.localizedDescription
+            errorMessage = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -565,7 +575,7 @@ private struct RepairLoginSheet: View {
             onSuccess()
             dismiss()
         } catch {
-            errorText = error.localizedDescription
+            errorText = CampusHelpers.campusErrorMessage(error)
         }
     }
 }
@@ -804,7 +814,7 @@ private struct RepairOrderDetailSheet: View {
             detail = try await detailTask
             ratings = (try? await ratingsTask) ?? []
         } catch {
-            loadError = error.localizedDescription
+            loadError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -817,7 +827,7 @@ private struct RepairOrderDetailSheet: View {
             onMutated()
             dismiss()
         } catch {
-            actions.showToast(message: "撤销失败：\(error.localizedDescription)")
+            actions.showToast(message: "撤销失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 
@@ -836,7 +846,7 @@ private struct RepairOrderDetailSheet: View {
             onMutated()
             dismiss()
         } catch {
-            actions.showToast(message: "评价提交失败：\(error.localizedDescription)")
+            actions.showToast(message: "评价提交失败：\(CampusHelpers.campusErrorMessage(error))")
         }
     }
 }
@@ -1166,7 +1176,7 @@ private struct RepairSubmitSheet: View {
                 selectedFaultId = firstCat.items.first?.id ?? ""
             }
         } catch {
-            formError = error.localizedDescription
+            formError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -1178,7 +1188,7 @@ private struct RepairSubmitSheet: View {
             let buildings = try await container.repairClient.fetchBuildings(schoolId: schoolId, forceRefresh: false)
             state.buildingsBySchool[schoolId] = buildings
         } catch {
-            formError = error.localizedDescription
+            formError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
@@ -1238,7 +1248,7 @@ private struct RepairSubmitSheet: View {
             )
             uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
         } catch {
-            formError = "上传照片失败：\(error.localizedDescription)"
+            formError = "上传照片失败：\(CampusHelpers.campusErrorMessage(error))"
         }
     }
     #endif
@@ -1248,7 +1258,7 @@ private struct RepairSubmitSheet: View {
             try await container.repairClient.deletePhoto(index: item.serverIndex)
             uploadedPhotos.removeAll { $0.id == item.id }
         } catch {
-            formError = "删除照片失败：\(error.localizedDescription)"
+            formError = "删除照片失败：\(CampusHelpers.campusErrorMessage(error))"
         }
     }
 
@@ -1279,7 +1289,7 @@ private struct RepairSubmitSheet: View {
             onSubmitted()
             dismiss()
         } catch {
-            formError = error.localizedDescription
+            formError = CampusHelpers.campusErrorMessage(error)
         }
     }
 
