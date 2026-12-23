@@ -42,6 +42,15 @@ public final class AppSettingsStore {
                 preferredColorScheme = Self.resolveColorScheme(from: settings.darkMode)
             }
             persist(settings)
+            if WidgetReloadPolicy.shouldReloadHotWaterForSettingsChange(from: oldValue, to: settings),
+                let container
+            {
+                WidgetReloadCoordinator.shared.reload(
+                    .hotWater,
+                    source: .settingsChanged,
+                    container: container
+                )
+            }
         }
     }
 
@@ -52,6 +61,7 @@ public final class AppSettingsStore {
     private(set) var preferredColorScheme: ColorScheme?
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let container: AppGroupContainer?
     @ObservationIgnored private let key: String
     @ObservationIgnored private let encoder = MintJSON.makeEncoder()
 
@@ -61,6 +71,7 @@ public final class AppSettingsStore {
     ) {
         let suite = container.userDefaults
         self.defaults = suite
+        self.container = container
         self.key = storageKey
         let loaded = Self.load(from: suite, key: storageKey)
         self.liveActivityEnabled = Self.isLiveActivityEnabled(in: suite)
@@ -74,6 +85,7 @@ public final class AppSettingsStore {
         storageKey: String = AppSettingsStore.storageKey
     ) {
         self.defaults = userDefaults
+        self.container = nil
         self.key = storageKey
         let loaded = Self.load(from: userDefaults, key: storageKey)
         self.liveActivityEnabled = Self.isLiveActivityEnabled(in: userDefaults)

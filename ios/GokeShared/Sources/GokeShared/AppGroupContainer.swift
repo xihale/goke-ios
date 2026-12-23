@@ -328,6 +328,8 @@ public final class AppGroupContainer: Sendable {
     public func writeWidgetSnapshot(
         _ snapshot: AppSnapshot,
         settings: AppSettings,
+        kinds: Set<GokeWidgetKind> = GokeWidgetKind.allScheduleKinds,
+        source: WidgetReloadSource = .userMutation,
         reloadTimelines: Bool = true,
         now: Date = Date(),
         timeZone: TimeZone = .current
@@ -336,8 +338,8 @@ public final class AppGroupContainer: Sendable {
             _ = try WidgetReloadCoordinator.shared.syncIfChanged(
                 snapshot: snapshot,
                 settings: settings,
-                kinds: GokeWidgetKind.allScheduleKinds,
-                source: .userMutation,
+                kinds: kinds,
+                source: source,
                 container: self,
                 now: now,
                 timeZone: timeZone
