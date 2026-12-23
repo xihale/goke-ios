@@ -273,3 +273,54 @@ enum GokeMinuteTicker {
         }
     }
 }
+
+struct GokeForegroundClockKey: Equatable, Sendable {
+    let isVisible: Bool
+    let shouldTick: Bool
+
+    init(isVisible: Bool, shouldTick: Bool) {
+        self.isVisible = isVisible
+        self.shouldTick = isVisible && shouldTick
+    }
+
+    init(isVisible: Bool, performance: GokePerformancePolicy) {
+        self.init(isVisible: isVisible, shouldTick: !performance.shouldPauseCosmeticTimers)
+    }
+}
+
+/// Policy-aware foreground minute clock driver for leaf views.
+///
+/// Refreshes `now` immediately whenever `key.isVisible` becomes `true`, then runs the 60-second
+/// `GokeMinuteTicker` loop only while `key.shouldTick` is `true` (i.e. cosmetic timers are not paused).
+@MainActor
+enum GokeForegroundMinuteClock {
+    nonisolated static func minuteQuantizedNow(_ raw: LocalDateTime = .now()) -> LocalDateTime {
+        LocalDateTime(
+            date: raw.date,
+            time: LocalTime(hour: raw.time.hour, minute: raw.time.minute, second: 0)
+        )
+    }
+
+    static func run(
+        key: GokeForegroundClockKey,
+        onUpdate: @MainActor (LocalDateTime) -> Void
+    ) async {
+        guard key.isVisible else { return }
+        onUpdate(minuteQuantizedNow())
+        guard key.shouldTick else { return }
+        await GokeMinuteTicker.run { _ in
+            onUpdate(minuteQuantizedNow())
+        }
+    }
+
+    static func run(
+        isVisible: Bool,
+        performance: GokePerformancePolicy,
+        onUpdate: @MainActor (LocalDateTime) -> Void
+    ) async {
+        await run(
+            key: GokeForegroundClockKey(isVisible: isVisible, performance: performance),
+            onUpdate: onUpdate
+        )
+    }
+}
