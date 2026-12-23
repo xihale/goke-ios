@@ -176,9 +176,10 @@ public protocol JwcwxAdapterClient: Sendable {
 public protocol TzcsAdapterClient: Sendable {
     var isSupported: Bool { get }
     var isAuthenticated: Bool { get async }
+    var requiresCleartextLogin: Bool { get }
 
     func fetchCaptchaChallenge() async throws -> Data
-    func login(username: String, password: String, vercode: String) async throws
+    func login(username: String, password: String, vercode: String, allowCleartextLogin: Bool) async throws
     func fetchAllReports() async throws -> [TzcsYearReport]
     func exportCookies(nowMs: Int64) async -> String
     @discardableResult
@@ -187,6 +188,22 @@ public protocol TzcsAdapterClient: Sendable {
 }
 
 public extension TzcsAdapterClient {
+    var requiresCleartextLogin: Bool { false }
+
+    func login(
+        username: String,
+        password: String,
+        vercode: String,
+        allowCleartextLogin: Bool = false
+    ) async throws {
+        try await login(
+            username: username,
+            password: password,
+            vercode: vercode,
+            allowCleartextLogin: allowCleartextLogin
+        )
+    }
+
     func exportCookies(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) async -> String {
         await exportCookies(nowMs: nowMs)
     }
