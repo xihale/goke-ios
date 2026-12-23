@@ -52,6 +52,16 @@ private struct TimelineScrollOffsetKey: PreferenceKey {
     }
 }
 
+/// Plain non-observable reference holder for scroll and column bounds reported via
+/// `.onPreferenceChange`. None of these coordinates are read during `body` rendering,
+/// so mutating them on every scroll frame avoids SwiftUI body invalidation.
+@MainActor
+private final class TimelineGeometryBox {
+    var viewportBounds: CGRect = .zero
+    var columnsBounds: CGRect = .zero
+    var scrollContentTopY: CGFloat = 0
+}
+
 // MARK: - CalendarTimelineView (Day & 3-Day 24-Hour Timeline with Drag Time-Blocking)
 
 struct CalendarTimelineView: View {
@@ -81,9 +91,8 @@ struct CalendarTimelineView: View {
     @State private var blockResize: TimelineBlockResizeSession?
     @State private var lastSnapKey: String?
 
-    @State private var viewportBounds: CGRect = .zero
-    @State private var columnsBounds: CGRect = .zero
-    @State private var scrollContentTopY: CGFloat = 0
+    @State private var cache = CalendarTimelineCacheBox()
+    @State private var geometry = TimelineGeometryBox()
     @State private var autoScrollAnchorHour: Int?
 
     private let hourHeight: CGFloat = 64
@@ -98,24 +107,29 @@ struct CalendarTimelineView: View {
     private var defaultBlockMinutes: Int { settingsStore.settings.defaultBlockMinutes }
 
     private var layouts: [TimelineDayLayout] {
-        guard let first = dates.first, let last = dates.last else { return [] }
-        let agendaMap = AgendaEngine.range(
-            snapshot: container.liveSnapshot,
-            from: first,
-            to: last,
-            defaultBlockMinutes: defaultBlockMinutes
+        cache.dayLayouts(
+            dates: dates,
+            defaultBlockMinutes: defaultBlockMinutes,
+            snapshotRevision: container.snapshotRevision,
+            snapshot: container.liveSnapshot
         )
-        return dates.map { date in
-            TimelineLayout.layoutDay(date: date, items: agendaMap[date] ?? [])
-        }
     }
 
     private var unscheduledTasks: [GokeTask] {
-        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: filter, now: now)
+        cache.unscheduledTasks(
+            tasks: container.liveSnapshot.tasks,
+            filter: filter,
+            snapshotRevision: container.snapshotRevision,
+            now: now
+        )
     }
 
     private var totalUnscheduledCount: Int {
-        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: .all, now: now).count
+        cache.totalUnscheduledCount(
+            tasks: container.liveSnapshot.tasks,
+            snapshotRevision: container.snapshotRevision,
+            now: now
+        )
     }
 
     var body: some View {
@@ -142,9 +156,9 @@ struct CalendarTimelineView: View {
                 unscheduledDrawer()
             }
             .coordinateSpace(name: coordinateSpaceName)
-            .onPreferenceChange(TimelineViewportBoundsKey.self) { viewportBounds = $0 }
-            .onPreferenceChange(TimelineColumnsBoundsKey.self) { columnsBounds = $0 }
-            .onPreferenceChange(TimelineScrollOffsetKey.self) { scrollContentTopY = $0 }
+            .onPreferenceChange(TimelineViewportBoundsKey.self) { geometry.viewportBounds = $0 }
+            .onPreferenceChange(TimelineColumnsBoundsKey.self) { geometry.columnsBounds = $0 }
+            .onPreferenceChange(TimelineScrollOffsetKey.self) { geometry.scrollContentTopY = $0 }
 
             if let session = drawerDrag {
                 floatingDragGhost(session: session)
@@ -831,6 +845,7 @@ struct CalendarTimelineView: View {
             .buttonStyle(.plain)
 
             if drawerExpanded {
+                let tasks = unscheduledTasks
                 VStack(spacing: 8) {
                     Picker("筛选", selection: $filter) {
                         Text("今天").tag(UnscheduledTaskFilter.today)
@@ -840,7 +855,7 @@ struct CalendarTimelineView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
 
-                    if unscheduledTasks.isEmpty {
+                    if tasks.isEmpty {
                         Text("暂无未排期任务")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -848,7 +863,7 @@ struct CalendarTimelineView: View {
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(unscheduledTasks) { task in
+                                ForEach(tasks) { task in
                                     drawerTaskCard(task)
                                 }
                             }
@@ -1036,6 +1051,9 @@ struct CalendarTimelineView: View {
     // MARK: - Drop Math & Auto-Scroll
 
     private func computeDropSlot(rootLocation: CGPoint, durationMinutes: Int) -> (date: LocalDate, minute: Int)? {
+        let viewportBounds = geometry.viewportBounds
+        let columnsBounds = geometry.columnsBounds
+        let scrollContentTopY = geometry.scrollContentTopY
         guard viewportBounds != .zero, columnsBounds != .zero else { return nil }
         guard rootLocation.x >= columnsBounds.minX, rootLocation.x <= columnsBounds.maxX else { return nil }
         guard rootLocation.y >= viewportBounds.minY - 24, rootLocation.y <= viewportBounds.maxY + 24 else { return nil }
@@ -1049,6 +1067,8 @@ struct CalendarTimelineView: View {
     }
 
     private func maybeTriggerAutoScroll(rootY: CGFloat) {
+        let viewportBounds = geometry.viewportBounds
+        let scrollContentTopY = geometry.scrollContentTopY
         guard viewportBounds != .zero else { return }
         let edgeThreshold: CGFloat = 52
         let visibleTopMin = max(0, Int(((viewportBounds.minY - scrollContentTopY) / minuteHeight).rounded()))
