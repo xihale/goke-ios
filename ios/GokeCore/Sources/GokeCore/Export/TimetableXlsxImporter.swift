@@ -73,6 +73,9 @@ public struct XlsxSheet: Sendable, Hashable {
 // MARK: - Lightweight Pure-Swift XLSX Reader (ZIP STORE/DEFLATE + XMLParser)
 
 public enum XlsxReader {
+    public static let maxRow = 2000
+    public static let maxCol = 256
+
     public static func read(data: Data) -> ImportResult<[XlsxSheet]> {
         guard let files = MiniZipReader.extractXmlEntries(from: data) else {
             return .failure("not_xlsx")
@@ -128,24 +131,34 @@ public enum XlsxReader {
         guard !trimmed.isEmpty else { return nil }
 
         var col = 0
+        var letterCount = 0
         var idx = trimmed.startIndex
-        var hasLetters = false
         while idx < trimmed.endIndex {
-            let scalar = trimmed[idx].unicodeScalars.first?.value ?? 0
+            let scalars = trimmed[idx].unicodeScalars
+            guard scalars.count == 1, let scalar = scalars.first?.value else { break }
             if scalar >= 65 && scalar <= 90 {  // A-Z
+                guard letterCount < 3 else { return nil }
                 col = col * 26 + Int(scalar - 64)
-                hasLetters = true
+                letterCount += 1
                 idx = trimmed.index(after: idx)
             } else if scalar >= 97 && scalar <= 122 {  // a-z
+                guard letterCount < 3 else { return nil }
                 col = col * 26 + Int(scalar - 96)
-                hasLetters = true
+                letterCount += 1
                 idx = trimmed.index(after: idx)
             } else {
                 break
             }
         }
-        guard hasLetters, idx < trimmed.endIndex,
-            let row = Int(trimmed[idx...]), row > 0, col > 0
+        guard letterCount > 0, col >= 1, col <= maxCol, idx < trimmed.endIndex else {
+            return nil
+        }
+        let rowPart = trimmed[idx...]
+        guard rowPart.count <= 10,
+            rowPart.unicodeScalars.allSatisfy({ $0.value >= 48 && $0.value <= 57 }),
+            let row = Int(rowPart),
+            row >= 1,
+            row <= maxRow
         else {
             return nil
         }
@@ -364,9 +377,14 @@ public enum XlsxReader {
             case "mergeCell":
                 if let ref = attributeDict["ref"] {
                     let parts = ref.split(separator: ":", maxSplits: 1)
+                    guard !parts.isEmpty else { break }
                     let a = String(parts[0])
                     let b = parts.count > 1 ? String(parts[1]) : a
-                    if let p1 = XlsxReader.parseRef(a), let p2 = XlsxReader.parseRef(b) {
+                    if let p1 = XlsxReader.parseRef(a),
+                        let p2 = XlsxReader.parseRef(b),
+                        p1.row <= p2.row,
+                        p1.col <= p2.col
+                    {
                         merges.append(XlsxCellRange(r1: p1.row, c1: p1.col, r2: p2.row, c2: p2.col))
                     }
                 }
@@ -508,27 +526,29 @@ public enum TimetableXlsxImporter {
             let headerRow = header.headerRow
             let labelCol = max(1, (dayCols.values.min() ?? 2) - 1)
 
-            var rowPeriod: [Int: Int] = [:]
-            if headerRow + 1 <= sheet.maxRow {
-                for r in (headerRow + 1)...sheet.maxRow {
-                    let label = sheet.text(row: r, col: labelCol)
-                    rowPeriod[r] = firstPositiveInt(in: label) ?? (r - headerRow)
-                }
+            let sheetMaxRow = sheet.maxRow
+            func periodForRow(_ r: Int) -> Int {
+                let label = sheet.text(row: r, col: labelCol)
+                return firstPositiveInt(in: label) ?? (r - headerRow)
+            }
+
+            var rowsByCol: [Int: [Int]] = [:]
+            for coord in sheet.cells.keys where coord.row > headerRow {
+                rowsByCol[coord.col, default: []].append(coord.row)
             }
 
             for (dow, col) in dayCols {
-                guard headerRow + 1 <= sheet.maxRow else { continue }
-                for r in (headerRow + 1)...sheet.maxRow {
+                guard let rows = rowsByCol[col]?.sorted() else { continue }
+                for r in rows {
                     let text = sheet.text(row: r, col: col).trimmingCharacters(in: .whitespacesAndNewlines)
                     if text.isEmpty { continue }
-                    if let merge = sheet.mergeAt(row: r, col: col),
-                        merge.r1 != r || merge.c1 != col
-                    {
+                    let merge = sheet.mergeAt(row: r, col: col)
+                    if let merge, merge.r1 != r || merge.c1 != col {
                         continue
                     }
-                    let r2 = sheet.mergeAt(row: r, col: col)?.r2 ?? r
-                    guard let sp = rowPeriod[r] else { continue }
-                    let ep = max(sp, rowPeriod[r2] ?? sp)
+                    let r2 = merge?.r2 ?? r
+                    let sp = periodForRow(r)
+                    let ep = (r2 > headerRow && r2 <= sheetMaxRow) ? max(sp, periodForRow(r2)) : sp
 
                     // Split Goke conflict cells joined with "\n───\n"
                     let blocks = splitConflictBlocks(text)
@@ -664,12 +684,15 @@ public enum TimetableXlsxImporter {
     // MARK: - Header & Text Helpers
 
     private static func findHeader(_ sheet: XlsxSheet) -> (dayCols: [Int: Int], headerRow: Int)? {
-        let maxScanRow = min(sheet.maxRow, 5)
-        guard maxScanRow >= 1, sheet.maxCol >= 1 else { return nil }
+        var headerColsByRow: [Int: [Int]] = [:]
+        for coord in sheet.cells.keys where coord.row >= 1 && coord.row <= 5 && coord.col >= 1 {
+            headerColsByRow[coord.row, default: []].append(coord.col)
+        }
 
-        for r in 1...maxScanRow {
+        for r in 1...5 {
+            guard let rowCols = headerColsByRow[r]?.sorted() else { continue }
             var cols: [Int: Int] = [:]
-            for c in 1...sheet.maxCol {
+            for c in rowCols {
                 let t = sheet.text(row: r, col: c).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !t.isEmpty else { continue }
                 if let dow = matchDayOfWeek(t) {
