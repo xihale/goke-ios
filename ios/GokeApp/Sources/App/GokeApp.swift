@@ -162,6 +162,7 @@ public struct GokeApp: App {
                         } else {
                             await container.liveActivityManager.endAll()
                         }
+                        await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
                     }
                 }
                 .onReceive(

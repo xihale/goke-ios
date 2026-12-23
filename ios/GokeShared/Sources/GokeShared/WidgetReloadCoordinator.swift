@@ -242,6 +242,26 @@ public final class WidgetReloadCoordinator: Sendable {
         return true
     }
 
+    /// Returns whether the user currently has at least one schedule widget configured on Home/Lock Screen.
+    public func hasActiveScheduleWidgets() async -> Bool {
+        #if canImport(WidgetKit)
+            let scheduleKinds = Set(GokeWidgetKind.allScheduleKinds.map(\.rawValue))
+            return await withCheckedContinuation { continuation in
+                WidgetCenter.shared.getCurrentConfigurations { result in
+                    switch result {
+                    case .success(let infos):
+                        let hasScheduleWidget = infos.contains { scheduleKinds.contains($0.kind) }
+                        continuation.resume(returning: hasScheduleWidget)
+                    case .failure:
+                        continuation.resume(returning: false)
+                    }
+                }
+            }
+        #else
+            return false
+        #endif
+    }
+
     /// Returns the number of background reloads recorded in the trailing 24 hours.
     public func backgroundReloadCountLast24Hours(
         container: AppGroupContainer = .shared,
