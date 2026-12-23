@@ -276,11 +276,7 @@ public struct JxfwImportView: View {
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle("教务系统")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "教务系统")
         .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
             TextField("如 202601", text: $customTermInput)
                 .keyboardType(.numberPad)
@@ -299,6 +295,7 @@ public struct JxfwImportView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .sheet(isPresented: $showDiffSheet) {
@@ -313,6 +310,7 @@ public struct JxfwImportView: View {
                         Task { await commitPendingPlan(plan) }
                     }
                 )
+                .gokeSheet(detents: [.large])
             }
         }
         .task {
@@ -1119,11 +1117,7 @@ public struct GradesView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("成绩与绩点")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "成绩与绩点")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if container.jxfwClient.isSupported {
@@ -1176,6 +1170,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showRootCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
@@ -1673,6 +1668,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
     }
@@ -2236,11 +2232,7 @@ public struct PhysicalTestView: View {
                 await refreshUsingSessionOrPrompt()
             }
         }
-        .navigationTitle("体测成绩")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "体测成绩")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -2895,11 +2887,7 @@ public struct EmptyClassroomsView: View {
                 await loadRoomsAndOccupancy()
             }
         }
-        .navigationTitle("空教室")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "空教室")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {

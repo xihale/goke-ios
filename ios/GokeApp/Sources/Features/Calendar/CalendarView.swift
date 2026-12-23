@@ -671,25 +671,24 @@ struct CalendarView: View {
             }
             .accessibilityLabel("切换日历视图，当前为\(mode.subtitle)")
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    router.presentQuickAdd(anchorDate: selectedDate)
-                } label: {
-                    Label("快速添加待办", systemImage: "checkmark.circle")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate))
-                } label: {
-                    Label("新建日程", systemImage: "calendar.badge.plus")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
-                } label: {
-                    Label("手动添加考试", systemImage: "graduationcap")
-                }
+        GokeAddToolbarMenu(
+            label: "添加",
+            accessibilityLabel: "添加待办、日程或考试"
+        ) {
+            Button {
+                router.presentQuickAdd(anchorDate: selectedDate)
             } label: {
-                Label("添加", systemImage: "plus")
+                Label("快速添加待办", systemImage: "checkmark.circle")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate))
+            } label: {
+                Label("新建日程", systemImage: "calendar.badge.plus")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
+            } label: {
+                Label("手动添加考试", systemImage: "graduationcap")
             }
         }
     }

@@ -148,11 +148,7 @@ struct ExamsView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("考试安排")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "考试安排")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {

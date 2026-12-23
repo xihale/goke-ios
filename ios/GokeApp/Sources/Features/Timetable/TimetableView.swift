@@ -872,12 +872,8 @@ struct TimetableView: View {
             }
         }
         if viewedSemester != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    router.present(.courseEdit(semesterId: viewedSemester?.id))
-                } label: {
-                    Label("添加课程", systemImage: "plus")
-                }
+            GokeAddToolbarItem(label: "添加课程") {
+                router.present(.courseEdit(semesterId: viewedSemester?.id))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -4167,6 +4163,7 @@ private struct CourseQuickPreviewSheet: View {
                 courseWeek: occurrence.originalWeek,
                 isSheet: true
             )
+            .gokeSheet(detents: [.large])
         }
     }
 

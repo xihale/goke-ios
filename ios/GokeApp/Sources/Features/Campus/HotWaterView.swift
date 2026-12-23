@@ -125,11 +125,7 @@ public struct HotWaterView: View {
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("智慧热水")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "智慧热水")
         .toolbar {
             if state.isBound {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1082,11 +1078,7 @@ public struct HotWaterBillsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
-        .navigationTitle("账单")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "账单")
         .refreshable {
             localRecords = client.cachedShowerRecords()
             await loadPage(for: selectedTab, pageIndex: 1, append: false)
