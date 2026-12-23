@@ -184,6 +184,7 @@ actor EventKitBridge {
         }
     #endif
     private let container: AppGroupContainer
+    private var storeChangeSuppressor = EventKitStoreChangeSuppressor()
 
     init(container: AppGroupContainer = .shared) {
         self.container = container
@@ -265,7 +266,9 @@ actor EventKitBridge {
             let calendar = EKCalendar(for: .event, eventStore: eventStore)
             calendar.title = title
             calendar.source = source
-            try eventStore.saveCalendar(calendar, commit: true)
+            try performSuppressedCommit {
+                try eventStore.saveCalendar(calendar, commit: true)
+            }
             defaults.set(calendar.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
             return makeInfo(calendar)
         #else
@@ -277,8 +280,12 @@ actor EventKitBridge {
     nonisolated func storeChangedStream() -> AsyncStream<Void> {
         AsyncStream { continuation in
             #if canImport(EventKit)
-                let task = Task {
+                let task = Task { [weak self] in
                     for await _ in NotificationCenter.default.notifications(named: .EKEventStoreChanged) {
+                        guard let self else { break }
+                        if await self.shouldSuppressStoreChangeNotification() {
+                            continue
+                        }
                         continuation.yield(())
                     }
                     continuation.finish()
@@ -486,7 +493,9 @@ actor EventKitBridge {
             }
 
             if dirtyCalendar {
-                try eventStore.commit()
+                try performSuppressedCommit {
+                    try eventStore.commit()
+                }
             }
             saveLinks(links)
 
@@ -539,15 +548,52 @@ actor EventKitBridge {
             }
 
             let cal = SemesterCalendar(semester: sem)
+            let semesterStartDate = cal.weekStart(1)
+            let semesterEndDate = cal.weekEnd(max(1, sem.totalWeeks))
             let occurrences = CourseExpander.occurrences(
                 semester: sem,
                 courses: live.courses,
                 exceptions: live.exceptions,
-                from: cal.weekStart(1),
-                to: cal.weekEnd(max(1, sem.totalWeeks))
+                from: semesterStartDate,
+                to: semesterEndDate
             )
 
             var links = loadLinks()
+            let linkedCourseCalendarIds = links.compactMap { key, link -> String? in
+                guard link.kind == .course || key.hasPrefix("course:"), !link.calendarIdentifier.isEmpty else {
+                    return nil
+                }
+                return link.calendarIdentifier
+            }
+            let queryCalendarIds = EventKitCourseEventDiff.queryCalendarIdentifiers(
+                targetCalendarId: targetCalendar.calendarIdentifier,
+                linkedCourseCalendarIds: linkedCourseCalendarIds
+            )
+            var queryCalendars = queryCalendarIds.compactMap { eventStore.calendar(withIdentifier: $0) }
+            if !queryCalendars.contains(where: { $0.calendarIdentifier == targetCalendar.calendarIdentifier }) {
+                queryCalendars.append(targetCalendar)
+            }
+
+            let windowStart = semesterStartDate.atStartOfDay().toDate(in: timeZone)
+            let windowEnd = semesterEndDate.atTime(.endOfDay).toDate(in: timeZone)
+            let predicate = eventStore.predicateForEvents(
+                withStart: windowStart,
+                end: windowEnd,
+                calendars: queryCalendars
+            )
+            let ekEvents = eventStore.events(matching: predicate)
+
+            var ekById: [String: EKEvent] = [:]
+            var ekByTagCourseId: [String: EKEvent] = [:]
+            for ek in ekEvents {
+                if let eid = ek.eventIdentifier {
+                    ekById[eid] = ek
+                }
+                if let parsed = EventKitSyncTag.parse(from: ek.notes), parsed.kind == .course {
+                    ekByTagCourseId[parsed.gokeId] = ek
+                }
+            }
+
             let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
             var exportedCount = 0
             var activeCourseLinkKeys = Set<String>()
@@ -557,28 +603,48 @@ actor EventKitBridge {
             for occ in occurrences {
                 let linkKey = "course:\(occ.id)"
                 activeCourseLinkKeys.insert(linkKey)
-                let ek =
-                    links[linkKey].flatMap { eventStore.event(withIdentifier: $0.ekEventIdentifier) }
-                    ?? EKEvent(eventStore: eventStore)
-                ek.calendar = targetCalendar
-                ek.title = occ.course.name
-                ek.location = occ.room.isEmpty ? nil : occ.room
-                ek.startDate = occ.start.toDate(in: timeZone)
-                ek.endDate = occ.end.toDate(in: timeZone)
-                ek.isAllDay = false
-                let noteBody =
-                    occ.course.teacher.isEmpty ? occ.course.note : "教师：\(occ.course.teacher)\n\(occ.course.note)"
-                ek.notes = EventKitSyncTag.attach(to: noteBody, kind: .course, gokeId: occ.id)
-                if let remind = occ.course.remindMinutes, remind >= 0 {
-                    ek.alarms = [EKAlarm(relativeOffset: -TimeInterval(remind * 60))]
+
+                let existingLink = links[linkKey]
+                var existingEK: EKEvent?
+                if let link = existingLink {
+                    existingEK = ekById[link.ekEventIdentifier] ?? ekByTagCourseId[occ.id]
+                    if existingEK == nil, !link.ekEventIdentifier.isEmpty {
+                        existingEK = eventStore.event(withIdentifier: link.ekEventIdentifier)
+                    }
                 } else {
-                    ek.alarms = nil
+                    existingEK = ekByTagCourseId[occ.id]
                 }
-                try eventStore.save(ek, span: .thisEvent, commit: false)
-                links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
+
+                let noteBody = EventKitCourseExportSpec.noteBody(for: occ)
+                let formattedNotes = EventKitSyncTag.attach(to: noteBody, kind: .course, gokeId: occ.id)
+                let targetSpec = EventKitCourseExportSpec.make(
+                    occurrence: occ,
+                    targetCalendarId: targetCalendar.calendarIdentifier,
+                    formattedNotes: formattedNotes,
+                    timeZone: timeZone
+                )
+
+                if let ek = existingEK {
+                    let eventSnapshot = makeCourseEventSnapshot(ek)
+                    if EventKitCourseEventDiff.needsUpdate(existing: eventSnapshot, target: targetSpec) {
+                        applyCourseExportSpec(targetSpec, calendar: targetCalendar, to: ek)
+                        try eventStore.save(ek, span: .thisEvent, commit: false)
+                        dirtyCalendar = true
+                        links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
+                        dirtyLinks = true
+                    } else if needsCourseLinkUpdate(existing: existingLink, linkKey: linkKey, ek: ek) {
+                        links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
+                        dirtyLinks = true
+                    }
+                } else {
+                    let ek = EKEvent(eventStore: eventStore)
+                    applyCourseExportSpec(targetSpec, calendar: targetCalendar, to: ek)
+                    try eventStore.save(ek, span: .thisEvent, commit: false)
+                    dirtyCalendar = true
+                    links[linkKey] = makeLink(gokeId: linkKey, ek: ek, kind: .course, syncedAt: nowMillis)
+                    dirtyLinks = true
+                }
                 exportedCount += 1
-                dirtyCalendar = true
-                dirtyLinks = true
             }
 
             // Remove stale/cancelled course occurrences (e.g. CourseException(.CANCEL) or deleted courses).
@@ -586,9 +652,12 @@ actor EventKitBridge {
                 (link.kind == .course || key.hasPrefix("course:")) && !activeCourseLinkKeys.contains(key)
             }
             for (key, link) in staleCourseLinks {
-                if let ek = eventStore.event(withIdentifier: link.ekEventIdentifier),
-                    ek.calendar?.allowsContentModifications == true
-                {
+                let tagCourseId = key.hasPrefix("course:") ? String(key.dropFirst("course:".count)) : key
+                let ek =
+                    ekById[link.ekEventIdentifier]
+                    ?? ekByTagCourseId[tagCourseId]
+                    ?? (link.ekEventIdentifier.isEmpty ? nil : eventStore.event(withIdentifier: link.ekEventIdentifier))
+                if let ek, ek.calendar?.allowsContentModifications == true {
                     try? eventStore.remove(ek, span: .thisEvent, commit: false)
                     dirtyCalendar = true
                 }
@@ -597,7 +666,9 @@ actor EventKitBridge {
             }
 
             if dirtyCalendar {
-                try eventStore.commit()
+                try performSuppressedCommit {
+                    try eventStore.commit()
+                }
             }
             if dirtyLinks {
                 saveLinks(links)
@@ -628,7 +699,74 @@ actor EventKitBridge {
         container.userDefaults.set(data, forKey: Self.linksStorageKey)
     }
 
+    private func performSuppressedCommit(_ operation: () throws -> Void) rethrows {
+        storeChangeSuppressor.beginCommit()
+        defer {
+            storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
+        }
+        try operation()
+    }
+
+    private func shouldSuppressStoreChangeNotification() -> Bool {
+        storeChangeSuppressor.shouldSuppress(nowUptime: ProcessInfo.processInfo.systemUptime)
+    }
+
     #if canImport(EventKit)
+        private func makeCourseEventSnapshot(_ ek: EKEvent) -> EventKitCourseEventSnapshot {
+            let alarmOffsets: [TimeInterval?] = (ek.alarms ?? []).map { alarm in
+                alarm.absoluteDate == nil ? alarm.relativeOffset : nil
+            }
+            return EventKitCourseEventSnapshot(
+                eventIdentifier: ek.eventIdentifier,
+                externalIdentifier: ek.calendarItemExternalIdentifier,
+                calendarIdentifier: ek.calendar?.calendarIdentifier,
+                title: ek.title,
+                location: ek.location,
+                startDate: ek.startDate,
+                endDate: ek.endDate,
+                isAllDay: ek.isAllDay,
+                notes: ek.notes,
+                alarmRelativeOffsets: alarmOffsets
+            )
+        }
+
+        private func applyCourseExportSpec(
+            _ spec: EventKitCourseExportSpec,
+            calendar: EKCalendar,
+            to ek: EKEvent
+        ) {
+            ek.calendar = calendar
+            ek.title = spec.title
+            ek.location = spec.location.isEmpty ? nil : spec.location
+            ek.startDate = spec.startDate
+            ek.endDate = spec.endDate
+            ek.isAllDay = spec.isAllDay
+            ek.notes = spec.notes
+            if let offset = spec.alarmRelativeOffset {
+                ek.alarms = [EKAlarm(relativeOffset: offset)]
+            } else {
+                ek.alarms = nil
+            }
+        }
+
+        private func needsCourseLinkUpdate(
+            existing: EventKitSyncLink?,
+            linkKey: String,
+            ek: EKEvent
+        ) -> Bool {
+            EventKitCourseEventDiff.needsLinkUpdate(
+                existingGokeId: existing?.gokeId,
+                existingEventId: existing?.ekEventIdentifier,
+                existingExternalId: existing?.ekExternalIdentifier,
+                existingCalendarId: existing?.calendarIdentifier,
+                isCourseKind: existing?.kind == .course,
+                targetLinkKey: linkKey,
+                eventId: ek.eventIdentifier ?? "",
+                externalId: ek.calendarItemExternalIdentifier,
+                calendarId: ek.calendar?.calendarIdentifier ?? ""
+            )
+        }
+
         private func makeInfo(_ cal: EKCalendar) -> EventKitCalendarInfo {
             let defaultId = eventStore.defaultCalendarForNewEvents?.calendarIdentifier
             return EventKitCalendarInfo(
