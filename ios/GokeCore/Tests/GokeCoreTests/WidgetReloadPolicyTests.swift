@@ -195,7 +195,7 @@ struct WidgetReloadPolicyTests {
             title: "社团例会",
             start: day.atTime(hour: 18, minute: 0),
             end: day.atTime(hour: 19, minute: 0),
-            kind: .GENERAL,
+            kind: .NORMAL,
             updatedAt: 1000
         )
         let examEvent = Event(
@@ -245,7 +245,7 @@ struct WidgetReloadPolicyTests {
             title: "组会",
             start: day.atTime(hour: 15, minute: 0),
             end: day.atTime(hour: 16, minute: 0),
-            kind: .GENERAL,
+            kind: .NORMAL,
             updatedAt: 1000
         )
         let courseTask = GokeTask(id: "t-2", title: "物理作业", courseId: "c-phy", updatedAt: 1000)
