@@ -156,6 +156,112 @@ extension View {
     }
 }
 
+// MARK: - Inline Filter Strip
+
+/// Single selectable item rendered inside `GokeInlineFilterStrip`.
+struct GokeInlineFilterItem<ID: Hashable>: Identifiable {
+    let id: ID
+    let title: String
+
+    init(id: ID, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+/// Borderless horizontal filter strip following `DESIGN.md` (`InlineTabStrip`).
+///
+/// Renders accent ink, semibold selected text, a 2pt bottom indicator, 44pt minimum touch targets,
+/// and `.isSelected` accessibility traits without capsule background fills.
+struct GokeInlineFilterStrip<ID: Hashable>: View {
+    let items: [GokeInlineFilterItem<ID>]
+    let selectedID: ID?
+    let font: Font
+    let onSelect: (ID) -> Void
+
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.gokePerformance) private var performance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var underlineNamespace
+
+    init(
+        items: [GokeInlineFilterItem<ID>],
+        selectedID: ID?,
+        font: Font = .subheadline,
+        onSelect: @escaping (ID) -> Void
+    ) {
+        self.items = items
+        self.selectedID = selectedID
+        self.font = font
+        self.onSelect = onSelect
+    }
+
+    private var simplifyMotion: Bool {
+        reduceMotion || performance.shouldSimplifyMotion
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: GokeSpacing.md) {
+                    ForEach(items) { item in
+                        let isSelected = item.id == selectedID
+                        Button {
+                            onSelect(item.id)
+                        } label: {
+                            VStack(spacing: GokeSpacing.xs) {
+                                Text(item.title)
+                                    .font(font.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? theme.accent : theme.muted)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                indicatorView(isSelected: isSelected)
+                            }
+                            .padding(.horizontal, GokeSpacing.xs)
+                            .gokeMinTapTarget(44)
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedID)
+            }
+            .onChange(of: selectedID) { _, newValue in
+                guard let newValue else { return }
+                if simplifyMotion {
+                    proxy.scrollTo(newValue, anchor: .center)
+                } else {
+                    withAnimation(GokeMotion.snappy(reduceMotion: false)) {
+                        proxy.scrollTo(newValue, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func indicatorView(isSelected: Bool) -> some View {
+        ZStack {
+            Color.clear
+                .frame(height: 2)
+            if isSelected {
+                if simplifyMotion {
+                    Rectangle()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                } else {
+                    Rectangle()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                        .matchedGeometryEffect(id: "underline", in: underlineNamespace)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Modifiers
 
 private struct GokeSheetModifier: ViewModifier {

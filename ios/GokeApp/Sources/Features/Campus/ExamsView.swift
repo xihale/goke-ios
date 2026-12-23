@@ -405,40 +405,37 @@ struct ExamsView: View {
         .listRowBackground(theme.errorContainer)
     }
 
-    private func semesterFilterSection(semesters: [Semester]) -> some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    semesterChip(title: "全部学期", isSelected: activeSemesterId == nil) {
-                        selectedSemesterId = nil
-                    }
-                    ForEach(semesters, id: \.id) { sem in
-                        semesterChip(title: sem.name, isSelected: activeSemesterId == sem.id) {
-                            selectedSemesterId = sem.id
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-        .listRowBackground(Color.clear)
+    private enum SemesterFilterID: Hashable {
+        case all
+        case semester(String)
     }
 
-    private func semesterChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? theme.onAccent : theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isSelected ? theme.accent : theme.surface,
-                    in: Capsule()
-                )
+    private func semesterFilterSection(semesters: [Semester]) -> some View {
+        let items: [GokeInlineFilterItem<SemesterFilterID>] =
+            [GokeInlineFilterItem(id: .all, title: "全部学期")]
+            + semesters.map { GokeInlineFilterItem(id: .semester($0.id), title: $0.name) }
+        let selectedFilterID: SemesterFilterID =
+            if let activeSemesterId {
+                .semester(activeSemesterId)
+            } else {
+                .all
+            }
+
+        return Section {
+            GokeInlineFilterStrip(
+                items: items,
+                selectedID: selectedFilterID
+            ) { selection in
+                switch selection {
+                case .all:
+                    selectedSemesterId = nil
+                case .semester(let id):
+                    selectedSemesterId = id
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
+        .listRowBackground(Color.clear)
     }
 
     // MARK: - Exam Rows & Finished Section

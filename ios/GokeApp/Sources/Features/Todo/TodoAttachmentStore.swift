@@ -795,6 +795,7 @@ struct TodoImageViewerSheet: View {
     let initialIndex: Int
     let onDelete: ((Attachment) -> Void)?
 
+    @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.dismiss) private var dismiss
@@ -805,7 +806,6 @@ struct TodoImageViewerSheet: View {
     @State private var currentScale: CGFloat = 1.0
     @State private var zoomResetToken: Int = 0
     @State private var dismissDragY: CGFloat = 0
-    @State private var saveToastText: String?
     @State private var saveCount: Int = 0
     @State private var saveErrorCount: Int = 0
     @State private var existingImageFiles: Set<String> = []
@@ -849,16 +849,12 @@ struct TodoImageViewerSheet: View {
                 .animation(GokeMotion.snappy(policy: performance), value: showChrome)
         }
         .preferredColorScheme(.dark)
-        .sensoryFeedback(.success, trigger: saveCount)
-        .sensoryFeedback(.error, trigger: saveErrorCount)
-        .alert(
-            saveToastText ?? "",
-            isPresented: Binding(
-                get: { saveToastText != nil },
-                set: { if !$0 { saveToastText = nil } }
-            )
-        ) {
-            Button("好", role: .cancel) {}
+        .gokeToastHost()
+        .sensoryFeedback(.success, trigger: saveCount) { _, _ in
+            GokeHaptics.isEnabled
+        }
+        .sensoryFeedback(.error, trigger: saveErrorCount) { _, _ in
+            GokeHaptics.isEnabled
         }
         .task(id: images.map(\.file)) {
             let currentImages = images
@@ -908,7 +904,7 @@ struct TodoImageViewerSheet: View {
                         } else {
                             saveErrorCount &+= 1
                         }
-                        saveToastText = result.message
+                        actions.showToast(message: result.message)
                     }
                 } label: {
                     Label("保存到相册", systemImage: "square.and.arrow.down")
