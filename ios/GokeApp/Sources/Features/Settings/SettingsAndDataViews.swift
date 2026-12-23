@@ -952,6 +952,7 @@ public struct ReminderSettingsView: View {
                         }
                         await container.liveActivityManager.sync(snapshot: container.snapshot)
                         activeLiveCourseId = await container.liveActivityManager.activeCourseId()
+                        await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
                         if let errorMessage = await LiveActivityReconciler.shared.lastError {
                             #if canImport(os)
                                 Logger(subsystem: "app.goke.ios", category: "LiveActivity")
@@ -971,6 +972,7 @@ public struct ReminderSettingsView: View {
                         Task {
                             await container.liveActivityManager.endAll()
                             activeLiveCourseId = nil
+                            await container.backgroundOrchestrator.scheduleNextRefresh(snapshot: container.liveSnapshot)
                             actions.showToast(message: "已结束当前实时活动")
                         }
                     }

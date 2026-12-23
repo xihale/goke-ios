@@ -178,33 +178,51 @@ actor BackgroundRefreshOrchestrator {
 
     // MARK: - Scheduling
 
-    /// Computes and submits the next smart `BGAppRefreshTaskRequest` (`app.goke.ios.refresh`)
-    /// aligned to class/exam/work-study/midnight boundaries with Low Power throttling & exponential backoff.
+    /// Computes and submits the next capability-gated `BGAppRefreshTaskRequest` (`app.goke.ios.refresh`),
+    /// or cancels pending requests when no active capability requires background wakeups.
     @discardableResult
     func scheduleNextRefresh(
         snapshot: AppSnapshot? = nil,
+        settings: AppSettings? = nil,
         now: Date = Date(),
         timeZone: TimeZone = .current
-    ) async -> BackgroundRefreshPlan {
+    ) async -> BackgroundRefreshPlan? {
         let resolvedSnapshot: AppSnapshot
         if let snapshot {
             resolvedSnapshot = snapshot
         } else {
             resolvedSnapshot = await repository.snapshot
         }
+        let resolvedSettings = settings ?? appGroup.readAppSettings(fallback: .default)
+        let capabilities = await resolveCapabilities(
+            snapshot: resolvedSnapshot,
+            settings: resolvedSettings,
+            now: now,
+            timeZone: timeZone
+        )
 
         let perf = GokePerformancePolicy.current()
         let isConstrained = perf.isLowPowerModeEnabled || perf.isThermallyThrottled
         let failures = consecutiveFailures()
 
-        let plan = BackgroundRefreshPlanner.nextRefreshDate(
-            snapshot: resolvedSnapshot,
-            now: now,
-            timeZone: timeZone,
-            policy: policy,
-            isLowPowerOrThrottled: isConstrained,
-            consecutiveFailures: failures
-        )
+        guard
+            let plan = BackgroundRefreshPlanner.nextRefreshDate(
+                snapshot: resolvedSnapshot,
+                now: now,
+                capabilities: capabilities,
+                timeZone: timeZone,
+                policy: policy,
+                isLowPowerOrThrottled: isConstrained,
+                consecutiveFailures: failures
+            )
+        else {
+            #if canImport(BackgroundTasks) && os(iOS)
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskIdentifier)
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.legacyRemindersTaskIdentifier)
+            #endif
+            lastSubmitDenied = false
+            return nil
+        }
 
         #if canImport(BackgroundTasks) && os(iOS)
             let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskIdentifier)
@@ -274,10 +292,10 @@ actor BackgroundRefreshOrchestrator {
 
     // MARK: - Task Handlers
 
-    /// Executes the smart background refresh pipeline:
-    /// loads fresh snapshot, updates Live Activity in-place (no `Activity.request()`),
-    /// reschedules rolling notifications, syncs widget snapshot with hash dedup + 24h budget guard,
-    /// and schedules the next snapshot-aware wake.
+    /// Executes the capability-gated background refresh pipeline:
+    /// loads fresh snapshot, updates active Live Activity in-place (no `Activity.request()`),
+    /// reschedules rolling notifications when reminders are enabled, syncs schedule widgets when installed,
+    /// checks post-exam grades when eligible, and schedules or cancels the next wake.
     func handleBackgroundRefresh() async -> Bool {
         do {
             if Task.isCancelled { return false }
@@ -285,30 +303,49 @@ actor BackgroundRefreshOrchestrator {
             let loaded = try await repository.load()
             let live = loaded.live()
             let settings = appGroup.readAppSettings(fallback: .default)
-
-            if Task.isCancelled { return false }
-            await liveActivityManager.sync(
-                snapshot: live,
-                allowStartNew: false
-            )
-
-            if Task.isCancelled { return false }
-            _ = await reminderScheduler.reschedule(
+            let now = Date()
+            let capabilities = await resolveCapabilities(
                 snapshot: live,
                 settings: settings,
-                force: false
+                now: now,
+                timeZone: .current
             )
+
+            guard capabilities.hasAnyActive else {
+                resetConsecutiveFailures()
+                _ = await scheduleNextRefresh(snapshot: live, settings: settings, now: now)
+                return true
+            }
 
             if Task.isCancelled { return false }
-            _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
-                snapshot: live,
-                settings: settings,
-                kinds: GokeWidgetKind.allScheduleKinds,
-                source: .background,
-                container: appGroup
-            )
+            if capabilities.hasActiveLiveActivity {
+                await liveActivityManager.sync(
+                    snapshot: live,
+                    allowStartNew: false
+                )
+            }
 
-            if !Task.isCancelled && settings.autoGradeCheckEnabled {
+            if Task.isCancelled { return false }
+            if capabilities.remindersEnabled {
+                _ = await reminderScheduler.reschedule(
+                    snapshot: live,
+                    settings: settings,
+                    force: false
+                )
+            }
+
+            if Task.isCancelled { return false }
+            if capabilities.needsWidgetMidnightRollover {
+                _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
+                    snapshot: live,
+                    settings: settings,
+                    kinds: GokeWidgetKind.allScheduleKinds,
+                    source: .background,
+                    container: appGroup
+                )
+            }
+
+            if !Task.isCancelled && capabilities.needsGradeCheck {
                 _ = await gradeCheckScheduler.checkIfDue(
                     snapshot: live,
                     settings: settings,
@@ -318,7 +355,7 @@ actor BackgroundRefreshOrchestrator {
 
             resetConsecutiveFailures()
             recordLastRefresh()
-            _ = await scheduleNextRefresh(snapshot: live)
+            _ = await scheduleNextRefresh(snapshot: live, settings: settings)
             return true
         } catch {
             incrementConsecutiveFailures()
@@ -466,6 +503,35 @@ actor BackgroundRefreshOrchestrator {
     #endif
 
     // MARK: - Helpers
+
+    private func resolveCapabilities(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        now: Date,
+        timeZone: TimeZone
+    ) async -> BackgroundRefreshCapabilities {
+        let hasActiveLiveActivity = await liveActivityManager.hasActiveActivity()
+        let remindersEnabled = settings.hasAnyReminderEnabled
+        let needsWidgetMidnightRollover = await WidgetReloadCoordinator.shared.hasActiveScheduleWidgets()
+        let needsGradeCheck: Bool
+        if settings.autoGradeCheckEnabled {
+            needsGradeCheck = await gradeCheckScheduler.hasEligiblePendingExams(
+                snapshot: snapshot,
+                settings: settings,
+                jxfwClient: jxfwClientProvider(),
+                now: now,
+                timeZone: timeZone
+            )
+        } else {
+            needsGradeCheck = false
+        }
+        return BackgroundRefreshCapabilities(
+            hasActiveLiveActivity: hasActiveLiveActivity,
+            remindersEnabled: remindersEnabled,
+            needsWidgetMidnightRollover: needsWidgetMidnightRollover,
+            needsGradeCheck: needsGradeCheck
+        )
+    }
 
     private func consecutiveFailures() -> Int {
         max(0, appGroup.userDefaults.integer(forKey: Self.consecutiveFailuresKey))

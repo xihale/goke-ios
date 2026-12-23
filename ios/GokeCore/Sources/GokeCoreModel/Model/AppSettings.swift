@@ -290,6 +290,10 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public static let defaultExamRemindMinutes: [Int] = [60, 1440]
     public static let defaultWorkStudyHourlyWage: Double = 23.7
 
+    public var hasAnyReminderEnabled: Bool {
+        remindCourse || remindExam || remindTask || remindEvent || dailyDigest
+    }
+
     public var effectiveCourseRemindMinutes: [Int] {
         let normalized = Reminders.normalize(
             primary: courseRemindMinutesList.isEmpty ? courseRemindMinutes : nil,
