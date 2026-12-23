@@ -555,7 +555,7 @@ actor EventKitBridge {
             )
 
             var links = loadLinks()
-            let linkedCourseCalendarIds = links.compactMap { key, link -> String? in
+            let linkedCourseCalendarIds: [String] = links.compactMap { key, link in
                 guard link.kind == .course || key.hasPrefix("course:"), !link.calendarIdentifier.isEmpty else {
                     return nil
                 }
