@@ -657,10 +657,10 @@ actor EventKitBridge {
             }
             for (key, link) in staleCourseLinks {
                 let tagCourseId = key.hasPrefix("course:") ? String(key.dropFirst("course:".count)) : key
-                let ek =
-                    ekById[link.ekEventIdentifier]
-                    ?? ekByTagCourseId[tagCourseId]
-                    ?? (link.ekEventIdentifier.isEmpty ? nil : eventStore.event(withIdentifier: link.ekEventIdentifier))
+                var ek = ekById[link.ekEventIdentifier] ?? ekByTagCourseId[tagCourseId]
+                if ek == nil, !link.ekEventIdentifier.isEmpty {
+                    ek = eventStore.event(withIdentifier: link.ekEventIdentifier)
+                }
                 if let ek, ek.calendar?.allowsContentModifications == true {
                     try? eventStore.remove(ek, span: .thisEvent, commit: false)
                     dirtyCalendar = true
