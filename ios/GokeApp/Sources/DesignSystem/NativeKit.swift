@@ -109,12 +109,17 @@ extension View {
         }
     }
 
-    /// Cancel / Save toolbar for editors. When `isDirty`, swipe-to-dismiss is blocked and Cancel asks
-    /// for confirmation before calling `onCancel`.
+    /// Cancel / Save toolbar for editors. When `isDirty` or `isSaving`, swipe-to-dismiss is blocked.
+    /// When `isDirty`, tapping cancel asks for confirmation before calling `onCancel`.
     func gokeEditorToolbar(
         title: String?,
         canSave: Bool,
         isDirty: Bool,
+        cancelLabel: String = "取消",
+        saveLabel: String = "保存",
+        isSaving: Bool = false,
+        discardTitle: String = "放弃未保存的更改？",
+        discardActionTitle: String = "放弃更改",
         onCancel: @escaping () -> Void,
         onSave: @escaping () -> Void
     ) -> some View {
@@ -123,6 +128,11 @@ extension View {
                 title: title,
                 canSave: canSave,
                 isDirty: isDirty,
+                cancelLabel: cancelLabel,
+                saveLabel: saveLabel,
+                isSaving: isSaving,
+                discardTitle: discardTitle,
+                discardActionTitle: discardActionTitle,
                 onCancel: onCancel,
                 onSave: onSave
             )
@@ -193,6 +203,11 @@ private struct GokeEditorToolbarModifier: ViewModifier {
     let title: String?
     let canSave: Bool
     let isDirty: Bool
+    let cancelLabel: String
+    let saveLabel: String
+    let isSaving: Bool
+    let discardTitle: String
+    let discardActionTitle: String
     let onCancel: () -> Void
     let onSave: () -> Void
 
@@ -200,25 +215,34 @@ private struct GokeEditorToolbarModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .interactiveDismissDisabled(isDirty)
+            .interactiveDismissDisabled(isDirty || isSaving)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
+                    Button(cancelLabel) {
                         if isDirty {
                             showsDiscardDialog = true
                         } else {
                             onCancel()
                         }
                     }
+                    .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: onSave)
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
+                    Button(action: onSave) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(saveLabel)
+                                .fontWeight(.semibold)
+                                .monospacedDigit()
+                        }
+                    }
+                    .disabled(!canSave || isSaving)
                 }
             }
-            .confirmationDialog("放弃未保存的更改？", isPresented: $showsDiscardDialog, titleVisibility: .visible) {
-                Button("放弃更改", role: .destructive, action: onCancel)
+            .confirmationDialog(discardTitle, isPresented: $showsDiscardDialog, titleVisibility: .visible) {
+                Button(discardActionTitle, role: .destructive, action: onCancel)
                 Button("继续编辑", role: .cancel) {}
             }
             .modifier(OptionalInlineTitle(title: title))

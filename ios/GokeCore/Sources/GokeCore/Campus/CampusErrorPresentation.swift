@@ -29,10 +29,14 @@ public enum CampusErrorPresentation {
             return isNetworkURLErrorCode(urlError.code)
         }
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain,
-            let code = URLError.Code(rawValue: nsError.code)
-        {
-            return isNetworkURLErrorCode(code)
+        if nsError.domain == NSURLErrorDomain {
+            #if canImport(FoundationNetworking)
+                if let code = URLError.Code(rawValue: nsError.code) {
+                    return isNetworkURLErrorCode(code)
+                }
+            #else
+                return isNetworkURLErrorCode(URLError.Code(rawValue: nsError.code))
+            #endif
         }
         return false
     }

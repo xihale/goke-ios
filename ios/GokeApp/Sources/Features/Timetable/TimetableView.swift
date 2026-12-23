@@ -219,10 +219,8 @@ private final class WeekLayoutCacheBox {
             baseKey = key
             layouts.removeAll(keepingCapacity: true)
         }
-        for (week, layout) in built {
-            if layouts[week]?.semesterId != layout.semesterId {
-                layouts[week] = layout
-            }
+        for (week, layout) in built where layouts[week]?.semesterId != layout.semesterId {
+            layouts[week] = layout
         }
         if layouts.count > 12 {
             layouts = layouts.filter { abs($0.key - selectedWeek) <= 4 }
@@ -270,10 +268,10 @@ struct TimetableView: View {
 
     @AppStorage("goke.timetable.showWeekend") private var showWeekend: Bool = true
     /// Local viewed timetable ID decoupled from global `currentSemester` (`nil` follows primary `currentSemester`).
-    @State private var viewedSemesterId: String? = nil
+    @State private var viewedSemesterId: String?
     /// `nil` follows the viewed semester's `clampedCurrentWeek` so Frame 1 renders directly on the real week
     /// with zero Week-1 initial layout or `.onChange` jump.
-    @State private var selectedWeekOverride: Int? = nil
+    @State private var selectedWeekOverride: Int?
     @State private var didRenderInitialFrame: Bool = false
     @State private var today: LocalDate = .today()
     @State private var pickerNonEmptyWeeks: Set<Int> = []
@@ -2276,10 +2274,12 @@ private struct TimetableWeekPageView: View {
     @ScaledMetric(relativeTo: .body) private var scaledBaseRow: CGFloat = 60
     @State private var isBoxSelectArmed: Bool = false
     @GestureState private var isTaskDragArmed: Bool = false
+    // swiftlint:disable:next implicit_optional_initialization
     @GestureState private var activeTaskDrag: DraggingTaskBlockState? = nil
     @GestureState private var isCourseDragArmed: Bool = false
+    // swiftlint:disable:next implicit_optional_initialization
     @GestureState private var activeCourseDrag: DraggingCourseBlockState? = nil
-    @State private var activeBoxSelect: BoxSelectState? = nil
+    @State private var activeBoxSelect: BoxSelectState?
     @State private var stackedClusterSlots: [TimetableSlotFrame]?
     @State private var pendingClusterAction: (() -> Void)?
     @State private var suppressNextTaskTapId: String?
@@ -3979,10 +3979,9 @@ private enum TimetableTextFitter {
         }
         #if canImport(UIKit)
             // Step 1: Try fitting cleanly on 1 line by stepping down up to 1.5pt (e.g. `劳动教育` on 42pt -> 10pt fits 1 line!).
-            for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5) {
-                if measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
-                    return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
-                }
+            for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5)
+            where measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
+                return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
             }
             // Step 2: Multi-line fitting — try baseSize down to 9.0pt without truncation or 1-char trailing orphan.
             for step in stride(from: baseSize, through: max(9.0, baseSize - 2.0), by: -0.5) {
@@ -4611,6 +4610,15 @@ private struct BoxSelectTimedTaskSheet: View {
     @State private var title: String = ""
     @State private var note: String = ""
 
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isDirty: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var durationMinutes: Int {
         max(15, min(720, (draft.endTime.totalSeconds - draft.startTime.totalSeconds) / 60))
     }
@@ -4648,20 +4656,14 @@ private struct BoxSelectTimedTaskSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建待办")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        createTimedTasks()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "新建待办",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { createTimedTasks() }
+            )
         }
     }
 
