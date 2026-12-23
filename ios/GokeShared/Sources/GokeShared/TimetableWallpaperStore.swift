@@ -71,10 +71,10 @@ public enum TimetableWallpaperStore {
 
                 let timestamp = max(1, Int64(Date().timeIntervalSince1970 * 1000))
                 let rootPath = container.rootURL.standardizedFileURL.path
-                cacheLock.lock()
-                appCache = CacheEntry(updatedAt: timestamp, rootPath: rootPath, image: appImage)
-                widgetCache = CacheEntry(updatedAt: timestamp, rootPath: rootPath, image: widgetImage)
-                cacheLock.unlock()
+                cacheLock.withLock {
+                    appCache = CacheEntry(updatedAt: timestamp, rootPath: rootPath, image: appImage)
+                    widgetCache = CacheEntry(updatedAt: timestamp, rootPath: rootPath, image: widgetImage)
+                }
                 return timestamp
             }.value
         #else

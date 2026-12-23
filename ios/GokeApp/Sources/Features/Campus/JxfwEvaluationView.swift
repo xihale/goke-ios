@@ -629,6 +629,8 @@ private struct JxfwEvaluationFormSheet: View {
     @State private var errorMessage: String?
     @State private var answers: [String: String] = [:]
     @State private var impressionScore: Int = 0
+    @State private var baselineAnswers: [String: String] = [:]
+    @State private var baselineImpressionScore: Int = 0
     @State private var comment: String = ""
     @State private var scoreReason: String = ""
     @State private var showResubmitConfirm: Bool = false
@@ -666,38 +668,29 @@ private struct JxfwEvaluationFormSheet: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .gokeRootScreen(background: .grouped)
-            .navigationTitle(item.courseName)
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { finish { onCancel() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSubmitting {
-                        ProgressView()
-                    } else {
-                        Button(item.evaluated ? "重新提交" : "提交") { submit() }
-                            .fontWeight(.semibold)
-                            .disabled(!canSubmit)
-                    }
+            .gokeEditorToolbar(
+                title: item.courseName,
+                canSave: canSubmit,
+                isDirty: isDirty,
+                saveLabel: item.evaluated ? "重新提交" : "提交",
+                isSaving: isSubmitting,
+                onCancel: { finish { onCancel() } },
+                onSave: { submit() }
+            )
+        }
+        .confirmationDialog(
+            "重新提交评价",
+            isPresented: $showResubmitConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("重新提交") {
+                if let form {
+                    Task { await performSubmit(form: form) }
                 }
             }
-            .confirmationDialog(
-                "重新提交评价",
-                isPresented: $showResubmitConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("重新提交") {
-                    if let form {
-                        Task { await performSubmit(form: form) }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将覆盖「\(item.courseName)」已有的评价，按当前选择重新提交")
-            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将覆盖「\(item.courseName)」已有的评价，按当前选择重新提交")
         }
         .tint(theme.accent)
         .task { await load() }
@@ -716,6 +709,14 @@ private struct JxfwEvaluationFormSheet: View {
 
     private var needsReason: Bool {
         EvalLogic.requiresScoreReason(item: item, score: currentScore)
+    }
+
+    private var isDirty: Bool {
+        guard form != nil else { return false }
+        return answers != baselineAnswers
+            || impressionScore != baselineImpressionScore
+            || !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !scoreReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var canSubmit: Bool {
@@ -874,9 +875,12 @@ private struct JxfwEvaluationFormSheet: View {
         defer { isLoading = false }
         do {
             let loaded = try await container.jxfwClient.loadEvaluationForm(item: item)
+            let presetAnswers = EvalLogic.buildPresetAnswers(form: loaded, preset: defaultPreset)
             form = loaded
-            answers = EvalLogic.buildPresetAnswers(form: loaded, preset: defaultPreset)
+            answers = presetAnswers
             impressionScore = defaultPreset.impressionDefault
+            baselineAnswers = presetAnswers
+            baselineImpressionScore = defaultPreset.impressionDefault
         } catch {
             errorMessage = CampusHelpers.jxfwErrorMessage(error)
             if CampusHelpers.isUnexpectedJxfwError(error) {

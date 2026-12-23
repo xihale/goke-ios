@@ -807,7 +807,7 @@ public struct GradesView: View {
 
     @State private var grades: [JxfwGrade] = []
     @State private var lastUpdatedMillis: Int64?
-    @State private var selectedTerm: String? = nil
+    @State private var selectedTerm: String?
     @State private var isSimulatorMode: Bool = false
     @State private var excludedCategories: Set<String> = []
     @State private var excludedKeys: Set<String> = []
