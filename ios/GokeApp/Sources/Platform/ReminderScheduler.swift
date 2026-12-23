@@ -417,7 +417,7 @@ actor ReminderScheduler {
         var candidates: [PlannedReminder] = []
 
         // 1. Course & Exam-Course reminders (multi-offset)
-        if (settings.remindCourse || settings.remindExam), let sem = live.currentSemester {
+        if settings.remindCourse || settings.remindExam, let sem = live.currentSemester {
             let occurrences = CourseExpander.occurrences(
                 semester: sem,
                 courses: live.courses,
@@ -606,7 +606,7 @@ actor ReminderScheduler {
                     // Show tasks anchor all reminders to show start (`blockStart`); skip redundant `due` (+2h) reminders.
                     if !(isShow && task.blockStart != nil),
                         let due = effDue,
-                        (task.dueHasTime || task.dueBeforeNextClass)
+                        task.dueHasTime || task.dueBeforeNextClass
                     {
                         let fireAt = due.addingMinutes(-lead)
                         if fireAt > now && fireAt <= horizonCutoff {

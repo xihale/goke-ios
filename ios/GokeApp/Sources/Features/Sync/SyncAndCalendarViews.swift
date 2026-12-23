@@ -139,8 +139,11 @@ public struct CalendarSyncView: View {
             await reloadEventKitState()
         }
         .gokeDetailScreen(title: "系统日历同步")
-        .alert("重置日历同步映射？", isPresented: $showResetLinksConfirm) {
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(
+            "重置日历同步映射？",
+            isPresented: $showResetLinksConfirm,
+            titleVisibility: .visible
+        ) {
             Button("重置映射", role: .destructive) {
                 Task {
                     await container.eventKitBridge.clearLinks()
@@ -148,6 +151,7 @@ public struct CalendarSyncView: View {
                     actions.showToast(message: "已清除本地日历同步映射")
                 }
             }
+            Button("取消", role: .cancel) {}
         } message: {
             Text("仅清除本地映射，不会删除工课或系统日历中的已有事件。")
         }

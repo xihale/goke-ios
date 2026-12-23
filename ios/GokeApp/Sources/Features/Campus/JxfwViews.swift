@@ -807,7 +807,7 @@ public struct GradesView: View {
 
     @State private var grades: [JxfwGrade] = []
     @State private var lastUpdatedMillis: Int64?
-    @State private var selectedTerm: String? = nil
+    @State private var selectedTerm: String?
     @State private var isSimulatorMode: Bool = false
     @State private var excludedCategories: Set<String> = []
     @State private var excludedKeys: Set<String> = []
@@ -3035,31 +3035,13 @@ public struct EmptyClassroomsView: View {
             }
 
             if !campusBuildings.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GokeSpacing.sm) {
-                        ForEach(campusBuildings, id: \.code) { building in
-                            let isSelected = building.code == selectedBuildingCode
-                            Button {
-                                selectedBuildingCode = building.code
-                            } label: {
-                                Text(building.name)
-                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, GokeSpacing.md)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected ? theme.accentContainer : theme.surfaceHighest,
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 2)
+                GokeInlineFilterStrip(
+                    items: campusBuildings.map { GokeInlineFilterItem(id: $0.code, title: $0.name) },
+                    selectedID: selectedBuildingCode
+                ) { buildingCode in
+                    selectedBuildingCode = buildingCode
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
 
             DatePicker(

@@ -826,12 +826,12 @@ struct GokeShrinkWrappingScrollView<Content: View>: View {
 struct GokeErrorBannerSection: View {
     let message: String
     var retryTitle: String = "重试"
-    var onRetry: (() -> Void)? = nil
+    var onRetry: (() -> Void)?
     var retryDisabled: Bool = false
-    var secondaryTitle: String? = nil
-    var onSecondaryAction: (() -> Void)? = nil
-    var diagnosticSource: String? = nil
-    var diagnosticDetail: String? = nil
+    var secondaryTitle: String?
+    var onSecondaryAction: (() -> Void)?
+    var diagnosticSource: String?
+    var diagnosticDetail: String?
 
     @Environment(\.gokeTheme) private var theme
     @State private var copiedDiagnostics: Bool = false

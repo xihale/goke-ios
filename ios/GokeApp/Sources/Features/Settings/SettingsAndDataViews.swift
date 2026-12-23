@@ -2125,7 +2125,7 @@ public struct ImportFileView: View {
 
                 if ext == "xlsx" || isZipMagic {
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    let existingSemester = container.liveSnapshot.currentSemester
+                    let existingSemester = semester
                     let targetSemester =
                         existingSemester
                         ?? Semester.autoCreatedForImport(
@@ -2770,7 +2770,7 @@ public struct TrashView: View {
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
 
-    @State private var selectedFilter: EntityType? = nil
+    @State private var selectedFilter: EntityType?
     @State private var searchText: String = ""
     @State private var showEmptyConfirm: Bool = false
     @State private var pendingPurgeRecord: Record?

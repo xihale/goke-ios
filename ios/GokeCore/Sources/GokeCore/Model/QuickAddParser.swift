@@ -308,10 +308,10 @@ public enum QuickAddParser {
     ) -> QuickAddResult {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         var priority = 0
-        var listName: String? = nil
+        var listName: String?
         var tags: [String] = []
         var tokens: [QuickToken] = []
-        var courseName: String? = nil
+        var courseName: String?
         var remindOffsets: [Int] = []
         var remindPersistent = false
 
@@ -419,9 +419,9 @@ public enum QuickAddParser {
             eat(group(m, 0, in: text), kind: .course)
         }
 
-        var date: LocalDate? = nil
-        var time: LocalTime? = nil
-        var repeatRule: Recurrence? = nil
+        var date: LocalDate?
+        var time: LocalTime?
+        var repeatRule: Recurrence?
         var impliedPm = false
         let today = now.date
         var scan = text
@@ -463,7 +463,7 @@ public enum QuickAddParser {
             _ pattern: String,
             onMatch: (NSTextCheckingResult, String) -> Void
         ) {
-            var matchedText: String? = nil
+            var matchedText: String?
             while let m = firstMatch(pattern, in: scan) {
                 let snapshot = scan
                 if let matchedText {
@@ -732,7 +732,7 @@ public enum QuickAddParser {
         }
 
         let hasTime = time != nil
-        var due: LocalDateTime? = nil
+        var due: LocalDateTime?
         if date != nil || time != nil || repeatRule != nil {
             let baseTime = time ?? .midnight
             let d: LocalDate
@@ -997,7 +997,7 @@ public enum QuickAddParser {
         ignoredTokens: Set<QuickToken> = []
     ) -> [QuickBatchItem] {
         var out: [QuickBatchItem] = []
-        var lastTop: Int? = nil
+        var lastTop: Int?
         for raw in input.components(separatedBy: .newlines) {
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             let indented = raw.hasPrefix(" ") || raw.hasPrefix("\t") || raw.hasPrefix("\u{3000}")

@@ -968,8 +968,7 @@ struct CalendarTimelineView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
-        .shadow(radius: 6)
+        .gokeGlassCard(cornerRadius: GokeRadius.card)
         .position(x: session.rootLocation.x, y: max(36, session.rootLocation.y - 28))
         .allowsHitTesting(false)
     }

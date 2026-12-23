@@ -14,9 +14,9 @@ struct SingleCourseEditView: View {
     let courseId: String
     let focusWeek: Int
     var embeddedInNavigationStack: Bool = false
-    var onCancel: (() -> Void)? = nil
-    var onComplete: (() -> Void)? = nil
-    var onManageAllSlots: ((String) -> Void)? = nil
+    var onCancel: (() -> Void)?
+    var onComplete: (() -> Void)?
+    var onManageAllSlots: ((String) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions

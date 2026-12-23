@@ -390,12 +390,7 @@ private struct TelemetryNoticeBanner: View {
         }
         .padding(GokeSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-        }
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+        .gokeGlassCard(cornerRadius: GokeRadius.md)
     }
 }
 
