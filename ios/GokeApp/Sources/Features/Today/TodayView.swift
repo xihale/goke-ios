@@ -1128,7 +1128,7 @@ struct TodayView: View {
             snapshot: container.liveSnapshot,
             now: now,
             manualDeferredKeys: settings.deferredExamKeys,
-            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
         ).nextExam
     }
 

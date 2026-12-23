@@ -2125,7 +2125,7 @@ public struct ImportFileView: View {
 
                 if ext == "xlsx" || isZipMagic {
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    let existingSemester = container.liveSnapshot.currentSemester
+                    let existingSemester = semester
                     let targetSemester =
                         existingSemester
                         ?? Semester.autoCreatedForImport(
