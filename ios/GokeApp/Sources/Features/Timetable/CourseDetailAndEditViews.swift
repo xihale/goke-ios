@@ -975,7 +975,7 @@ struct CourseEditView: View {
                     }
                 } header: {
                     Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                         .textCase(nil)
                 }
             }
@@ -2030,7 +2030,7 @@ struct EditTimetableView: View {
                 } label: {
                     HStack(spacing: GokeSpacing.sm) {
                         Image(systemName: "circle.fill")
-                            .font(.system(size: 10))
+                            .font(GokeTypography.caption)
                             .foregroundStyle(pair.foreground)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -2099,7 +2099,7 @@ struct EditTimetableView: View {
         return NavigationLink(value: GokeRoute.courseDetail(courseId: course.id)) {
             HStack(spacing: GokeSpacing.sm) {
                 Image(systemName: "circle.fill")
-                    .font(.system(size: 10))
+                    .font(GokeTypography.caption)
                     .foregroundStyle(pair.foreground)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -2484,7 +2484,7 @@ struct SemesterFormSheet: View {
                                             if accentColorIndex == idx {
                                                 Image(systemName: "checkmark")
                                                     .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(.white)
+                                                    .foregroundStyle(theme.onAccent)
                                             }
                                         }
                                         .frame(width: 26, height: 26)

@@ -1,5 +1,6 @@
 import Foundation
 import GokeCore
+import GokeShared
 import SwiftUI
 
 // MARK: - AgendaItem Helpers
@@ -165,14 +166,14 @@ enum GokeAgendaSwipeButtons {
                 systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
             )
         }
-        .tint(task.done ? Color.gray : Color.green)
+        .tint(task.done ? GokeTheme.native.muted : GokeTheme.native.success)
     }
 
     static func taskReschedule(onReschedule: @escaping () -> Void) -> some View {
         Button(action: onReschedule) {
             Label("改期", systemImage: "calendar.badge.clock")
         }
-        .tint(.orange)
+        .tint(GokeTheme.native.secondary)
     }
 
     static func taskDelete(onDelete: @escaping () -> Void) -> some View {
