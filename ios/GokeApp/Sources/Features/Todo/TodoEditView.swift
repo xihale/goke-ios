@@ -540,7 +540,6 @@ struct TodoEditView: View {
             NavigationStack {
                 editorContent
             }
-            .gokeSheet()
         } else {
             editorContent
                 .gokeHidesTabBar()
@@ -802,6 +801,7 @@ struct TodoEditView: View {
                     }
                 )
             )
+            .gokeSheet(detents: [.medium, .large])
         }
         .sheet(isPresented: $showCustomRepeatSheet) {
             TodoCustomRepeatSheet(
@@ -816,6 +816,7 @@ struct TodoEditView: View {
                     }
                 }
             )
+            .gokeSheet(detents: [.medium, .large])
         }
         .onAppear {
             loadInitialStateIfNeeded()
@@ -2967,7 +2968,6 @@ struct RescheduleTaskSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     private func presetRow(
@@ -3175,7 +3175,6 @@ private struct TodoMultiRemindSheet: View {
             }
         }
         .tint(theme.accent)
-        .gokeSheet(detents: [.medium, .large])
     }
 }
 
@@ -3308,6 +3307,5 @@ private struct TodoCustomRepeatSheet: View {
             }
         }
         .tint(theme.accent)
-        .gokeSheet(detents: [.medium, .large])
     }
 }

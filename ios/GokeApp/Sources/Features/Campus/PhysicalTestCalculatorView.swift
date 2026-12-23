@@ -35,11 +35,7 @@ public struct PhysicalTestHubView: View {
                 PhysicalTestCalculatorView()
             }
         }
-        .navigationTitle("体测成绩")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "体测成绩")
     }
 }
 

@@ -495,14 +495,12 @@ struct TodoView: View {
                     }
                     .accessibilityLabel("切换待办清单")
                 }
-                // Same affordance as `gokeAddToolbarItem`, hidden while multi-selecting.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        router.presentQuickAdd(defaultListId: activeListIdForQuickAdd)
-                    } label: {
-                        Label("快速添加", systemImage: "plus")
-                    }
-                    .accessibilityLabel("快速添加待办")
+                // Hidden while multi-selecting.
+                GokeAddToolbarItem(
+                    label: "快速添加",
+                    accessibilityLabel: "快速添加待办"
+                ) {
+                    router.presentQuickAdd(defaultListId: activeListIdForQuickAdd)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     moreMenu(listCount: live.lists.count, listsById: listsById)
@@ -565,6 +563,7 @@ struct TodoView: View {
                 RescheduleTaskSheet(taskIds: req.taskIds) {
                     exitSelectionMode()
                 }
+                .gokeSheet(detents: [.medium, .large])
             }
         }
         .onChange(of: scenePhase) { _, phase in
