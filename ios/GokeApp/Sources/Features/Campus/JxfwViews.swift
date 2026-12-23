@@ -2056,6 +2056,7 @@ public struct PhysicalTestView: View {
     @State private var isLoading: Bool = false
     @State private var isFetchingCaptcha: Bool = false
     @State private var bannerError: MappedGokeError?
+    @State private var showCleartextConsentAlert: Bool = false
 
     public init() {}
 
@@ -2159,6 +2160,14 @@ public struct PhysicalTestView: View {
                 await loadCaptcha()
             }
         }
+        .alert("确认使用明文 HTTP 登录？", isPresented: $showCleartextConsentAlert) {
+            Button("继续登录") {
+                Task { await loginAndFetchReports(allowCleartextLogin: true) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("学校体测平台（tzcs.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输体测密码及会话 Cookie。请仅在校园网或可信网络下继续。")
+        }
     }
 
     private var tzcsLoginSection: some View {
@@ -2233,7 +2242,11 @@ public struct PhysicalTestView: View {
 
             Section {
                 Button {
-                    Task { await loginAndFetchReports() }
+                    if container.tzcsClient.requiresCleartextLogin {
+                        showCleartextConsentAlert = true
+                    } else {
+                        Task { await loginAndFetchReports(allowCleartextLogin: false) }
+                    }
                 } label: {
                     HStack(spacing: 8) {
                         if isLoading {
@@ -2537,7 +2550,7 @@ public struct PhysicalTestView: View {
         }
     }
 
-    private func loginAndFetchReports() async {
+    private func loginAndFetchReports(allowCleartextLogin: Bool = false) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = vercode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty, !code.isEmpty else { return }
@@ -2547,7 +2560,12 @@ public struct PhysicalTestView: View {
         defer { isLoading = false }
 
         do {
-            try await container.tzcsClient.login(username: user, password: password, vercode: code)
+            try await container.tzcsClient.login(
+                username: user,
+                password: password,
+                vercode: code,
+                allowCleartextLogin: allowCleartextLogin
+            )
             try? await container.keychain.set(user, for: .jxfwAccount)
             try? await container.keychain.set(password, for: .tzcsPassword)
             let exportedCookies = await container.tzcsClient.exportCookies()

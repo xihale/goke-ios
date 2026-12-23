@@ -523,7 +523,13 @@
             }
 
             do {
-                try await container.tzcsClient.login(username: user, password: password, vercode: vercode)
+                let allowCleartextLogin = (json["allowCleartextLogin"] as? Bool) ?? false
+                try await container.tzcsClient.login(
+                    username: user,
+                    password: password,
+                    vercode: vercode,
+                    allowCleartextLogin: allowCleartextLogin
+                )
                 try? await container.keychain.set(user, for: .jxfwAccount)
                 try? await container.keychain.set(password, for: .tzcsPassword)
                 let exportedCookies = await container.tzcsClient.exportCookies()
