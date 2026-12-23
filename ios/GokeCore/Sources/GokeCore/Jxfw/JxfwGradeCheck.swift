@@ -413,6 +413,44 @@ public enum ExamSchedule {
 public enum JxfwGradeCheck: Sendable {
     public static let defaultDelayDays: Int = 7
     public static let defaultMaxAgeDays: Int = 90
+    public static let baseFailureBackoffMillis: Int64 = 15 * 60 * 1000
+    public static let maxFailureBackoffMillis: Int64 = 6 * 60 * 60 * 1000
+
+    /// Whether a `JxfwErrorKind` should trigger exponential failure backoff rather than full-interval suppression.
+    public static func isRetryableFailureKind(_ kind: JxfwErrorKind) -> Bool {
+        switch kind {
+        case .network, .protocolError, .other:
+            return true
+        case .captcha, .sms, .blocked, .credentials, .session, .unsupported:
+            return false
+        }
+    }
+
+    /// Computes bounded exponential backoff duration (15m -> 30m -> 1h -> 2h -> 4h -> 6h cap) in milliseconds.
+    public static func failureBackoffMillis(consecutiveFailures: Int) -> Int64 {
+        guard consecutiveFailures > 0 else { return 0 }
+        let shift = min(consecutiveFailures - 1, 20)
+        let scaled = baseFailureBackoffMillis.multipliedReportingOverflow(by: Int64(1) << shift)
+        if scaled.overflow {
+            return maxFailureBackoffMillis
+        }
+        return min(scaled.partialValue, maxFailureBackoffMillis)
+    }
+
+    /// Computes the epoch millisecond timestamp until which automatic grade checks should wait after a failure.
+    public static func nextFailureRetryAtMillis(nowMillis: Int64, consecutiveFailures: Int) -> Int64 {
+        nowMillis + failureBackoffMillis(consecutiveFailures: consecutiveFailures)
+    }
+
+    /// Returns `true` when an automatic grade check should be throttled due to an active failure backoff window.
+    public static func isInFailureBackoff(
+        nowMillis: Int64,
+        retryAfterMillis: Int64?,
+        force: Bool = false
+    ) -> Bool {
+        guard !force, let retryAfterMillis, retryAfterMillis > 0 else { return false }
+        return nowMillis < retryAfterMillis
+    }
 
     private static let jxfwExamPrefixes = ["jxfw-exam/", "jxfw-course-exam/"]
 

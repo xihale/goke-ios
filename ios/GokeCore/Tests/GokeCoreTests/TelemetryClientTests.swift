@@ -139,4 +139,107 @@ struct TelemetryClientTests {
         #expect(decoded.telemetryNoticeSeen == false)
         #expect(decoded.lastTelemetryPingDay == "")
     }
+
+    @Test("maybePingDaily enforces failure cooldown on transport errors and resumes after cooldown expires")
+    func maybePingDailyBacksOffAfterTransportError() async {
+        actor AttemptState {
+            var shouldFail = true
+            func nextResult(for req: HTTPRequest) throws -> HTTPResponse {
+                if shouldFail {
+                    throw URLError(.notConnectedToInternet)
+                }
+                return HTTPResponse(statusCode: 200, url: req.url, body: Data(#"{"ok":true}"#.utf8))
+            }
+            func setShouldFail(_ value: Bool) {
+                shouldFail = value
+            }
+        }
+
+        let state = AttemptState()
+        let transport = MockTelemetryTransport { req in
+            try await state.nextResult(for: req)
+        }
+        let cooldownMillis: Int64 = 30 * 60 * 1000
+        let client = TelemetryClient(
+            environment: TelemetryEnvironment(
+                platform: "ios", channel: "direct", version: "0.0.1-beta.8", os: "iOS 18.2"),
+            transport: transport,
+            failureCooldownMillis: cooldownMillis
+        )
+        let t0: Int64 = 1_797_350_400_000  // 2026-12-16 00:00:00 CST
+
+        // First attempt fails with transport error
+        let r1 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: t0)
+        #expect(r1 == nil)
+        #expect(await transport.recordedRequests().count == 1)
+
+        // Repeated resumes during cooldown window are suppressed without network requests
+        await state.setShouldFail(false)
+        let r2 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: t0 + 60_000)
+        #expect(r2 == nil)
+        let r3 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: t0 + cooldownMillis - 1)
+        #expect(r3 == nil)
+        #expect(await transport.recordedRequests().count == 1)
+
+        // Once cooldown expires, next call retries and succeeds
+        let r4 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: t0 + cooldownMillis)
+        #expect(r4 == "2026-12-16")
+        #expect(await transport.recordedRequests().count == 2)
+
+        // Subsequent call same day is deduplicated
+        let r5 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: t0 + cooldownMillis + 1000)
+        #expect(r5 == nil)
+        #expect(await transport.recordedRequests().count == 2)
+    }
+
+    @Test("maybePingDaily enforces cooldown on non-2xx response and resumes when CST day rolls over")
+    func maybePingDailyBacksOffAfterNon2xxAndResumesOnDayRollover() async {
+        actor StatusState {
+            var statusCode = 503
+            func currentStatus() -> Int { statusCode }
+            func setStatus(_ code: Int) { statusCode = code }
+        }
+
+        let state = StatusState()
+        let transport = MockTelemetryTransport { req in
+            let code = await state.currentStatus()
+            return HTTPResponse(statusCode: code, url: req.url, body: Data())
+        }
+        let cooldownMillis: Int64 = 30 * 60 * 1000
+        let client = TelemetryClient(
+            environment: TelemetryEnvironment(
+                platform: "ios", channel: "direct", version: "0.0.1-beta.8", os: "iOS 18.2"),
+            transport: transport,
+            failureCooldownMillis: cooldownMillis
+        )
+
+        // 2026-12-16 23:50:00 CST (10 minutes before CST midnight)
+        let midnightNextDay: Int64 = 1_797_350_400_000 + 24 * 60 * 60 * 1000  // 2026-12-17 00:00:00 CST
+        let beforeMidnight = midnightNextDay - 10 * 60 * 1000
+
+        // Non-2xx failure records cooldown
+        let r1 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: beforeMidnight)
+        #expect(r1 == nil)
+        #expect(await transport.recordedRequests().count == 1)
+
+        // Still same CST day and within cooldown -> suppressed
+        await state.setStatus(200)
+        let r2 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "",
+            nowMillis: beforeMidnight + 5 * 60 * 1000)
+        #expect(r2 == nil)
+        #expect(await transport.recordedRequests().count == 1)
+
+        // CST day rolls over (only 10m elapsed, < 30m cooldown) -> resumes immediately
+        let r3 = await client.maybePingDaily(
+            telemetryEnabled: true, telemetryNoticeSeen: true, lastPingDay: "", nowMillis: midnightNextDay)
+        #expect(r3 == "2026-12-17")
+        #expect(await transport.recordedRequests().count == 2)
+    }
 }

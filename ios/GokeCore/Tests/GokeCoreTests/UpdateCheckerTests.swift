@@ -266,4 +266,179 @@ struct UpdateCheckerTests {
         )
         #expect(legacy?.releaseURL == "https://github.com/xihale/goke/releases/tag/ios-v0.0.1-beta.7")
     }
+
+    @Test("Update failure backoff scales exponentially, caps at 6h, and allows manual bypass")
+    func updateFailureBackoffAndManualBypass() {
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 0) == 0)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 1) == 30 * 60)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 2) == 60 * 60)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 3) == 120 * 60)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 4) == 240 * 60)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 5) == 360 * 60)
+        #expect(UpdateChecker.failureBackoffSeconds(consecutiveFailures: 20) == 360 * 60)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let retryAfter = UpdateChecker.nextFailureRetryAt(now: now, consecutiveFailures: 1)
+        #expect(retryAfter == now.timeIntervalSince1970 + 30 * 60)
+
+        // Automatic launch check is throttled during backoff
+        #expect(
+            UpdateChecker.isInFailureBackoff(
+                now: now.addingTimeInterval(60),
+                retryAfter: retryAfter,
+                isManual: false
+            ))
+        // Manual check bypasses failure backoff
+        #expect(
+            !UpdateChecker.isInFailureBackoff(
+                now: now.addingTimeInterval(60),
+                retryAfter: retryAfter,
+                isManual: true
+            ))
+        // Automatic check resumes once backoff expires
+        #expect(
+            !UpdateChecker.isInFailureBackoff(
+                now: now.addingTimeInterval(30 * 60),
+                retryAfter: retryAfter,
+                isManual: false
+            ))
+    }
+
+    @Test("fetchLatestIOSRelease sends If-None-Match on repeat checks and treats HTTP 304 as up-to-date")
+    func conditionalETagCachingAnd304Handling() async throws {
+        actor MockUpdateTransport: HTTPTransport {
+            private(set) var requests: [HTTPRequest] = []
+            let handler: @Sendable (HTTPRequest) async throws -> HTTPResponse
+
+            init(handler: @escaping @Sendable (HTTPRequest) async throws -> HTTPResponse) {
+                self.handler = handler
+            }
+
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                requests.append(request)
+                return try await handler(request)
+            }
+
+            func recordedRequests() -> [HTTPRequest] { requests }
+        }
+
+        let sourceJSON = """
+            {
+              "apps": [
+                {
+                  "versions": [
+                    {
+                      "version": "0.0.1",
+                      "downloadURL": "https://github.com/xihale/goke-ios/releases/download/ios-v0.0.1-beta.8/app.goke.ios.ipa",
+                      "size": 7111388
+                    }
+                  ]
+                }
+              ]
+            }
+            """
+        let transport = MockUpdateTransport { req in
+            if req.firstHeader("If-None-Match") == "\"etag-v8\"" {
+                return HTTPResponse(
+                    statusCode: 304,
+                    url: req.url,
+                    headers: [HTTPHeader(name: "ETag", value: "\"etag-v8\"")],
+                    body: Data()
+                )
+            }
+            return HTTPResponse(
+                statusCode: 200,
+                url: req.url,
+                headers: [HTTPHeader(name: "ETag", value: "\"etag-v8\"")],
+                body: Data(sourceJSON.utf8)
+            )
+        }
+
+        // First check: no If-None-Match, receives 200 and stores ETag
+        let first = try await UpdateChecker.fetchLatestIOSRelease(
+            currentVersion: "0.0.1-beta.8",
+            sourceETag: nil,
+            githubETag: nil,
+            transport: transport
+        )
+        #expect(first.update == nil)
+        #expect(first.sourceETag == "\"etag-v8\"")
+        #expect(first.wasNotModified == false)
+
+        // Second check: sends If-None-Match and handles 304 Not Modified as up-to-date
+        let second = try await UpdateChecker.fetchLatestIOSRelease(
+            currentVersion: "0.0.1-beta.8",
+            sourceETag: first.sourceETag,
+            githubETag: nil,
+            transport: transport
+        )
+        #expect(second.update == nil)
+        #expect(second.sourceETag == "\"etag-v8\"")
+        #expect(second.wasNotModified == true)
+
+        let requests = await transport.recordedRequests()
+        #expect(requests.count == 2)
+        #expect(requests[0].firstHeader("If-None-Match") == nil)
+        #expect(requests[1].firstHeader("If-None-Match") == "\"etag-v8\"")
+    }
+
+    @Test("fetchLatestIOSRelease skips GitHub fallback on offline errors but falls back on mirror outage")
+    func skipsGitHubFallbackWhenOffline() async throws {
+        actor MockUpdateTransport: HTTPTransport {
+            private(set) var requests: [HTTPRequest] = []
+            let handler: @Sendable (HTTPRequest) async throws -> HTTPResponse
+
+            init(handler: @escaping @Sendable (HTTPRequest) async throws -> HTTPResponse) {
+                self.handler = handler
+            }
+
+            func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+                requests.append(request)
+                return try await handler(request)
+            }
+
+            func recordedRequests() -> [HTTPRequest] { requests }
+        }
+
+        // Offline error on mirror -> should NOT call GitHub Releases API
+        let offlineTransport = MockUpdateTransport { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        await #expect(throws: URLError.self) {
+            _ = try await UpdateChecker.fetchLatestIOSRelease(
+                currentVersion: "0.0.1-beta.8",
+                transport: offlineTransport
+            )
+        }
+        let offlineRequests = await offlineTransport.recordedRequests()
+        #expect(offlineRequests.count == 1)
+        #expect(offlineRequests[0].url.absoluteString == UpdateChecker.defaultSourceJSONURL)
+
+        // Non-offline mirror error (HTTP 503) -> falls back to GitHub Releases API
+        let fallbackTransport = MockUpdateTransport { req in
+            if req.url.absoluteString == UpdateChecker.defaultSourceJSONURL {
+                return HTTPResponse(statusCode: 503, url: req.url, body: Data())
+            }
+            return HTTPResponse(
+                statusCode: 304,
+                url: req.url,
+                headers: [HTTPHeader(name: "ETag", value: "\"gh-etag-1\"")],
+                body: Data()
+            )
+        }
+        let fallbackResult = try await UpdateChecker.fetchLatestIOSRelease(
+            currentVersion: "0.0.1-beta.8",
+            githubETag: "\"gh-etag-1\"",
+            transport: fallbackTransport
+        )
+        #expect(fallbackResult.update == nil)
+        #expect(fallbackResult.wasNotModified == true)
+        #expect(fallbackResult.githubETag == "\"gh-etag-1\"")
+
+        let fallbackRequests = await fallbackTransport.recordedRequests()
+        #expect(fallbackRequests.count == 2)
+        #expect(fallbackRequests[0].url.absoluteString == UpdateChecker.defaultSourceJSONURL)
+        #expect(fallbackRequests[1].url.absoluteString == UpdateChecker.githubReleasesAPIURLString)
+        #expect(fallbackRequests[1].firstHeader("If-None-Match") == "\"gh-etag-1\"")
+    }
 }

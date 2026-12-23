@@ -71,6 +71,16 @@ actor BackgroundRefreshOrchestrator {
     #endif
 
     private var lastSubmitDenied: Bool = false
+    private var cachedJxfwClient: (any JxfwAdapterClient)?
+
+    private func resolvedJxfwClient() -> any JxfwAdapterClient {
+        if let cachedJxfwClient {
+            return cachedJxfwClient
+        }
+        let client = jxfwClientProvider()
+        cachedJxfwClient = client
+        return client
+    }
 
     /// Whether the most recent `BGTaskScheduler.submit` was rejected with `.notPermitted` / `.unavailable`.
     var isLastSubmissionDenied: Bool {
@@ -349,7 +359,7 @@ actor BackgroundRefreshOrchestrator {
                 _ = await gradeCheckScheduler.checkIfDue(
                     snapshot: live,
                     settings: settings,
-                    jxfwClient: jxfwClientProvider()
+                    jxfwClient: resolvedJxfwClient()
                 )
             }
 
@@ -380,7 +390,7 @@ actor BackgroundRefreshOrchestrator {
         return await gradeCheckScheduler.checkIfDue(
             snapshot: snapshot,
             settings: settings,
-            jxfwClient: jxfwClient ?? jxfwClientProvider()
+            jxfwClient: jxfwClient ?? resolvedJxfwClient()
         )
     }
 

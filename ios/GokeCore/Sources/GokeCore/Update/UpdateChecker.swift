@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 /// Parsed Semantic Version 2.0 identifier supporting optional `ios-v` / `v` prefixes,
 /// pre-release segments (e.g. `0.0.1-beta.10`), and local build/git-describe suffixes.
@@ -183,6 +186,187 @@ public enum UpdateChecker: Sendable {
     public static let defaultSourceJSONURL = "https://goke.xeed.ink/altstore.json"
     public static var defaultSideStoreSourceJSONURL: String { defaultSourceJSONURL }
     public static let iosTagPrefix = "ios-v"
+    public static let baseFailureBackoffSeconds: TimeInterval = 30 * 60
+    public static let maxFailureBackoffSeconds: TimeInterval = 6 * 60 * 60
+
+    /// Outcome of a conditional HTTP GET request using `If-None-Match` / `ETag`.
+    public enum ConditionalFetchResult: Sendable, Equatable {
+        case modified(data: Data, etag: String?)
+        case notModified(etag: String?)
+    }
+
+    /// Result of fetching the latest iOS update manifest across mirror and optional GitHub fallback.
+    public struct UpdateFetchResult: Sendable, Equatable {
+        public let update: AppUpdateInfo?
+        public let sourceETag: String?
+        public let githubETag: String?
+        public let wasNotModified: Bool
+
+        public init(
+            update: AppUpdateInfo?,
+            sourceETag: String?,
+            githubETag: String?,
+            wasNotModified: Bool = false
+        ) {
+            self.update = update
+            self.sourceETag = sourceETag
+            self.githubETag = githubETag
+            self.wasNotModified = wasNotModified
+        }
+    }
+
+    /// Returns `true` when `error` indicates the device is offline or lacks network connectivity,
+    /// so falling back to a secondary host would waste battery without succeeding.
+    public static func isOfflineConnectivityError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet,
+            .networkConnectionLost,
+            .dataNotAllowed,
+            .internationalRoamingOff,
+            .callIsActive:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Computes bounded exponential backoff duration (30m -> 1h -> 2h -> 4h -> 6h cap) in seconds.
+    public static func failureBackoffSeconds(consecutiveFailures: Int) -> TimeInterval {
+        guard consecutiveFailures > 0 else { return 0 }
+        let shift = min(consecutiveFailures - 1, 20)
+        let multiplier = Double(Int64(1) << shift)
+        return min(baseFailureBackoffSeconds * multiplier, maxFailureBackoffSeconds)
+    }
+
+    /// Computes the epoch-seconds timestamp until which automatic launch checks should back off.
+    public static func nextFailureRetryAt(now: Date, consecutiveFailures: Int) -> TimeInterval {
+        now.timeIntervalSince1970 + failureBackoffSeconds(consecutiveFailures: consecutiveFailures)
+    }
+
+    /// Returns `true` when an automatic update check should be skipped due to an active failure backoff window.
+    public static func isInFailureBackoff(
+        now: Date,
+        retryAfter: TimeInterval,
+        isManual: Bool = false
+    ) -> Bool {
+        guard !isManual, retryAfter > 0 else { return false }
+        return now.timeIntervalSince1970 < retryAfter
+    }
+
+    /// Performs a conditional HTTP GET request using `HTTPTransport`, sending `If-None-Match` when `etag` is present
+    /// and treating HTTP `304 Not Modified` as `.notModified`.
+    public static func fetchConditionalData(
+        from urlString: String,
+        accept: String,
+        userAgent: String,
+        timeout: TimeInterval,
+        etag: String? = nil,
+        transport: any HTTPTransport
+    ) async throws -> ConditionalFetchResult {
+        guard let url = URL(string: urlString) else {
+            throw URLError(.badURL)
+        }
+        var headers: [String: String] = [
+            "Accept": accept,
+            "User-Agent": userAgent,
+        ]
+        if let trimmedETag = etag?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedETag.isEmpty {
+            headers["If-None-Match"] = trimmedETag
+        }
+
+        let request = HTTPRequest(
+            method: "GET",
+            url: url,
+            headerMap: headers,
+            body: nil,
+            followRedirects: true,
+            timeoutInterval: timeout
+        )
+        let response = try await transport.send(request)
+        let responseETag = response.firstHeader("ETag")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedETag = (responseETag?.isEmpty == false) ? responseETag : etag
+
+        if response.statusCode == 304 {
+            return .notModified(etag: resolvedETag)
+        }
+        guard (200...299).contains(response.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return .modified(data: response.body, etag: resolvedETag)
+    }
+
+    /// Fetches the latest iOS release preferring the AltStore mirror with `ETag`/`If-None-Match` caching.
+    /// Skips the GitHub Releases API fallback when the mirror fails with an offline connectivity error.
+    public static func fetchLatestIOSRelease(
+        currentVersion: String,
+        sourceETag: String? = nil,
+        githubETag: String? = nil,
+        transport: any HTTPTransport
+    ) async throws -> UpdateFetchResult {
+        do {
+            let sourceResult = try await fetchConditionalData(
+                from: defaultSourceJSONURL,
+                accept: "application/json",
+                userAgent: "goke-ios/\(currentVersion)",
+                timeout: 10,
+                etag: sourceETag,
+                transport: transport
+            )
+            switch sourceResult {
+            case .notModified(let updatedETag):
+                return UpdateFetchResult(
+                    update: nil,
+                    sourceETag: updatedETag,
+                    githubETag: githubETag,
+                    wasNotModified: true
+                )
+            case .modified(let sourceData, let updatedETag):
+                let update = try selectLatestIOSRelease(
+                    fromAltStoreSourceData: sourceData,
+                    currentVersion: currentVersion
+                )
+                return UpdateFetchResult(
+                    update: update,
+                    sourceETag: updatedETag,
+                    githubETag: githubETag,
+                    wasNotModified: false
+                )
+            }
+        } catch {
+            if isOfflineConnectivityError(error) {
+                throw error
+            }
+            let githubResult = try await fetchConditionalData(
+                from: githubReleasesAPIURLString,
+                accept: "application/vnd.github+json",
+                userAgent: "goke-ios/\(currentVersion)",
+                timeout: 15,
+                etag: githubETag,
+                transport: transport
+            )
+            switch githubResult {
+            case .notModified(let updatedETag):
+                return UpdateFetchResult(
+                    update: nil,
+                    sourceETag: sourceETag,
+                    githubETag: updatedETag,
+                    wasNotModified: true
+                )
+            case .modified(let releasesData, let updatedETag):
+                let update = try selectLatestIOSRelease(
+                    from: releasesData,
+                    currentVersion: currentVersion
+                )
+                return UpdateFetchResult(
+                    update: update,
+                    sourceETag: sourceETag,
+                    githubETag: updatedETag,
+                    wasNotModified: false
+                )
+            }
+        }
+    }
 
     /// RFC 3986 unreserved characters safe in a single query parameter value without encoding.
     private static let queryValueAllowed: CharacterSet = {
