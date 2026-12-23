@@ -2493,23 +2493,32 @@ struct MorningTidySheet: View {
 
     init() {}
 
-    private func overdueTasks(live: AppSnapshot, now: LocalDateTime) -> [GokeTask] {
-        let sections = TaskLogic.timeline(live.tasks, now: now) { task in
-            TaskLogic.effectiveDue(
-                task: task,
-                semester: live.currentSemester,
-                courses: live.courses,
-                exceptions: live.exceptions,
-                now: now
-            )
+    private func overdueSnapshot(
+        live: AppSnapshot,
+        now: LocalDateTime
+    ) -> (tasks: [GokeTask], effectiveDueByTaskId: [String: LocalDateTime]) {
+        let topLevelTasks = TaskLogic.topLevel(live.tasks)
+        let courseIndex = live.currentSemester.map {
+            CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
         }
-        return sections.first(where: { $0.bucket == .OVERDUE })?.tasks ?? []
+        var effectiveDueByTaskId: [String: LocalDateTime] = [:]
+        effectiveDueByTaskId.reserveCapacity(topLevelTasks.count)
+        for task in topLevelTasks {
+            if let due = TaskLogic.effectiveDue(task: task, index: courseIndex, now: now) {
+                effectiveDueByTaskId[task.id] = due
+            }
+        }
+        let sections = TaskLogic.timeline(live.tasks, now: now) { effectiveDueByTaskId[$0.id] }
+        let overdue = sections.first(where: { $0.bucket == .OVERDUE })?.tasks ?? []
+        return (overdue, effectiveDueByTaskId)
     }
 
     var body: some View {
         let now = LocalDateTime.now()
         let live = container.liveSnapshot
-        let overdue = overdueTasks(live: live, now: now)
+        let overdueData = overdueSnapshot(live: live, now: now)
+        let overdue = overdueData.tasks
+        let effectiveDueByTaskId = overdueData.effectiveDueByTaskId
 
         NavigationStack {
             Group {
@@ -2545,7 +2554,7 @@ struct MorningTidySheet: View {
 
                         Section {
                             ForEach(overdue, id: \.id) { task in
-                                tidyTaskRow(task, live: live, now: now)
+                                tidyTaskRow(task, effDue: effectiveDueByTaskId[task.id], now: now)
                             }
                         }
                     }
@@ -2580,14 +2589,7 @@ struct MorningTidySheet: View {
         .gokeSheet(detents: [.medium, .large])
     }
 
-    private func tidyTaskRow(_ task: GokeTask, live: AppSnapshot, now: LocalDateTime) -> some View {
-        let effDue = TaskLogic.effectiveDue(
-            task: task,
-            semester: live.currentSemester,
-            courses: live.courses,
-            exceptions: live.exceptions,
-            now: now
-        )
+    private func tidyTaskRow(_ task: GokeTask, effDue: LocalDateTime?, now: LocalDateTime) -> some View {
         let disabled = handledIds.contains(task.id)
         return VStack(alignment: .leading, spacing: 8) {
             Button {
