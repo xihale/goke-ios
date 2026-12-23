@@ -833,21 +833,22 @@ struct TimetableView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Text("第 \(selectedWeek) 周")
-                                .font(.system(size: 20, weight: .bold))
+                                .font(GokeTypography.titleLarge.weight(.bold))
                                 .foregroundStyle(theme.ink)
                                 .monospacedDigit()
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(GokeTypography.labelSmall.weight(.semibold))
                                 .foregroundStyle(theme.muted)
                         }
                         if !navigationSubtitleText.isEmpty {
                             Text(navigationSubtitleText)
-                                .font(.system(size: 11, weight: .regular))
+                                .font(GokeTypography.caption)
                                 .foregroundStyle(theme.muted)
                                 .monospacedDigit()
                                 .lineLimit(1)
                         }
                     }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .fixedSize(horizontal: true, vertical: false)
                 }
                 .accessibilityLabel("第 \(selectedWeek) 周，\(navigationSubtitleText)")
@@ -1498,7 +1499,7 @@ struct TimetableView: View {
                                     .background(
                                         Capsule().fill(isSelected ? theme.accent : theme.outlineVariant.opacity(0.28))
                                     )
-                                    .foregroundStyle(isSelected ? Color.white : theme.ink)
+                                    .foregroundStyle(isSelected ? theme.onAccent : theme.ink)
                             }
                             .buttonStyle(.plain)
                         }
@@ -1518,7 +1519,7 @@ struct TimetableView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(theme.secondary)
                         Text("发现 \(session.conflicts.count) 处冲突：第 \(current.week) 周与「\(current.existingName)」重叠（点按跳转）")
                             .font(.caption)
                             .foregroundStyle(theme.ink)
@@ -1532,7 +1533,7 @@ struct TimetableView: View {
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                            .fill(Color.orange.opacity(0.14))
+                            .fill(theme.secondaryContainer)
                     )
                 }
                 .buttonStyle(.plain)
@@ -4219,7 +4220,7 @@ private struct CourseQuickPreviewSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "circle.fill")
-                            .font(.system(size: 10))
+                            .font(GokeTypography.caption)
                             .foregroundStyle(pair.foreground)
                             .baselineOffset(2)
 
@@ -4950,7 +4951,7 @@ private struct ReschedulePickConfirmSheet: View {
                         }
                     } header: {
                         Label("与已有课程时间冲突", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                             .textCase(nil)
                     }
                 }
@@ -5067,19 +5068,20 @@ private struct CourseStickyNoteTab: View {
     var body: some View {
         HStack(spacing: 1.5) {
             Image(systemName: "note.text")
-                .font(.system(size: 8, weight: .bold))
+                .font(.caption2.weight(.bold))
             Text("\(count)")
-                .font(.system(size: 9, weight: .bold))
+                .font(.caption2.weight(.bold))
                 .monospacedDigit()
         }
+        .dynamicTypeSize(...DynamicTypeSize.medium)
         .foregroundStyle(theme.stickyFg)
         .padding(.horizontal, 4)
         .padding(.vertical, 1.5)
         .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                 .fill(theme.stickyBg)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                         .stroke(theme.stickyBorder, lineWidth: 0.5)
                 }
         }
@@ -5122,7 +5124,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
@@ -5153,7 +5155,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(ev.event.title)
@@ -5177,7 +5179,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(task.title)

@@ -499,7 +499,7 @@ struct WorkStudyView: View {
                     systemImage: "exclamationmark.triangle"
                 )
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.secondary)
             }
         }
         .monospacedDigit()

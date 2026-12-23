@@ -3106,13 +3106,15 @@ public struct EmptyClassroomsView: View {
                 ForEach(1...12, id: \.self) { p in
                     let isSelected = displaySelected.contains(p)
                     Text("\(p)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(GokeTypography.labelSmall)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(isSelected ? theme.onAccent : theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
                         .background(
                             isSelected ? theme.accent : theme.surfaceHighest,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                         )
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -3123,6 +3125,7 @@ public struct EmptyClassroomsView: View {
                     }
                 }
             }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -3304,13 +3307,15 @@ public struct EmptyClassroomsView: View {
                                             let borderColor: Color =
                                                 (hasLoadedOccupancy && isOcc) ? theme.error : theme.accent
 
-                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                            RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                                                 .fill(fillColor)
                                                 .frame(height: 8)
                                                 .overlay {
                                                     if isTargeted {
-                                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                                            .strokeBorder(borderColor, lineWidth: 1)
+                                                        RoundedRectangle(
+                                                            cornerRadius: GokeRadius.xs, style: .continuous
+                                                        )
+                                                        .strokeBorder(borderColor, lineWidth: 1)
                                                     }
                                                 }
 
@@ -3328,7 +3333,7 @@ public struct EmptyClassroomsView: View {
                                         Spacer()
                                         Text("10–12")
                                     }
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .monospacedDigit()
                                     .foregroundStyle(theme.muted)
                                 }

@@ -206,7 +206,7 @@ struct CalendarTimelineView: View {
                                     .font(.subheadline.weight((isToday || isSelected) ? .bold : .medium))
                                     .monospacedDigit()
                                     .foregroundStyle(
-                                        isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
+                                        isToday ? theme.onAccent : (isSelected ? theme.accent : theme.ink))
                             }
                             .frame(width: 28, height: 28)
                         }
@@ -290,12 +290,15 @@ struct CalendarTimelineView: View {
             } label: {
                 Text(event.title)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(theme.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(
+                        theme.secondaryContainer,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
         case .task(let task, _, _):
@@ -305,13 +308,15 @@ struct CalendarTimelineView: View {
                 Text(task.title)
                     .font(.caption2.weight(.medium))
                     .strikethrough(task.done)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accent)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(
-                        Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        theme.accentContainer,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
         default:
@@ -535,10 +540,10 @@ struct CalendarTimelineView: View {
                 let nowY = CGFloat(now.hour * 60 + now.minute) * minuteHeight
                 HStack(spacing: 0) {
                     Circle()
-                        .fill(Color.red)
+                        .fill(theme.error)
                         .frame(width: 7, height: 7)
                     Rectangle()
-                        .fill(Color.red)
+                        .fill(theme.error)
                         .frame(height: 1.5)
                 }
                 .offset(x: -3, y: nowY - 3.5)
@@ -609,12 +614,12 @@ struct CalendarTimelineView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(theme.secondary)
                         .lineLimit(durationMinutes >= 45 ? 2 : 1)
                     if !event.location.isEmpty && durationMinutes >= 35 {
                         Text(event.location)
                             .font(.caption2)
-                            .foregroundStyle(Color.orange.opacity(0.8))
+                            .foregroundStyle(theme.secondary.opacity(0.8))
                             .lineLimit(1)
                     }
                 }
@@ -622,12 +627,12 @@ struct CalendarTimelineView: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(
-                    Color.orange.opacity(0.16),
+                    theme.secondaryContainer,
                     in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1)
+                        .strokeBorder(theme.secondary.opacity(0.45), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)

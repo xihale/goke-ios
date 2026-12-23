@@ -119,7 +119,7 @@ public struct RepairView: View {
                                         } label: {
                                             Label("移回进行中", systemImage: "arrow.uturn.backward")
                                         }
-                                        .tint(.teal)
+                                        .tint(GokeIconTint.campusTool.color(in: theme))
                                     }
                                 }
                         }
@@ -282,7 +282,7 @@ public struct RepairView: View {
                         .foregroundStyle(theme.ink)
                 } icon: {
                     Image(systemName: "lock.open.trianglebadge.exclamationmark")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(theme.secondary)
                 }
 
                 HStack(spacing: 12) {
@@ -407,10 +407,10 @@ public struct RepairView: View {
                 return .secondary
             }
             if label.contains("待评价") {
-                return .orange
+                return theme.secondary
             }
             if label.contains("维修") || label.contains("派单") || label.contains("受理") {
-                return .teal
+                return GokeIconTint.campusTool.color(in: theme)
             }
             return theme.accent
         }()
@@ -554,6 +554,7 @@ private struct RepairLoginSheet: View {
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @State private var account: String = ""
@@ -591,7 +592,7 @@ private struct RepairLoginSheet: View {
                     Section {
                         Text(errorText)
                             .font(.subheadline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                     }
                 }
 
@@ -781,7 +782,7 @@ private struct RepairOrderDetailSheet: View {
                                     ForEach(1...5, id: \.self) { star in
                                         Image(systemName: star <= r.stars ? "star.fill" : "star")
                                             .font(.caption)
-                                            .foregroundStyle(star <= r.stars ? .orange : .secondary)
+                                            .foregroundStyle(star <= r.stars ? theme.secondary : .secondary)
                                     }
                                     Spacer()
                                     if !r.dateCreated.isEmpty {
@@ -812,7 +813,7 @@ private struct RepairOrderDetailSheet: View {
                                     } label: {
                                         Image(systemName: star <= ratingStars ? "star.fill" : "star")
                                             .font(.title3)
-                                            .foregroundStyle(star <= ratingStars ? .orange : .secondary)
+                                            .foregroundStyle(star <= ratingStars ? theme.secondary : .secondary)
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("\(star) 星")
@@ -1212,7 +1213,7 @@ private struct RepairSubmitSheet: View {
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.caption)
-                                        .foregroundStyle(.white, theme.error)
+                                        .foregroundStyle(theme.onError, theme.error)
                                 }
                                 .offset(x: 4, y: -4)
                                 .accessibilityLabel("删除照片")

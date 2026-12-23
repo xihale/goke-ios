@@ -343,7 +343,7 @@ struct SingleCourseEditView: View {
                     }
                 } header: {
                     Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                         .textCase(nil)
                 }
             }

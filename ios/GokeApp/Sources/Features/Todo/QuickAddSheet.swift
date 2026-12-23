@@ -564,7 +564,7 @@ struct QuickAddSheet: View {
                     submit(resolved, today: today)
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
+                        .font(.title)
                         .foregroundStyle(canSubmit ? theme.accent : theme.muted.opacity(0.35))
                 }
                 .buttonStyle(.plain)

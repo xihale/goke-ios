@@ -36,6 +36,7 @@ public struct HotWaterView: View {
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 40
 
     private enum BindField: Hashable {
         case phone
@@ -400,7 +401,9 @@ public struct HotWaterView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 12) {
                         Image(systemName: "drop.circle.fill")
-                            .font(.system(size: 40))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: heroIconSize, height: heroIconSize)
                             .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(phaseTint)
                             .symbolEffect(

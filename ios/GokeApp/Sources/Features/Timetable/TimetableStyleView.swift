@@ -326,7 +326,7 @@ public struct TimetableStyleView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: tab.systemImage)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .font(GokeTypography.caption.weight(isSelected ? .semibold : .medium))
                             Text(tab.title)
                                 .font(.caption.weight(isSelected ? .semibold : .medium))
                                 .lineLimit(1)
@@ -568,7 +568,7 @@ public struct TimetableStyleView: View {
 
     @ViewBuilder
     private var wallpaperThumbnail: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         #if canImport(UIKit)
             if draftStyle.hasWallpaper,
                 let img = TimetableWallpaperStore.loadImageSync(

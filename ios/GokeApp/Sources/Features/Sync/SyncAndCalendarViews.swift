@@ -298,7 +298,7 @@ public struct CalendarSyncView: View {
                     } label: {
                         HStack(spacing: GokeSpacing.md) {
                             Image(systemName: "circle.fill")
-                                .font(.system(size: 10))
+                                .font(GokeTypography.caption)
                                 .foregroundStyle(calendarDotColor(for: cal))
 
                             VStack(alignment: .leading, spacing: 2) {
@@ -363,7 +363,7 @@ public struct CalendarSyncView: View {
                 ) {
                     HStack(spacing: GokeSpacing.sm) {
                         Image(systemName: "circle.fill")
-                            .font(.system(size: 10))
+                            .font(GokeTypography.caption)
                             .foregroundStyle(calendarDotColor(for: cal))
 
                         VStack(alignment: .leading, spacing: 2) {
