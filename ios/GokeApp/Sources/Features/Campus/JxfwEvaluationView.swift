@@ -16,6 +16,7 @@ public struct JxfwEvaluationView: View {
     private let targetCourseName: String?
 
     @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
 
@@ -23,8 +24,7 @@ public struct JxfwEvaluationView: View {
     @State private var isLoading: Bool = false
     @State private var didCheckAuth: Bool = false
     @State private var isAuthenticated: Bool = false
-    @State private var errorMessage: String?
-    @State private var errorKind: JxfwErrorKind?
+    @State private var bannerError: MappedGokeError?
 
     @State private var selectedPreset: EvalPreset = .EXCELLENT
     @State private var batchComment: String = ""
@@ -65,9 +65,9 @@ public struct JxfwEvaluationView: View {
         Group {
             if !container.jxfwClient.isSupported {
                 unsupportedContent
-            } else if didCheckAuth, !isAuthenticated, errorMessage == nil {
+            } else if didCheckAuth, !isAuthenticated, bannerError == nil {
                 notLoggedInContent
-            } else if items.isEmpty, !isLoading, errorMessage == nil {
+            } else if items.isEmpty, !isLoading, bannerError == nil {
                 emptyContent
             } else {
                 listContent
@@ -108,6 +108,7 @@ public struct JxfwEvaluationView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge, let continuation = captchaContinuation {
                 sliderCaptchaSheet(challenge: challenge, continuation: continuation)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .alert("一键教评", isPresented: $showBatchConfirm) {
@@ -126,8 +127,8 @@ public struct JxfwEvaluationView: View {
 
     private var listContent: some View {
         List {
-            if let errorMessage {
-                errorSection(message: errorMessage)
+            if let bannerError {
+                errorSection(bannerError)
             }
 
             if isLoading, items.isEmpty {
@@ -248,38 +249,19 @@ public struct JxfwEvaluationView: View {
         .buttonStyle(.plain)
     }
 
-    private func errorSection(message: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                        .textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
-                HStack(spacing: GokeSpacing.md) {
-                    Button("重试") {
-                        Task { await refresh() }
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-
-                    if errorKind == .credentials || errorKind == .session {
-                        NavigationLink(value: GokeRoute.jxfw) {
-                            Text("教务账号")
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                    }
-                }
-            }
-        }
-        .listRowBackground(theme.errorContainer)
+    private func errorSection(_ error: MappedGokeError) -> some View {
+        GokeErrorBannerSection(
+            message: error.message,
+            retryTitle: "重试",
+            onRetry: {
+                Task { await refresh() }
+            },
+            retryDisabled: isLoading || isBatchRunning || isPreparingCaptcha,
+            secondaryTitle: error.suggestsRelogin ? "教务账号" : nil,
+            onSecondaryAction: error.suggestsRelogin ? { router.push(.jxfw) } : nil,
+            diagnosticSource: "Jxfw.evaluation",
+            diagnosticDetail: error.diagnosticDetail
+        )
     }
 
     private var unsupportedContent: some View {
@@ -367,8 +349,7 @@ public struct JxfwEvaluationView: View {
     private func refresh() async {
         guard !isLoading else { return }
         isLoading = true
-        errorMessage = nil
-        errorKind = nil
+        bannerError = nil
         defer { isLoading = false }
 
         await start(action: .loadEvaluations, retryLeft: 1)
@@ -469,8 +450,7 @@ public struct JxfwEvaluationView: View {
         case .loadEvaluations:
             guard !isLoading else { return }
             isLoading = true
-            errorMessage = nil
-            errorKind = nil
+            bannerError = nil
             defer { isLoading = false }
             await login(
                 credentials: continuation.credentials,
@@ -498,8 +478,7 @@ public struct JxfwEvaluationView: View {
     }
 
     private func applyError(_ error: Error, source: String) {
-        errorMessage = CampusHelpers.jxfwErrorMessage(error)
-        errorKind = (error as? JxfwError)?.kind
+        bannerError = GokeErrorMapper.map(error, fallback: "加载教评列表失败，请稍后重试")
         if CampusHelpers.isUnexpectedJxfwError(error) {
             container.recordError(source: source, error: error)
         }
@@ -626,9 +605,11 @@ private struct JxfwEvaluationFormSheet: View {
     @State private var form: EvalForm?
     @State private var isLoading: Bool = true
     @State private var isSubmitting: Bool = false
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
     @State private var answers: [String: String] = [:]
     @State private var impressionScore: Int = 0
+    @State private var baselineAnswers: [String: String] = [:]
+    @State private var baselineImpressionScore: Int = 0
     @State private var comment: String = ""
     @State private var scoreReason: String = ""
     @State private var showResubmitConfirm: Bool = false
@@ -638,8 +619,8 @@ private struct JxfwEvaluationFormSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let errorMessage {
-                    errorSection(errorMessage)
+                if let bannerError {
+                    errorSection(bannerError)
                 }
 
                 if let form {
@@ -666,38 +647,29 @@ private struct JxfwEvaluationFormSheet: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .gokeRootScreen(background: .grouped)
-            .navigationTitle(item.courseName)
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { finish { onCancel() } }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSubmitting {
-                        ProgressView()
-                    } else {
-                        Button(item.evaluated ? "重新提交" : "提交") { submit() }
-                            .fontWeight(.semibold)
-                            .disabled(!canSubmit)
-                    }
+            .gokeEditorToolbar(
+                title: item.courseName,
+                canSave: canSubmit,
+                isDirty: isDirty,
+                saveLabel: item.evaluated ? "重新提交" : "提交",
+                isSaving: isSubmitting,
+                onCancel: { finish { onCancel() } },
+                onSave: { submit() }
+            )
+        }
+        .confirmationDialog(
+            "重新提交评价",
+            isPresented: $showResubmitConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("重新提交") {
+                if let form {
+                    Task { await performSubmit(form: form) }
                 }
             }
-            .confirmationDialog(
-                "重新提交评价",
-                isPresented: $showResubmitConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("重新提交") {
-                    if let form {
-                        Task { await performSubmit(form: form) }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将覆盖「\(item.courseName)」已有的评价，按当前选择重新提交")
-            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将覆盖「\(item.courseName)」已有的评价，按当前选择重新提交")
         }
         .tint(theme.accent)
         .task { await load() }
@@ -716,6 +688,14 @@ private struct JxfwEvaluationFormSheet: View {
 
     private var needsReason: Bool {
         EvalLogic.requiresScoreReason(item: item, score: currentScore)
+    }
+
+    private var isDirty: Bool {
+        guard form != nil else { return false }
+        return answers != baselineAnswers
+            || impressionScore != baselineImpressionScore
+            || !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !scoreReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var canSubmit: Bool {
@@ -845,19 +825,12 @@ private struct JxfwEvaluationFormSheet: View {
         .listRowBackground(theme.surface)
     }
 
-    private func errorSection(_ message: String) -> some View {
-        Section {
-            Label {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(theme.error)
-                    .textSelection(.enabled)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(theme.error)
-            }
-        }
-        .listRowBackground(theme.errorContainer)
+    private func errorSection(_ error: MappedGokeError) -> some View {
+        GokeErrorBannerSection(
+            message: error.message,
+            diagnosticSource: "Jxfw.evaluationForm",
+            diagnosticDetail: error.diagnosticDetail
+        )
     }
 
     // MARK: Actions
@@ -870,15 +843,18 @@ private struct JxfwEvaluationFormSheet: View {
 
     private func load() async {
         isLoading = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoading = false }
         do {
             let loaded = try await container.jxfwClient.loadEvaluationForm(item: item)
+            let presetAnswers = EvalLogic.buildPresetAnswers(form: loaded, preset: defaultPreset)
             form = loaded
-            answers = EvalLogic.buildPresetAnswers(form: loaded, preset: defaultPreset)
+            answers = presetAnswers
             impressionScore = defaultPreset.impressionDefault
+            baselineAnswers = presetAnswers
+            baselineImpressionScore = defaultPreset.impressionDefault
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "加载教评问卷失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.evaluationForm", error: error)
             }
@@ -912,7 +888,7 @@ private struct JxfwEvaluationFormSheet: View {
             actions.showToast(message: form.item.evaluated ? "已重新提交" : "已提交")
             finish { onSubmitted() }
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "提交教评失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.evaluationSubmit", error: error)
             }

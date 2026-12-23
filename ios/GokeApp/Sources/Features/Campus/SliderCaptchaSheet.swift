@@ -152,7 +152,6 @@ public struct SliderCaptchaSheet: View {
                 errorMessage = "验证码图片解析失败，请点「换一张」重试"
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     // MARK: Subviews

@@ -14,9 +14,9 @@ struct SingleCourseEditView: View {
     let courseId: String
     let focusWeek: Int
     var embeddedInNavigationStack: Bool = false
-    var onCancel: (() -> Void)? = nil
-    var onComplete: (() -> Void)? = nil
-    var onManageAllSlots: ((String) -> Void)? = nil
+    var onCancel: (() -> Void)?
+    var onComplete: (() -> Void)?
+    var onManageAllSlots: ((String) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
@@ -343,7 +343,7 @@ struct SingleCourseEditView: View {
                     }
                 } header: {
                     Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                         .textCase(nil)
                 }
             }
@@ -463,19 +463,23 @@ struct SingleCourseEditView: View {
 
             if canEditWeeks {
                 Section {
-                    HStack(spacing: 6) {
-                        weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks))
-                        weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)))
-                        weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks))
-                        weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks))
-                    }
+                    WeekPresetStrip(
+                        options: [
+                            WeekPresetOption(title: "全选", weeks: WeekSets.all(totalWeeks)),
+                            WeekPresetOption(title: "1–16周", weeks: WeekSets.range(1, min(16, totalWeeks))),
+                            WeekPresetOption(title: "单周", weeks: WeekSets.odd(totalWeeks)),
+                            WeekPresetOption(title: "双周", weeks: WeekSets.even(totalWeeks)),
+                        ],
+                        selectedWeeks: selectedWeeks,
+                        onSelect: { selectedWeeks = $0 }
+                    )
 
-                    let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-                    LazyVGrid(columns: gridCols, spacing: 6) {
-                        ForEach(1...totalWeeks, id: \.self) { w in
-                            weekCellButton(week: w, selected: selectedWeeks.contains(w))
-                        }
-                    }
+                    WeekRangeTrack(
+                        selectedWeeks: selectedWeeks,
+                        totalWeeks: totalWeeks,
+                        currentWeek: focusWeek,
+                        onChange: { selectedWeeks = $0 }
+                    )
 
                     if !selectedWeeks.isEmpty {
                         Button("清空", role: .destructive) {
@@ -609,58 +613,6 @@ struct SingleCourseEditView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("本次仅移除当前所选范围的周次，可通过撤销恢复。")
-        }
-    }
-
-    @ViewBuilder
-    private func weekPresetPill(title: String, target: Set<Int>) -> some View {
-        let isActive = selectedWeeks == target
-        if isActive {
-            Button(title) {
-                selectedWeeks = target
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        } else {
-            Button(title) {
-                selectedWeeks = target
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func weekCellButton(week: Int, selected: Bool) -> some View {
-        let action = {
-            if selected {
-                selectedWeeks.remove(week)
-            } else {
-                selectedWeeks.insert(week)
-            }
-        }
-        if selected {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        } else {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
     }
 

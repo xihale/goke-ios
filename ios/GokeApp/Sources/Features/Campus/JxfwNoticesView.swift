@@ -365,11 +365,7 @@ public struct JxfwNoticesView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("教务通知")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "教务通知")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !store.activeUnreadIds.isEmpty {
@@ -536,9 +532,9 @@ public struct JxfwNoticesView: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 if unread {
-                    Image(systemName: "circle.fill")
-                        .font(.system(size: 7))
-                        .foregroundStyle(theme.accent)
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 7, height: 7)
                         .padding(.top, 7)
                 }
 

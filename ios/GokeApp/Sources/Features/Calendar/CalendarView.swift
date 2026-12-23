@@ -395,6 +395,7 @@ struct CalendarView: View {
     }
 
     var body: some View {
+        // swiftlint:disable:next redundant_discardable_let
         let _ = minuteBucket
         let live = container.liveSnapshot
         let grid = resolvedGrid(for: pageOffset)
@@ -670,25 +671,24 @@ struct CalendarView: View {
             }
             .accessibilityLabel("切换日历视图，当前为\(mode.subtitle)")
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    router.presentQuickAdd(anchorDate: selectedDate)
-                } label: {
-                    Label("快速添加待办", systemImage: "checkmark.circle")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate))
-                } label: {
-                    Label("新建日程", systemImage: "calendar.badge.plus")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
-                } label: {
-                    Label("手动添加考试", systemImage: "graduationcap")
-                }
+        GokeAddToolbarMenu(
+            label: "添加",
+            accessibilityLabel: "添加待办、日程或考试"
+        ) {
+            Button {
+                router.presentQuickAdd(anchorDate: selectedDate)
             } label: {
-                Label("添加", systemImage: "plus")
+                Label("快速添加待办", systemImage: "checkmark.circle")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate))
+            } label: {
+                Label("新建日程", systemImage: "calendar.badge.plus")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
+            } label: {
+                Label("手动添加考试", systemImage: "graduationcap")
             }
         }
     }
@@ -970,6 +970,7 @@ private struct CalendarDayCellView: View, Equatable {
     let onTap: () -> Void
     let onLongPress: () -> Void
 
+    @Environment(\.gokeTheme) private var theme
     @State private var didTriggerLongPress: Bool = false
 
     nonisolated static func == (lhs: CalendarDayCellView, rhs: CalendarDayCellView) -> Bool {
@@ -984,8 +985,8 @@ private struct CalendarDayCellView: View, Equatable {
 
     var body: some View {
         let fgColor: Color = {
-            if isSelected { return .white }
-            if cell.isToday { return .accentColor }
+            if isSelected { return theme.onAccent }
+            if cell.isToday { return theme.accent }
             if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
             return .primary
         }()
@@ -1026,18 +1027,23 @@ private struct CalendarDayCellView: View, Equatable {
                     }()
                     HStack(spacing: 3) {
                         ForEach(Array(shapes.enumerated()), id: \.offset) { _, kind in
-                            Image(systemName: kind == 2 ? "circle" : "circle.fill")
-                                .font(.system(size: kind == 2 ? 5.5 : 4.5, weight: .semibold))
-                                .foregroundStyle(
-                                    {
-                                        switch kind {
-                                        case 1: return Color.orange
-                                        case 2: return Color.accentColor
-                                        case 3: return Color(.tertiaryLabel)
-                                        default: return Color.secondary.opacity(0.65)
-                                        }
-                                    }()
-                                )
+                            let markColor: Color = {
+                                switch kind {
+                                case 1: return theme.secondary
+                                case 2: return theme.accent
+                                case 3: return Color(.tertiaryLabel)
+                                default: return Color.secondary.opacity(0.65)
+                                }
+                            }()
+                            if kind == 2 {
+                                Circle()
+                                    .strokeBorder(markColor, lineWidth: 1.2)
+                                    .frame(width: 5.5, height: 5.5)
+                            } else {
+                                Circle()
+                                    .fill(markColor)
+                                    .frame(width: 4.5, height: 4.5)
+                            }
                         }
                     }
                     .frame(width: 36, height: 9)
