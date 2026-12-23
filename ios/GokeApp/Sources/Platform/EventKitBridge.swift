@@ -266,9 +266,7 @@ actor EventKitBridge {
             let calendar = EKCalendar(for: .event, eventStore: eventStore)
             calendar.title = title
             calendar.source = source
-            try performSuppressedCommit {
-                try eventStore.saveCalendar(calendar, commit: true)
-            }
+            try saveCalendarAndCommit(calendar)
             defaults.set(calendar.calendarIdentifier, forKey: Self.gokeCalendarIdKey)
             return makeInfo(calendar)
         #else
@@ -493,9 +491,7 @@ actor EventKitBridge {
             }
 
             if dirtyCalendar {
-                try performSuppressedCommit {
-                    try eventStore.commit()
-                }
+                try commitEventStore()
             }
             saveLinks(links)
 
@@ -666,9 +662,7 @@ actor EventKitBridge {
             }
 
             if dirtyCalendar {
-                try performSuppressedCommit {
-                    try eventStore.commit()
-                }
+                try commitEventStore()
             }
             if dirtyLinks {
                 saveLinks(links)
@@ -699,19 +693,27 @@ actor EventKitBridge {
         container.userDefaults.set(data, forKey: Self.linksStorageKey)
     }
 
-    private func performSuppressedCommit(_ operation: () throws -> Void) rethrows {
-        storeChangeSuppressor.beginCommit()
-        defer {
-            storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
-        }
-        try operation()
-    }
-
     private func shouldSuppressStoreChangeNotification() -> Bool {
         storeChangeSuppressor.shouldSuppress(nowUptime: ProcessInfo.processInfo.systemUptime)
     }
 
     #if canImport(EventKit)
+        private func commitEventStore() throws {
+            storeChangeSuppressor.beginCommit()
+            defer {
+                storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
+            }
+            try eventStore.commit()
+        }
+
+        private func saveCalendarAndCommit(_ calendar: EKCalendar) throws {
+            storeChangeSuppressor.beginCommit()
+            defer {
+                storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
+            }
+            try eventStore.saveCalendar(calendar, commit: true)
+        }
+
         private func makeCourseEventSnapshot(_ ek: EKEvent) -> EventKitCourseEventSnapshot {
             let alarmOffsets: [TimeInterval?] = (ek.alarms ?? []).map { alarm in
                 alarm.absoluteDate == nil ? alarm.relativeOffset : nil
