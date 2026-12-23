@@ -62,11 +62,9 @@ public enum BackupCodec {
         var sanitized = bundle
         var changed = false
         var tasks = sanitized.snapshot.tasks
-        for idx in tasks.indices {
-            if tasks[idx].attachments.contains(where: { !$0.hasSafeFileName }) {
-                tasks[idx].attachments = tasks[idx].attachments.filter(\.hasSafeFileName)
-                changed = true
-            }
+        for idx in tasks.indices where tasks[idx].attachments.contains(where: { !$0.hasSafeFileName }) {
+            tasks[idx].attachments = tasks[idx].attachments.filter(\.hasSafeFileName)
+            changed = true
         }
         if changed {
             sanitized.snapshot.tasks = tasks
