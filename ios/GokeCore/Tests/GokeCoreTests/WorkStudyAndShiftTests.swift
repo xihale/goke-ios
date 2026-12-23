@@ -76,6 +76,22 @@ struct WorkStudyAndShiftTests {
         #expect(ming[0].endPeriod == 2)
     }
 
+    @Test("ShiftScheduleImporter ignores extreme coordinates and merge ranges without hanging")
+    func shiftImporterIgnoresExtremeCoordinatesAndMerges() {
+        let sem = sampleSemester()
+        let extremeSheet = XlsxSheet(
+            name: "Extreme",
+            cells: [
+                XlsxCellCoord(row: 1_048_576, col: 16_384): "canary",
+                XlsxCellCoord(row: 20_000_000, col: 1): "canary",
+            ],
+            merges: [
+                XlsxCellRange(r1: 1, c1: 1, r2: 1_048_576, c2: 16_384)
+            ]
+        )
+        #expect(ShiftScheduleImporter.parseXlsxSheets([extremeSheet], semester: sem) == nil)
+    }
+
     @Test("Person matching respects remembered > shareName > onlyOne and title resolution priority")
     func personMatchingAndTitleResolution() {
         let people = ["张三", "李四", "王五"]

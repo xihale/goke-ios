@@ -140,18 +140,17 @@ public enum ShiftScheduleImporter {
         var dataCells: [String] = []
 
         for sheet in sheets {
-            let maxRow = max(sheet.maxRow, sheet.merges.map(\.r2).max() ?? 0)
-            let maxCol = max(sheet.maxCol, sheet.merges.map(\.c2).max() ?? 0)
-            guard maxRow >= 2, maxCol >= 2 else { continue }
+            let (candidateRows, colsByRow) = candidateRowsAndCols(for: sheet)
+            guard candidateRows.count >= 2 else { continue }
 
             var dateCols: [Int] = []
             var headerRow = 0
             var firstDateCol = 2
 
-            for r in 1...maxRow {
+            for r in candidateRows {
                 var foundCols: [Int] = []
                 var distinctTokens = Set<String>()
-                for c in 1...maxCol {
+                for c in colsByRow[r] ?? [] {
                     let text = rawHeaderText(sheet: sheet, r: r, c: c)
                     if looksLikeDateCell(text) {
                         foundCols.append(c)
@@ -212,17 +211,16 @@ public enum ShiftScheduleImporter {
         var firstOrder: [String: Int] = [:]
 
         for sheet in sheets {
-            let maxRow = max(sheet.maxRow, sheet.merges.map(\.r2).max() ?? 0)
-            let maxCol = max(sheet.maxCol, sheet.merges.map(\.c2).max() ?? 0)
-            guard maxRow >= 2, maxCol >= 2 else { continue }
+            let (candidateRows, colsByRow) = candidateRowsAndCols(for: sheet)
+            guard candidateRows.count >= 2 else { continue }
 
             var colDates: [(col: Int, date: LocalDate)] = []
             var headerRow = 0
             var firstDateCol = 2
 
-            for r in 1...maxRow {
+            for r in candidateRows {
                 var headerDates: [(col: Int, date: LocalDate)] = []
-                for c in 1...maxCol {
+                for c in colsByRow[r] ?? [] {
                     let text = rawHeaderText(sheet: sheet, r: r, c: c)
                     if text.isEmpty { continue }
                     let aboveHint = r > 1 ? rawHeaderText(sheet: sheet, r: r - 1, c: c) : nil
@@ -610,6 +608,30 @@ public enum ShiftScheduleImporter {
             return lines.contains { firstMatch(roomHintRegex, in: $0) != nil || $0.count >= 4 }
         }
         return lines.dropFirst().contains { firstMatch(roomHintRegex, in: $0) != nil }
+    }
+
+    private static func candidateRowsAndCols(for sheet: XlsxSheet) -> (rows: [Int], colsByRow: [Int: [Int]]) {
+        var rows = Set<Int>()
+        var colsByRow: [Int: [Int]] = [:]
+        for coord in sheet.cells.keys {
+            guard coord.row >= 1, coord.row <= XlsxReader.maxRow,
+                coord.col >= 1, coord.col <= XlsxReader.maxCol
+            else { continue }
+            rows.insert(coord.row)
+            colsByRow[coord.row, default: []].append(coord.col)
+        }
+        for merge in sheet.merges {
+            guard merge.r1 >= 1, merge.r2 >= merge.r1, merge.r2 <= XlsxReader.maxRow,
+                merge.c1 >= 1, merge.c2 >= merge.c1, merge.c2 <= XlsxReader.maxCol
+            else { continue }
+            for r in merge.r1...merge.r2 {
+                rows.insert(r)
+            }
+        }
+        for row in colsByRow.keys {
+            colsByRow[row]?.sort()
+        }
+        return (rows.sorted(), colsByRow)
     }
 
     private static func rawHeaderText(sheet: XlsxSheet, r: Int, c: Int) -> String {
