@@ -56,6 +56,8 @@ final class ActionDispatcher {
 
     @ObservationIgnored private nonisolated(unsafe) var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var sideEffectTask: Task<Void, Never>?
+    @ObservationIgnored private var widgetReloadAccumulator = WidgetReloadAccumulator()
+    @ObservationIgnored private var sideEffectGeneration: UInt64 = 0
 
     init(
         repository: RepositoryActor,
@@ -107,7 +109,13 @@ final class ActionDispatcher {
                 lastUndoneOpId = nil
             }
 
-            scheduleSideEffects(snapshot: updatedSnapshot, triggerSync: true)
+            let affectedKinds = GokeWidgetKind.affectedKinds(for: changeSet)
+            scheduleSideEffects(
+                snapshot: updatedSnapshot,
+                triggerSync: true,
+                widgetKinds: affectedKinds.isEmpty ? GokeWidgetKind.allScheduleKinds : affectedKinds,
+                widgetReloadSource: .userMutation
+            )
 
             if showToast {
                 let message = Self.resolvedLabel(label, fallback: committed.description)
@@ -162,7 +170,12 @@ final class ActionDispatcher {
                 lastCommittedOpId = nil
             }
 
-            scheduleSideEffects(snapshot: updatedSnapshot, triggerSync: true)
+            scheduleSideEffects(
+                snapshot: updatedSnapshot,
+                triggerSync: true,
+                widgetKinds: GokeWidgetKind.allScheduleKinds,
+                widgetReloadSource: .userMutation
+            )
             presentToast(UndoToastState(message: "已撤销"))
             return true
         } catch {
@@ -199,7 +212,12 @@ final class ActionDispatcher {
                 lastUndoneOpId = nil
             }
 
-            scheduleSideEffects(snapshot: updatedSnapshot, triggerSync: true)
+            scheduleSideEffects(
+                snapshot: updatedSnapshot,
+                triggerSync: true,
+                widgetKinds: GokeWidgetKind.allScheduleKinds,
+                widgetReloadSource: .userMutation
+            )
             presentToast(
                 UndoToastState(
                     message: "已重做",
@@ -309,15 +327,25 @@ final class ActionDispatcher {
     func refreshSideEffects(
         snapshot: AppSnapshot,
         triggerSync: Bool = false,
-        debounce: Duration = ActionDispatcher.sideEffectDebounceDelay
+        debounce: Duration = ActionDispatcher.sideEffectDebounceDelay,
+        widgetKinds: Set<GokeWidgetKind> = GokeWidgetKind.allScheduleKinds,
+        widgetReloadSource: WidgetReloadSource = .userMutation
     ) {
-        scheduleSideEffects(snapshot: snapshot, triggerSync: triggerSync, debounce: debounce)
+        scheduleSideEffects(
+            snapshot: snapshot,
+            triggerSync: triggerSync,
+            debounce: debounce,
+            widgetKinds: widgetKinds,
+            widgetReloadSource: widgetReloadSource
+        )
     }
 
     /// Cancels any pending debounced side-effect write (called before an immediate background flush).
     func cancelPendingSideEffects() {
+        sideEffectGeneration &+= 1
         sideEffectTask?.cancel()
         sideEffectTask = nil
+        widgetReloadAccumulator.reset()
     }
 
     private func presentToast(
@@ -341,15 +369,22 @@ final class ActionDispatcher {
     private func scheduleSideEffects(
         snapshot: AppSnapshot,
         triggerSync: Bool,
-        debounce: Duration = ActionDispatcher.sideEffectDebounceDelay
+        debounce: Duration = ActionDispatcher.sideEffectDebounceDelay,
+        widgetKinds: Set<GokeWidgetKind> = GokeWidgetKind.allScheduleKinds,
+        widgetReloadSource: WidgetReloadSource = .userMutation
     ) {
+        widgetReloadAccumulator.merge(kinds: widgetKinds, source: widgetReloadSource)
+        let currentGeneration = sideEffectGeneration &+ 1
+        sideEffectGeneration = currentGeneration
+        let kindsToReload = widgetReloadAccumulator.pendingKinds
+        let reloadSource = widgetReloadAccumulator.pendingSource
         let settings = settingsStore.settings
         let appGroup = self.appGroup
         let reminderScheduler = self.reminderScheduler
         let liveActivityManager = self.liveActivityManager
 
         sideEffectTask?.cancel()
-        sideEffectTask = Task.detached(priority: .utility) {
+        sideEffectTask = Task.detached(priority: .utility) { [weak self] in
             if debounce > .zero {
                 do {
                     try await Task.sleep(for: debounce)
@@ -358,7 +393,17 @@ final class ActionDispatcher {
                 }
             }
             guard !Task.isCancelled else { return }
-            try? appGroup.writeWidgetSnapshot(snapshot, settings: settings, reloadTimelines: true)
+            try? appGroup.writeWidgetSnapshot(
+                snapshot,
+                settings: settings,
+                kinds: kindsToReload,
+                source: reloadSource,
+                reloadTimelines: true
+            )
+            await MainActor.run { [weak self] in
+                guard let self, self.sideEffectGeneration == currentGeneration else { return }
+                self.widgetReloadAccumulator.reset()
+            }
             guard !Task.isCancelled else { return }
             _ = await reminderScheduler.reschedule(snapshot: snapshot, settings: settings)
             guard !Task.isCancelled else { return }
