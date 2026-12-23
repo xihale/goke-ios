@@ -1210,7 +1210,6 @@ struct BatchAddSheet: View {
     @State private var useSharedDueDate: Bool = false
     @State private var sharedDueDateValue: Date = Date()
     @State private var isSubmitting: Bool = false
-    @State private var showDiscardConfirm: Bool = false
     @State private var didInit: Bool = false
     @FocusState private var editorFocused: Bool
 
@@ -1289,32 +1288,17 @@ struct BatchAddSheet: View {
             .tint(theme.accent)
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("批量添加")
-            .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(isDirty)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        if isDirty {
-                            showDiscardConfirm = true
-                        } else {
-                            dismiss()
-                        }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("添加 \(parsedItems.count) 条") {
-                        commitBatch(parsedItems, sharedDueDate: sharedDueDate)
-                    }
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .disabled(parsedItems.isEmpty || isSubmitting)
-                }
-            }
-            .confirmationDialog("放弃未添加的内容？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
-                Button("放弃", role: .destructive) { dismiss() }
-                Button("继续编辑", role: .cancel) {}
-            }
+            .gokeEditorToolbar(
+                title: "批量添加",
+                canSave: !parsedItems.isEmpty,
+                isDirty: isDirty,
+                saveLabel: "添加 \(parsedItems.count) 条",
+                isSaving: isSubmitting,
+                discardTitle: "放弃未添加的内容？",
+                discardActionTitle: "放弃",
+                onCancel: { dismiss() },
+                onSave: { commitBatch(parsedItems, sharedDueDate: sharedDueDate) }
+            )
             .onAppear {
                 if !didInit {
                     didInit = true
@@ -1325,8 +1309,7 @@ struct BatchAddSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .gokeSheet(detents: [.medium, .large])
     }
 
     private func batchPreviewRow(
