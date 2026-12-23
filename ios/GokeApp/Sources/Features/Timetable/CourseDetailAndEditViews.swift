@@ -80,9 +80,7 @@ struct CourseDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("课程详情")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课程详情")
         .toolbar {
             if let course {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -908,12 +906,16 @@ struct CourseEditView: View {
         return results
     }
 
+    private var navTitle: String {
+        existingCourse == nil ? "新建课程" : "编辑课程"
+    }
+
     var body: some View {
         if isSheet {
             NavigationStack {
                 editorForm
                     .gokeEditorToolbar(
-                        title: nil,
+                        title: navTitle,
                         canSave: canSave,
                         isDirty: isDirty,
                         onCancel: { dismiss() },
@@ -922,6 +924,7 @@ struct CourseEditView: View {
             }
         } else {
             editorForm
+                .gokeDetailScreen(title: navTitle)
                 .navigationBarBackButtonHidden(isDirty)
                 .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                     Button("放弃更改", role: .destructive) {
@@ -1214,9 +1217,6 @@ struct CourseEditView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle(existingCourse == nil ? "新建课程" : "编辑课程")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !isSheet {
                 if isDirty {
@@ -1798,24 +1798,20 @@ struct EditTimetableView: View {
                 )
             }
         }
-        .navigationTitle("课表与学期")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课表与学期")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("新建学期", systemImage: "calendar.badge.plus") {
-                        activeSheet = .createSemester
-                    }
-                    if live.currentSemester != nil {
-                        Button("添加课程", systemImage: "plus.square") {
-                            router.present(.courseEdit())
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
+            GokeAddToolbarMenu(
+                label: "添加",
+                accessibilityLabel: "新建学期或添加课程"
+            ) {
+                Button("新建学期", systemImage: "calendar.badge.plus") {
+                    activeSheet = .createSemester
                 }
-                .accessibilityLabel("新建学期或添加课程")
+                if live.currentSemester != nil {
+                    Button("添加课程", systemImage: "plus.square") {
+                        router.present(.courseEdit())
+                    }
+                }
             }
         }
         .task {
@@ -2679,9 +2675,7 @@ struct PeriodsEditView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("节次时间设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "节次时间设置")
         .navigationBarBackButtonHidden(isDirty)
         .toolbar {
             if isDirty {

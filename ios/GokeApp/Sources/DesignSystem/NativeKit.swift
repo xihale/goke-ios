@@ -97,15 +97,17 @@ extension View {
     /// Trailing "plus" toolbar button — replaces the Material FAB.
     func gokeAddToolbarItem(
         label: String = "快速添加",
+        accessibilityLabel: String? = nil,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: action) {
-                    Label(label, systemImage: "plus")
-                }
-                .accessibilityLabel(label)
-            }
+            GokeAddToolbarItem(
+                label: label,
+                accessibilityLabel: accessibilityLabel,
+                disabled: disabled,
+                action: action
+            )
         }
     }
 
@@ -153,6 +155,70 @@ extension View {
     func gokeMinTapTarget(_ size: CGFloat = 44) -> some View {
         frame(minWidth: size, minHeight: size)
             .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Toolbar Components
+
+/// Trailing "plus" toolbar item for use inside `.toolbar` blocks.
+struct GokeAddToolbarItem: ToolbarContent {
+    let label: String
+    let accessibilityLabel: String
+    let disabled: Bool
+    let action: () -> Void
+
+    init(
+        label: String = "快速添加",
+        accessibilityLabel: String? = nil,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.label = label
+        self.accessibilityLabel = accessibilityLabel ?? label
+        self.disabled = disabled
+        self.action = action
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: action) {
+                Label(label, systemImage: "plus")
+            }
+            .disabled(disabled)
+            .accessibilityLabel(accessibilityLabel)
+        }
+    }
+}
+
+/// Trailing "plus" toolbar menu for use inside `.toolbar` blocks.
+struct GokeAddToolbarMenu<MenuContent: View>: ToolbarContent {
+    let label: String
+    let accessibilityLabel: String
+    let disabled: Bool
+    @ViewBuilder let content: () -> MenuContent
+
+    init(
+        label: String = "快速添加",
+        accessibilityLabel: String? = nil,
+        disabled: Bool = false,
+        @ViewBuilder content: @escaping () -> MenuContent
+    ) {
+        self.label = label
+        self.accessibilityLabel = accessibilityLabel ?? label
+        self.disabled = disabled
+        self.content = content
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                content()
+            } label: {
+                Label(label, systemImage: "plus")
+            }
+            .disabled(disabled)
+            .accessibilityLabel(accessibilityLabel)
+        }
     }
 }
 

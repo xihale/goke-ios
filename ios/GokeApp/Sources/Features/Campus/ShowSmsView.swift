@@ -156,10 +156,7 @@ struct ShowSmsView: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .gokeRootScreen(background: .grouped)
-        .navigationTitle("演出短信识别")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .gokeDetailScreen(title: "演出短信识别")
     }
 
     private func pasteFromClipboard() {

@@ -139,7 +139,7 @@ public struct RepairView: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task {
                         if isAuthenticatedSession {
@@ -157,19 +157,20 @@ public struct RepairView: View {
                 }
                 .disabled(state.phase == .loading || !isSupported)
                 .accessibilityLabel("刷新报修工单")
+            }
 
-                Button {
-                    if !isAuthenticatedSession && isSupported {
-                        Task { await requestCleartextSync(openSubmitAfter: true) }
-                    } else {
-                        showSubmitSheet = true
-                    }
-                } label: {
-                    Image(systemName: "plus")
+            GokeAddToolbarItem(
+                label: "新建报修",
+                disabled: !isSupported
+            ) {
+                if !isAuthenticatedSession && isSupported {
+                    Task { await requestCleartextSync(openSubmitAfter: true) }
+                } else {
+                    showSubmitSheet = true
                 }
-                .disabled(!isSupported)
-                .accessibilityLabel("新建报修")
+            }
 
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         showLoginSheet = true

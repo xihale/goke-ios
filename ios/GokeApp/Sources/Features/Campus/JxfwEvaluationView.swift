@@ -108,6 +108,7 @@ public struct JxfwEvaluationView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge, let continuation = captchaContinuation {
                 sliderCaptchaSheet(challenge: challenge, continuation: continuation)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .alert("一键教评", isPresented: $showBatchConfirm) {
