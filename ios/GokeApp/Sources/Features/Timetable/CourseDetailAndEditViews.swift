@@ -1146,19 +1146,29 @@ struct CourseEditView: View {
                 }
 
                 Section {
-                    HStack(spacing: 6) {
-                        weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks), slotIndex: idx)
-                        weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)), slotIndex: idx)
-                        weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks), slotIndex: idx)
-                        weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks), slotIndex: idx)
-                    }
-
-                    let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-                    LazyVGrid(columns: gridCols, spacing: 6) {
-                        ForEach(1...totalWeeks, id: \.self) { w in
-                            weekCellButton(week: w, selected: currentSlot.weeks.contains(w), slotIndex: idx)
+                    WeekPresetStrip(
+                        options: [
+                            WeekPresetOption(title: "全选", weeks: WeekSets.all(totalWeeks)),
+                            WeekPresetOption(title: "1–16周", weeks: WeekSets.range(1, min(16, totalWeeks))),
+                            WeekPresetOption(title: "单周", weeks: WeekSets.odd(totalWeeks)),
+                            WeekPresetOption(title: "双周", weeks: WeekSets.even(totalWeeks)),
+                        ],
+                        selectedWeeks: currentSlot.weeks,
+                        onSelect: { next in
+                            guard slots.indices.contains(idx) else { return }
+                            slots[idx].weeks = next
                         }
-                    }
+                    )
+
+                    WeekRangeTrack(
+                        selectedWeeks: currentSlot.weeks,
+                        totalWeeks: totalWeeks,
+                        currentWeek: targetSemester.map { SemesterCalendar(semester: $0).currentWeek(today: .today()) },
+                        onChange: { next in
+                            guard slots.indices.contains(idx) else { return }
+                            slots[idx].weeks = next
+                        }
+                    )
 
                     if !currentSlot.weeks.isEmpty {
                         Button("清空", role: .destructive) {
@@ -1175,6 +1185,7 @@ struct CourseEditView: View {
                             ? "请至少选 1 周"
                             : "第 \(WeekSets.format(currentSlot.weeks)) 周 · 共 \(currentSlot.weeks.count) 周"
                     )
+                    .monospacedDigit()
                     .foregroundStyle(currentSlot.weeks.isEmpty ? theme.error : .secondary)
                 }
             }
@@ -1265,61 +1276,6 @@ struct CourseEditView: View {
             if !Task.isCancelled {
                 isNameFocused = true
             }
-        }
-    }
-
-    @ViewBuilder
-    private func weekPresetPill(title: String, target: Set<Int>, slotIndex: Int) -> some View {
-        let isActive = slotIndex < slots.count && slots[slotIndex].weeks == target
-        if isActive {
-            Button(title) {
-                guard slotIndex < slots.count else { return }
-                slots[slotIndex].weeks = target
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        } else {
-            Button(title) {
-                guard slotIndex < slots.count else { return }
-                slots[slotIndex].weeks = target
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func weekCellButton(week: Int, selected: Bool, slotIndex: Int) -> some View {
-        let action = {
-            guard slots.indices.contains(slotIndex) else { return }
-            if selected {
-                slots[slotIndex].weeks.remove(week)
-            } else {
-                slots[slotIndex].weeks.insert(week)
-            }
-        }
-        if selected {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        } else {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
     }
 
