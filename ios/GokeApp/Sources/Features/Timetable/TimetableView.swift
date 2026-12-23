@@ -4610,6 +4610,15 @@ private struct BoxSelectTimedTaskSheet: View {
     @State private var title: String = ""
     @State private var note: String = ""
 
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isDirty: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var durationMinutes: Int {
         max(15, min(720, (draft.endTime.totalSeconds - draft.startTime.totalSeconds) / 60))
     }
@@ -4647,20 +4656,14 @@ private struct BoxSelectTimedTaskSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建待办")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        createTimedTasks()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "新建待办",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { createTimedTasks() }
+            )
         }
     }
 

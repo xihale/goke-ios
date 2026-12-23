@@ -82,6 +82,7 @@ struct TimetableQuickSlotSheet: View {
     @State private var roomOrNote: String
     @State private var weekScope: QuickWeekScope
     @State private var shiftColorIndex: Int
+    private let initialSignature: String
 
     init(
         draft: QuickSlotDraft,
@@ -112,13 +113,59 @@ struct TimetableQuickSlotSheet: View {
         )
         let fallbackShift = recentShift?.name ?? defaultShiftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let initTitle = initialKind == .shift ? fallbackShift : ""
+        let initRoom = initialKind == .shift ? (recentShift?.room ?? "") : ""
+        let initScope: QuickWeekScope = initialKind == .course ? .allWeeks : .thisWeek
+        let initColor = recentShift?.colorIndex ?? defaultColorIndex
+
         _kind = State(initialValue: initialKind)
         _startPeriod = State(initialValue: clamped.startPeriod)
         _endPeriod = State(initialValue: clamped.endPeriod)
-        _title = State(initialValue: initialKind == .shift ? fallbackShift : "")
-        _roomOrNote = State(initialValue: initialKind == .shift ? (recentShift?.room ?? "") : "")
-        _weekScope = State(initialValue: initialKind == .course ? .allWeeks : .thisWeek)
-        _shiftColorIndex = State(initialValue: recentShift?.colorIndex ?? defaultColorIndex)
+        _title = State(initialValue: initTitle)
+        _roomOrNote = State(initialValue: initRoom)
+        _weekScope = State(initialValue: initScope)
+        _shiftColorIndex = State(initialValue: initColor)
+        initialSignature = Self.makeSignature(
+            kind: initialKind,
+            startPeriod: clamped.startPeriod,
+            endPeriod: clamped.endPeriod,
+            title: initTitle,
+            roomOrNote: initRoom,
+            weekScope: initScope,
+            shiftColorIndex: initColor
+        )
+    }
+
+    private static func makeSignature(
+        kind: QuickSlotKind,
+        startPeriod: Int,
+        endPeriod: Int,
+        title: String,
+        roomOrNote: String,
+        weekScope: QuickWeekScope,
+        shiftColorIndex: Int
+    ) -> String {
+        [
+            "\(kind)",
+            "\(startPeriod)",
+            "\(endPeriod)",
+            title.trimmingCharacters(in: .whitespacesAndNewlines),
+            roomOrNote.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(weekScope)",
+            "\(shiftColorIndex)",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        Self.makeSignature(
+            kind: kind,
+            startPeriod: startPeriod,
+            endPeriod: endPeriod,
+            title: title,
+            roomOrNote: roomOrNote,
+            weekScope: weekScope,
+            shiftColorIndex: shiftColorIndex
+        ) != initialSignature
     }
 
     private var availablePeriods: [PeriodTime] {
@@ -383,20 +430,14 @@ struct TimetableQuickSlotSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建\(kind.label)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(draft.days.count > 1 ? "保存 \(draft.days.count) 条" : "保存") {
-                        save()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "新建\(kind.label)",
+                canSave: !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                isDirty: isDirty,
+                saveLabel: draft.days.count > 1 ? "保存 \(draft.days.count) 条" : "保存",
+                onCancel: { dismiss() },
+                onSave: { save() }
+            )
         }
     }
 
