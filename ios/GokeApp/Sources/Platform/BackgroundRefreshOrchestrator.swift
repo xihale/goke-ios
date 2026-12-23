@@ -346,6 +346,12 @@ actor BackgroundRefreshOrchestrator {
 
             if Task.isCancelled { return false }
             if capabilities.needsWidgetMidnightRollover {
+                ExamAutoDeferralSync.sync(
+                    snapshot: live,
+                    settings: settings,
+                    source: .background,
+                    container: appGroup
+                )
                 _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
                     snapshot: live,
                     settings: settings,

@@ -20,6 +20,8 @@ struct ExamsView: View {
     @State private var savedPassword: String = ""
     @State private var isSyncing: Bool = false
     @State private var syncBannerError: MappedGokeError?
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var showCaptchaSheet: Bool = false
 
     @State private var selectedSemesterId: String?
     @State private var hasInitializedSemester: Bool = false
@@ -152,6 +154,13 @@ struct ExamsView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    openManualAddExam()
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("手动添加考试")
+
+                Button {
                     router.push(.reminders)
                 } label: {
                     Image(systemName: "bell")
@@ -170,6 +179,11 @@ struct ExamsView: View {
                 }
                 .disabled(isSyncing)
                 .accessibilityLabel(isSyncing ? "正在同步考试" : "同步考试安排")
+            }
+        }
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
             }
         }
         .sheet(
@@ -560,7 +574,11 @@ struct ExamsView: View {
         return ContentUnavailableView {
             Label("暂无考试安排", systemImage: "calendar.badge.clock")
         } description: {
-            Text(canSync ? "点击下方按钮从教务系统同步最新考场与座位号，或手动添加考试日程。" : "绑定教务系统即可自动同步考试时间、考场与座位号。")
+            Text(
+                canSync
+                    ? "点击下方按钮从教务系统同步最新考场与座位号，或手动添加考试日程。"
+                    : "绑定教务系统即可自动同步考试时间、考场与座位号，也可手动添加考试日程。"
+            )
         } actions: {
             if !isSyncing {
                 Button(canSync ? "同步考试" : "前往教务系统") {
@@ -572,6 +590,10 @@ struct ExamsView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            Button("手动添加考试") {
+                openManualAddExam()
+            }
+            .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -620,12 +642,23 @@ struct ExamsView: View {
         }
     }
 
+    private func openManualAddExam() {
+        router.push(.eventEdit(eventId: nil, initialDate: .today(), initialKind: .EXAM))
+    }
+
     private func loadCachedGrades() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
             let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
         {
             grades = decoded
+            ExamAutoDeferralSync.sync(
+                snapshot: container.liveSnapshot,
+                settings: settingsStore.settings,
+                grades: decoded,
+                source: .userMutation,
+                container: container.appGroup
+            )
         }
     }
 
@@ -651,13 +684,29 @@ struct ExamsView: View {
                 st.dismissedAutoDeferredExamKeys.remove(entry.key)
             }
         }
-        try? WidgetReloadCoordinator.shared.syncIfChanged(
+        let autoDeferredChanged = ExamAutoDeferralSync.sync(
             snapshot: container.liveSnapshot,
             settings: settingsStore.settings,
-            kinds: [.examCountdown],
+            grades: grades,
             source: .settingsChanged,
-            container: container.appGroup
+            container: container.appGroup,
+            reloadIfChanged: false
         )
+        let snapshotSynced =
+            (try? WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: container.liveSnapshot,
+                settings: settingsStore.settings,
+                kinds: [.examCountdown],
+                source: .settingsChanged,
+                container: container.appGroup
+            )) ?? false
+        if autoDeferredChanged && !snapshotSynced {
+            WidgetReloadCoordinator.shared.reload(
+                .examCountdown,
+                source: .settingsChanged,
+                container: container.appGroup
+            )
+        }
         GokeFeedback.play(.success)
     }
 
@@ -672,7 +721,7 @@ struct ExamsView: View {
         }
     }
 
-    private func syncExamsFromPortal() async {
+    private func syncExamsFromPortal(retryLeft: Int = 1) async {
         guard container.jxfwClient.isSupported else {
             router.push(.jxfw)
             return
@@ -727,9 +776,52 @@ struct ExamsView: View {
                 _ = await actions.commit(cs, label: "已更新考试安排")
             }
             GokeFeedback.play(.success)
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            await presentCaptchaForRetry(retryLeft: retryLeft - 1)
         } catch {
             syncBannerError = GokeErrorMapper.map(error, fallback: "同步考试安排失败，请稍后重试")
         }
+    }
+
+    private func presentCaptchaForRetry(retryLeft: Int) async {
+        let user = savedUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else { return }
+        do {
+            if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
+                captchaChallenge = challenge
+                showCaptchaSheet = true
+                return
+            }
+            await syncExamsFromPortal(retryLeft: retryLeft)
+        } catch {
+            syncBannerError = GokeErrorMapper.map(error, fallback: "准备登录验证失败，请稍后重试")
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jxfwClient
+        let loginUser = savedUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+                Task { await syncExamsFromPortal(retryLeft: 0) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+            }
+        )
     }
 }
 

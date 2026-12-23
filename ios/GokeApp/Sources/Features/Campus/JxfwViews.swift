@@ -1766,6 +1766,13 @@ public struct GradesView: View {
         )
         AppSettingsStore.setGradeCheckHasBaseline(true, in: defaults)
         AppSettingsStore.setGradeCheckKnownEffectiveKeys(effectiveKeys, in: defaults)
+        ExamAutoDeferralSync.sync(
+            snapshot: container.liveSnapshot,
+            settings: container.settingsStore.settings,
+            grades: list,
+            source: .userMutation,
+            container: container.appGroup
+        )
     }
 
     private func loadSavedCredentials() async {

@@ -393,13 +393,29 @@ final class ActionDispatcher {
                 }
             }
             guard !Task.isCancelled else { return }
+            let autoDeferredChanged = ExamAutoDeferralSync.sync(
+                snapshot: snapshot,
+                settings: settings,
+                source: reloadSource,
+                container: appGroup,
+                reloadIfChanged: false
+            )
+            let effectiveKinds =
+                autoDeferredChanged ? kindsToReload.union([.examCountdown]) : kindsToReload
             try? appGroup.writeWidgetSnapshot(
                 snapshot,
                 settings: settings,
-                kinds: kindsToReload,
+                kinds: effectiveKinds,
                 source: reloadSource,
                 reloadTimelines: true
             )
+            if autoDeferredChanged {
+                _ = WidgetReloadCoordinator.shared.reload(
+                    .examCountdown,
+                    source: reloadSource,
+                    container: appGroup
+                )
+            }
             await MainActor.run { [weak self] in
                 guard let self, self.sideEffectGeneration == currentGeneration else { return }
                 self.widgetReloadAccumulator.reset()

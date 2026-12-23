@@ -143,6 +143,13 @@ public actor JxfwGradeCheckScheduler {
 
             let merged = JxfwParse.carryOverHidden(fresh: fetched, existing: cachedGrades)
             persistGradesCache(merged, atMillis: nowMillis, in: defaults)
+            ExamAutoDeferralSync.sync(
+                snapshot: snapshot,
+                settings: settings,
+                grades: merged,
+                source: .background,
+                container: appGroup
+            )
 
             let hadBaseline =
                 (lastGradesUpdatedAt != nil)
