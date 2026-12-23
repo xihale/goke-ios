@@ -1627,9 +1627,11 @@ public struct ImportFileView: View {
     }
 
     public let initialURL: URL?
+    public let targetSemesterId: String?
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -1639,14 +1641,34 @@ public struct ImportFileView: View {
     @State private var updateWeek1Monday: Bool = false
     @State private var applyWakeUpSemesterMetadata: Bool = false
     @State private var isLoadingFile: Bool = false
-    @State private var importAsReference: Bool = false
+    @State private var targetMode: ImportTargetMode = .existingSemester
+    @State private var selectedSemesterId: String = ""
+    @State private var replaceImported: Bool = false
     @State private var referenceTableName: String = ""
     @State private var isImporting: Bool = false
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
 
-    public init(initialURL: URL? = nil) {
+    public init(initialURL: URL? = nil, targetSemesterId: String? = nil) {
         self.initialURL = initialURL
+        self.targetSemesterId = targetSemesterId
+    }
+
+    private var activeSemesters: [Semester] {
+        ImportDestinationPlanner.sortedActiveSemesters(from: container.liveSnapshot)
+    }
+
+    private var effectiveTargetMode: ImportTargetMode {
+        if activeSemesters.isEmpty && targetMode == .existingSemester {
+            return .autoPrimary
+        }
+        return targetMode
+    }
+
+    private var selectedExistingSemester: Semester? {
+        activeSemesters.first { $0.id == selectedSemesterId }
+            ?? container.liveSnapshot.currentSemester
+            ?? activeSemesters.first
     }
 
     public var body: some View {
@@ -1688,12 +1710,17 @@ public struct ImportFileView: View {
                 ContentUnavailableView {
                     Label("导入文件", systemImage: "square.and.arrow.down")
                 } description: {
-                    Text("支持 .xlsx、.wakeup_schedule、.ics、JSON 备份及课表分享链接")
+                    Text("支持 .xlsx、.wakeup_schedule、.ics 及 JSON 备份")
                 } actions: {
                     Button("选择文件") {
                         showFileImporter = true
                     }
                     .buttonStyle(.borderedProminent)
+
+                    Button("从分享链接导入") {
+                        router.push(.shareImport(targetSemesterId: targetSemesterId))
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -1846,29 +1873,27 @@ public struct ImportFileView: View {
                 }
             }
 
-            if icsMode == .timetable {
-                Toggle("导入为独立参考课表", isOn: $importAsReference)
-                    .tint(theme.accent)
-                if importAsReference {
-                    LabeledContent("参考课表名称") {
-                        TextField("例如：室友课表", text: $referenceTableName)
-                            .multilineTextAlignment(.trailing)
-                    }
-                }
-                if let suggestedMonday {
-                    Toggle(
-                        "将开学第 1 周周一调整为 \(suggestedMonday.description)",
-                        isOn: $updateWeek1Monday
-                    )
-                }
-                if !importAsReference, container.liveSnapshot.currentSemester == nil {
-                    let targetMonday = suggestedMonday ?? LocalDate.today().startOfWeekMonday
-                    LabeledContent("目标学期") {
-                        Text("自动创建「默认学期」（第 1 周 \(targetMonday.description)）")
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            if icsMode == .timetable,
+                effectiveTargetMode != .autoPrimary,
+                let suggestedMonday
+            {
+                Toggle(
+                    "将目标课表第 1 周周一调整为 \(suggestedMonday.description)",
+                    isOn: $updateWeek1Monday
+                )
             }
+        }
+
+        if icsMode == .timetable {
+            ImportDestinationFormSection(
+                activeSemesters: activeSemesters,
+                targetMode: $targetMode,
+                selectedSemesterId: $selectedSemesterId,
+                referenceTableName: $referenceTableName,
+                replaceImported: $replaceImported,
+                autoPrimaryName: "默认学期",
+                autoPrimaryWeek1: suggestedMonday ?? LocalDate.today().startOfWeekMonday
+            )
         }
 
         Section {
@@ -1896,14 +1921,6 @@ public struct ImportFileView: View {
         Section("文件信息") {
             LabeledContent("文件名", value: filename)
             LabeledContent("类型", value: "Excel 课表 (.xlsx)")
-            if let sem = container.liveSnapshot.currentSemester {
-                LabeledContent("目标学期", value: sem.name)
-            } else if let autoSemester {
-                LabeledContent("目标学期") {
-                    Text("自动创建「\(autoSemester.name)」（第 1 周 \(autoSemester.week1Monday.description)）")
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
 
         Section {
@@ -1945,16 +1962,15 @@ public struct ImportFileView: View {
             }
         }
 
-        Section("导入方式") {
-            Toggle("导入为独立参考课表", isOn: $importAsReference)
-                .tint(theme.accent)
-            if importAsReference {
-                LabeledContent("参考课表名称") {
-                    TextField("例如：室友课表", text: $referenceTableName)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-        }
+        ImportDestinationFormSection(
+            activeSemesters: activeSemesters,
+            targetMode: $targetMode,
+            selectedSemesterId: $selectedSemesterId,
+            referenceTableName: $referenceTableName,
+            replaceImported: $replaceImported,
+            autoPrimaryName: autoSemester?.name ?? "默认学期",
+            autoPrimaryWeek1: autoSemester?.week1Monday ?? LocalDate.today().startOfWeekMonday
+        )
 
         Section {
             Button {
@@ -1981,9 +1997,6 @@ public struct ImportFileView: View {
             LabeledContent("类型", value: "WakeUp 课表 (.wakeup_schedule)")
             if let tableName = imported.tableName, !tableName.isEmpty {
                 LabeledContent("课表名称", value: tableName)
-            }
-            if let sem = container.liveSnapshot.currentSemester {
-                LabeledContent("目标学期", value: sem.name)
             }
         }
 
@@ -2020,9 +2033,21 @@ public struct ImportFileView: View {
             }
         }
 
-        if imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty {
+        ImportDestinationFormSection(
+            activeSemesters: activeSemesters,
+            targetMode: $targetMode,
+            selectedSemesterId: $selectedSemesterId,
+            referenceTableName: $referenceTableName,
+            replaceImported: $replaceImported,
+            autoPrimaryName: (imported.tableName?.isEmpty == false ? imported.tableName! : "默认学期"),
+            autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
+        )
+
+        if effectiveTargetMode != .autoPrimary,
+            imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
+        {
             Section("学期设置") {
-                Toggle("同时更新当前学期的开学日期、周数与节次时间", isOn: $applyWakeUpSemesterMetadata)
+                Toggle("同时应用文件中的开学日期、周数与节次时间到目标课表", isOn: $applyWakeUpSemesterMetadata)
             }
         }
 
@@ -2082,11 +2107,23 @@ public struct ImportFileView: View {
         parsedPayload = nil
         applyWakeUpSemesterMetadata = false
         isLoadingFile = true
-        importAsReference = false
+        let semesters = activeSemesters
+        let semester = container.liveSnapshot.currentSemester
+        targetMode = ImportDestinationPlanner.defaultTargetMode(
+            activeSemesters: semesters,
+            isShareImport: false,
+            targetSemesterId: targetSemesterId
+        )
+        selectedSemesterId =
+            ImportDestinationPlanner.initialSelectedSemesterId(
+                activeSemesters: semesters,
+                currentSemester: semester,
+                targetSemesterId: targetSemesterId
+            ) ?? ""
+        replaceImported = false
         let baseName = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         referenceTableName = baseName.isEmpty ? "参考课表" : baseName
 
-        let semester = container.liveSnapshot.currentSemester
         let maxBytes = Self.maxImportBytes
 
         Task {
@@ -2153,11 +2190,14 @@ public struct ImportFileView: View {
                 let text = String(decoding: data, as: UTF8.self)
 
                 if ext == "wakeup_schedule" || WakeUpImporter.looksLikeWakeUp(text) {
-                    guard let semester else {
-                        return .failure(TimetableShareError("当前没有可用学期，请先创建学期后再导入课表。"))
-                    }
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    let res = WakeUpImporter.import(text: text, semester: semester, now: now)
+                    let parseSemester =
+                        semester
+                        ?? Semester.autoCreatedForImport(
+                            week1Monday: LocalDate.today().startOfWeekMonday,
+                            now: now
+                        )
+                    let res = WakeUpImporter.import(text: text, semester: parseSemester, now: now)
                     if let imported = res.value {
                         return .success((.wakeup(imported, filename: name, warnings: res.warnings), nil))
                     } else {
@@ -2197,58 +2237,38 @@ public struct ImportFileView: View {
     }
 
     private func commitWakeUpImport(_ imported: WakeUpImport) async {
-        guard let semester = container.liveSnapshot.currentSemester else {
-            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
-            return
-        }
         isImporting = true
         defer { isImporting = false }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-
-        var changes: [Change] = []
-        if applyWakeUpSemesterMetadata {
-            var updatedSem = semester
-            var changed = false
-            if let monday = imported.week1Monday, monday != updatedSem.week1Monday {
-                updatedSem.week1Monday = monday
-                changed = true
-            }
-            if let tw = imported.totalWeeks, tw != updatedSem.totalWeeks {
-                updatedSem.totalWeeks = tw
-                changed = true
-            }
-            if !imported.periods.isEmpty, imported.periods != updatedSem.periods {
-                updatedSem.periods = imported.periods
-                changed = true
-            }
-            if changed {
-                updatedSem.updatedAt = now
-                changes.append(.modify(before: .semester(semester), after: .semester(updatedSem)))
-            }
-        }
-
-        let coursePlan = ImportPlanner.planCourses(
+        let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedRefName =
+            trimmedRef.isEmpty
+            ? (imported.tableName?.isEmpty == false ? imported.tableName! : "参考课表")
+            : trimmedRef
+        let autoPrimaryName = (imported.tableName?.isEmpty == false ? imported.tableName! : "默认学期")
+        let cs = ImportDestinationPlanner.planWakeUpImport(
             snapshot: container.snapshot,
-            semester: semester,
-            imported: imported.timetable.courses,
+            mode: effectiveTargetMode,
+            existingSemester: selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            imported: imported,
             now: now,
-            description: "导入 WakeUp 课表（\(imported.timetable.courses.count) 门）",
-            replaceImported: false
+            referenceName: resolvedRefName,
+            autoPrimaryName: autoPrimaryName,
+            fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+            applySemesterMetadata: applyWakeUpSemesterMetadata,
+            replaceImported: replaceImported
         )
-        changes.append(contentsOf: coursePlan.changes)
-
-        guard !changes.isEmpty else {
+        guard !cs.isEmpty else {
             actions.showToast(message: "课表内容与本地一致，无需变更")
             dismiss()
             return
         }
-        let cs = ChangeSet(
-            description: "导入 WakeUp 课表（\(imported.timetable.courses.count) 门）",
-            source: .IMPORT,
-            createdAt: now,
-            changes: changes
-        )
-        if await actions.commit(cs, label: "已导入 \(imported.timetable.courses.count) 门课程") {
+        let label =
+            effectiveTargetMode == .newReference
+            ? "已导入参考课表「\(resolvedRefName)」（\(imported.timetable.courses.count) 门）"
+            : "已导入 \(imported.timetable.courses.count) 门课程"
+        if await actions.commit(cs, label: label) {
             dismiss()
         }
     }
@@ -2261,43 +2281,32 @@ public struct ImportFileView: View {
             errorMessage = "未在文件中找到可导入的课程。"
             return
         }
-        var changes: [Change] = []
-        let label: String
-        if importAsReference {
-            let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
-            let baseSem = container.liveSnapshot.currentSemester
-            let refSemester = Semester(
-                name: resolvedName,
-                week1Monday: baseSem?.week1Monday ?? LocalDate.today().startOfWeekMonday,
-                totalWeeks: max(baseSem?.totalWeeks ?? 20, imported.maxWeek),
-                periods: baseSem?.periods ?? GdutPeriods.default,
-                isCurrent: false,
-                isReference: true,
-                updatedAt: now
-            )
-            changes.append(.add(after: .semester(refSemester)))
-            for course in imported.courses {
-                var remapped = course
-                remapped.semesterId = refSemester.id
-                remapped.updatedAt = now
-                changes.append(.add(after: .course(remapped)))
-            }
-            label = "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
-        } else {
-            changes = imported.toChanges(autoSemester: autoSemester)
-            guard !changes.isEmpty else {
-                errorMessage = "未在文件中找到可导入的课程。"
-                return
-            }
-            label = "已导入 \(imported.courses.count) 门课程"
-        }
-        let cs = ChangeSet(
+        let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
+        let label =
+            effectiveTargetMode == .newReference
+            ? "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
+            : "已导入 \(imported.courses.count) 门课程"
+        let cs = ImportDestinationPlanner.planTimetableCoursesImport(
+            snapshot: container.snapshot,
+            mode: effectiveTargetMode,
+            existingSemester: selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            courses: imported.courses,
+            maxWeek: imported.maxWeek,
+            now: now,
             description: label,
-            source: .IMPORT,
-            createdAt: now,
-            changes: changes
+            referenceName: resolvedName,
+            autoPrimaryName: autoSemester?.name ?? "默认学期",
+            fallbackWeek1Monday: autoSemester?.week1Monday ?? LocalDate.today().startOfWeekMonday,
+            applyMetadata: false,
+            replaceImported: replaceImported
         )
+        guard !cs.isEmpty else {
+            actions.showToast(message: "课表内容与本地一致，无需变更")
+            dismiss()
+            return
+        }
         if await actions.commit(cs, label: label) {
             dismiss()
         }
@@ -2351,85 +2360,55 @@ public struct ImportFileView: View {
         var changes: [Change] = []
         switch icsMode {
         case .timetable:
-            if importAsReference {
-                let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
-                let baseSem = container.liveSnapshot.currentSemester
-                let monday =
-                    (updateWeek1Monday ? suggestedMonday : nil)
-                    ?? suggestedMonday
-                    ?? baseSem?.week1Monday
-                    ?? LocalDate.today().startOfWeekMonday
-                let refSemester = Semester(
-                    name: resolvedName,
-                    week1Monday: monday,
-                    totalWeeks: baseSem?.totalWeeks ?? 20,
-                    periods: baseSem?.periods ?? GdutPeriods.default,
-                    isCurrent: false,
-                    isReference: true,
-                    updatedAt: now
-                )
-                let result = ICSCodec.toCourses(calendar, semester: refSemester, now: now)
-                guard let imported = result.value else {
-                    errorMessage = result.error ?? "课表转换失败"
-                    return
-                }
-                changes.append(.add(after: .semester(refSemester)))
-                for course in imported.courses {
-                    changes.append(.add(after: .course(course)))
-                }
-                let label = "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
-                let cs = ChangeSet(
-                    description: label,
-                    source: .IMPORT,
-                    createdAt: now,
-                    changes: changes
-                )
-                if await actions.commit(cs, label: label) {
-                    dismiss()
-                }
-                return
-            }
-            let existingSemester = container.liveSnapshot.currentSemester
-            var semester: Semester
-            if let existing = existingSemester {
-                semester = existing
-                if updateWeek1Monday, let monday = suggestedMonday, monday != semester.week1Monday {
-                    let before = semester
-                    semester.week1Monday = monday
-                    semester.updatedAt = now
-                    changes.append(.modify(before: .semester(before), after: .semester(semester)))
-                }
-            } else {
-                semester = Semester.autoCreatedForImport(
-                    week1Monday: suggestedMonday ?? LocalDate.today().startOfWeekMonday,
-                    now: now
-                )
-            }
-            let result = ICSCodec.toCourses(calendar, semester: semester, now: now)
+            let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
+            let targetSem = ImportDestinationPlanner.resolveTargetSemester(
+                mode: effectiveTargetMode,
+                existingSemester: selectedExistingSemester,
+                baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+                referenceName: resolvedName,
+                autoPrimaryName: "默认学期",
+                fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+                now: now,
+                applyMetadata: effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
+                suggestedWeek1Monday: suggestedMonday
+            )
+            let result = ICSCodec.toCourses(calendar, semester: targetSem, now: now)
             guard let imported = result.value else {
                 errorMessage = result.error ?? "课表转换失败"
                 return
             }
-            if existingSemester == nil {
-                let autoChanges = imported.toChanges(autoSemester: semester)
-                guard !autoChanges.isEmpty else {
-                    errorMessage = "未在文件中找到可导入的课程。"
-                    return
-                }
-                changes.append(contentsOf: autoChanges)
-            } else {
-                for course in imported.courses {
-                    changes.append(.add(after: .course(course)))
-                }
+            guard !imported.courses.isEmpty else {
+                errorMessage = "未在文件中找到可导入的课程。"
+                return
             }
-            let cs = ChangeSet(
-                description: "导入 ICS 课表（\(imported.courses.count) 门）",
-                source: .IMPORT,
-                createdAt: now,
-                changes: changes
+            let label =
+                effectiveTargetMode == .newReference
+                ? "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
+                : "导入 ICS 课表（\(imported.courses.count) 门）"
+            let cs = ImportDestinationPlanner.planTimetableCoursesImport(
+                snapshot: container.snapshot,
+                mode: effectiveTargetMode,
+                existingSemester: selectedExistingSemester,
+                baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+                courses: imported.courses,
+                maxWeek: imported.maxWeek,
+                now: now,
+                description: label,
+                newSemesterId: targetSem.id,
+                referenceName: resolvedName,
+                autoPrimaryName: "默认学期",
+                fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+                applyMetadata: effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
+                suggestedWeek1Monday: suggestedMonday,
+                replaceImported: replaceImported
             )
-            if await actions.commit(cs) {
+            guard !cs.isEmpty else {
+                actions.showToast(message: "课表内容与本地一致，无需变更")
+                dismiss()
+                return
+            }
+            if await actions.commit(cs, label: label) {
                 dismiss()
             }
 
@@ -2460,6 +2439,7 @@ public struct ImportFileView: View {
 /// Imports a shared Goke timetable (`goke.timetable.v1`) via share link, share code, `goke://share/...` deep link, or QR code image.
 public struct ShareImportView: View {
     public let initialInput: String?
+    public let targetSemesterId: String?
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
@@ -2473,13 +2453,35 @@ public struct ShareImportView: View {
     @State private var fetchedImport: SharedTimetableImport?
     @State private var fetchedCode: String?
     @State private var applySemesterMetadata: Bool = false
+    @State private var targetMode: ImportTargetMode = .newReference
+    @State private var selectedSemesterId: String = ""
+    @State private var replaceImported: Bool = false
+    @State private var referenceTableName: String = ""
     @State private var didAutoFetchInitial: Bool = false
     #if canImport(PhotosUI)
         @State private var selectedQRPhoto: PhotosPickerItem?
     #endif
 
-    public init(initialInput: String? = nil) {
+    public init(initialInput: String? = nil, targetSemesterId: String? = nil) {
         self.initialInput = initialInput
+        self.targetSemesterId = targetSemesterId
+    }
+
+    private var activeSemesters: [Semester] {
+        ImportDestinationPlanner.sortedActiveSemesters(from: container.liveSnapshot)
+    }
+
+    private var effectiveTargetMode: ImportTargetMode {
+        if activeSemesters.isEmpty && targetMode == .existingSemester {
+            return .autoPrimary
+        }
+        return targetMode
+    }
+
+    private var selectedExistingSemester: Semester? {
+        activeSemesters.first { $0.id == selectedSemesterId }
+            ?? container.liveSnapshot.currentSemester
+            ?? activeSemesters.first
     }
 
     public var body: some View {
@@ -2555,9 +2557,6 @@ public struct ShareImportView: View {
                     if !imported.semesterName.isEmpty {
                         LabeledContent("来源学期", value: imported.semesterName)
                     }
-                    if let sem = container.liveSnapshot.currentSemester {
-                        LabeledContent("目标学期", value: sem.name)
-                    }
                 }
 
                 Section {
@@ -2587,9 +2586,21 @@ public struct ShareImportView: View {
                     }
                 }
 
-                if imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty {
+                ImportDestinationFormSection(
+                    activeSemesters: activeSemesters,
+                    targetMode: $targetMode,
+                    selectedSemesterId: $selectedSemesterId,
+                    referenceTableName: $referenceTableName,
+                    replaceImported: $replaceImported,
+                    autoPrimaryName: imported.semesterName.isEmpty ? "默认学期" : imported.semesterName,
+                    autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
+                )
+
+                if effectiveTargetMode == .existingSemester,
+                    imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
+                {
                     Section("学期设置") {
-                        Toggle("同时更新当前学期的开学日期、周数与节次时间", isOn: $applySemesterMetadata)
+                        Toggle("同时更新目标课表的开学日期、周数与节次时间", isOn: $applySemesterMetadata)
                     }
                 }
 
@@ -2694,11 +2705,6 @@ public struct ShareImportView: View {
         fetchedImport = nil
         fetchedCode = nil
 
-        guard let semester = container.liveSnapshot.currentSemester else {
-            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
-            return
-        }
-
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = TimetableShareClient.parseShareInput(trimmed) else {
             errorMessage = "未识别到有效的 Goke 课表分享链接或分享码。"
@@ -2719,14 +2725,39 @@ public struct ShareImportView: View {
         isFetching = true
         defer { isFetching = false }
 
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let parseSemester =
+            container.liveSnapshot.currentSemester
+            ?? Semester.autoCreatedForImport(
+                week1Monday: LocalDate.today().startOfWeekMonday,
+                now: now
+            )
+
         do {
             let client = try TimetableShareClient(baseURL: allowedServer)
             let payload = try await client.getShare(code: parsed.code)
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
             let converted = await Task.detached(priority: .userInitiated) {
-                SharedTimetable.toImport(payload: payload, semester: semester, now: now)
+                SharedTimetable.toImport(payload: payload, semester: parseSemester, now: now)
             }.value
             if let imported = converted.value {
+                let semesters = activeSemesters
+                targetMode = ImportDestinationPlanner.defaultTargetMode(
+                    activeSemesters: semesters,
+                    isShareImport: true,
+                    targetSemesterId: targetSemesterId
+                )
+                selectedSemesterId =
+                    ImportDestinationPlanner.initialSelectedSemesterId(
+                        activeSemesters: semesters,
+                        currentSemester: container.liveSnapshot.currentSemester,
+                        targetSemesterId: targetSemesterId
+                    ) ?? ""
+                replaceImported = false
+                applySemesterMetadata = false
+                referenceTableName =
+                    !imported.name.isEmpty
+                    ? imported.name
+                    : (!imported.semesterName.isEmpty ? imported.semesterName : "同学的课表")
                 fetchedImport = imported
                 fetchedCode = payload.code ?? parsed.code
             } else {
@@ -2738,30 +2769,120 @@ public struct ShareImportView: View {
     }
 
     private func commitShareImport(_ imported: SharedTimetableImport) async {
-        guard let semester = container.liveSnapshot.currentSemester else {
-            errorMessage = "当前没有可用学期，请先创建学期后再导入课表。"
-            return
-        }
         isImporting = true
         defer { isImporting = false }
 
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let cs = SharedTimetable.planImport(
+        let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName =
+            !imported.name.isEmpty
+            ? imported.name
+            : (!imported.semesterName.isEmpty ? imported.semesterName : "同学的课表")
+        let resolvedRefName = trimmedRef.isEmpty ? fallbackName : trimmedRef
+        let autoPrimaryName = imported.semesterName.isEmpty ? "默认学期" : imported.semesterName
+        let cs = ImportDestinationPlanner.planShareImport(
             snapshot: container.snapshot,
-            semester: semester,
+            mode: effectiveTargetMode,
+            existingSemester: selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
             imported: imported,
             now: now,
+            referenceName: resolvedRefName,
+            autoPrimaryName: autoPrimaryName,
+            fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
             applySemesterMetadata: applySemesterMetadata,
-            replaceImported: false
+            replaceImported: replaceImported
         )
         guard !cs.isEmpty else {
             actions.showToast(message: "课表内容与本地一致，无需变更")
             dismiss()
             return
         }
-        if await actions.commit(cs, label: "已导入 \(imported.courses.count) 门课程") {
+        let label =
+            effectiveTargetMode == .newReference
+            ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
+            : "已导入 \(imported.courses.count) 门课程"
+        if await actions.commit(cs, label: label) {
             dismiss()
         }
+    }
+}
+
+private struct ImportDestinationFormSection: View {
+    let activeSemesters: [Semester]
+    @Binding var targetMode: ImportTargetMode
+    @Binding var selectedSemesterId: String
+    @Binding var referenceTableName: String
+    @Binding var replaceImported: Bool
+    let autoPrimaryName: String
+    let autoPrimaryWeek1: LocalDate
+
+    var body: some View {
+        Section {
+            if activeSemesters.isEmpty {
+                Picker("目标方式", selection: $targetMode) {
+                    Text("自动新建主学期").tag(ImportTargetMode.autoPrimary)
+                    Text("新建参考课表").tag(ImportTargetMode.newReference)
+                }
+
+                if targetMode == .newReference {
+                    LabeledContent("参考课表名称") {
+                        TextField("例如：室友课表", text: $referenceTableName)
+                            .multilineTextAlignment(.trailing)
+                    }
+                } else {
+                    LabeledContent("目标学期") {
+                        Text("自动创建「\(autoPrimaryName)」（第 1 周 \(autoPrimaryWeek1.description)）")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Picker("目标方式", selection: $targetMode) {
+                    Text("新建参考课表").tag(ImportTargetMode.newReference)
+                    Text("导入已有课表").tag(ImportTargetMode.existingSemester)
+                }
+
+                if targetMode == .newReference {
+                    LabeledContent("参考课表名称") {
+                        TextField("例如：室友课表", text: $referenceTableName)
+                            .multilineTextAlignment(.trailing)
+                    }
+                } else {
+                    Picker("目标课表", selection: $selectedSemesterId) {
+                        ForEach(activeSemesters, id: \.id) { sem in
+                            Text(semesterLabel(sem)).tag(sem.id)
+                        }
+                    }
+
+                    Picker("冲突处理", selection: $replaceImported) {
+                        Text("合并保留已有").tag(false)
+                        Text("替换已导入课程").tag(true)
+                    }
+                }
+            }
+        } header: {
+            Text("导入目标")
+        } footer: {
+            if targetMode == .newReference {
+                Text("新建独立的参考课表保存本次导入，不影响当前主课表、今日视图、提醒与小组件。")
+            } else if activeSemesters.isEmpty || targetMode == .autoPrimary {
+                Text("将使用导入文件中的学期设置自动创建主学期。")
+            } else if replaceImported {
+                Text("将用本次导入内容替换目标课表此前导入的课程（保留手动添加课程）。")
+            } else {
+                Text("保留目标课表已有课程，仅合并补充本次导入内容。")
+            }
+        }
+    }
+
+    private func semesterLabel(_ sem: Semester) -> String {
+        if sem.isReference {
+            return "\(sem.name)（参考）"
+        }
+        if sem.isCurrent {
+            return "\(sem.name)（当前）"
+        }
+        return sem.name
     }
 }
 

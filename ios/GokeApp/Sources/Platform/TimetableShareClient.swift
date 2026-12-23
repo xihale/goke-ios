@@ -148,16 +148,6 @@ private struct ShareErrorBody: Decodable {
     let message: String?
 }
 
-public struct ParsedShareReference: Sendable, Hashable {
-    public let code: String
-    public let serverURL: String?
-
-    public init(code: String, serverURL: String? = nil) {
-        self.code = code
-        self.serverURL = serverURL
-    }
-}
-
 // MARK: - HTTP Client (`goke.xeed.ink` `/api/v1/share`)
 
 public struct TimetableShareClient: Sendable {
@@ -198,42 +188,14 @@ public struct TimetableShareClient: Sendable {
     }
 
     public static func isValidShareCode(_ code: String) -> Bool {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (6...32).contains(trimmed.count) else { return false }
-        return trimmed.unicodeScalars.allSatisfy { scalar in
-            let v = scalar.value
-            return (v >= 48 && v <= 57)  // 0-9
-                || (v >= 65 && v <= 90)  // A-Z
-                || (v >= 97 && v <= 122)  // a-z
-                || v == 45  // -
-                || v == 95  // _
-        }
+        TimetableShareLinkParser.isValidShareCode(code)
     }
 
     /// Parses a Goke share code, share URL (`https://goke.xeed.ink/s/<code>`, `/s/view?code=<code>`,
-    /// `/api/v1/share/<code>`), `goke://share/...` deep link, or pasted share text containing a URL.
+    /// `/api/v1/share/<code>`), `goke://share/...` deep link (including `goke://share?url=...`),
+    /// or pasted share text containing a URL.
     public static func parseShareInput(_ rawInput: String) -> ParsedShareReference? {
-        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        // Direct share code
-        if isValidShareCode(trimmed) {
-            return ParsedShareReference(code: trimmed, serverURL: nil)
-        }
-
-        // Extract first http(s):// or goke:// URL using ASCII URL characters so trailing CJK text is not absorbed
-        if let urlString = extractFirstURL(from: trimmed),
-            let parsed = parseShareURL(urlString)
-        {
-            return parsed
-        }
-
-        // Fallback: try treating the whole input as a URL
-        if let parsed = parseShareURL(trimmed) {
-            return parsed
-        }
-
-        return nil
+        TimetableShareLinkParser.parseShareInput(rawInput)
     }
 
     /// Resolves the allowed share server URL for a parsed reference.
@@ -326,91 +288,8 @@ public struct TimetableShareClient: Sendable {
         try await send(method: "DELETE", path: "/share", body: request)
     }
 
-    private static func extractFirstURL(from text: String) -> String? {
-        let pattern = "(?:https?|goke)://[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]+"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-            let swiftRange = Range(match.range, in: text)
-        else {
-            return nil
-        }
-        var found = String(text[swiftRange])
-        while let last = found.last, ".,;:!?)]}>".contains(last) {
-            found.removeLast()
-        }
-        return found
-    }
-
-    private static func parseShareURL(_ rawURL: String) -> ParsedShareReference? {
-        guard let comps = URLComponents(string: rawURL),
-            let scheme = comps.scheme?.lowercased()
-        else {
-            return nil
-        }
-
-        func queryValue(_ name: String) -> String? {
-            comps.queryItems?
-                .first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?
-                .value?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        let segments = comps.path
-            .split(separator: "/")
-            .map(String.init)
-            .filter { !$0.isEmpty }
-
-        if scheme == "goke" {
-            let host = (comps.host ?? "").lowercased()
-            guard host == "share" else { return nil }
-            let server = queryValue("server")
-            if let code = queryValue("code"), isValidShareCode(code) {
-                return ParsedShareReference(code: code, serverURL: server)
-            }
-            if let seg = segments.first, isValidShareCode(seg) {
-                return ParsedShareReference(code: seg, serverURL: server)
-            }
-            return nil
-        }
-
-        guard scheme == "http" || scheme == "https",
-            let host = comps.host, !host.isEmpty
-        else {
-            return nil
-        }
-
-        let origin: String
-        if let port = comps.port {
-            origin = "\(scheme)://\(host):\(port)"
-        } else {
-            origin = "\(scheme)://\(host)"
-        }
-
-        if let code = queryValue("code"), isValidShareCode(code) {
-            return ParsedShareReference(code: code, serverURL: origin)
-        }
-
-        // /s/<code>
-        if segments.count >= 2 && segments[0].lowercased() == "s" && isValidShareCode(segments[1]) {
-            return ParsedShareReference(code: segments[1], serverURL: origin)
-        }
-        // /api/v1/share/<code>
-        if segments.count >= 4
-            && segments[0].lowercased() == "api"
-            && segments[1].lowercased() == "v1"
-            && segments[2].lowercased() == "share"
-            && isValidShareCode(segments[3])
-        {
-            return ParsedShareReference(code: segments[3], serverURL: origin)
-        }
-        // /share/<code>
-        if segments.count >= 2 && segments[0].lowercased() == "share" && isValidShareCode(segments[1]) {
-            return ParsedShareReference(code: segments[1], serverURL: origin)
-        }
-        return nil
+    public static func parseShareURL(_ rawURL: String, depth: Int = 0) -> ParsedShareReference? {
+        TimetableShareLinkParser.parseShareURL(rawURL, depth: depth)
     }
 
     private static func normalizedOrigin(_ normalizedURL: String) -> String? {

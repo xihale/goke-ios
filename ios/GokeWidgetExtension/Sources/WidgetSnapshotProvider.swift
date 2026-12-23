@@ -331,7 +331,7 @@ private final class WidgetTimelineBuilder {
         let activeCourses = snapshot.courses.filter { $0.deletedAt == nil && $0.isExam }
         let activeExceptions = snapshot.exceptions.filter { $0.deletedAt == nil }
 
-        for sem in snapshot.semesters where sem.deletedAt == nil {
+        for sem in snapshot.semesters where sem.deletedAt == nil && !sem.isReference {
             let semExamCourses = activeCourses.filter { $0.semesterId == sem.id }
             guard !semExamCourses.isEmpty else { continue }
             let cal = SemesterCalendar(semester: sem)

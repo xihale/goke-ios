@@ -1364,7 +1364,7 @@ struct TimetableView: View {
                 }
 
                 Button {
-                    router.push(.importFile())
+                    router.push(.importFile(targetSemesterId: viewedSemester?.id))
                 } label: {
                     Label("导入文件", systemImage: "doc.badge.plus")
                 }
@@ -1373,7 +1373,7 @@ struct TimetableView: View {
                 .controlSize(.small)
 
                 Button {
-                    router.push(.shareImport())
+                    router.push(.shareImport(targetSemesterId: viewedSemester?.id))
                 } label: {
                     Label("分享导入", systemImage: "link.badge.plus")
                 }
