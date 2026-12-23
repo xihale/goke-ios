@@ -366,7 +366,7 @@ struct WorkStudyView: View {
             .padding(.vertical, 4)
         } footer: {
             if !container.workStudyClient.isSupported {
-                Text("当前为半开源构建，仅提供本地排班工时统计；工时报送需私有校园适配器。")
+                Text("当前版本仅提供本地排班工时统计；如需在线报送工时，请使用官方安装包。")
             }
         }
     }
@@ -834,7 +834,7 @@ private struct WorkStudyPushSheet: View {
     private func fetchFreshRemote() async {
         guard container.workStudyClient.isSupported else {
             lastFailedAction = .fetchRemote
-            bannerError = MappedGokeError(message: "当前构建未包含勤工俭学适配器")
+            bannerError = MappedGokeError(message: "当前版本暂不支持勤工俭学在线报送")
             return
         }
         let user = (((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? "").trimmingCharacters(

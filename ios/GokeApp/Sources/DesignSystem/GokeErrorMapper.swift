@@ -440,7 +440,7 @@ enum GokeErrorMapper: Sendable {
             )
         case .unsupported:
             return MappedGokeError(
-                message: "当前构建未包含勤工俭学适配器",
+                message: "当前版本暂不支持勤工俭学在线报送",
                 diagnosticDetail: nil,
                 suggestsRelogin: false
             )

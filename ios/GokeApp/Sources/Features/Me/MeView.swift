@@ -1244,6 +1244,7 @@ private enum MeSettingsSearchCatalog {
             title: "许可协议",
             section: "关于",
             subtitle: "协议与开源致谢",
+            // swiftlint:disable:next no_internal_adapter_jargon
             keywords: ["开源", "半开源", "协议", "许可证", "致谢", "license", "goke-nc-sa"],
             systemImage: "doc.text",
             route: .about,

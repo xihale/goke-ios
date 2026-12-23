@@ -25,3 +25,25 @@ disabled_rules:
   - unneeded_synthesized_initializer
   - force_try
   - optional_data_string_conversion
+
+custom_rules:
+  no_raw_localized_description:
+    included: "ios/GokeApp/Sources/Features/Campus/.*\\.swift"
+    name: "No Raw localizedDescription in Campus UI"
+    regex: "\\.localizedDescription\\b"
+    message: "校园 UI 层禁止直接使用 error.localizedDescription，请改用 GokeErrorMapper.map(_:fallback:)（诊断用途可加 // swiftlint:disable:next no_raw_localized_description）。"
+    severity: error
+  no_raw_campus_error_message:
+    included: "ios/GokeApp/Sources/Features/Campus/.*\\.swift"
+    name: "No Raw err.message in Campus UI"
+    regex: "\\berr\\.message\\b"
+    message: "校园 UI 层禁止直接读取原始 err.message，请改用 GokeErrorMapper.map(_:fallback:)（诊断用途可加 // swiftlint:disable:next no_raw_campus_error_message）。"
+    severity: error
+  no_internal_adapter_jargon:
+    included: "ios/(GokeApp/Sources|GokeCore/Sources/GokeCore/Campus)/.*\\.swift"
+    name: "No Internal Build or Adapter Jargon in User Copy"
+    regex: "(半开源|逆向|协议适配器|私有协议)"
+    match_kinds:
+      - string
+    message: "面向用户的字符串禁止包含内部构建或逆向术语（半开源/逆向/协议适配器/私有协议），请改用平实中文文案。"
+    severity: error

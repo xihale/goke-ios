@@ -139,9 +139,9 @@ public struct CourseSelectionView: View {
         Group {
             if !container.jxfwClient.isSupported && window == nil && !isLoading {
                 ContentUnavailableView(
-                    "半开源构建未包含教务适配器",
+                    "当前版本暂不支持在线选课",
                     systemImage: "graduationcap",
-                    description: Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                    description: Text("当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !hasCredentials && window == nil && !isLoading {
@@ -1054,7 +1054,7 @@ public struct CourseSelectionView: View {
                 actions.showToast(message: Self.failureMessage(kind: kind, reason: reason))
             }
         } catch {
-            actions.showToast(message: Self.friendlyErrorMessage(error))
+            actions.showToast(message: GokeErrorMapper.map(error, fallback: "选课失败，请稍后重试").message)
         }
     }
 
@@ -1084,7 +1084,7 @@ public struct CourseSelectionView: View {
                 actions.showToast(message: Self.failureMessage(kind: kind, reason: reason))
             }
         } catch {
-            actions.showToast(message: Self.friendlyErrorMessage(error))
+            actions.showToast(message: GokeErrorMapper.map(error, fallback: "退选失败，请稍后重试").message)
         }
     }
 
@@ -1215,22 +1215,6 @@ public struct CourseSelectionView: View {
         case .NOT_DROPPABLE: "当前选课轮次不允许退选。"
         case .OTHER: reason.isEmpty ? "教务系统返回失败，请稍后重试。" : reason
         }
-    }
-
-    private static func friendlyErrorMessage(_ error: Error) -> String {
-        if let err = error as? JxfwError {
-            switch err.kind {
-            case .credentials: return "学号或密码错误：\(err.message)"
-            case .captcha: return "统一认证触发了图形验证码，请先在浏览器完成一次登录后重试。"
-            case .sms: return "统一认证需要短信二次验证，请先在校园网或浏览器完成认证。"
-            case .blocked: return "当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试"
-            case .session: return "教务会话已过期，请重新登录。"
-            case .network: return "网络连接失败（请检查校园网或 VPN）：\(err.message)"
-            case .unsupported: return err.message.isEmpty ? CampusAdapterErrorMessages.unsupported : err.message
-            case .protocolError, .other: return err.message
-            }
-        }
-        return error.localizedDescription
     }
 }
 
