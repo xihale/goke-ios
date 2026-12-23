@@ -147,35 +147,36 @@ final class JxfwNoticesStore {
         let publicEtag = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicEtag)
         let publicLastMod = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicLastMod)
 
-        async let publicOutcome: (
-            list: [JxfwNotice], ok: Bool, error: MappedGokeError?, etag: String?, lastMod: String?
-        ) = {
-            guard shouldFetchPublic else {
-                return ([], false, nil, nil, nil)
-            }
-            do {
-                let fetched = try await client.fetchPublicNotices(etag: publicEtag, lastModified: publicLastMod)
-                switch fetched {
-                case .notModified:
-                    return (initialPublic, true, nil, nil, nil)
-                case .fetched(let list, let respEtag, let respLastMod):
-                    return (list, true, nil, respEtag, respLastMod)
+        async let publicOutcome:
+            (
+                list: [JxfwNotice], ok: Bool, error: MappedGokeError?, etag: String?, lastMod: String?
+            ) = {
+                guard shouldFetchPublic else {
+                    return ([], false, nil, nil, nil)
                 }
-            } catch {
-                let mapped = GokeErrorMapper.map(error, fallback: "公开公告加载失败，请稍后重试")
-                return (
-                    initialPublic,
-                    false,
-                    MappedGokeError(
-                        message: "公开公告：\(mapped.message)",
-                        diagnosticDetail: mapped.diagnosticDetail,
-                        suggestsRelogin: mapped.suggestsRelogin
-                    ),
-                    nil,
-                    nil
-                )
-            }
-        }()
+                do {
+                    let fetched = try await client.fetchPublicNotices(etag: publicEtag, lastModified: publicLastMod)
+                    switch fetched {
+                    case .notModified:
+                        return (initialPublic, true, nil, nil, nil)
+                    case .fetched(let list, let respEtag, let respLastMod):
+                        return (list, true, nil, respEtag, respLastMod)
+                    }
+                } catch {
+                    let mapped = GokeErrorMapper.map(error, fallback: "公开公告加载失败，请稍后重试")
+                    return (
+                        initialPublic,
+                        false,
+                        MappedGokeError(
+                            message: "公开公告：\(mapped.message)",
+                            diagnosticDetail: mapped.diagnosticDetail,
+                            suggestsRelogin: mapped.suggestsRelogin
+                        ),
+                        nil,
+                        nil
+                    )
+                }
+            }()
 
         let alreadyAuthed = hasAuthenticatedInternal
         async let internalOutcome: (list: [JxfwNotice], ok: Bool, error: MappedGokeError?, authed: Bool?) = {
