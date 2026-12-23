@@ -119,9 +119,9 @@ struct TimetableBlockChrome: View {
     var cornerRadius: CGFloat = GokeRadius.grouped
     var cardOpacity: Double = TimetableCardStyle.defaultCardOpacity
     var borderWidth: CGFloat = 0
-    var customBorderColor: Color? = nil
+    var customBorderColor: Color?
     var isDragging: Bool = false
-    var diffKind: TimetableDiffCellKind? = nil
+    var diffKind: TimetableDiffCellKind?
     var isHighlighted: Bool = false
 
     @Environment(\.gokeTheme) private var theme
