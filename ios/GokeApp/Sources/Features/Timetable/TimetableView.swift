@@ -4706,11 +4706,17 @@ private struct TimetableWeekPickerSheet: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
-
     private var semesterSubtitle: String {
         let name = semester?.name ?? "当前学期"
         return "\(name) · 共 \(totalWeeks) 周"
+    }
+
+    private func weekSubtitle(_ week: Int) -> String {
+        let dateText = weekStartLabel(week)
+        if week == currentWeek {
+            return dateText.isEmpty ? "本周" : "本周 · \(dateText)"
+        }
+        return dateText
     }
 
     private func weekStartLabel(_ week: Int) -> String {
@@ -4728,11 +4734,27 @@ private struct TimetableWeekPickerSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(theme.muted)
 
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(1...max(1, totalWeeks), id: \.self) { week in
-                            weekTileButton(week: week)
+                    WeekScrubberBar(
+                        selectedWeek: selectedWeek,
+                        currentWeek: currentWeek,
+                        totalWeeks: totalWeeks,
+                        nonEmptyWeeks: nonEmptyWeeks,
+                        weekTitle: { "第 \($0) 周" },
+                        weekSubtitle: weekSubtitle,
+                        jumpToCurrentLabel: "回本周",
+                        onSelect: { week in
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeek = week
+                            }
+                        },
+                        onJumpToCurrent: {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeek = currentWeek
+                            }
+                            dismiss()
                         }
-                    }
+                    )
+                    .padding(.top, GokeSpacing.sm)
                 }
                 .padding(GokeSpacing.lg)
             }
@@ -4742,63 +4764,11 @@ private struct TimetableWeekPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                if selectedWeek != currentWeek && currentWeek >= 1 && currentWeek <= totalWeeks {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("回本周") {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                selectedWeek = currentWeek
-                            }
-                            dismiss()
-                        }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
                         .fontWeight(.semibold)
-                    }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func weekTileButton(week: Int) -> some View {
-        let isSelected = week == selectedWeek
-        let isCurrent = week == currentWeek
-        let isEmpty = !nonEmptyWeeks.isEmpty && !nonEmptyWeeks.contains(week)
-        let dimAlpha: Double = (isEmpty && !isSelected && !isCurrent) ? 0.56 : 1.0
-
-        let label = VStack(spacing: 3) {
-            Text("\(week)")
-                .font(.headline.weight(isSelected || isCurrent ? .semibold : .medium))
-                .monospacedDigit()
-            Text(isCurrent ? "本周" : weekStartLabel(week))
-                .font(.caption2.weight(isCurrent ? .semibold : .regular))
-                .monospacedDigit()
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-
-        if isSelected {
-            Button {
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    selectedWeek = week
-                }
-                dismiss()
-            } label: {
-                label
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(theme.accent)
-            .opacity(dimAlpha)
-        } else {
-            Button {
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    selectedWeek = week
-                }
-                dismiss()
-            } label: {
-                label
-            }
-            .buttonStyle(.bordered)
-            .tint(isCurrent ? theme.accent : .primary)
-            .opacity(dimAlpha)
         }
     }
 }
