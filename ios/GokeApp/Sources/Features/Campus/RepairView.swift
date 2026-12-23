@@ -139,7 +139,7 @@ public struct RepairView: View {
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task {
                         if isAuthenticatedSession {
@@ -157,19 +157,20 @@ public struct RepairView: View {
                 }
                 .disabled(state.phase == .loading || !isSupported)
                 .accessibilityLabel("刷新报修工单")
+            }
 
-                Button {
-                    if !isAuthenticatedSession && isSupported {
-                        Task { await requestCleartextSync(openSubmitAfter: true) }
-                    } else {
-                        showSubmitSheet = true
-                    }
-                } label: {
-                    Image(systemName: "plus")
+            GokeAddToolbarItem(
+                label: "新建报修",
+                disabled: !isSupported
+            ) {
+                if !isAuthenticatedSession && isSupported {
+                    Task { await requestCleartextSync(openSubmitAfter: true) }
+                } else {
+                    showSubmitSheet = true
                 }
-                .disabled(!isSupported)
-                .accessibilityLabel("新建报修")
+            }
 
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         showLoginSheet = true
@@ -977,6 +978,7 @@ private struct RepairSubmitSheet: View {
     @State private var isSubmitting: Bool = false
     @State private var uploadedPhotos: [UploadedPhotoItem] = []
     @State private var formError: String?
+    @State private var initialSignature: String?
 
     #if canImport(PhotosUI)
         @State private var pickedPhotoItem: PhotosPickerItem?
@@ -1005,34 +1007,48 @@ private struct RepairSubmitSheet: View {
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var formSignature: String {
+        [
+            selectedSchoolId,
+            selectedBuildingId,
+            address.trimmingCharacters(in: .whitespacesAndNewlines),
+            selectedCategoryName,
+            selectedFaultId,
+            selectedAcBrand,
+            content.trimmingCharacters(in: .whitespacesAndNewlines),
+            phone.trimmingCharacters(in: .whitespacesAndNewlines),
+            onTime.trimmingCharacters(in: .whitespacesAndNewlines),
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        if !uploadedPhotos.isEmpty || isUploadingPhoto {
+            return true
+        }
+        if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !onTime.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return true
+        }
+        if let initialSignature {
+            return formSignature != initialSignature
+        }
+        return !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 if !prefs.presets.isEmpty {
                     Section("常用位置") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: GokeSpacing.sm) {
-                                ForEach(prefs.presets) { preset in
-                                    Button {
-                                        applyPreset(preset)
-                                    } label: {
-                                        Text(preset.label)
-                                            .font(.caption.weight(.medium))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(
-                                                (prefs.activePresetId == preset.id
-                                                    ? theme.accent : theme.surfaceHighest)
-                                                    .opacity(prefs.activePresetId == preset.id ? 0.18 : 1.0),
-                                                in: Capsule()
-                                            )
-                                            .foregroundStyle(
-                                                prefs.activePresetId == preset.id ? theme.accent : .primary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        GokeInlineFilterStrip(
+                            items: prefs.presets.map { GokeInlineFilterItem(id: $0.id, title: $0.label) },
+                            selectedID: prefs.activePresetId
+                        ) { presetId in
+                            if let preset = prefs.presets.first(where: { $0.id == presetId }) {
+                                applyPreset(preset)
                             }
-                            .padding(.vertical, 2)
                         }
                     }
                 }
@@ -1127,31 +1143,20 @@ private struct RepairSubmitSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建报修")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        Task { await container.repairClient.resetPendingPhotos() }
-                        dismiss()
-                    }
+            .gokeEditorToolbar(
+                title: "新建报修",
+                canSave: canSubmit,
+                isDirty: isDirty,
+                saveLabel: "提交",
+                isSaving: isSubmitting,
+                onCancel: {
+                    Task { await container.repairClient.resetPendingPhotos() }
+                    dismiss()
+                },
+                onSave: {
+                    Task { await submitRepair() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submitRepair() }
-                    } label: {
-                        if isSubmitting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("提交")
-                                .fontWeight(.semibold)
-                        }
-                    }
-                    .disabled(!canSubmit)
-                }
-            }
+            )
             .onChange(of: selectedSchoolId) { _, newSchoolId in
                 guard !newSchoolId.isEmpty else {
                     selectedBuildingId = ""
@@ -1180,6 +1185,9 @@ private struct RepairSubmitSheet: View {
                 await container.repairClient.resetPendingPhotos()
                 await loadMetadata()
                 prefillFromPresetOrHistory()
+                if initialSignature == nil {
+                    initialSignature = formSignature
+                }
             }
         }
     }

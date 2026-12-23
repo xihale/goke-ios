@@ -872,12 +872,8 @@ struct TimetableView: View {
             }
         }
         if viewedSemester != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    router.present(.courseEdit(semesterId: viewedSemester?.id))
-                } label: {
-                    Label("添加课程", systemImage: "plus")
-                }
+            GokeAddToolbarItem(label: "添加课程") {
+                router.present(.courseEdit(semesterId: viewedSemester?.id))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -1481,26 +1477,15 @@ struct TimetableView: View {
             }
 
             if session.schedule.people.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(session.schedule.people, id: \.self) { person in
-                            let isSelected = person == session.selectedPerson
-                            let count = session.schedule.shiftCounts[person] ?? 0
-                            Button {
-                                switchShiftPreviewPerson(person, in: session, semester: semester)
-                            } label: {
-                                Text("\(person) (\(count))")
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        Capsule().fill(isSelected ? theme.accent : theme.outlineVariant.opacity(0.28))
-                                    )
-                                    .foregroundStyle(isSelected ? Color.white : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                GokeInlineFilterStrip(
+                    items: session.schedule.people.map { person in
+                        let count = session.schedule.shiftCounts[person] ?? 0
+                        return GokeInlineFilterItem(id: person, title: "\(person) (\(count))")
+                    },
+                    selectedID: session.selectedPerson,
+                    font: .caption
+                ) { person in
+                    switchShiftPreviewPerson(person, in: session, semester: semester)
                 }
             }
 
@@ -4178,6 +4163,7 @@ private struct CourseQuickPreviewSheet: View {
                 courseWeek: occurrence.originalWeek,
                 isSheet: true
             )
+            .gokeSheet(detents: [.large])
         }
     }
 
@@ -4610,6 +4596,15 @@ private struct BoxSelectTimedTaskSheet: View {
     @State private var title: String = ""
     @State private var note: String = ""
 
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isDirty: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var durationMinutes: Int {
         max(15, min(720, (draft.endTime.totalSeconds - draft.startTime.totalSeconds) / 60))
     }
@@ -4647,20 +4642,14 @@ private struct BoxSelectTimedTaskSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建待办")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        createTimedTasks()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "新建待办",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { createTimedTasks() }
+            )
         }
     }
 

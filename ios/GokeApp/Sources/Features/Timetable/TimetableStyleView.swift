@@ -374,7 +374,6 @@ public struct TimetableStyleView: View {
         }
     }
 
-    @ViewBuilder
     private var panelBackgroundShape: some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: 24,
@@ -383,15 +382,9 @@ public struct TimetableStyleView: View {
             topTrailingRadius: 24,
             style: .continuous
         )
-        if disableBlur {
-            shape
-                .fill(theme.surfaceHigh)
-                .ignoresSafeArea(edges: .bottom)
-        } else {
-            shape
-                .fill(.regularMaterial)
-                .ignoresSafeArea(edges: .bottom)
-        }
+        return Color.clear
+            .gokeGlassSurface(in: shape)
+            .ignoresSafeArea(edges: .bottom)
     }
 
     // MARK: - Wallpaper Adjust Panel

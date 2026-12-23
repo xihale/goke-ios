@@ -1128,7 +1128,7 @@ struct TodayView: View {
             snapshot: container.liveSnapshot,
             now: now,
             manualDeferredKeys: settings.deferredExamKeys,
-            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
         ).nextExam
     }
 
@@ -1227,17 +1227,15 @@ struct TodayView: View {
                 Button("回今天") { jumpToToday() }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                router.presentQuickAdd(
-                    anchorDate: data.date,
-                    defaultStartDate: data.date,
-                    defaultBucket: data.isToday ? .TODAY : nil
-                )
-            } label: {
-                Label("快速添加", systemImage: "plus")
-            }
-            .accessibilityLabel("快速添加待办")
+        GokeAddToolbarItem(
+            label: "快速添加",
+            accessibilityLabel: "快速添加待办"
+        ) {
+            router.presentQuickAdd(
+                anchorDate: data.date,
+                defaultStartDate: data.date,
+                defaultBucket: data.isToday ? .TODAY : nil
+            )
         }
     }
 

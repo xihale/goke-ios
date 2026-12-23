@@ -125,11 +125,7 @@ public struct HotWaterView: View {
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("智慧热水")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "智慧热水")
         .toolbar {
             if state.isBound {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -153,13 +149,8 @@ public struct HotWaterView: View {
                     .accessibilityLabel(isWorking ? "正在刷新水表状态" : "刷新余额与水表状态")
                 }
             }
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("完成") {
-                    focusedField = nil
-                }
-            }
         }
+        .gokeKeyboardDoneToolbar()
         .refreshable {
             guard state.isBound, !isWorking else { return }
             dismissedErrorKey = nil
@@ -224,8 +215,7 @@ public struct HotWaterView: View {
         } message: {
             Text("系统通知权限已关闭，请前往系统设置开启后再启用洗浴结算通知。")
         }
-        .alert("解绑账号？", isPresented: $showUnbindConfirm) {
-            Button("取消", role: .cancel) {}
+        .confirmationDialog("解绑账号？", isPresented: $showUnbindConfirm, titleVisibility: .visible) {
             Button("解绑", role: .destructive) {
                 Task {
                     smsTimerTask?.cancel()
@@ -238,6 +228,7 @@ public struct HotWaterView: View {
                     actions.showToast(message: "已解绑")
                 }
             }
+            Button("取消", role: .cancel) {}
         } message: {
             Text("将清除本机凭证与水表信息。")
         }
@@ -1087,11 +1078,7 @@ public struct HotWaterBillsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
-        .navigationTitle("账单")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "账单")
         .refreshable {
             localRecords = client.cachedShowerRecords()
             await loadPage(for: selectedTab, pageIndex: 1, append: false)
