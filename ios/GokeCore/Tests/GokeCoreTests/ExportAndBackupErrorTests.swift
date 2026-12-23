@@ -132,4 +132,149 @@ struct ExportAndBackupErrorTests {
         try DataExportFileService.deleteBackupFile(at: backupURL)
         #expect(!FileManager.default.fileExists(atPath: backupURL.path))
     }
+
+    @Test("Image-only option changes invalidate image export key without invalidating document export key")
+    func imageOnlyOptionsDoNotInvalidateDocumentExportKey() {
+        let baseImageKey = TimetableImageExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            week: 1,
+            showTeacher: true,
+            showPeriodTimes: true,
+            showWeekend: true,
+            useDarkScheme: false,
+            watermark: "Goke · 工课",
+            exportScale: 3.0,
+            theme: "native",
+            defaultBlockMinutes: 45,
+            snapshotRevision: 1
+        )
+        let baseDocumentKey = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 1
+        )
+
+        // Simulate a 10-character watermark edit and visual option toggles.
+        var watermark = ""
+        var imageInvalidations = 0
+        var documentInvalidations = 0
+        var lastImageKey = baseImageKey
+        var lastDocumentKey = baseDocumentKey
+
+        for ch in "2026Spring" {
+            watermark.append(ch)
+            let nextImageKey = TimetableImageExportKey(
+                isLocalExport: true,
+                semesterId: "sem-1",
+                week: 1,
+                showTeacher: true,
+                showPeriodTimes: true,
+                showWeekend: true,
+                useDarkScheme: false,
+                watermark: watermark,
+                exportScale: 3.0,
+                theme: "native",
+                defaultBlockMinutes: 45,
+                snapshotRevision: 1
+            )
+            let nextDocumentKey = TimetableDocumentExportKey(
+                isLocalExport: true,
+                semesterId: "sem-1",
+                showTeacher: true,
+                shareDisplayName: "我的课表",
+                snapshotRevision: 1
+            )
+            if nextImageKey != lastImageKey {
+                imageInvalidations += 1
+                lastImageKey = nextImageKey
+            }
+            if nextDocumentKey != lastDocumentKey {
+                documentInvalidations += 1
+                lastDocumentKey = nextDocumentKey
+            }
+        }
+
+        #expect(imageInvalidations == 10)
+        #expect(documentInvalidations == 0)
+
+        let toggledVisualKey = TimetableImageExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            week: 2,
+            showTeacher: true,
+            showPeriodTimes: false,
+            showWeekend: false,
+            useDarkScheme: true,
+            watermark: "Goke · 工课",
+            exportScale: 2.0,
+            theme: "alt",
+            defaultBlockMinutes: 50,
+            snapshotRevision: 1
+        )
+        #expect(toggledVisualKey != baseImageKey)
+    }
+
+    @Test("Document-affecting changes invalidate document export key while whitespace-only display name edits do not")
+    func documentAffectingChangesInvalidateDocumentExportKey() {
+        let baseKey = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 1
+        )
+        let whitespaceOnlyKey = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "  我的课表 \n",
+            snapshotRevision: 1
+        )
+        #expect(whitespaceOnlyKey == baseKey)
+
+        let teacherToggled = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: false,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 1
+        )
+        let revisionBumped = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 2
+        )
+        let renamedDisplay = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "新课表",
+            snapshotRevision: 1
+        )
+        let semesterChanged = TimetableDocumentExportKey(
+            isLocalExport: true,
+            semesterId: "sem-2",
+            showTeacher: true,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 1
+        )
+        let modeChanged = TimetableDocumentExportKey(
+            isLocalExport: false,
+            semesterId: "sem-1",
+            showTeacher: true,
+            shareDisplayName: "我的课表",
+            snapshotRevision: 1
+        )
+
+        #expect(teacherToggled != baseKey)
+        #expect(revisionBumped != baseKey)
+        #expect(renamedDisplay != baseKey)
+        #expect(semesterChanged != baseKey)
+        #expect(modeChanged != baseKey)
+    }
 }
