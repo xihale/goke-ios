@@ -64,8 +64,8 @@ enum GokeRoute: Hashable, Sendable {
     case showSms
     case calendarSync
     case dataManagement
-    case importFile(url: URL? = nil)
-    case shareImport(initialInput: String? = nil)
+    case importFile(url: URL? = nil, targetSemesterId: String? = nil)
+    case shareImport(initialInput: String? = nil, targetSemesterId: String? = nil)
     case trash
     case history
     case reliability

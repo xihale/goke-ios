@@ -235,7 +235,7 @@ public enum ExamSchedule {
         )
         guard !examSemesterIds.isEmpty else { return [] }
         return snapshot.semesters
-            .filter { $0.deletedAt == nil && examSemesterIds.contains($0.id) }
+            .filter { $0.deletedAt == nil && !$0.isReference && examSemesterIds.contains($0.id) }
             .sorted { lhs, rhs in
                 if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
                 if lhs.week1Monday != rhs.week1Monday { return lhs.week1Monday > rhs.week1Monday }
@@ -269,7 +269,7 @@ public enum ExamSchedule {
     ) -> [RawExam] {
         var out: [RawExam] = []
         let semesters = snapshot.semesters.filter {
-            $0.deletedAt == nil && (semesterId == nil || $0.id == semesterId)
+            $0.deletedAt == nil && (semesterId == nil ? !$0.isReference : $0.id == semesterId)
         }
         let activeCourses = snapshot.courses.filter { $0.deletedAt == nil }
         let activeExceptions = snapshot.exceptions.filter { $0.deletedAt == nil }

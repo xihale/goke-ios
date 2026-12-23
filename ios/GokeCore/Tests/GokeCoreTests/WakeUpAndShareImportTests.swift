@@ -149,4 +149,251 @@ struct WakeUpAndShareImportTests {
         #expect(cs.addCount == 2)
         #expect(cs.modifyCount == 1)
     }
+
+    // MARK: - TimetableShareLinkParser & ImportDestinationPlanner
+
+    @Test("Parses goke://share?url=... deep links and bounds recursion depth to 2")
+    func parsesGokeShareDeepLinkWithEmbeddedURLAndCapsDepth() throws {
+        let plain = try #require(
+            TimetableShareLinkParser.parseShareInput("goke://share?url=https://goke.xeed.ink/s/12345678")
+        )
+        #expect(plain.code == "12345678")
+        #expect(plain.serverURL == "https://goke.xeed.ink")
+
+        let encoded = try #require(
+            TimetableShareLinkParser.parseShareInput(
+                "goke://share?url=https%3A%2F%2Fgoke.xeed.ink%2Fs%2F12345678"
+            )
+        )
+        #expect(encoded.code == "12345678")
+        #expect(encoded.serverURL == "https://goke.xeed.ink")
+
+        let depthTwo = try #require(
+            TimetableShareLinkParser.parseShareInput(
+                "goke://share?url=goke%3A%2F%2Fshare%3Furl%3Dhttps%253A%252F%252Fgoke.xeed.ink%252Fs%252F12345678"
+            )
+        )
+        #expect(depthTwo.code == "12345678")
+        #expect(depthTwo.serverURL == "https://goke.xeed.ink")
+
+        let depthThree = TimetableShareLinkParser.parseShareInput(
+            "goke://share?url=goke%3A%2F%2Fshare%3Furl%3Dgoke%253A%252F%252Fshare"
+                + "%253Furl%253Dhttps%25253A%25252F%25252Fgoke.xeed.ink%25252Fs%25252F12345678"
+        )
+        #expect(depthThree == nil)
+    }
+
+    @Test("Computes unified default target modes and respects targetSemesterId pre-selection")
+    func destinationDefaultsAndPreselection() {
+        let primary = Self.makeSemester()
+        let reference = Semester(
+            id: "sem-ref",
+            name: "参考课表",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            periods: GdutPeriods.default,
+            isCurrent: false,
+            isReference: true,
+            updatedAt: 1000
+        )
+
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(
+                activeSemesters: [primary, reference],
+                isShareImport: true
+            ) == .newReference
+        )
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(
+                activeSemesters: [primary, reference],
+                isShareImport: false
+            ) == .existingSemester
+        )
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(
+                activeSemesters: [primary, reference],
+                isShareImport: true,
+                targetSemesterId: reference.id
+            ) == .existingSemester
+        )
+        #expect(
+            ImportDestinationPlanner.initialSelectedSemesterId(
+                activeSemesters: [primary, reference],
+                currentSemester: primary,
+                targetSemesterId: reference.id
+            ) == reference.id
+        )
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(
+                activeSemesters: [],
+                isShareImport: true
+            ) == .autoPrimary
+        )
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(
+                activeSemesters: [],
+                isShareImport: false
+            ) == .autoPrimary
+        )
+    }
+
+    @Test("Share import planner isolates new references, supports first-run auto-primary, and respects merge/replace")
+    func shareImportNewReferenceFirstRunAndConflictModes() throws {
+        let primary = Self.makeSemester()
+        let existingCourse = Course(
+            id: "existing-import",
+            semesterId: primary.id,
+            name: "旧导入课程",
+            dayOfWeek: 4,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: Set(1...16),
+            source: .IMPORT,
+            updatedAt: 1000
+        )
+        let incomingCourse = Course(
+            id: "incoming-1",
+            semesterId: "placeholder",
+            name: "操作系统",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: Set(1...16),
+            source: .IMPORT,
+            updatedAt: 2000
+        )
+        let imported = SharedTimetableImport(
+            name: "好友课表",
+            semesterName: "2026秋",
+            week1Monday: LocalDate(year: 2026, month: 9, day: 7),
+            totalWeeks: 20,
+            periods: GdutPeriods.default,
+            courses: [incomingCourse],
+            exceptions: [],
+            maxWeek: 16
+        )
+
+        // New reference semester leaves primary untouched
+        let existingSnap = AppSnapshot(semesters: [primary], courses: [existingCourse])
+        let refPlan = ImportDestinationPlanner.planShareImport(
+            snapshot: existingSnap,
+            mode: .newReference,
+            existingSemester: primary,
+            baseFallbackSemester: primary,
+            imported: imported,
+            now: 3000,
+            newSemesterId: "ref-new",
+            referenceName: "好友课表"
+        )
+        let addedRefSem = try #require(
+            refPlan.changes.compactMap { change -> Semester? in
+                if case .add(after: .semester(let sem)) = change { return sem }
+                return nil
+            }.first
+        )
+        #expect(addedRefSem.id == "ref-new")
+        #expect(addedRefSem.isReference == true)
+        #expect(addedRefSem.isCurrent == false)
+        #expect(refPlan.modifyCount == 0)
+        let addedRefCourse = try #require(
+            refPlan.changes.compactMap { change -> Course? in
+                if case .add(after: .course(let c)) = change { return c }
+                return nil
+            }.first
+        )
+        #expect(addedRefCourse.semesterId == "ref-new")
+
+        // First-run auto-primary creates primary semester with imported metadata
+        let firstRunPlan = ImportDestinationPlanner.planShareImport(
+            snapshot: AppSnapshot(),
+            mode: .autoPrimary,
+            existingSemester: nil,
+            baseFallbackSemester: nil,
+            imported: imported,
+            now: 3000,
+            newSemesterId: "primary-new",
+            referenceName: "好友课表",
+            autoPrimaryName: "2026秋"
+        )
+        let autoSem = try #require(
+            firstRunPlan.changes.compactMap { change -> Semester? in
+                if case .add(after: .semester(let sem)) = change { return sem }
+                return nil
+            }.first
+        )
+        #expect(autoSem.id == "primary-new")
+        #expect(autoSem.isReference == false)
+        #expect(autoSem.isCurrent == true)
+        #expect(autoSem.totalWeeks == 20)
+        #expect(autoSem.week1Monday == LocalDate(year: 2026, month: 9, day: 7))
+
+        // Existing semester merge vs replace
+        let mergePlan = ImportDestinationPlanner.planShareImport(
+            snapshot: existingSnap,
+            mode: .existingSemester,
+            existingSemester: primary,
+            baseFallbackSemester: primary,
+            imported: imported,
+            now: 3000,
+            referenceName: "好友课表",
+            replaceImported: false
+        )
+        #expect(mergePlan.removeCount == 0)
+
+        let replacePlan = ImportDestinationPlanner.planShareImport(
+            snapshot: existingSnap,
+            mode: .existingSemester,
+            existingSemester: primary,
+            baseFallbackSemester: primary,
+            imported: imported,
+            now: 3000,
+            referenceName: "好友课表",
+            replaceImported: true
+        )
+        #expect(replacePlan.removeCount == 1)
+    }
+
+    @Test("WakeUp import as reference with metadata creates isolated reference semester")
+    func wakeUpImportAsReferenceWithMetadataCreatesIsolatedSemester() throws {
+        let primary = Self.makeSemester()
+        let sample = """
+            {"courseLen":45,"id":1,"name":"默认时间表","sameBreakLen":false,"sameLen":true,"theBreakLen":10}
+            [{"endTime":"09:15","node":1,"startTime":"08:30","timeTable":1},{"endTime":"10:05","node":2,"startTime":"09:20","timeTable":1},{"endTime":"11:10","node":3,"startTime":"10:25","timeTable":1},{"endTime":"12:00","node":4,"startTime":"11:15","timeTable":1}]
+            {"background":"","courseTextColor":-1,"id":1,"itemAlpha":60,"itemHeight":64,"itemTextSize":12,"maxWeek":20,"nodes":12,"showOtherWeekCourse":true,"showSat":true,"showSun":true,"showTime":false,"startDate":"2026-9-2","strokeColor":-2130706433,"sundayFirst":false,"tableName":"2026秋课表","textColor":-16777216,"timeTable":1,"type":0,"widgetCourseTextColor":-1,"widgetItemAlpha":60,"widgetItemHeight":64,"widgetItemTextSize":12,"widgetStrokeColor":-2130706433,"widgetTextColor":-16777216}
+            [{"color":"#ff2196f3","courseName":"高等数学","credit":4.0,"id":1,"note":"","tableId":1}]
+            [{"day":1,"endTime":"","endWeek":16,"id":1,"level":0,"ownTime":false,"room":"教3-201","startNode":1,"startTime":"","startWeek":1,"step":2,"tableId":1,"teacher":"张老师","type":0}]
+            """
+        let imported = try #require(WakeUpImporter.import(text: sample, semester: primary, now: 2000).value)
+        let cs = ImportDestinationPlanner.planWakeUpImport(
+            snapshot: AppSnapshot(semesters: [primary]),
+            mode: .newReference,
+            existingSemester: primary,
+            baseFallbackSemester: primary,
+            imported: imported,
+            now: 3000,
+            newSemesterId: "wakeup-ref",
+            referenceName: "2026秋课表",
+            applySemesterMetadata: true
+        )
+
+        let addedSem = try #require(
+            cs.changes.compactMap { change -> Semester? in
+                if case .add(after: .semester(let sem)) = change { return sem }
+                return nil
+            }.first
+        )
+        #expect(addedSem.id == "wakeup-ref")
+        #expect(addedSem.isReference == true)
+        #expect(addedSem.isCurrent == false)
+        #expect(addedSem.totalWeeks == 20)
+        #expect(addedSem.periods.count == 4)
+        #expect(cs.modifyCount == 0)
+
+        let addedCourses = cs.changes.compactMap { change -> Course? in
+            if case .add(after: .course(let c)) = change { return c }
+            return nil
+        }
+        #expect(addedCourses.count == 1)
+        #expect(addedCourses.allSatisfy { $0.semesterId == "wakeup-ref" })
+    }
 }

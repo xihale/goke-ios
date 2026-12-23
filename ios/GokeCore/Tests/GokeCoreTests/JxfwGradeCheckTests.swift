@@ -309,4 +309,63 @@ struct JxfwGradeCheckTests {
         #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: retryAfter, retryAfterMillis: retryAfter))
         #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: nil))
     }
+
+    @Test("ExamSchedule excludes reference semesters from semestersWithExams and global exam collection")
+    func referenceSemesterExamsAreExcludedFromExamSchedule() {
+        let primarySem = Semester(
+            id: "sem-primary",
+            name: "2026-2027 第一学期",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: true,
+            isReference: false,
+            updatedAt: 1
+        )
+        let refSem = Semester(
+            id: "sem-ref",
+            name: "好友参考课表",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: false,
+            isReference: true,
+            updatedAt: 1
+        )
+        let primaryExam = Course(
+            id: "exam-primary",
+            semesterId: primarySem.id,
+            name: "期末考试：高等数学",
+            room: "教1-101",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let refExam = Course(
+            id: "exam-ref",
+            semesterId: refSem.id,
+            name: "期末考试：好友的考试",
+            room: "教2-202",
+            dayOfWeek: 2,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let snap = AppSnapshot(
+            semesters: [primarySem, refSem],
+            courses: [primaryExam, refExam]
+        )
+
+        let examSemesters = ExamSchedule.semestersWithExams(snapshot: snap)
+        #expect(examSemesters.map(\.id) == [primarySem.id])
+
+        let now = LocalDateTime(date: LocalDate(year: 2026, month: 12, day: 20), time: LocalTime(hour: 10, minute: 0))
+        let schedule = ExamSchedule.build(snapshot: snap, now: now)
+        let allKeys = (schedule.upcoming + schedule.finished + schedule.deferred).map(\.key)
+        #expect(allKeys.contains("course:\(primaryExam.id):18"))
+        #expect(!allKeys.contains("course:\(refExam.id):18"))
+    }
 }

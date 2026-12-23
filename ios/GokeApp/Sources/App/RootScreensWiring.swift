@@ -120,10 +120,10 @@ struct GokeRouteDestinationView: View {
             CalendarSyncView()
         case .dataManagement:
             DataManagementView()
-        case .importFile(let url):
-            ImportFileView(initialURL: url)
-        case .shareImport(let initialInput):
-            ShareImportView(initialInput: initialInput)
+        case .importFile(let url, let targetSemesterId):
+            ImportFileView(initialURL: url, targetSemesterId: targetSemesterId)
+        case .shareImport(let initialInput, let targetSemesterId):
+            ShareImportView(initialInput: initialInput, targetSemesterId: targetSemesterId)
         case .trash:
             TrashView()
         case .history:
