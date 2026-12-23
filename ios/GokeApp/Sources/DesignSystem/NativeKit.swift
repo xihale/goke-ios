@@ -111,12 +111,17 @@ extension View {
         }
     }
 
-    /// Cancel / Save toolbar for editors. When `isDirty`, swipe-to-dismiss is blocked and Cancel asks
-    /// for confirmation before calling `onCancel`.
+    /// Cancel / Save toolbar for editors. When `isDirty` or `isSaving`, swipe-to-dismiss is blocked.
+    /// When `isDirty`, tapping cancel asks for confirmation before calling `onCancel`.
     func gokeEditorToolbar(
         title: String?,
         canSave: Bool,
         isDirty: Bool,
+        cancelLabel: String = "取消",
+        saveLabel: String = "保存",
+        isSaving: Bool = false,
+        discardTitle: String = "放弃未保存的更改？",
+        discardActionTitle: String = "放弃更改",
         onCancel: @escaping () -> Void,
         onSave: @escaping () -> Void
     ) -> some View {
@@ -125,6 +130,11 @@ extension View {
                 title: title,
                 canSave: canSave,
                 isDirty: isDirty,
+                cancelLabel: cancelLabel,
+                saveLabel: saveLabel,
+                isSaving: isSaving,
+                discardTitle: discardTitle,
+                discardActionTitle: discardActionTitle,
                 onCancel: onCancel,
                 onSave: onSave
             )
@@ -222,6 +232,107 @@ struct GokeAddToolbarMenu<MenuContent: View>: ToolbarContent {
     }
 }
 
+// MARK: - Inline Filter Strip
+
+/// Single selectable item rendered inside `GokeInlineFilterStrip`.
+struct GokeInlineFilterItem<ID: Hashable>: Identifiable {
+    let id: ID
+    let title: String
+}
+
+/// Borderless horizontal filter strip following `DESIGN.md` (`InlineTabStrip`).
+///
+/// Renders accent ink, semibold selected text, a 2pt bottom indicator, 44pt minimum touch targets,
+/// and `.isSelected` accessibility traits without capsule background fills.
+struct GokeInlineFilterStrip<ID: Hashable>: View {
+    let items: [GokeInlineFilterItem<ID>]
+    let selectedID: ID?
+    let font: Font
+    let onSelect: (ID) -> Void
+
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.gokePerformance) private var performance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var underlineNamespace
+
+    init(
+        items: [GokeInlineFilterItem<ID>],
+        selectedID: ID?,
+        font: Font = .subheadline,
+        onSelect: @escaping (ID) -> Void
+    ) {
+        self.items = items
+        self.selectedID = selectedID
+        self.font = font
+        self.onSelect = onSelect
+    }
+
+    private var simplifyMotion: Bool {
+        reduceMotion || performance.shouldSimplifyMotion
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: GokeSpacing.md) {
+                    ForEach(items) { item in
+                        let isSelected = item.id == selectedID
+                        Button {
+                            onSelect(item.id)
+                        } label: {
+                            VStack(spacing: GokeSpacing.xs) {
+                                Text(item.title)
+                                    .font(font.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? theme.accent : theme.muted)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                indicatorView(isSelected: isSelected)
+                            }
+                            .padding(.horizontal, GokeSpacing.xs)
+                            .gokeMinTapTarget(44)
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedID)
+            }
+            .onChange(of: selectedID) { _, newValue in
+                guard let newValue else { return }
+                if simplifyMotion {
+                    proxy.scrollTo(newValue, anchor: .center)
+                } else {
+                    withAnimation(GokeMotion.snappy(reduceMotion: false)) {
+                        proxy.scrollTo(newValue, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func indicatorView(isSelected: Bool) -> some View {
+        ZStack {
+            Color.clear
+                .frame(height: 2)
+            if isSelected {
+                if simplifyMotion {
+                    Rectangle()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                } else {
+                    Rectangle()
+                        .fill(theme.accent)
+                        .frame(height: 2)
+                        .matchedGeometryEffect(id: "underline", in: underlineNamespace)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Modifiers
 
 private struct GokeSheetModifier: ViewModifier {
@@ -259,6 +370,11 @@ private struct GokeEditorToolbarModifier: ViewModifier {
     let title: String?
     let canSave: Bool
     let isDirty: Bool
+    let cancelLabel: String
+    let saveLabel: String
+    let isSaving: Bool
+    let discardTitle: String
+    let discardActionTitle: String
     let onCancel: () -> Void
     let onSave: () -> Void
 
@@ -266,25 +382,34 @@ private struct GokeEditorToolbarModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .interactiveDismissDisabled(isDirty)
+            .interactiveDismissDisabled(isDirty || isSaving)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
+                    Button(cancelLabel) {
                         if isDirty {
                             showsDiscardDialog = true
                         } else {
                             onCancel()
                         }
                     }
+                    .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: onSave)
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
+                    Button(action: onSave) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(saveLabel)
+                                .fontWeight(.semibold)
+                                .monospacedDigit()
+                        }
+                    }
+                    .disabled(!canSave || isSaving)
                 }
             }
-            .confirmationDialog("放弃未保存的更改？", isPresented: $showsDiscardDialog, titleVisibility: .visible) {
-                Button("放弃更改", role: .destructive, action: onCancel)
+            .confirmationDialog(discardTitle, isPresented: $showsDiscardDialog, titleVisibility: .visible) {
+                Button(discardActionTitle, role: .destructive, action: onCancel)
                 Button("继续编辑", role: .cancel) {}
             }
             .modifier(OptionalInlineTitle(title: title))
