@@ -116,7 +116,7 @@ public struct TimetableDiffView: View {
             .foregroundStyle(fg)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(bg, in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
     }
 
     private var listBody: some View {
@@ -147,7 +147,10 @@ public struct TimetableDiffView: View {
                     .foregroundStyle(accent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(
+                        accent.opacity(0.16),
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
 
                 if entry.isExam {
                     Text("考试")
@@ -156,7 +159,9 @@ public struct TimetableDiffView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
-                            theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            theme.accent.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                        )
                 }
 
                 Text(entry.courseName)
@@ -183,9 +188,9 @@ public struct TimetableDiffView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(bg, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
                 .stroke(accent.opacity(0.35), lineWidth: 1)
         )
     }
@@ -278,16 +283,16 @@ public struct TimetableDiffView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(bg, in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                                 .stroke(border, lineWidth: 1)
                         )
                     }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
             }
         }
     }

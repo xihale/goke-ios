@@ -46,6 +46,38 @@ public actor JxfwGradeCheckScheduler {
         self.errorLog = errorLog
     }
 
+    /// Returns whether automatic post-exam grade check has active demand
+    /// (enabled, supported, credentials saved, and at least one pending post-exam course).
+    public func hasEligiblePendingExams(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        jxfwClient: any JxfwAdapterClient,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) async -> Bool {
+        guard settings.autoGradeCheckEnabled else { return false }
+        guard jxfwClient.isSupported else { return false }
+
+        let rawAccount =
+            ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawPassword = ((try? await keychain.get(.jxfwPassword)) ?? nil) ?? ""
+        guard !rawAccount.isEmpty, !rawPassword.isEmpty else {
+            return false
+        }
+
+        let cachedGrades = loadCachedGrades(from: appGroup.userDefaults)
+        let localNow = LocalDateTime.fromDate(now, in: timeZone)
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(
+            snapshot: snapshot,
+            now: localNow,
+            grades: cachedGrades,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
+        )
+        return !pending.isEmpty
+    }
+
     /// Runs an eligible post-exam grade check if due, returning the structured outcome.
     @discardableResult
     public func checkIfDue(

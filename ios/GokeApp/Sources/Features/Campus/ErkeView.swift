@@ -988,6 +988,7 @@ private struct ErkeLoginSheet: View {
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @State private var account: String = ""
@@ -1024,7 +1025,7 @@ private struct ErkeLoginSheet: View {
                     Section {
                         Text(errorText)
                             .font(.subheadline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                     }
                 }
 

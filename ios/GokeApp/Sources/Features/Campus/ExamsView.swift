@@ -19,7 +19,7 @@ struct ExamsView: View {
     @State private var savedUsername: String = ""
     @State private var savedPassword: String = ""
     @State private var isSyncing: Bool = false
-    @State private var syncErrorMessage: String?
+    @State private var syncBannerError: MappedGokeError?
 
     @State private var selectedSemesterId: String?
     @State private var hasInitializedSemester: Bool = false
@@ -89,14 +89,14 @@ struct ExamsView: View {
         let semesters = examSemesters
 
         Group {
-            if currentSchedule.isEmpty && !isSyncing && syncErrorMessage == nil && semesters.count < 2 {
+            if currentSchedule.isEmpty && !isSyncing && syncBannerError == nil && semesters.count < 2 {
                 emptyStateView
             } else {
                 List {
                     summaryHeroSection(schedule: currentSchedule, now: currentNow)
 
-                    if let syncErrorMessage {
-                        errorBannerSection(syncErrorMessage)
+                    if let syncBannerError {
+                        errorBannerSection(syncBannerError)
                     }
 
                     if semesters.count >= 2 {
@@ -148,11 +148,7 @@ struct ExamsView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("考试安排")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "考试安排")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -373,72 +369,54 @@ struct ExamsView: View {
 
     // MARK: - Error Banner & Semester Filter
 
-    private func errorBannerSection(_ message: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
+    private func errorBannerSection(_ error: MappedGokeError) -> some View {
+        GokeErrorBannerSection(
+            message: error.message,
+            retryTitle: "重试",
+            onRetry: {
+                Task { await syncExamsFromPortal() }
+            },
+            retryDisabled: isSyncing,
+            secondaryTitle: "前往教务同步",
+            onSecondaryAction: {
+                router.push(.jxfw)
+            },
+            diagnosticSource: "Exams",
+            diagnosticDetail: error.diagnosticDetail
+        )
+    }
 
-                HStack(spacing: GokeSpacing.md) {
-                    Button("重试") {
-                        Task { await syncExamsFromPortal() }
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-
-                    Button("前往教务同步") {
-                        router.push(.jxfw)
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                }
-            }
-        }
-        .listRowBackground(theme.errorContainer)
+    private enum SemesterFilterID: Hashable {
+        case all
+        case semester(String)
     }
 
     private func semesterFilterSection(semesters: [Semester]) -> some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    semesterChip(title: "全部学期", isSelected: activeSemesterId == nil) {
-                        selectedSemesterId = nil
-                    }
-                    ForEach(semesters, id: \.id) { sem in
-                        semesterChip(title: sem.name, isSelected: activeSemesterId == sem.id) {
-                            selectedSemesterId = sem.id
-                        }
-                    }
+        var items: [GokeInlineFilterItem<SemesterFilterID>] = [
+            GokeInlineFilterItem(id: .all, title: "全部学期")
+        ]
+        items.append(
+            contentsOf: semesters.map {
+                GokeInlineFilterItem(id: .semester($0.id), title: $0.name)
+            }
+        )
+        let selectedFilterID: SemesterFilterID = activeSemesterId.map(SemesterFilterID.semester) ?? .all
+
+        return Section {
+            GokeInlineFilterStrip(
+                items: items,
+                selectedID: selectedFilterID
+            ) { selection in
+                switch selection {
+                case .all:
+                    selectedSemesterId = nil
+                case .semester(let id):
+                    selectedSemesterId = id
                 }
-                .padding(.vertical, 2)
             }
         }
-        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
         .listRowBackground(Color.clear)
-    }
-
-    private func semesterChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? theme.onAccent : theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isSelected ? theme.accent : theme.surface,
-                    in: Capsule()
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     // MARK: - Exam Rows & Finished Section
@@ -705,12 +683,12 @@ struct ExamsView: View {
             return
         }
         guard let semester = liveSnapshot.currentSemester else {
-            syncErrorMessage = "当前没有可用学期，请先在课表管理中创建学期。"
+            syncBannerError = GokeErrorMapper.mapMessage("当前没有可用学期，请先在课表管理中创建学期。")
             return
         }
 
         isSyncing = true
-        syncErrorMessage = nil
+        syncBannerError = nil
         defer { isSyncing = false }
 
         let defaults = container.appGroup.userDefaults
@@ -750,7 +728,7 @@ struct ExamsView: View {
             }
             GokeFeedback.play(.success)
         } catch {
-            syncErrorMessage = error.localizedDescription
+            syncBannerError = GokeErrorMapper.map(error, fallback: "同步考试安排失败，请稍后重试")
         }
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import GokeCore
 import GokeShared
 import SwiftUI
@@ -310,8 +311,7 @@ struct CalendarView: View {
     @State private var selectedDate: LocalDate = .today()
     @State private var pageAnchorBase: LocalDate = .today()
     @State private var pageOffset: Int = 0
-    @State private var minuteBucket: Int64 = Int64(Date().timeIntervalSince1970 / 60)
-    @State private var cachedNow: LocalDateTime = .now()
+    @State private var cachedNow: LocalDateTime = GokeForegroundMinuteClock.minuteQuantizedNow()
     @State private var cachedListColors: [String: Int] = [:]
     @State private var today: LocalDate = .today()
     @State private var gridCache = CalendarGridCacheBox()
@@ -322,9 +322,7 @@ struct CalendarView: View {
 
     private var weekStartsMonday: Bool { settingsStore.settings.weekStartsMonday }
     private var simplifyMotion: Bool { reduceMotion || performance.shouldSimplifyMotion }
-    private var isMinuteTickerActive: Bool {
-        scenePhase == .active && router.selectedTab == .calendar
-    }
+    private var shouldTickLiveTimelineClock: Bool { !performance.shouldPauseCosmeticTimers }
 
     private var isShowingDayPreview: Bool {
         if case .dayPreview = activeSheet { return true }
@@ -395,7 +393,6 @@ struct CalendarView: View {
     }
 
     var body: some View {
-        let _ = minuteBucket
         let live = container.liveSnapshot
         let grid = resolvedGrid(for: pageOffset)
         let now = cachedNow
@@ -411,12 +408,22 @@ struct CalendarView: View {
                 let start = anchorDate(forPageOffset: pageOffset, mode: mode)
                 let count = mode == .threeDay ? 3 : 1
                 let timelineDates = (0..<count).map { start.addingDays($0) }
-                CalendarTimelineView(
+                let isLiveTimelineVisible =
+                    scenePhase == .active
+                    && router.selectedTab == .calendar
+                    && mode.isTimeline
+                    && timelineDates.contains(today)
+                CalendarTimelineClockHost(
+                    isVisible: isLiveTimelineVisible,
+                    shouldTick: shouldTickLiveTimelineClock,
+                    refreshNow: now,
                     dates: timelineDates,
                     selectedDate: selectedDate,
                     today: today,
-                    now: now,
                     simplifyMotion: simplifyMotion,
+                    onDayChanged: { nextDay in
+                        handleDayRolloverIfNeeded(currentToday: nextDay)
+                    },
                     onSelectDate: { goto($0) },
                     onStepPage: { stepPage(by: $0) },
                     onGotoToday: { goto(today) },
@@ -455,30 +462,22 @@ struct CalendarView: View {
         .task(id: gridWindowKey) {
             recomputeGridWindow()
         }
-        .task(id: isMinuteTickerActive) {
-            guard isMinuteTickerActive else { return }
-            let nowDateTime = LocalDateTime.now()
-            cachedNow = nowDateTime
-            if today != nowDateTime.date {
-                today = nowDateTime.date
-            }
-            let currentBucket = GokeMinuteTicker.currentMinuteBucket()
-            if minuteBucket != currentBucket {
-                minuteBucket = currentBucket
-            }
-            await GokeMinuteTicker.run { bucket in
-                let nowDate = LocalDate.today()
-                if today != nowDate {
-                    today = nowDate
-                }
-                minuteBucket = bucket
-            }
-        }
-        .onChange(of: minuteBucket) { _, _ in
-            cachedNow = LocalDateTime.now()
-        }
         .onAppear {
+            refreshClockAndToday()
             consumeRequestedDateIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                refreshClockAndToday()
+            }
+        }
+        .onChange(of: router.selectedTab) { _, newTab in
+            if newTab == .calendar {
+                refreshClockAndToday()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshClockAndToday()
         }
         .onChange(of: router.requestedCalendarDate) { _, _ in
             consumeRequestedDateIfNeeded()
@@ -487,6 +486,7 @@ struct CalendarView: View {
             goto(today)
         }
         .onChange(of: mode) { _, _ in
+            refreshClockAndToday()
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -670,25 +670,24 @@ struct CalendarView: View {
             }
             .accessibilityLabel("切换日历视图，当前为\(mode.subtitle)")
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button {
-                    router.presentQuickAdd(anchorDate: selectedDate)
-                } label: {
-                    Label("快速添加待办", systemImage: "checkmark.circle")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate))
-                } label: {
-                    Label("新建日程", systemImage: "calendar.badge.plus")
-                }
-                Button {
-                    router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
-                } label: {
-                    Label("手动添加考试", systemImage: "graduationcap")
-                }
+        GokeAddToolbarMenu(
+            label: "添加",
+            accessibilityLabel: "添加待办、日程或考试"
+        ) {
+            Button {
+                router.presentQuickAdd(anchorDate: selectedDate)
             } label: {
-                Label("添加", systemImage: "plus")
+                Label("快速添加待办", systemImage: "checkmark.circle")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate))
+            } label: {
+                Label("新建日程", systemImage: "calendar.badge.plus")
+            }
+            Button {
+                router.present(.eventEdit(initialDate: selectedDate, initialKind: .EXAM))
+            } label: {
+                Label("手动添加考试", systemImage: "graduationcap")
             }
         }
     }
@@ -932,6 +931,33 @@ struct CalendarView: View {
         }
     }
 
+    private func refreshClockAndToday() {
+        let freshNow = GokeForegroundMinuteClock.minuteQuantizedNow()
+        if cachedNow != freshNow {
+            cachedNow = freshNow
+        }
+        handleDayRolloverIfNeeded(currentToday: freshNow.date)
+    }
+
+    private func handleDayRolloverIfNeeded(currentToday: LocalDate) {
+        guard today != currentToday else { return }
+        let wasOnOldToday = selectedDate == today
+        today = currentToday
+        let freshNow = GokeForegroundMinuteClock.minuteQuantizedNow()
+        if cachedNow != freshNow {
+            cachedNow = freshNow
+        }
+        if wasOnOldToday {
+            let targetOffset = pageOffset(for: currentToday, mode: mode)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                selectedDate = currentToday
+                pageOffset = targetOffset
+            }
+        }
+    }
+
     private func recomputeGridWindow() {
         let key = gridBaseKey
         let targetOffsets = [pageOffset - 2, pageOffset - 1, pageOffset, pageOffset + 1, pageOffset + 2]
@@ -961,6 +987,90 @@ struct CalendarView: View {
     }
 }
 
+// MARK: - Scoped Timeline Live Clock Host
+
+/// Scopes the 60-second live `now` tick exclusively to `CalendarTimelineView` when `.day` or
+/// `.threeDay` mode displays `today`, so `CalendarView.body` never rebuilds on minute ticks in
+/// `.month`/`.week` modes or when cosmetic timers are paused by `GokePerformancePolicy`.
+private struct CalendarTimelineClockHost: View {
+    let isVisible: Bool
+    let shouldTick: Bool
+    let refreshNow: LocalDateTime
+    let dates: [LocalDate]
+    let selectedDate: LocalDate
+    let today: LocalDate
+    let simplifyMotion: Bool
+    let onDayChanged: (LocalDate) -> Void
+    let onSelectDate: (LocalDate) -> Void
+    let onStepPage: (Int) -> Void
+    let onGotoToday: () -> Void
+    let onOpenEvent: (Event) -> Void
+
+    @State private var currentNow: LocalDateTime
+
+    init(
+        isVisible: Bool,
+        shouldTick: Bool,
+        refreshNow: LocalDateTime,
+        dates: [LocalDate],
+        selectedDate: LocalDate,
+        today: LocalDate,
+        simplifyMotion: Bool,
+        onDayChanged: @escaping (LocalDate) -> Void,
+        onSelectDate: @escaping (LocalDate) -> Void,
+        onStepPage: @escaping (Int) -> Void,
+        onGotoToday: @escaping () -> Void,
+        onOpenEvent: @escaping (Event) -> Void
+    ) {
+        self.isVisible = isVisible
+        self.shouldTick = shouldTick
+        self.refreshNow = refreshNow
+        self.dates = dates
+        self.selectedDate = selectedDate
+        self.today = today
+        self.simplifyMotion = simplifyMotion
+        self.onDayChanged = onDayChanged
+        self.onSelectDate = onSelectDate
+        self.onStepPage = onStepPage
+        self.onGotoToday = onGotoToday
+        self.onOpenEvent = onOpenEvent
+        self._currentNow = State(initialValue: refreshNow)
+    }
+
+    private var clockKey: GokeForegroundClockKey {
+        GokeForegroundClockKey(isVisible: isVisible, shouldTick: shouldTick)
+    }
+
+    var body: some View {
+        CalendarTimelineView(
+            dates: dates,
+            selectedDate: selectedDate,
+            today: today,
+            now: currentNow,
+            simplifyMotion: simplifyMotion,
+            onSelectDate: onSelectDate,
+            onStepPage: onStepPage,
+            onGotoToday: onGotoToday,
+            onOpenEvent: onOpenEvent
+        )
+        .task(id: clockKey) {
+            await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
+                if freshNow != currentNow {
+                    currentNow = freshNow
+                }
+                if freshNow.date != today {
+                    onDayChanged(freshNow.date)
+                }
+            }
+        }
+        .onChange(of: refreshNow) { _, newNow in
+            if newNow != currentNow {
+                currentNow = newNow
+            }
+        }
+    }
+}
+
 // MARK: - Day Cell & 3-Shape Canvas Indicators (Android CalendarScreen.kt:802-890, 1110-1147 Parity)
 
 private struct CalendarDayCellView: View, Equatable {
@@ -970,6 +1080,7 @@ private struct CalendarDayCellView: View, Equatable {
     let onTap: () -> Void
     let onLongPress: () -> Void
 
+    @Environment(\.gokeTheme) private var theme
     @State private var didTriggerLongPress: Bool = false
 
     nonisolated static func == (lhs: CalendarDayCellView, rhs: CalendarDayCellView) -> Bool {
@@ -984,8 +1095,8 @@ private struct CalendarDayCellView: View, Equatable {
 
     var body: some View {
         let fgColor: Color = {
-            if isSelected { return .white }
-            if cell.isToday { return .accentColor }
+            if isSelected { return theme.onAccent }
+            if cell.isToday { return theme.accent }
             if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
             return .primary
         }()
@@ -1026,18 +1137,23 @@ private struct CalendarDayCellView: View, Equatable {
                     }()
                     HStack(spacing: 3) {
                         ForEach(Array(shapes.enumerated()), id: \.offset) { _, kind in
-                            Image(systemName: kind == 2 ? "circle" : "circle.fill")
-                                .font(.system(size: kind == 2 ? 5.5 : 4.5, weight: .semibold))
-                                .foregroundStyle(
-                                    {
-                                        switch kind {
-                                        case 1: return Color.orange
-                                        case 2: return Color.accentColor
-                                        case 3: return Color(.tertiaryLabel)
-                                        default: return Color.secondary.opacity(0.65)
-                                        }
-                                    }()
-                                )
+                            let markColor: Color = {
+                                switch kind {
+                                case 1: return theme.secondary
+                                case 2: return theme.accent
+                                case 3: return Color(.tertiaryLabel)
+                                default: return Color.secondary.opacity(0.65)
+                                }
+                            }()
+                            if kind == 2 {
+                                Circle()
+                                    .strokeBorder(markColor, lineWidth: 1.2)
+                                    .frame(width: 5.5, height: 5.5)
+                            } else {
+                                Circle()
+                                    .fill(markColor)
+                                    .frame(width: 4.5, height: 4.5)
+                            }
                         }
                     }
                     .frame(width: 36, height: 9)

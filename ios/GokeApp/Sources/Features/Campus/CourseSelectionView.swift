@@ -92,7 +92,7 @@ public struct CourseSelectionView: View {
     @State private var isLoadingMore: Bool = false
     @State private var loadGeneration: Int = 0
     @State private var actionBusyId: String?
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
 
     @State private var activeSheet: ActiveSheet?
     @State private var pendingConfirmRequest: ConfirmRequest?
@@ -156,7 +156,7 @@ public struct CourseSelectionView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if window == nil && isLoading && errorMessage == nil {
+            } else if window == nil && isLoading && bannerError == nil {
                 VStack(spacing: GokeSpacing.md) {
                     ProgressView()
                     Text("加载中…")
@@ -166,49 +166,21 @@ public struct CourseSelectionView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    if let errorMessage {
-                        Section {
-                            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                                Label {
-                                    Text(errorMessage)
-                                        .font(.subheadline)
-                                        .foregroundStyle(theme.error)
-                                } icon: {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(theme.error)
-                                }
-
-                                HStack(spacing: GokeSpacing.md) {
-                                    Button("重试") {
-                                        Task { await loadCourseSelection(page: 1) }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-
-                                    Button("重新登录") {
-                                        openLoginSheet()
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-
-                                    if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                                        Button("复制报错信息") {
-                                            #if canImport(UIKit)
-                                                UIPasteboard.general.string = errorMessage
-                                            #endif
-                                            actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .buttonBorderShape(.capsule)
-                                        .controlSize(.small)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .listRowBackground(theme.errorContainer)
+                    if let bannerError {
+                        GokeErrorBannerSection(
+                            message: bannerError.message,
+                            retryTitle: "重试",
+                            onRetry: {
+                                Task { await loadCourseSelection(page: 1) }
+                            },
+                            retryDisabled: isLoading,
+                            secondaryTitle: "重新登录",
+                            onSecondaryAction: {
+                                openLoginSheet()
+                            },
+                            diagnosticSource: "CourseSelection",
+                            diagnosticDetail: bannerError.diagnosticDetail
+                        )
                     }
 
                     if let window {
@@ -259,11 +231,7 @@ public struct CourseSelectionView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("选课")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "选课")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if window?.isOpen == true && activeTab == .available {
@@ -807,7 +775,7 @@ public struct CourseSelectionView: View {
         let gen = loadGeneration
         isLoading = true
         isLoadingMore = false
-        errorMessage = nil
+        bannerError = nil
 
         await container.jxfwClient.resetSession()
         do {
@@ -822,7 +790,7 @@ public struct CourseSelectionView: View {
         } catch {
             guard gen == loadGeneration else { return }
             isLoading = false
-            errorMessage = Self.friendlyErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "登录教务失败，请稍后重试")
             return
         }
 
@@ -875,7 +843,7 @@ public struct CourseSelectionView: View {
         } else {
             isLoadingMore = true
         }
-        errorMessage = nil
+        bannerError = nil
         defer {
             if gen == loadGeneration {
                 isLoading = false
@@ -1021,7 +989,7 @@ public struct CourseSelectionView: View {
             }
         } catch {
             guard gen == loadGeneration else { return }
-            errorMessage = Self.friendlyErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "加载选课列表失败，请稍后重试")
         }
     }
 
@@ -1358,20 +1326,11 @@ private struct XkCourseDetailSheet: View {
                 .listRowBackground(theme.surface)
 
                 if item.hasConflict && !item.enrolled {
-                    Section("时间冲突预警") {
-                        ForEach(Array(item.conflicts.enumerated()), id: \.offset) { _, conflict in
-                            Label {
-                                Text(CourseSelectionView.formatConflictLine(conflict))
-                                    .font(.subheadline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.error)
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(theme.error)
-                            }
-                        }
-                    }
-                    .listRowBackground(theme.errorContainer)
+                    GokeErrorBannerSection(
+                        messages: item.conflicts.map(CourseSelectionView.formatConflictLine),
+                        sectionHeader: "时间冲突预警",
+                        monospacedDigits: true
+                    )
                 }
 
                 Section("上课安排") {

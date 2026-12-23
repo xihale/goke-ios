@@ -499,7 +499,7 @@ struct WorkStudyView: View {
                     systemImage: "exclamationmark.triangle"
                 )
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.secondary)
             }
         }
         .monospacedDigit()
@@ -814,26 +814,16 @@ private struct WorkStudyPushSheet: View {
                     }
                 }
             }
-            .navigationTitle("报送本月工时")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        if isSubmitting {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text("报送（\(plannedEntries.count)）")
-                        }
-                    }
-                    .disabled(!canPush || isCheckingRemote || isSubmitting)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "报送本月工时",
+                canSave: canPush && !isCheckingRemote,
+                isDirty: false,
+                cancelLabel: "关闭",
+                saveLabel: "报送（\(plannedEntries.count)）",
+                isSaving: isSubmitting,
+                onCancel: { dismiss() },
+                onSave: { Task { await submit() } }
+            )
             .task {
                 remote = initialRemote
                 await fetchFreshRemote()
@@ -910,9 +900,25 @@ private struct WorkStudySettingsSheet: View {
     @State private var balanceEnabled: Bool = true
     @State private var weeklyCapHours: Double = WorkStudyPolicy.defaultWeeklyCapHours
     @State private var monthlyCapHours: Double = WorkStudyPolicy.defaultMonthlyCapHours
+    @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     private var carryovers: [WorkStudyCarryoverRecord] {
         WorkStudyBalancePlanner.decodeCarryovers(settingsStore.settings.workStudyCarryoverJson)
+    }
+
+    private var signature: String {
+        [
+            wageText.trimmingCharacters(in: .whitespacesAndNewlines),
+            jobIdText.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(balanceEnabled)",
+            String(format: "%.2f", weeklyCapHours),
+            String(format: "%.2f", monthlyCapHours),
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -988,42 +994,44 @@ private struct WorkStudySettingsSheet: View {
                     Text("默认自动从学工系统获取当前在岗的勤工助学岗位 ID；仅当存在多个岗位时需手动指定。")
                 }
             }
-            .navigationTitle("勤工俭学设置")
-            .navigationBarTitleDisplayMode(.inline)
             .gokeKeyboardDoneToolbar()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        let parsedWage = Double(wageText.trimmingCharacters(in: .whitespacesAndNewlines))
-                        let safeWage = (parsedWage ?? AppSettings.defaultWorkStudyHourlyWage)
-                        let cleanJob = jobIdText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let safeWeekly = max(1, weeklyCapHours)
-                        let safeMonthly = max(safeWeekly, monthlyCapHours)
-                        settingsStore.update { s in
-                            if safeWage > 0 {
-                                s.workStudyHourlyWage = safeWage
-                            }
-                            s.workStudyJobId = cleanJob
-                            s.workStudyBalanceEnabled = balanceEnabled
-                            s.workStudyWeeklyCapHours = safeWeekly
-                            s.workStudyMonthlyCapHours = safeMonthly
-                        }
-                        dismiss()
-                    }
-                }
-            }
+            .gokeEditorToolbar(
+                title: "勤工俭学设置",
+                canSave: true,
+                isDirty: isDirty,
+                onCancel: { dismiss() },
+                onSave: { saveSettings() }
+            )
             .onAppear {
+                guard !didInit else { return }
+                didInit = true
                 let s = settingsStore.settings
                 wageText = String(format: "%.1f", s.workStudyHourlyWage)
                 jobIdText = s.workStudyJobId
                 balanceEnabled = s.workStudyBalanceEnabled
                 weeklyCapHours = max(1, s.workStudyWeeklyCapHours)
                 monthlyCapHours = max(1, s.workStudyMonthlyCapHours)
+                baselineSignature = signature
             }
         }
+    }
+
+    private func saveSettings() {
+        let parsedWage = Double(wageText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let safeWage = (parsedWage ?? AppSettings.defaultWorkStudyHourlyWage)
+        let cleanJob = jobIdText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeWeekly = max(1, weeklyCapHours)
+        let safeMonthly = max(safeWeekly, monthlyCapHours)
+        settingsStore.update { s in
+            if safeWage > 0 {
+                s.workStudyHourlyWage = safeWage
+            }
+            s.workStudyJobId = cleanJob
+            s.workStudyBalanceEnabled = balanceEnabled
+            s.workStudyWeeklyCapHours = safeWeekly
+            s.workStudyMonthlyCapHours = safeMonthly
+        }
+        dismiss()
     }
 }
 

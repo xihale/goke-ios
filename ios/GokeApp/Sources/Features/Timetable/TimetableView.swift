@@ -219,10 +219,8 @@ private final class WeekLayoutCacheBox {
             baseKey = key
             layouts.removeAll(keepingCapacity: true)
         }
-        for (week, layout) in built {
-            if layouts[week]?.semesterId != layout.semesterId {
-                layouts[week] = layout
-            }
+        for (week, layout) in built where layouts[week]?.semesterId != layout.semesterId {
+            layouts[week] = layout
         }
         if layouts.count > 12 {
             layouts = layouts.filter { abs($0.key - selectedWeek) <= 4 }
@@ -270,10 +268,10 @@ struct TimetableView: View {
 
     @AppStorage("goke.timetable.showWeekend") private var showWeekend: Bool = true
     /// Local viewed timetable ID decoupled from global `currentSemester` (`nil` follows primary `currentSemester`).
-    @State private var viewedSemesterId: String? = nil
+    @State private var viewedSemesterId: String?
     /// `nil` follows the viewed semester's `clampedCurrentWeek` so Frame 1 renders directly on the real week
     /// with zero Week-1 initial layout or `.onChange` jump.
-    @State private var selectedWeekOverride: Int? = nil
+    @State private var selectedWeekOverride: Int?
     @State private var didRenderInitialFrame: Bool = false
     @State private var today: LocalDate = .today()
     @State private var pickerNonEmptyWeeks: Set<Int> = []
@@ -833,21 +831,22 @@ struct TimetableView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Text("第 \(selectedWeek) 周")
-                                .font(.system(size: 20, weight: .bold))
+                                .font(GokeTypography.titleLarge.weight(.bold))
                                 .foregroundStyle(theme.ink)
                                 .monospacedDigit()
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(GokeTypography.labelSmall.weight(.semibold))
                                 .foregroundStyle(theme.muted)
                         }
                         if !navigationSubtitleText.isEmpty {
                             Text(navigationSubtitleText)
-                                .font(.system(size: 11, weight: .regular))
+                                .font(GokeTypography.caption)
                                 .foregroundStyle(theme.muted)
                                 .monospacedDigit()
                                 .lineLimit(1)
                         }
                     }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .fixedSize(horizontal: true, vertical: false)
                 }
                 .accessibilityLabel("第 \(selectedWeek) 周，\(navigationSubtitleText)")
@@ -874,12 +873,8 @@ struct TimetableView: View {
             }
         }
         if viewedSemester != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    router.present(.courseEdit(semesterId: viewedSemester?.id))
-                } label: {
-                    Label("添加课程", systemImage: "plus")
-                }
+            GokeAddToolbarItem(label: "添加课程") {
+                router.present(.courseEdit(semesterId: viewedSemester?.id))
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -1483,26 +1478,15 @@ struct TimetableView: View {
             }
 
             if session.schedule.people.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(session.schedule.people, id: \.self) { person in
-                            let isSelected = person == session.selectedPerson
-                            let count = session.schedule.shiftCounts[person] ?? 0
-                            Button {
-                                switchShiftPreviewPerson(person, in: session, semester: semester)
-                            } label: {
-                                Text("\(person) (\(count))")
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        Capsule().fill(isSelected ? theme.accent : theme.outlineVariant.opacity(0.28))
-                                    )
-                                    .foregroundStyle(isSelected ? Color.white : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                GokeInlineFilterStrip(
+                    items: session.schedule.people.map { person in
+                        let count = session.schedule.shiftCounts[person] ?? 0
+                        return GokeInlineFilterItem(id: person, title: "\(person) (\(count))")
+                    },
+                    selectedID: session.selectedPerson,
+                    font: .caption
+                ) { person in
+                    switchShiftPreviewPerson(person, in: session, semester: semester)
                 }
             }
 
@@ -1518,7 +1502,7 @@ struct TimetableView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(theme.secondary)
                         Text("发现 \(session.conflicts.count) 处冲突：第 \(current.week) 周与「\(current.existingName)」重叠（点按跳转）")
                             .font(.caption)
                             .foregroundStyle(theme.ink)
@@ -1532,7 +1516,7 @@ struct TimetableView: View {
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
-                            .fill(Color.orange.opacity(0.14))
+                            .fill(theme.secondaryContainer)
                     )
                 }
                 .buttonStyle(.plain)
@@ -2276,10 +2260,12 @@ private struct TimetableWeekPageView: View {
     @ScaledMetric(relativeTo: .body) private var scaledBaseRow: CGFloat = 60
     @State private var isBoxSelectArmed: Bool = false
     @GestureState private var isTaskDragArmed: Bool = false
+    // swiftlint:disable:next implicit_optional_initialization
     @GestureState private var activeTaskDrag: DraggingTaskBlockState? = nil
     @GestureState private var isCourseDragArmed: Bool = false
+    // swiftlint:disable:next implicit_optional_initialization
     @GestureState private var activeCourseDrag: DraggingCourseBlockState? = nil
-    @State private var activeBoxSelect: BoxSelectState? = nil
+    @State private var activeBoxSelect: BoxSelectState?
     @State private var stackedClusterSlots: [TimetableSlotFrame]?
     @State private var pendingClusterAction: (() -> Void)?
     @State private var suppressNextTaskTapId: String?
@@ -3979,10 +3965,9 @@ private enum TimetableTextFitter {
         }
         #if canImport(UIKit)
             // Step 1: Try fitting cleanly on 1 line by stepping down up to 1.5pt (e.g. `劳动教育` on 42pt -> 10pt fits 1 line!).
-            for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5) {
-                if measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
-                    return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
-                }
+            for step in stride(from: baseSize, through: max(9.5, baseSize - 1.5), by: -0.5)
+            where measureSingleLineWidth(normalized, fontSize: step, weight: .bold) <= maxWidth {
+                return FittedTitle(text: normalized, fontSize: step, estimatedLines: 1)
             }
             // Step 2: Multi-line fitting — try baseSize down to 9.0pt without truncation or 1-char trailing orphan.
             for step in stride(from: baseSize, through: max(9.0, baseSize - 2.0), by: -0.5) {
@@ -4179,6 +4164,7 @@ private struct CourseQuickPreviewSheet: View {
                 courseWeek: occurrence.originalWeek,
                 isSheet: true
             )
+            .gokeSheet(detents: [.large])
         }
     }
 
@@ -4219,7 +4205,7 @@ private struct CourseQuickPreviewSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "circle.fill")
-                            .font(.system(size: 10))
+                            .font(GokeTypography.caption)
                             .foregroundStyle(pair.foreground)
                             .baselineOffset(2)
 
@@ -4611,6 +4597,15 @@ private struct BoxSelectTimedTaskSheet: View {
     @State private var title: String = ""
     @State private var note: String = ""
 
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isDirty: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var durationMinutes: Int {
         max(15, min(720, (draft.endTime.totalSeconds - draft.startTime.totalSeconds) / 60))
     }
@@ -4648,20 +4643,14 @@ private struct BoxSelectTimedTaskSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("新建待办")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        createTimedTasks()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "新建待办",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { createTimedTasks() }
+            )
         }
     }
 
@@ -4717,11 +4706,17 @@ private struct TimetableWeekPickerSheet: View {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
-
     private var semesterSubtitle: String {
         let name = semester?.name ?? "当前学期"
         return "\(name) · 共 \(totalWeeks) 周"
+    }
+
+    private func weekSubtitle(_ week: Int) -> String {
+        let dateText = weekStartLabel(week)
+        if week == currentWeek {
+            return dateText.isEmpty ? "本周" : "本周 · \(dateText)"
+        }
+        return dateText
     }
 
     private func weekStartLabel(_ week: Int) -> String {
@@ -4739,11 +4734,27 @@ private struct TimetableWeekPickerSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(theme.muted)
 
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(1...max(1, totalWeeks), id: \.self) { week in
-                            weekTileButton(week: week)
+                    WeekScrubberBar(
+                        selectedWeek: selectedWeek,
+                        currentWeek: currentWeek,
+                        totalWeeks: totalWeeks,
+                        nonEmptyWeeks: nonEmptyWeeks,
+                        weekTitle: { "第 \($0) 周" },
+                        weekSubtitle: weekSubtitle,
+                        jumpToCurrentLabel: "回本周",
+                        onSelect: { week in
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeek = week
+                            }
+                        },
+                        onJumpToCurrent: {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedWeek = currentWeek
+                            }
+                            dismiss()
                         }
-                    }
+                    )
+                    .padding(.top, GokeSpacing.sm)
                 }
                 .padding(GokeSpacing.lg)
             }
@@ -4753,63 +4764,11 @@ private struct TimetableWeekPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                if selectedWeek != currentWeek && currentWeek >= 1 && currentWeek <= totalWeeks {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("回本周") {
-                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                selectedWeek = currentWeek
-                            }
-                            dismiss()
-                        }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
                         .fontWeight(.semibold)
-                    }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func weekTileButton(week: Int) -> some View {
-        let isSelected = week == selectedWeek
-        let isCurrent = week == currentWeek
-        let isEmpty = !nonEmptyWeeks.isEmpty && !nonEmptyWeeks.contains(week)
-        let dimAlpha: Double = (isEmpty && !isSelected && !isCurrent) ? 0.56 : 1.0
-
-        let label = VStack(spacing: 3) {
-            Text("\(week)")
-                .font(.headline.weight(isSelected || isCurrent ? .semibold : .medium))
-                .monospacedDigit()
-            Text(isCurrent ? "本周" : weekStartLabel(week))
-                .font(.caption2.weight(isCurrent ? .semibold : .regular))
-                .monospacedDigit()
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-
-        if isSelected {
-            Button {
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    selectedWeek = week
-                }
-                dismiss()
-            } label: {
-                label
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(theme.accent)
-            .opacity(dimAlpha)
-        } else {
-            Button {
-                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                    selectedWeek = week
-                }
-                dismiss()
-            } label: {
-                label
-            }
-            .buttonStyle(.bordered)
-            .tint(isCurrent ? theme.accent : .primary)
-            .opacity(dimAlpha)
         }
     }
 }
@@ -4950,7 +4909,7 @@ private struct ReschedulePickConfirmSheet: View {
                         }
                     } header: {
                         Label("与已有课程时间冲突", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                             .textCase(nil)
                     }
                 }
@@ -5067,19 +5026,20 @@ private struct CourseStickyNoteTab: View {
     var body: some View {
         HStack(spacing: 1.5) {
             Image(systemName: "note.text")
-                .font(.system(size: 8, weight: .bold))
+                .font(.caption2.weight(.bold))
             Text("\(count)")
-                .font(.system(size: 9, weight: .bold))
+                .font(.caption2.weight(.bold))
                 .monospacedDigit()
         }
+        .dynamicTypeSize(...DynamicTypeSize.medium)
         .foregroundStyle(theme.stickyFg)
         .padding(.horizontal, 4)
         .padding(.vertical, 1.5)
         .background {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                 .fill(theme.stickyBg)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                         .stroke(theme.stickyBorder, lineWidth: 0.5)
                 }
         }
@@ -5122,7 +5082,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
@@ -5153,7 +5113,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(ev.event.title)
@@ -5177,7 +5137,7 @@ private struct TimetableStackedClusterSheet: View {
                         } label: {
                             HStack(spacing: GokeSpacing.sm) {
                                 Image(systemName: "circle.fill")
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .foregroundStyle(pair.foreground)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(task.title)

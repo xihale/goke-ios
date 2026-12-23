@@ -2,12 +2,43 @@ import Foundation
 
 // MARK: - Smart Background Refresh Planner
 
+/// Active background capabilities that justify waking the app via `BGAppRefreshTask`.
+public struct BackgroundRefreshCapabilities: Sendable, Equatable, Hashable {
+    /// Whether Live Activities are enabled, authorized, and currently running.
+    public var hasActiveLiveActivity: Bool
+    /// Whether any local reminder setting (course, exam, task, event, or daily digest) is enabled.
+    public var remindersEnabled: Bool
+    /// Whether active schedule widgets require a midnight day-rollover refresh.
+    public var needsWidgetMidnightRollover: Bool
+    /// Whether automatic post-exam grade checks are enabled and eligible pending exams exist.
+    public var needsGradeCheck: Bool
+
+    public static let none = BackgroundRefreshCapabilities()
+
+    public var hasAnyActive: Bool {
+        hasActiveLiveActivity || remindersEnabled || needsWidgetMidnightRollover || needsGradeCheck
+    }
+
+    public init(
+        hasActiveLiveActivity: Bool = false,
+        remindersEnabled: Bool = false,
+        needsWidgetMidnightRollover: Bool = false,
+        needsGradeCheck: Bool = false
+    ) {
+        self.hasActiveLiveActivity = hasActiveLiveActivity
+        self.remindersEnabled = remindersEnabled
+        self.needsWidgetMidnightRollover = needsWidgetMidnightRollover
+        self.needsGradeCheck = needsGradeCheck
+    }
+}
+
 /// Policy parameters for `BackgroundRefreshPlanner`.
 public struct BackgroundRefreshPolicy: Sendable, Equatable, Hashable {
     public var leadWindowMinutes: Int
     public var preClassWakeBufferMinutes: Int
     public var minIntervalSeconds: TimeInterval
     public var idleIntervalSeconds: TimeInterval
+    public var gradeCheckIntervalSeconds: TimeInterval
     public var lowPowerMultiplier: Double
     public var maxBackoffSeconds: TimeInterval
 
@@ -18,6 +49,7 @@ public struct BackgroundRefreshPolicy: Sendable, Equatable, Hashable {
         preClassWakeBufferMinutes: Int = 10,
         minIntervalSeconds: TimeInterval = 15 * 60,
         idleIntervalSeconds: TimeInterval = 4 * 3600,
+        gradeCheckIntervalSeconds: TimeInterval = 12 * 3600,
         lowPowerMultiplier: Double = 2.0,
         maxBackoffSeconds: TimeInterval = 6 * 3600
     ) {
@@ -25,6 +57,7 @@ public struct BackgroundRefreshPolicy: Sendable, Equatable, Hashable {
         self.preClassWakeBufferMinutes = preClassWakeBufferMinutes
         self.minIntervalSeconds = minIntervalSeconds
         self.idleIntervalSeconds = idleIntervalSeconds
+        self.gradeCheckIntervalSeconds = gradeCheckIntervalSeconds
         self.lowPowerMultiplier = lowPowerMultiplier
         self.maxBackoffSeconds = maxBackoffSeconds
     }
@@ -41,6 +74,7 @@ public struct BackgroundRefreshPlan: Sendable, Equatable, Hashable {
         case preClassLeadWindow
         case examOrShiftBoundary
         case midnightRollover
+        case gradeCheck
         case periodicFallback
         case failureBackoff
     }
@@ -52,7 +86,7 @@ public struct BackgroundRefreshPlan: Sendable, Equatable, Hashable {
 }
 
 /// Pure, deterministic planner computing the optimal `BGAppRefreshTaskRequest.earliestBeginDate`
-/// aligned to class/exam/work-study/midnight boundaries with Low Power throttling & exponential backoff.
+/// gated on active capabilities, with Low Power throttling & exponential backoff.
 public enum BackgroundRefreshPlanner {
     private struct Candidate {
         let date: Date
@@ -63,22 +97,26 @@ public enum BackgroundRefreshPlanner {
     public static func nextRefreshDate(
         snapshot: AppSnapshot,
         now: Date,
+        capabilities: BackgroundRefreshCapabilities = .none,
         timeZone: TimeZone = .current,
         policy: BackgroundRefreshPolicy = .default,
         isLowPowerOrThrottled: Bool = false,
         consecutiveFailures: Int = 0
-    ) -> BackgroundRefreshPlan {
+    ) -> BackgroundRefreshPlan? {
+        guard capabilities.hasAnyActive else {
+            return nil
+        }
+
         let effectiveMinInterval: TimeInterval =
             isLowPowerOrThrottled
             ? max(30 * 60, policy.minIntervalSeconds * policy.lowPowerMultiplier)
             : policy.minIntervalSeconds
-        let capInterval: TimeInterval =
+        let effectiveGradeCheckInterval: TimeInterval =
             isLowPowerOrThrottled
-            ? policy.idleIntervalSeconds * policy.lowPowerMultiplier
-            : policy.idleIntervalSeconds
+            ? policy.gradeCheckIntervalSeconds * policy.lowPowerMultiplier
+            : policy.gradeCheckIntervalSeconds
 
         let minDate = now.addingTimeInterval(effectiveMinInterval)
-        let capDate = now.addingTimeInterval(capInterval)
 
         let backoffDate: Date?
         if consecutiveFailures > 0 {
@@ -101,11 +139,11 @@ public enum BackgroundRefreshPlanner {
         func addCandidate(_ localDateTime: LocalDateTime, reason: BackgroundRefreshPlan.Reason, priority: Int) {
             let d = localDateTime.toDate(in: timeZone)
             guard d > now && d <= horizonEndDate else { return }
-            candidates.append(Candidate(date: d, reason: reason, priority: priority))
+            candidates.append(Candidate(date: max(d, minDate), reason: reason, priority: priority))
         }
 
-        // 1. Course & exam boundaries for today & tomorrow.
-        if let sem = live.currentSemester {
+        // 1. Course & exam boundaries for today & tomorrow (only when a Live Activity is running).
+        if capabilities.hasActiveLiveActivity, let sem = live.currentSemester {
             let occurrences = CourseExpander.occurrences(
                 semester: sem,
                 courses: live.courses,
@@ -129,46 +167,26 @@ public enum BackgroundRefreshPlanner {
             }
         }
 
-        // 2. Timed events (including work-study shifts) and timed task blocks for today & tomorrow.
-        for day in [today, tomorrow] {
-            let items = AgendaEngine.forDay(
-                snapshot: live,
-                date: day,
-                includeDoneTasks: false
-            )
-            for item in items {
-                switch item {
-                case .event(_, let start, let end, let allDay):
-                    if !allDay {
-                        addCandidate(start.addingMinutes(-15), reason: .examOrShiftBoundary, priority: 2)
-                        addCandidate(end, reason: .examOrShiftBoundary, priority: 3)
-                    }
-                case .block(_, let start, let end):
-                    addCandidate(start.addingMinutes(-15), reason: .examOrShiftBoundary, priority: 2)
-                    addCandidate(end, reason: .examOrShiftBoundary, priority: 3)
-                case .course, .task:
-                    break
-                }
-            }
+        // 2. Midnight rollover (tomorrow 00:02), only when reminders or schedule widgets need day rollover.
+        if capabilities.remindersEnabled || capabilities.needsWidgetMidnightRollover {
+            let midnightRollover = tomorrow.atTime(LocalTime(hour: 0, minute: 2))
+            addCandidate(midnightRollover, reason: .midnightRollover, priority: 5)
         }
 
-        // 3. Midnight rollover (tomorrow 00:02).
-        let midnightRollover = tomorrow.atTime(LocalTime(hour: 0, minute: 2))
-        addCandidate(midnightRollover, reason: .midnightRollover, priority: 5)
+        // 3. Coarse post-exam automatic grade check (12h normal, 24h in Low Power Mode).
+        if capabilities.needsGradeCheck {
+            let gradeCheckDate = max(now.addingTimeInterval(effectiveGradeCheckInterval), minDate)
+            candidates.append(Candidate(date: gradeCheckDate, reason: .gradeCheck, priority: 6))
+        }
 
-        // 4. Periodic fallback.
-        candidates.append(Candidate(date: capDate, reason: .periodicFallback, priority: 6))
-
-        // Select earliest candidate in [minDate, capDate].
-        let eligible = candidates.filter { $0.date >= minDate && $0.date <= capDate }
-        let selected: Candidate
-        if let best = eligible.min(by: { lhs, rhs in
-            if lhs.date != rhs.date { return lhs.date < rhs.date }
-            return lhs.priority < rhs.priority
-        }) {
-            selected = best
-        } else {
-            selected = Candidate(date: capDate, reason: .periodicFallback, priority: 6)
+        // Select earliest candidate (tie-breaking by priority).
+        guard
+            let selected = candidates.min(by: { lhs, rhs in
+                if lhs.date != rhs.date { return lhs.date < rhs.date }
+                return lhs.priority < rhs.priority
+            })
+        else {
+            return nil
         }
 
         // Apply exponential backoff clamp if failures occurred.
