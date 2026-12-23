@@ -36,6 +36,7 @@ struct WidgetTimelineScope: OptionSet, Sendable {
 private final class WidgetTimelineBuilder {
     let liveSnapshot: AppSnapshot
     let settings: AppSettings
+    let autoDeferredExamKeys: Set<String>
     let theme: GokeTheme
     let currentSemester: Semester?
     let semesterCalendar: SemesterCalendar?
@@ -51,12 +52,14 @@ private final class WidgetTimelineBuilder {
     init(
         payload: WidgetSnapshotPayload?,
         settingsOverride: AppSettings? = nil,
+        autoDeferredExamKeys: Set<String> = [],
         scope: WidgetTimelineScope = .all
     ) {
         let live = (payload?.snapshot ?? AppSnapshot()).live()
         let settings = settingsOverride ?? payload?.settings ?? .default
         self.liveSnapshot = live
         self.settings = settings
+        self.autoDeferredExamKeys = autoDeferredExamKeys
         self.theme = GokeTheme.resolve(settings: settings)
         self.currentSemester = live.currentSemester
         self.semesterCalendar = live.currentSemester.map(SemesterCalendar.init(semester:))
@@ -284,7 +287,11 @@ private final class WidgetTimelineBuilder {
             if let cached = allExamsCache {
                 allExams = cached
             } else {
-                let built = Self.collectExams(snapshot: liveSnapshot, deferredKeys: settings.deferredExamKeys)
+                let effectiveDeferredKeys = Self.effectiveDeferredExamKeys(
+                    settings: settings,
+                    autoDeferredKeys: autoDeferredExamKeys
+                )
+                let built = Self.collectExams(snapshot: liveSnapshot, deferredKeys: effectiveDeferredKeys)
                 allExamsCache = built
                 allExams = built
             }
@@ -322,6 +329,16 @@ private final class WidgetTimelineBuilder {
             overdueTaskIds: overdueTaskIds,
             currentWeekLayout: weekLayout,
             upcomingExams: upcomingExams
+        )
+    }
+
+    /// Combines manually deferred exam keys with persisted grade-auto-deferred keys while respecting user un-deferrals.
+    static func effectiveDeferredExamKeys(
+        settings: AppSettings,
+        autoDeferredKeys: Set<String>
+    ) -> Set<String> {
+        settings.deferredExamKeys.union(
+            autoDeferredKeys.subtracting(settings.dismissedAutoDeferredExamKeys)
         )
     }
 
@@ -502,12 +519,18 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         date: Date,
         payload: WidgetSnapshotPayload?,
         settingsOverride: AppSettings? = nil,
+        autoDeferredExamKeys: Set<String> = [],
         scope: WidgetTimelineScope = .all,
         isPlaceholder: Bool = false,
         timeZone: TimeZone = .current
     ) {
-        self = WidgetTimelineBuilder(payload: payload, settingsOverride: settingsOverride, scope: scope)
-            .buildEntry(date: date, isPlaceholder: isPlaceholder, timeZone: timeZone)
+        self = WidgetTimelineBuilder(
+            payload: payload,
+            settingsOverride: settingsOverride,
+            autoDeferredExamKeys: autoDeferredExamKeys,
+            scope: scope
+        )
+        .buildEntry(date: date, isPlaceholder: isPlaceholder, timeZone: timeZone)
     }
 
     /// Returns the resolved effective due timestamp (including `dueBeforeNextClass`) for `task`.
@@ -561,6 +584,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
     func getSnapshot(in context: Context, completion: @escaping (GokeWidgetEntry) -> Void) {
         let now = Date()
         let appGroup = AppGroupContainer.shared
+        let autoDeferredExamKeys = appGroup.readAutoDeferredExamKeys()
         if let payload = Self.loadPayload(appGroup: appGroup) {
             let liveSettings = appGroup.readAppSettings(fallback: payload.settings)
             completion(
@@ -568,6 +592,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                     date: now,
                     payload: payload,
                     settingsOverride: liveSettings,
+                    autoDeferredExamKeys: autoDeferredExamKeys,
                     scope: scope,
                     isPlaceholder: false
                 )
@@ -581,6 +606,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                     date: now,
                     payload: nil,
                     settingsOverride: liveSettings,
+                    autoDeferredExamKeys: autoDeferredExamKeys,
                     scope: scope,
                     isPlaceholder: false
                 )
@@ -593,7 +619,13 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         let appGroup = AppGroupContainer.shared
         let payload = Self.loadPayload(appGroup: appGroup)
         let liveSettings = appGroup.readAppSettings(fallback: payload?.settings ?? .default)
-        let builder = WidgetTimelineBuilder(payload: payload, settingsOverride: liveSettings, scope: scope)
+        let autoDeferredExamKeys = appGroup.readAutoDeferredExamKeys()
+        let builder = WidgetTimelineBuilder(
+            payload: payload,
+            settingsOverride: liveSettings,
+            autoDeferredExamKeys: autoDeferredExamKeys,
+            scope: scope
+        )
 
         // When both widget-snapshot.json and LaunchTimetableCache are absent (e.g. cold install race),
         // retry in 15 minutes instead of staying blank until midnight.
@@ -607,6 +639,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             now: now,
             liveSnapshot: builder.liveSnapshot,
             settings: builder.settings,
+            autoDeferredExamKeys: autoDeferredExamKeys,
             scope: scope,
             courseIndex: builder.courseIndex
         )
@@ -648,6 +681,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
     static func computeTransitionDates(
         now: Date,
         payload: WidgetSnapshotPayload?,
+        autoDeferredExamKeys: Set<String> = [],
         scope: WidgetTimelineScope = .all,
         timeZone: TimeZone = .current
     ) -> [Date] {
@@ -657,6 +691,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             now: now,
             liveSnapshot: live,
             settings: settings,
+            autoDeferredExamKeys: autoDeferredExamKeys,
             scope: scope,
             timeZone: timeZone
         )
@@ -666,6 +701,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         now: Date,
         liveSnapshot snapshot: AppSnapshot,
         settings: AppSettings,
+        autoDeferredExamKeys: Set<String> = [],
         scope: WidgetTimelineScope = .all,
         timeZone: TimeZone = .current,
         courseIndex: CourseOccurrenceIndex? = nil
@@ -767,9 +803,13 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
         // Today's exam start/end boundaries so exams flip to in-progress / finished cleanly before midnight rollover.
         if scope.contains(.examCountdown) {
+            let effectiveDeferredKeys = WidgetTimelineBuilder.effectiveDeferredExamKeys(
+                settings: settings,
+                autoDeferredKeys: autoDeferredExamKeys
+            )
             let exams = WidgetTimelineBuilder.collectExams(
                 snapshot: snapshot,
-                deferredKeys: settings.deferredExamKeys
+                deferredKeys: effectiveDeferredKeys
             )
             for exam in exams where exam.start.date == localNow.date || exam.end.date == localNow.date {
                 let startDate = exam.start.toDate(in: timeZone)

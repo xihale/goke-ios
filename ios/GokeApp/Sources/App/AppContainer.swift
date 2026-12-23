@@ -534,6 +534,12 @@ public final class AppContainer {
                 })
             Task.detached(priority: .utility) {
                 await repo.flushLaunchCacheNow()
+                ExamAutoDeferralSync.sync(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
+                )
                 _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
                     snapshot: currentLiveSnapshot,
                     settings: currentSettings,
@@ -556,6 +562,12 @@ public final class AppContainer {
         #else
             Task.detached(priority: .utility) {
                 await repo.flushLaunchCacheNow()
+                ExamAutoDeferralSync.sync(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
+                )
                 _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
                     snapshot: currentLiveSnapshot,
                     settings: currentSettings,
