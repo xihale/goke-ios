@@ -14,6 +14,9 @@ public final class AppSettingsStore {
     public nonisolated static let gradeCheckLastCheckAtKey = "app.goke.ios.jxfw.gradeCheckLastAt.v1"
     public nonisolated static let gradeCheckKnownKeysKey = "app.goke.ios.jxfw.gradeCheckKnownKeys.v1"
     public nonisolated static let gradeCheckHasBaselineKey = "app.goke.ios.jxfw.gradeCheckHasBaseline.v1"
+    public nonisolated static let gradeCheckFailureRetryAfterKey = "app.goke.ios.jxfw.gradeCheckFailureRetryAfter.v1"
+    public nonisolated static let gradeCheckConsecutiveFailuresKey =
+        "app.goke.ios.jxfw.gradeCheckConsecutiveFailures.v1"
 
     /// Whether Goke automatically starts and updates class Live Activities on Dynamic Island & Lock Screen.
     /// Defaults to `true`. Disabling immediately ends any active Live Activities.
@@ -156,6 +159,42 @@ public final class AppSettingsStore {
         defaults.set(hasBaseline, forKey: gradeCheckHasBaselineKey)
     }
 
+    /// Epoch millisecond timestamp until which automatic grade checks should wait after a retryable failure.
+    public nonisolated static func gradeCheckFailureRetryAfterMillis(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Int64? {
+        defaults.object(forKey: gradeCheckFailureRetryAfterKey) as? Int64
+    }
+
+    public nonisolated static func setGradeCheckFailureRetryAfterMillis(
+        _ millis: Int64,
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.set(millis, forKey: gradeCheckFailureRetryAfterKey)
+    }
+
+    /// Consecutive retryable failure count for automatic post-exam grade checks.
+    public nonisolated static func gradeCheckConsecutiveFailures(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) -> Int {
+        max(0, defaults.integer(forKey: gradeCheckConsecutiveFailuresKey))
+    }
+
+    public nonisolated static func setGradeCheckConsecutiveFailures(
+        _ count: Int,
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.set(max(0, count), forKey: gradeCheckConsecutiveFailuresKey)
+    }
+
+    /// Clears persisted failure backoff state after a successful grade fetch.
+    public nonisolated static func clearGradeCheckFailureBackoff(
+        in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
+    ) {
+        defaults.removeObject(forKey: gradeCheckFailureRetryAfterKey)
+        defaults.removeObject(forKey: gradeCheckConsecutiveFailuresKey)
+    }
+
     /// Clears grade-check baseline and throttle timestamps (e.g. after logging out of academic portal).
     public nonisolated static func clearGradeCheckState(
         in defaults: UserDefaults = AppGroupContainer.shared.userDefaults
@@ -163,6 +202,7 @@ public final class AppSettingsStore {
         defaults.removeObject(forKey: gradeCheckLastCheckAtKey)
         defaults.removeObject(forKey: gradeCheckKnownKeysKey)
         defaults.removeObject(forKey: gradeCheckHasBaselineKey)
+        clearGradeCheckFailureBackoff(in: defaults)
     }
 
     private func persist(_ value: AppSettings) {

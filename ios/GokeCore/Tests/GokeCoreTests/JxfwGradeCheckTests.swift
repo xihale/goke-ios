@@ -270,4 +270,43 @@ struct JxfwGradeCheckTests {
         #expect(!afterDefer.upcoming.contains { $0.key == "event:ev-1" })
         #expect(afterDefer.deferred.contains { $0.key == "event:ev-1" && $0.deferredManual })
     }
+
+    @Test("Failure backoff scales exponentially for retryable errors, caps at 6h, and allows force bypass")
+    func failureBackoffExponentialAndForceBypass() {
+        // Retryable kinds vs interactive/terminal kinds
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.network))
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.protocolError))
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.other))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.captcha))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.sms))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.blocked))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.credentials))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.session))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.unsupported))
+
+        let minute: Int64 = 60 * 1000
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 0) == 0)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 1) == 15 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 2) == 30 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 3) == 60 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 4) == 120 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 5) == 240 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 6) == 360 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 100) == 360 * minute)
+
+        let t0: Int64 = 1_797_350_400_000
+        let retryAfter = JxfwGradeCheck.nextFailureRetryAtMillis(nowMillis: t0, consecutiveFailures: 1)
+        #expect(retryAfter == t0 + 15 * minute)
+
+        // Throttled while before retryAfter
+        #expect(JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: retryAfter))
+        #expect(JxfwGradeCheck.isInFailureBackoff(nowMillis: retryAfter - 1, retryAfterMillis: retryAfter))
+
+        // Manual / forced checks bypass failure backoff
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: retryAfter, force: true))
+
+        // Unthrottled at/after expiry or when cleared (nil)
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: retryAfter, retryAfterMillis: retryAfter))
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: nil))
+    }
 }
