@@ -59,6 +59,8 @@ public struct TimetableStyleView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isImportingWallpaper = false
     @State private var importErrorMessage: String?
+    @State private var showResetAllConfirm = false
+    @State private var showRemoveWallpaperConfirm = false
 
     @State private var gestureBaseScale: Double?
     @State private var gestureBaseOffset: CGSize?
@@ -148,6 +150,34 @@ public struct TimetableStyleView: View {
         } message: {
             Text(importErrorMessage ?? "")
         }
+        .confirmationDialog(
+            "恢复默认课表样式？",
+            isPresented: $showResetAllConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("恢复默认", role: .destructive) {
+                resetAllStyles()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if draftStyle.hasWallpaper {
+                Text("将恢复所有课表样式为默认设置，并删除当前自定义壁纸，且无法撤销。")
+            } else {
+                Text("将恢复所有课表样式为默认设置，且无法撤销。")
+            }
+        }
+        .confirmationDialog(
+            "移除当前壁纸？",
+            isPresented: $showRemoveWallpaperConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("移除壁纸", role: .destructive) {
+                removeWallpaper()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除已保存的课表背景图并恢复默认系统背景，其他样式设置将保留。")
+        }
     }
 
     // MARK: - Toolbar
@@ -200,10 +230,11 @@ public struct TimetableStyleView: View {
 
                     if showResetButton {
                         Button {
-                            resetAllStyles()
+                            showResetAllConfirm = true
                         } label: {
                             Text("重置")
                         }
+                        .disabled(isImportingWallpaper)
                         .accessibilityLabel("恢复默认课表样式")
                     }
                 }
@@ -482,7 +513,7 @@ public struct TimetableStyleView: View {
                             .controlSize(.small)
                     } else if draftStyle.hasWallpaper {
                         Button(role: .destructive) {
-                            removeWallpaper()
+                            showRemoveWallpaperConfirm = true
                         } label: {
                             Image(systemName: "trash")
                                 .font(.body)
