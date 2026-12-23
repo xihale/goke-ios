@@ -2951,7 +2951,9 @@ struct TimetableExportSheet: View {
     @State private var exportedXLSXURL: URL?
     @State private var exportedICSURL: URL?
     @State private var exportedJSONURL: URL?
-    @State private var exportError: String?
+    @State private var imageExportError: String?
+    @State private var documentExportErrors: [String] = []
+    @State private var hasCompletedInitialImageExport: Bool = false
 
     // Quick Share (`goke.xeed.ink`) state
     @State private var shareDisplayName: String = ""
@@ -2971,18 +2973,29 @@ struct TimetableExportSheet: View {
         @State private var previewImage: UIImage?
     #endif
 
-    private struct RenderKey: Equatable {
-        let mode: Mode
-        let semesterId: String?
-        let week: Int
-        let showTeacher: Bool
-        let showPeriodTimes: Bool
-        let showWeekend: Bool
-        let useDarkScheme: Bool
-        let watermark: String
-        let exportScale: CGFloat
-        let theme: GokeTheme
-        let snapshotRevision: UInt64
+    private struct DocumentExportOutput: Sendable {
+        let xlsxURL: URL?
+        let icsURL: URL?
+        let jsonURL: URL?
+        let errors: [String]
+    }
+
+    private enum PNGWriteOutcome: Sendable {
+        case success(URL)
+        case failure(String)
+    }
+
+    private var exportError: String? {
+        var errors: [String] = []
+        if let imageExportError {
+            errors.append(imageExportError)
+        }
+        errors.append(contentsOf: documentExportErrors)
+        guard !errors.isEmpty else { return nil }
+        if errors.count == 1 && imageExportError == "当前周次无法生成课表布局。" {
+            return imageExportError
+        }
+        return "部分格式生成失败（\(errors.joined(separator: "；"))）"
     }
 
     init(initialWeek: Int? = nil) {
@@ -3014,9 +3027,9 @@ struct TimetableExportSheet: View {
         )
     }
 
-    private var renderKey: RenderKey {
-        RenderKey(
-            mode: mode,
+    private var imageExportKey: TimetableImageExportKey<GokeTheme> {
+        TimetableImageExportKey(
+            isLocalExport: mode == .localExport,
             semesterId: semester?.id,
             week: selectedWeek,
             showTeacher: showTeacher,
@@ -3024,8 +3037,19 @@ struct TimetableExportSheet: View {
             showWeekend: showWeekend,
             useDarkScheme: useDarkScheme,
             watermark: watermark,
-            exportScale: effectiveExportScale,
+            exportScale: Double(effectiveExportScale),
             theme: theme,
+            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+            snapshotRevision: container.snapshotRevision
+        )
+    }
+
+    private var documentExportKey: TimetableDocumentExportKey {
+        TimetableDocumentExportKey(
+            isLocalExport: mode == .localExport,
+            semesterId: semester?.id,
+            showTeacher: showTeacher,
+            shareDisplayName: shareDisplayName,
             snapshotRevision: container.snapshotRevision
         )
     }
@@ -3098,10 +3122,21 @@ struct TimetableExportSheet: View {
                     await refreshShareStatus()
                 }
             }
-            .task(id: renderKey) {
-                if mode == .localExport {
-                    regenerateOutputs()
+            .task(id: imageExportKey) {
+                guard mode == .localExport else { return }
+                if hasCompletedInitialImageExport {
+                    do {
+                        try await Task.sleep(for: .milliseconds(200))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
                 }
+                await regenerateImageOutput()
+            }
+            .task(id: documentExportKey) {
+                guard mode == .localExport else { return }
+                await regenerateDocumentOutputs()
             }
             .confirmationDialog(
                 "撤销在线分享链接？",
@@ -3562,101 +3597,183 @@ struct TimetableExportSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func regenerateOutputs() {
-        guard let sem = semester else { return }
-        exportError = nil
-        var exportErrors: [String] = []
-        let live = container.liveSnapshot
+    private func regenerateImageOutput() async {
+        guard !Task.isCancelled, let sem = semester else { return }
 
-        guard
-            let layout = TimetableLayout.buildWeek(
+        let live = container.liveSnapshot
+        let week = selectedWeek
+        let defaultBlockMinutes = settingsStore.settings.defaultBlockMinutes
+        let opts = exportOptions
+        let currentTheme = theme
+        let currentPerformance = performance
+
+        let layoutTask = Task.detached(priority: .userInitiated) { () -> TimetableWeekLayout? in
+            guard !Task.isCancelled else { return nil }
+            return TimetableLayout.buildWeek(
                 snapshot: live,
                 semester: sem,
-                week: selectedWeek,
-                defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                week: week,
+                defaultBlockMinutes: defaultBlockMinutes,
                 includeTimedEvents: true
             )
-        else {
-            exportError = "当前周次无法生成课表布局。"
+        }
+        let layout = await withTaskCancellationHandler {
+            await layoutTask.value
+        } onCancel: {
+            layoutTask.cancel()
+        }
+
+        guard !Task.isCancelled else { return }
+        guard let layout else {
+            #if canImport(UIKit)
+                previewImage = nil
+            #endif
+            exportedPNGURL = nil
+            imageExportError = "当前周次无法生成课表布局。"
+            hasCompletedInitialImageExport = true
             return
         }
 
-        let opts = exportOptions
         #if canImport(UIKit)
-            previewImage = TimetableImageExporter.renderUIImage(
+            let renderedImage = TimetableImageExporter.renderUIImage(
                 layout: layout,
                 semesterName: sem.name,
-                theme: theme,
-                options: opts
+                theme: currentTheme,
+                options: opts,
+                performance: currentPerformance
             )
-        #endif
+            guard !Task.isCancelled else { return }
+            previewImage = renderedImage
 
-        let safeName = sem.name
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: " ", with: "_")
+            guard let renderedImage else {
+                exportedPNGURL = nil
+                imageExportError = "PNG：\(TimetableExportError.renderingFailed.localizedDescription)"
+                hasCompletedInitialImageExport = true
+                return
+            }
 
-        do {
-            exportedPNGURL = try TimetableImageExporter.exportToTemporaryPNGFile(
-                layout: layout,
-                semesterName: sem.name,
-                theme: theme,
-                options: opts
-            )
-        } catch {
+            let semesterName = sem.name
+            let renderedWeek = layout.week
+            let pngTask = Task.detached(priority: .userInitiated) { () -> PNGWriteOutcome? in
+                guard !Task.isCancelled else { return nil }
+                do {
+                    let url = try TimetableImageExporter.writeTemporaryPNGFile(
+                        from: renderedImage,
+                        semesterName: semesterName,
+                        week: renderedWeek
+                    )
+                    return .success(url)
+                } catch {
+                    return .failure(error.localizedDescription)
+                }
+            }
+            let pngOutcome = await withTaskCancellationHandler {
+                await pngTask.value
+            } onCancel: {
+                pngTask.cancel()
+            }
+
+            guard !Task.isCancelled, let pngOutcome else { return }
+            switch pngOutcome {
+            case .success(let url):
+                exportedPNGURL = url
+                imageExportError = nil
+            case .failure(let message):
+                exportedPNGURL = nil
+                imageExportError = "PNG：\(message)"
+            }
+            hasCompletedInitialImageExport = true
+        #else
             exportedPNGURL = nil
-            exportErrors.append("PNG：\(error.localizedDescription)")
-        }
+            imageExportError = "PNG：\(TimetableExportError.renderingFailed.localizedDescription)"
+            hasCompletedInitialImageExport = true
+        #endif
+    }
 
-        do {
-            let xlsxData = try TimetableXlsxExporter.write(
-                snapshot: live,
-                includeTeacher: showTeacher
-            )
-            let xlsxURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Goke_\(safeName).xlsx")
-            try xlsxData.write(to: xlsxURL, options: .atomic)
-            exportedXLSXURL = xlsxURL
-        } catch {
-            exportedXLSXURL = nil
-            exportErrors.append("Excel：\(error.localizedDescription)")
-        }
+    private func regenerateDocumentOutputs() async {
+        guard !Task.isCancelled, let sem = semester else { return }
 
-        if let icsString = ICSCodec.writeTimetable(snapshot: live),
-            let data = icsString.data(using: .utf8)
-        {
-            let icsURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Goke_\(safeName)_timetable.ics")
+        let live = container.liveSnapshot
+        let includeTeacher = showTeacher
+        let displayName = shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let docsTask = Task.detached(priority: .userInitiated) { () -> DocumentExportOutput? in
+            guard !Task.isCancelled else { return nil }
+
+            let tempDir = FileManager.default.temporaryDirectory
+            let safeName = sem.name
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: " ", with: "_")
+
+            var xlsxURL: URL?
+            var icsURL: URL?
+            var jsonURL: URL?
+            var errors: [String] = []
+
             do {
-                try data.write(to: icsURL, options: .atomic)
-                exportedICSURL = icsURL
+                let xlsxData = try TimetableXlsxExporter.write(
+                    snapshot: live,
+                    includeTeacher: includeTeacher
+                )
+                guard !Task.isCancelled else { return nil }
+                let targetURL = tempDir.appendingPathComponent("Goke_\(safeName).xlsx")
+                try xlsxData.write(to: targetURL, options: .atomic)
+                xlsxURL = targetURL
             } catch {
-                exportedICSURL = nil
-                exportErrors.append("ICS：\(error.localizedDescription)")
+                errors.append("Excel：\(error.localizedDescription)")
             }
-        } else {
-            exportedICSURL = nil
-        }
 
-        do {
-            let payload = try SharedTimetable.fromSnapshot(
-                live,
-                displayName: shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
-                expiresAt: ShareExpiry.maxMillis(sem)
+            guard !Task.isCancelled else { return nil }
+            if let icsString = ICSCodec.writeTimetable(snapshot: live),
+                let data = icsString.data(using: .utf8)
+            {
+                guard !Task.isCancelled else { return nil }
+                let targetURL = tempDir.appendingPathComponent("Goke_\(safeName)_timetable.ics")
+                do {
+                    try data.write(to: targetURL, options: .atomic)
+                    icsURL = targetURL
+                } catch {
+                    errors.append("ICS：\(error.localizedDescription)")
+                }
+            }
+
+            guard !Task.isCancelled else { return nil }
+            do {
+                let payload = try SharedTimetable.fromSnapshot(
+                    live,
+                    displayName: displayName,
+                    expiresAt: ShareExpiry.maxMillis(sem)
+                )
+                let jsonString = try SharedTimetable.toJSON(payload)
+                if let data = jsonString.data(using: .utf8) {
+                    guard !Task.isCancelled else { return nil }
+                    let targetURL = tempDir.appendingPathComponent("Goke_\(safeName)_timetable.json")
+                    try data.write(to: targetURL, options: .atomic)
+                    jsonURL = targetURL
+                }
+            } catch {
+                errors.append("JSON：\(error.localizedDescription)")
+            }
+
+            guard !Task.isCancelled else { return nil }
+            return DocumentExportOutput(
+                xlsxURL: xlsxURL,
+                icsURL: icsURL,
+                jsonURL: jsonURL,
+                errors: errors
             )
-            let jsonString = try SharedTimetable.toJSON(payload)
-            if let data = jsonString.data(using: .utf8) {
-                let jsonURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("Goke_\(safeName)_timetable.json")
-                try data.write(to: jsonURL, options: .atomic)
-                exportedJSONURL = jsonURL
-            }
-        } catch {
-            exportedJSONURL = nil
-            exportErrors.append("JSON：\(error.localizedDescription)")
         }
 
-        if !exportErrors.isEmpty {
-            exportError = "部分格式生成失败（\(exportErrors.joined(separator: "；"))）"
+        let output = await withTaskCancellationHandler {
+            await docsTask.value
+        } onCancel: {
+            docsTask.cancel()
         }
+
+        guard !Task.isCancelled, let output else { return }
+        exportedXLSXURL = output.xlsxURL
+        exportedICSURL = output.icsURL
+        exportedJSONURL = output.jsonURL
+        documentExportErrors = output.errors
     }
 }
