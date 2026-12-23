@@ -745,8 +745,8 @@ actor EventKitBridge {
         }
 
         private func makeCourseEventSnapshot(_ ek: EKEvent) -> EventKitCourseEventSnapshot {
-            let alarmOffsets: [TimeInterval?] = (ek.alarms ?? []).map { alarm in
-                alarm.absoluteDate == nil ? alarm.relativeOffset : nil
+            let alarmOffsets: [TimeInterval?] = (ek.alarms ?? []).map { alarm -> TimeInterval? in
+                alarm.absoluteDate == nil ? Optional(alarm.relativeOffset) : nil
             }
             return EventKitCourseEventSnapshot(
                 eventIdentifier: ek.eventIdentifier,
