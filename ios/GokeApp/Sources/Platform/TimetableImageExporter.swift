@@ -75,6 +75,23 @@ public enum TimetableImageExporter {
             renderer.isOpaque = true
             return renderer.uiImage
         }
+
+        /// Encodes an existing `UIImage` as PNG inside an autorelease pool and writes it atomically off `@MainActor`.
+        public nonisolated static func writeTemporaryPNGFile(
+            from image: UIImage,
+            semesterName: String,
+            week: Int
+        ) throws -> URL {
+            let data: Data? = autoreleasepool {
+                image.pngData()
+            }
+            guard let data else {
+                throw TimetableExportError.pngEncodingFailed
+            }
+            let url = temporaryPNGURL(semesterName: semesterName, week: week)
+            try data.write(to: url, options: .atomic)
+            return url
+        }
     #endif
 
     /// Renders a `TimetableWeekLayout` into crisp PNG `Data` at `options.scale` (capped by `performance.maxExportScale`).
@@ -119,14 +136,18 @@ public enum TimetableImageExporter {
         else {
             throw TimetableExportError.renderingFailed
         }
+        let url = temporaryPNGURL(semesterName: semesterName, week: layout.week)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    private nonisolated static func temporaryPNGURL(semesterName: String, week: Int) -> URL {
         let safeSemester =
             semesterName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: " ", with: "_")
-        let fileName = "Goke_\(safeSemester)_W\(layout.week).png"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        try data.write(to: url, options: .atomic)
-        return url
+        let fileName = "Goke_\(safeSemester)_W\(week).png"
+        return FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
     }
 }
 

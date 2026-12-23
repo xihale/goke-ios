@@ -117,3 +117,70 @@ public enum DataExportFileService {
         try fileManager.removeItem(at: url)
     }
 }
+
+/// Dependency key controlling when timetable preview and PNG image export must regenerate.
+public struct TimetableImageExportKey<ThemeKey: Hashable & Sendable>: Equatable, Hashable, Sendable {
+    public let isLocalExport: Bool
+    public let semesterId: String?
+    public let week: Int
+    public let showTeacher: Bool
+    public let showPeriodTimes: Bool
+    public let showWeekend: Bool
+    public let useDarkScheme: Bool
+    public let watermark: String
+    public let exportScale: Double
+    public let theme: ThemeKey
+    public let defaultBlockMinutes: Int
+    public let snapshotRevision: UInt64
+
+    public init(
+        isLocalExport: Bool,
+        semesterId: String?,
+        week: Int,
+        showTeacher: Bool,
+        showPeriodTimes: Bool,
+        showWeekend: Bool,
+        useDarkScheme: Bool,
+        watermark: String,
+        exportScale: Double,
+        theme: ThemeKey,
+        defaultBlockMinutes: Int = 45,
+        snapshotRevision: UInt64
+    ) {
+        self.isLocalExport = isLocalExport
+        self.semesterId = semesterId
+        self.week = week
+        self.showTeacher = showTeacher
+        self.showPeriodTimes = showPeriodTimes
+        self.showWeekend = showWeekend
+        self.useDarkScheme = useDarkScheme
+        self.watermark = watermark
+        self.exportScale = exportScale
+        self.theme = theme
+        self.defaultBlockMinutes = defaultBlockMinutes
+        self.snapshotRevision = snapshotRevision
+    }
+}
+
+/// Dependency key controlling when `.xlsx`, `.ics`, and `.json` document exports must regenerate.
+public struct TimetableDocumentExportKey: Equatable, Hashable, Sendable {
+    public let isLocalExport: Bool
+    public let semesterId: String?
+    public let showTeacher: Bool
+    public let shareDisplayName: String
+    public let snapshotRevision: UInt64
+
+    public init(
+        isLocalExport: Bool,
+        semesterId: String?,
+        showTeacher: Bool,
+        shareDisplayName: String,
+        snapshotRevision: UInt64
+    ) {
+        self.isLocalExport = isLocalExport
+        self.semesterId = semesterId
+        self.showTeacher = showTeacher
+        self.shareDisplayName = shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.snapshotRevision = snapshotRevision
+    }
+}
