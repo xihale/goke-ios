@@ -1041,29 +1041,13 @@ private struct RepairSubmitSheet: View {
             Form {
                 if !prefs.presets.isEmpty {
                     Section("常用位置") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: GokeSpacing.sm) {
-                                ForEach(prefs.presets) { preset in
-                                    Button {
-                                        applyPreset(preset)
-                                    } label: {
-                                        Text(preset.label)
-                                            .font(.caption.weight(.medium))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(
-                                                (prefs.activePresetId == preset.id
-                                                    ? theme.accent : theme.surfaceHighest)
-                                                    .opacity(prefs.activePresetId == preset.id ? 0.18 : 1.0),
-                                                in: Capsule()
-                                            )
-                                            .foregroundStyle(
-                                                prefs.activePresetId == preset.id ? theme.accent : .primary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        GokeInlineFilterStrip(
+                            items: prefs.presets.map { GokeInlineFilterItem(id: $0.id, title: $0.label) },
+                            selectedID: prefs.activePresetId
+                        ) { presetId in
+                            if let preset = prefs.presets.first(where: { $0.id == presetId }) {
+                                applyPreset(preset)
                             }
-                            .padding(.vertical, 2)
                         }
                     }
                 }

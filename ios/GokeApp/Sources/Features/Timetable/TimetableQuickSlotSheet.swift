@@ -266,6 +266,11 @@ struct TimetableQuickSlotSheet: View {
         }
     }
 
+    private var selectedRecentShiftId: String? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return recentShifts.first(where: { $0.name == trimmedTitle })?.id
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -300,30 +305,14 @@ struct TimetableQuickSlotSheet: View {
 
                 if kind == .shift && !recentShifts.isEmpty {
                     Section("常用岗位") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(recentShifts, id: \.id) { preset in
-                                    Button {
-                                        title = preset.name
-                                        if !preset.room.isEmpty { roomOrNote = preset.room }
-                                        shiftColorIndex = preset.colorIndex
-                                    } label: {
-                                        Text(preset.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(
-                                                Capsule().fill(
-                                                    title.trimmingCharacters(in: .whitespacesAndNewlines) == preset.name
-                                                        ? Color.accentColor.opacity(0.18)
-                                                        : Color(.secondarySystemFill)
-                                                )
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 2)
+                        GokeInlineFilterStrip(
+                            items: recentShifts.map { GokeInlineFilterItem(id: $0.id, title: $0.name) },
+                            selectedID: selectedRecentShiftId
+                        ) { presetId in
+                            guard let preset = recentShifts.first(where: { $0.id == presetId }) else { return }
+                            title = preset.name
+                            if !preset.room.isEmpty { roomOrNote = preset.room }
+                            shiftColorIndex = preset.colorIndex
                         }
                     }
                 }

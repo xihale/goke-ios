@@ -1481,26 +1481,15 @@ struct TimetableView: View {
             }
 
             if session.schedule.people.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(session.schedule.people, id: \.self) { person in
-                            let isSelected = person == session.selectedPerson
-                            let count = session.schedule.shiftCounts[person] ?? 0
-                            Button {
-                                switchShiftPreviewPerson(person, in: session, semester: semester)
-                            } label: {
-                                Text("\(person) (\(count))")
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        Capsule().fill(isSelected ? theme.accent : theme.outlineVariant.opacity(0.28))
-                                    )
-                                    .foregroundStyle(isSelected ? Color.white : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                GokeInlineFilterStrip(
+                    items: session.schedule.people.map { person in
+                        let count = session.schedule.shiftCounts[person] ?? 0
+                        return GokeInlineFilterItem(id: person, title: "\(person) (\(count))")
+                    },
+                    selectedID: session.selectedPerson,
+                    font: .caption
+                ) { person in
+                    switchShiftPreviewPerson(person, in: session, semester: semester)
                 }
             }
 

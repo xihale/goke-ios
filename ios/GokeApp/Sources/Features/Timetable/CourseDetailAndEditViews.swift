@@ -2821,7 +2821,6 @@ struct PeriodsEditView: View {
 
                 if periods.count > 1 {
                     Button(role: .destructive) {
-                        GokeHaptics.destructiveConfirm()
                         periods.removeLast()
                     } label: {
                         Label("删除最后一节（第 \(periods.count) 节）", systemImage: "minus.circle")
