@@ -4,6 +4,9 @@ import GokeShared
 #if canImport(EventKit)
     import EventKit
 #endif
+#if canImport(os)
+    import os
+#endif
 
 /// EventKit calendar permission status surfaced to UI & Reliability checks.
 enum EventKitAuthorizationState: String, Sendable, Equatable {
@@ -184,7 +187,12 @@ actor EventKitBridge {
         }
     #endif
     private let container: AppGroupContainer
-    private var storeChangeSuppressor = EventKitStoreChangeSuppressor()
+    #if canImport(os)
+        private let storeChangeSuppressor = OSAllocatedUnfairLock(initialState: EventKitStoreChangeSuppressor())
+    #else
+        private let storeChangeSuppressorLock = NSLock()
+        private nonisolated(unsafe) var storeChangeSuppressorState = EventKitStoreChangeSuppressor()
+    #endif
 
     init(container: AppGroupContainer = .shared) {
         self.container = container
@@ -281,7 +289,7 @@ actor EventKitBridge {
                 let task = Task { [weak self] in
                     for await _ in NotificationCenter.default.notifications(named: .EKEventStoreChanged) {
                         guard let self else { break }
-                        if await self.shouldSuppressStoreChangeNotification() {
+                        if self.shouldSuppressStoreChangeNotification() {
                             continue
                         }
                         continuation.yield(())
@@ -693,23 +701,45 @@ actor EventKitBridge {
         container.userDefaults.set(data, forKey: Self.linksStorageKey)
     }
 
-    private func shouldSuppressStoreChangeNotification() -> Bool {
-        storeChangeSuppressor.shouldSuppress(nowUptime: ProcessInfo.processInfo.systemUptime)
+    private nonisolated func beginSuppressedCommit() {
+        #if canImport(os)
+            storeChangeSuppressor.withLock { $0.beginCommit() }
+        #else
+            storeChangeSuppressorLock.withLock { storeChangeSuppressorState.beginCommit() }
+        #endif
+    }
+
+    private nonisolated func endSuppressedCommit() {
+        let now = ProcessInfo.processInfo.systemUptime
+        #if canImport(os)
+            storeChangeSuppressor.withLock { $0.endCommit(nowUptime: now) }
+        #else
+            storeChangeSuppressorLock.withLock { storeChangeSuppressorState.endCommit(nowUptime: now) }
+        #endif
+    }
+
+    private nonisolated func shouldSuppressStoreChangeNotification() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        #if canImport(os)
+            return storeChangeSuppressor.withLock { $0.shouldSuppress(nowUptime: now) }
+        #else
+            return storeChangeSuppressorLock.withLock { storeChangeSuppressorState.shouldSuppress(nowUptime: now) }
+        #endif
     }
 
     #if canImport(EventKit)
         private func commitEventStore() throws {
-            storeChangeSuppressor.beginCommit()
+            beginSuppressedCommit()
             defer {
-                storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
+                endSuppressedCommit()
             }
             try eventStore.commit()
         }
 
         private func saveCalendarAndCommit(_ calendar: EKCalendar) throws {
-            storeChangeSuppressor.beginCommit()
+            beginSuppressedCommit()
             defer {
-                storeChangeSuppressor.endCommit(nowUptime: ProcessInfo.processInfo.systemUptime)
+                endSuppressedCommit()
             }
             try eventStore.saveCalendar(calendar, commit: true)
         }
