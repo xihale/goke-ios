@@ -219,6 +219,11 @@ struct TimetableQuickSlotSheet: View {
         }
     }
 
+    private var selectedRecentShiftId: String? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return recentShifts.first(where: { $0.name == trimmedTitle })?.id
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -252,12 +257,10 @@ struct TimetableQuickSlotSheet: View {
                 }
 
                 if kind == .shift && !recentShifts.isEmpty {
-                    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let selectedShiftId = recentShifts.first(where: { $0.name == trimmedTitle })?.id
                     Section("常用岗位") {
                         GokeInlineFilterStrip(
                             items: recentShifts.map { GokeInlineFilterItem(id: $0.id, title: $0.name) },
-                            selectedID: selectedShiftId
+                            selectedID: selectedRecentShiftId
                         ) { presetId in
                             guard let preset = recentShifts.first(where: { $0.id == presetId }) else { return }
                             title = preset.name

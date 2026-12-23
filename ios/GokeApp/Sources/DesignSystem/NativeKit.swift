@@ -162,11 +162,6 @@ extension View {
 struct GokeInlineFilterItem<ID: Hashable>: Identifiable {
     let id: ID
     let title: String
-
-    init(id: ID, title: String) {
-        self.id = id
-        self.title = title
-    }
 }
 
 /// Borderless horizontal filter strip following `DESIGN.md` (`InlineTabStrip`).

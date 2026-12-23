@@ -411,15 +411,15 @@ struct ExamsView: View {
     }
 
     private func semesterFilterSection(semesters: [Semester]) -> some View {
-        let items: [GokeInlineFilterItem<SemesterFilterID>] =
-            [GokeInlineFilterItem(id: .all, title: "全部学期")]
-            + semesters.map { GokeInlineFilterItem(id: .semester($0.id), title: $0.name) }
-        let selectedFilterID: SemesterFilterID =
-            if let activeSemesterId {
-                .semester(activeSemesterId)
-            } else {
-                .all
+        var items: [GokeInlineFilterItem<SemesterFilterID>] = [
+            GokeInlineFilterItem(id: .all, title: "全部学期")
+        ]
+        items.append(
+            contentsOf: semesters.map {
+                GokeInlineFilterItem(id: .semester($0.id), title: $0.name)
             }
+        )
+        let selectedFilterID: SemesterFilterID = activeSemesterId.map(SemesterFilterID.semester) ?? .all
 
         return Section {
             GokeInlineFilterStrip(
