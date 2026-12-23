@@ -4072,14 +4072,12 @@ private struct CourseQuickPreviewSheet: View {
         theme.courseColor(index: currentCourse.colorIndex)
     }
 
-    private var occurrenceTodos: [GokeTask] {
+    private func occurrenceTodos(index: CourseOccurrenceIndex?, now: LocalDateTime) -> [GokeTask] {
         TaskLogic.forOccurrence(
             live.tasks,
-            semester: semester,
-            courses: live.courses,
-            exceptions: live.exceptions,
+            index: index,
             occurrence: occurrence,
-            now: .now(),
+            now: now,
             includeDone: false
         )
         .sorted { lhs, rhs in
@@ -4088,44 +4086,53 @@ private struct CourseQuickPreviewSheet: View {
         }
     }
 
-    private var bindableTasks: [GokeTask] {
+    private func bindableTaskSnapshot(
+        index: CourseOccurrenceIndex?,
+        now: LocalDateTime
+    ) -> (tasks: [GokeTask], boundIds: Set<String>) {
         let all = TaskLogic.topLevel(live.tasks).filter { !$0.done && $0.source != .PARCEL }
         let q = bindSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered =
             q.isEmpty
             ? all
             : all.filter { $0.title.lowercased().contains(q) || $0.note.lowercased().contains(q) }
-        return filtered.sorted { lhs, rhs in
-            let lBound = isBoundToThisOccurrence(lhs)
-            let rBound = isBoundToThisOccurrence(rhs)
+        var boundIds: Set<String> = []
+        boundIds.reserveCapacity(filtered.count)
+        for task in filtered
+        where TaskLogic.matchesOccurrence(
+            task: task,
+            occurrence: occurrence,
+            index: index,
+            now: now
+        ) {
+            boundIds.insert(task.id)
+        }
+        let sorted = filtered.sorted { lhs, rhs in
+            let lBound = boundIds.contains(lhs.id)
+            let rBound = boundIds.contains(rhs.id)
             if lBound != rBound { return lBound }
             return lhs.sortOrder < rhs.sortOrder
         }
+        return (sorted, boundIds)
     }
 
     private var courseNamesById: [String: String] {
         Dictionary(live.courses.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private func isBoundToThisOccurrence(_ task: GokeTask) -> Bool {
-        TaskLogic.matchesOccurrence(
-            task: task,
-            occurrence: occurrence,
-            semester: semester,
-            courses: live.courses,
-            exceptions: live.exceptions,
-            now: .now()
-        )
-    }
-
     var body: some View {
+        let now = LocalDateTime.now()
+        let courseIndex = semester.map {
+            CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
+        }
+
         NavigationStack(path: $navPath) {
             Group {
                 if isBindingTodos {
-                    bindingTodosView
+                    bindingTodosView(courseIndex: courseIndex, now: now)
                         .transition(.opacity)
                 } else {
-                    previewContentView
+                    previewContentView(courseIndex: courseIndex, now: now)
                         .transition(.opacity)
                 }
             }
@@ -4181,7 +4188,8 @@ private struct CourseQuickPreviewSheet: View {
         }
     }
 
-    private var previewContentView: some View {
+    private func previewContentView(courseIndex: CourseOccurrenceIndex?, now: LocalDateTime) -> some View {
+        let todos = occurrenceTodos(index: courseIndex, now: now)
         let examDisplay = currentCourse.isExam ? JxfwSyncMapper.splitExamDisplay(currentCourse.name) : nil
         let periodRangeText =
             occurrence.startPeriod == occurrence.endPeriod
@@ -4279,8 +4287,8 @@ private struct CourseQuickPreviewSheet: View {
             }
 
             // Section 3: Linked todos + native inline actions
-            Section(occurrenceTodos.isEmpty ? "本节待办" : "本节待办（\(occurrenceTodos.count)）") {
-                ForEach(occurrenceTodos) { task in
+            Section(todos.isEmpty ? "本节待办" : "本节待办（\(todos.count)）") {
+                ForEach(todos) { task in
                     HStack(spacing: 10) {
                         GokeReminderCheck(
                             isDone: task.done,
@@ -4481,9 +4489,14 @@ private struct CourseQuickPreviewSheet: View {
         actions.showToast(message: "已复制课程备注")
     }
 
-    private var bindingTodosView: some View {
-        Group {
-            if bindableTasks.isEmpty {
+    private func bindingTodosView(courseIndex: CourseOccurrenceIndex?, now: LocalDateTime) -> some View {
+        let bindable = bindableTaskSnapshot(index: courseIndex, now: now)
+        let tasks = bindable.tasks
+        let boundIds = bindable.boundIds
+        let namesById = courseNamesById
+
+        return Group {
+            if tasks.isEmpty {
                 if bindSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView("暂无可关联待办", systemImage: "checklist")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -4493,11 +4506,11 @@ private struct CourseQuickPreviewSheet: View {
                 }
             } else {
                 List {
-                    ForEach(bindableTasks) { task in
-                        let bound = isBoundToThisOccurrence(task)
+                    ForEach(tasks) { task in
+                        let bound = boundIds.contains(task.id)
                         let otherCourseHint: String? = {
                             guard let cid = task.courseId, !bound else { return nil }
-                            let cname = courseNamesById[cid] ?? "其他课程"
+                            let cname = namesById[cid] ?? "其他课程"
                             if let cw = task.courseWeek {
                                 return "已关联：\(cname) 第\(cw)周"
                             }
