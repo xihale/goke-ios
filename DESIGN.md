@@ -112,7 +112,7 @@ spacing:
 | **层级区分** | Android 以 MD3 Expressive 分段色调列表卡（`ExpressiveGroup`：`surfaceContainerLow` + `2dp` 间距，无分隔线与阴影）组织设置与待办项，iOS 沿用原生 `List`/`Form` 分组；仅固定占用时间的课程与日程使用柔和色块（Android 默认莫奈同色系 `MONET_TONAL`，iOS / Web 使用 8 组植物课表色），一眼区分「时间块」与「可勾选项」。 |
 | **一屏一事** | 5 个常驻核心入口（**今日 / 课表 / 日历 / 待办 / 我的**，默认落于 **课表**）职责单一，不跨页重复堆叠「下一件事」大卡。 |
 | **信息密度** | 同一统计单屏只报一次数；自明控件下零教程长句；属性用中点连接或左右对齐，不堆砌「标签：值」；多机房超 2 处自动折叠（如 `实4-401 等 8 处`）。 |
-| **选择与连续维度** | 全面移除椭圆胶囊堆砌与 20 按钮周次矩阵，按交互语义选用最自然、自由度最高的原语：① **按住滑选浮层（`HoldDragMenu` / `HoldDragValueTrigger`）**——工具栏高频档位（如优先级）按下即就地浮出无边框菜单，手指不离屏滑至目标项触发轻刻度触觉、抬手即选，兼顾轻点展开；② **极简无框横排筛选条（`InlineTabStrip` / `InlineTabItem`）**——横向筛选/分类仅以主色字重与 2dp 细底线区分，无胶囊底块；③ **无框扁平勾选行（`FlatOptionRow` / `FlatOptionGroup`）**——底栏展开与表单列表仅选中项右侧给细勾；④ **连续空间时间轴（`WeekScrubberBar` / `WeekRangeTrack`）**——周次单选走横向滚动条，多选走点/线可调端点时间轴（默认「本周 → 学期末」，可展开至第 1 周，下方平实回显）；选项预设贴合真实场景（如排班走「仅本周 / 到月底 / 自定义」）。 |
+| **选择与连续维度** | 全面移除椭圆胶囊堆砌与 20 按钮周次矩阵，按交互语义选用最自然、自由度最高的原语：① **按住滑选浮层（`HoldDragMenu`）**——工具栏高频档位（如优先级）按下即就地浮出无边框菜单，手指不离屏滑至目标项触发轻刻度触觉、抬手即选，兼顾轻点展开；② **极简无框横排筛选条（`InlineTabStrip` / `InlineTabItem`）**——横向筛选/分类仅以主色字重与 2dp 细底线区分，无胶囊底块；③ **无框扁平勾选行（`FlatOptionRow` / `FlatOptionGroup`）**——底栏展开与表单列表仅选中项右侧给细勾；④ **连续空间时间轴（`WeekScrubberBar` / `WeekRangeTrack`）**——周次单选走横向滚动条，多选走点/线可调端点时间轴（默认「本周 → 学期末」，可展开至第 1 周，下方平实回显）；选项预设贴合真实场景（如排班走「仅本周 / 到月底 / 自定义」）。 |
 | **时间窗与完成态** | 课表主网格仅渲染 `≤ 3h` 专注块，超长柔性窗（如取件时段）收折为列顶胶囊；已完成待办/已取包裹退灰并加删除线，已下课课程淡化背景。 |
 | **触觉与动效** | **点击不振动**：触觉仅用于长按、拖动吸附（跨越菜单行或整周刻度）、滑动提交与危险确认；空间位移（`Spatial`）与色彩透明度（`Effects`，临界阻尼无过冲）分离驱动，连续动画只在 draw/layer 阶段读取以零掉帧；全端响应系统「减少动画 / 降低透明度」降级。 |
 | **空状态与反馈** | 空状态仅保留「图标 + ≤ 8 字短标题 + 至多 2 个动作」；数据变更统一经撤销链提交并提供 Toast 撤销，外部同步不得污染本地撤销链。 |
@@ -130,8 +130,7 @@ spacing:
   - **色板解析链（`resolveColorScheme`）**：
     1. **`ThemeSource.DYNAMIC`（Android 12+ / API 31+ 默认）**：当 `TONAL_SPOT + DEFAULT` 时直接调用系统 `dynamicLightColorScheme(ctx)` / `dynamicDarkColorScheme(ctx)`，零偏差还原壁纸莫奈色阶（含完整 5 级 `surfaceContainerLowest..Highest`，`MintTheme.card = surfaceContainerLow`）；当用户切换其他色板风格或对比度时，读取 `android.R.color.system_accent1_500` 作为种子，经 `material-kolor`（`ColorSpec.SpecVersion.SPEC_2021`）重算色阶。
     2. **`ThemeSource.CUSTOM`（自定义种子色）**：以用户所选 `seedColor` 经 `material-kolor` 生成完整 MD3 色板。
-    3. **`ThemeSource.PRESET`（6 套可选植物种子）**：`MINT`（`#2E776C`）、`PEACH`（`#E8836B`）、`LAVENDER`（`#7A6CC4`）、`SKY`（`#4A90D9`）、`ROSE`（`#D65C7A`）、`LEMON`（`#C9A227`）。
-    4. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色时，自动回退至 `PRESET`（默认手调静态浅/深回退色板 `brandLight()` / `brandDark()`），不作为现代设备的品牌色约束。
+    3. **旧系统回退（Android 8–11 / API 26–30）**：不支持系统动态取色时，自动回退至默认蓝色浅/深回退色板（`defaultBlueLight()` / `defaultBlueDark()`，`#2B6CB0` / `#8FB8EE`）。
   - **5 项莫奈精细能力**：
     1. **6 套色板风格（`ThemePaletteStyle`）**：`TONAL_SPOT`（默认）、`EXPRESSIVE`、`VIBRANT`、`NEUTRAL`、`MONOCHROME`、`FIDELITY`。
     2. **对比度（`ThemeContrast`）**：UI 暴露 `DEFAULT` / `MEDIUM` / `HIGH`（枚举另含 `REDUCED`）。
@@ -148,9 +147,9 @@ spacing:
 - **轻盈深度与动效**：仅 `FloatingNavBar` 与 `MintFab` 带 `3dp` 轻阴影，其余卡片（`MintCard`、`ExpressiveHeroCard`）、抽屉与输入框一律零阴影，靠 Tonal Surface 分层；仅固定栏交界处允许 `0.5dp` `outlineVariant` 细线。`GokeTheme` 采用 `MotionScheme.standard()`，区分空间与视觉弹簧：`MintTheme.spec()` / `press()` 用于布局展开、滑块跟随与箭头旋转，`effects()` / `fastEffects()` 用于严格无过冲的色彩/透明度过渡，`expressivePop()` / `tuckExit()` 用于浮层/浮标/勾选的轻弹入场与利落收起；所有令牌在 `LocalReduceMotion` 开启时退化为 `snap()`。连续跟手位移一律在 `Canvas` / `drawBehind` / `graphicsLayer` 阶段读取；底栏多面板切换统一用外层 `AnimatedVisibility` + 内层 `AnimatedContent(SizeTransform)` 原地形变，避免输入法上方双高度跳动。
 - **无水波纹与按压反馈**：全局 `LocalIndication` 替换为 `FocusRingIndication`（仅键盘/无障碍 `2dp` 焦点环，取自当前莫奈 `scheme.primary`）。所有可点元素必须走 `mintClickable` / `mintPressable`（`mintPressScale` 在 draw 阶段缩放：大行 `0.98x`、紧凑控件 `0.96x`，阻尼 `1f` / 刚度 `1400f`，空闲零协程）。
 - **核心原语（`ui/components/`）**：
-  - `Kit.kt`：`MintScreen`、`MintCard`、`ExpressiveGroup`、`ExpressiveGroupItem`、`expressiveItemShape`、`ExpressiveHeroCard`（`28dp` 圆角色调主卡，默认 `primaryContainer` 并提供 `LocalOnPrimaryContainer`）、`TonalIconBadge`（`36dp` 槽 / `12dp` 圆角 / `18dp` 图标）、`LocalInExpressiveGroup`、`SectionLabel`、`Tag`、`MintCheck`（`4dp` 微圆角方框区分于全圆状态胶囊）、`SwitchRow`、`NavRow`、`FloatingNavBar`、`MintFab`、`EmptyState`、`ConflictCard`、`ComingSoonScreen`。
+  - `Kit.kt`：`MintScreen`、`MintCard`、`ExpressiveGroup`、`ExpressiveGroupItem`、`expressiveItemShape`、`ExpressiveHeroCard`（`28dp` 圆角色调主卡，默认 `primaryContainer` 并提供 `LocalOnPrimaryContainer`）、`TonalIconBadge`（`36dp` 槽 / `12dp` 圆角 / `18dp` 图标）、`LocalInExpressiveGroup`、`SectionLabel`、`Tag`、`MintCheck`（`4dp` 微圆角方框区分于全圆状态胶囊）、`SwitchRow`、`NavRow`、`FloatingNavBar`、`MintFab`、`EmptyState`、`ConflictCard`。
   - `FormKit.kt`：`MintBottomSheet`、`MintDialog`、`TonalField`（`12dp` 无描边微底托，用于结构化表单）、`FieldText`（透明无框，用于正文编辑首行）、`SegmentedPill`、`ValueRow`、`FormSection`（已彻底移除 `ChipPill`/`ChipChoice`）。
-  - `SelectionKit.kt`：`HoldDragMenu` / `HoldDragValueTrigger`（常驻非聚焦浮层 + 锚点展开/收起 + 液态滑动高亮胶囊与远端橡皮筋阻尼，110ms 按住/纵向手势状态机兼顾横向滚动与轻点展开，越行轻刻度触觉）、`InlineTabStrip` / `InlineTabItem`（无底块主色字重 + `drawBehind` 连续滑动 2dp 细底线 + 选中项自动居中滚动）、`FlatOptionGroup`（无框扁平排版选项组）。
+  - `SelectionKit.kt`：`HoldDragMenu`（常驻非聚焦浮层 + 锚点展开/收起 + 液态滑动高亮胶囊与远端橡皮筋阻尼，110ms 按住/纵向手势状态机兼顾横向滚动与轻点展开，越行轻刻度触觉）、`InlineTabStrip` / `InlineTabItem`（无底块主色字重 + `drawBehind` 连续滑动 2dp 细底线 + 选中项自动居中滚动）、`FlatOptionGroup`（无框扁平排版选项组）。
   - `WeekTrack.kt`：`WeekRangeTrack`（多周点/线可调端点时间轴，展开/收起第 1 周时端点与刻度平滑滑移，拖拽端点带磁吸刻度、光环与浮标回显，垂直热区 `≥ 48dp`）、`WeekScrubberBar`（单周磁吸横向滚动条、边缘橡皮筋回弹、跟手浮出周次胶囊与本周回跳）、`FlatOptionRow`（48dp 无框扁平排版勾选行，选中微淡底晕 + 零排版抖动弹出细勾）。
   - `Rows.kt`：`TaskRow`（经 `LocalInExpressiveGroup` 自适应内边距，承载于 `ExpressiveGroupItem` 或色调 `Surface` 内，与左侧 `≥ 48dp` 弹性时间槽同轴对齐）、`AgendaRow`、`ParcelCodeHeadline`（行内不撑高至 48dp，热区交由行尾 `ParcelCodeCopyButton`）。
 - **排版与图标**：系统默认无衬线，`MintTypography` 全字阶 `letterSpacing = 0sp`；图标使用 `material-icons-core` + `GokeIcons.kt`（Rounded 变体，方向性图标须用 `AutoMirrored`，尺寸 `24 / 20 / 16dp`）。
@@ -193,7 +192,7 @@ spacing:
 
 | Token 域 | Android（Compose） | Android（小组件 XML） | iOS（SwiftUI / WidgetKit） | Web（Landing & LanWeb） |
 |---|---|---|---|---|
-| **主色与表面（动态优先）** | `Theme.kt`（`resolveColorScheme`：`ThemeSource.DYNAMIC` + `material-kolor`；`< API 31` 回退 `brandLight`/`brandDark`） | `values-v31/colors.xml` & `values-night-v31/colors.xml`（`@android:color/system_*`；`< API 31` 回退 `values{,-night}/colors.xml`） | `GokeTheme.swift`（`GokeTheme.native`：UIKit 动态语义表面 + 原生系统强调色） | `landing/styles.css` & `assets/lanweb/app/styles.css`（静态深浅回退） |
+| **主色与表面（动态优先）** | `Theme.kt`（`resolveColorScheme`：`ThemeSource.DYNAMIC` + `material-kolor`；`< API 31` 回退 `defaultBlueLight`/`defaultBlueDark`） | `values-v31/colors.xml` & `values-night-v31/colors.xml`（`@android:color/system_*`；`< API 31` 回退 `values{,-night}/colors.xml`） | `GokeTheme.swift`（`GokeTheme.native`：UIKit 动态语义表面 + 原生系统强调色） | `landing/styles.css` & `assets/lanweb/app/styles.css`（静态深浅回退） |
 | **课表配色** | `Theme.kt`（默认 `MONET_TONAL` 派生；可选 `THEME_HARMONIZED` / `PLANT_CLASSIC`） | `values{,-night}-v31/colors.xml`（`system_accent1..3_*`；`< API 31` 回退 8 组植物色） | `GokeTheme.swift`（`CourseColorPair.botanical`） | `landing/styles.css`（`--course-*-{bg,fg}`）& `assets/lanweb/app/styles.css`（`--c0..c7-{bg,fg,bar}`） |
 | **语义状态与优先级** | `Theme.kt`（`MintColors`） | `values{,-night}/colors.xml` | UIKit 系统语义色（`GokeTheme.swift`） | `assets/lanweb/app/styles.css`（`--success/modified/error/priority-*`） |
 | **风格 / 对比度 / AMOLED** | `Theme.kt` & `Settings.kt`（`ThemePaletteStyle`/`ThemeContrast`/`amoledBlack`/`ThemeScope`） | 随系统深浅与壁纸自动切换 | 随 iOS 深浅与辅助功能（增强对比度 / 降低透明度）自动切换 | `prefers-color-scheme` + `data-theme` |
