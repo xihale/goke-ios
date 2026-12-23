@@ -263,7 +263,7 @@ public struct RepairView: View {
     private var unsupportedBannerSection: some View {
         Section {
             Label {
-                Text("当前半开源构建未包含校园报修私有协议适配器，仅支持界面预览；请使用官方安装包。")
+                Text("当前版本暂不支持校园报修在线服务，仅支持界面预览；请使用官方安装包。")
                     .font(.subheadline)
                     .foregroundStyle(theme.ink)
             } icon: {
@@ -317,7 +317,7 @@ public struct RepairView: View {
                 Text(
                     isSupported
                         ? "确认明文 HTTP 风险并登录后可同步历史工单或点击右上角 + 提交新宿舍报修。"
-                        : "当前构建未包含适配器，无法在线查询或提交报修。"
+                        : "当前版本暂不支持在线查询或提交报修，请使用官方安装包。"
                 )
             } actions: {
                 if isSupported {

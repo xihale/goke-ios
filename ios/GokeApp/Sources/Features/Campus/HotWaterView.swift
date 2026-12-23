@@ -105,7 +105,7 @@ public struct HotWaterView: View {
             if !client.isSupported {
                 Section {
                     Label(
-                        "当前半开源构建未包含智慧热水协议适配器，仅支持界面预览；请使用官方安装包",
+                        "当前版本暂不支持智慧热水在线服务，仅支持界面预览；请使用官方安装包",
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.footnote)

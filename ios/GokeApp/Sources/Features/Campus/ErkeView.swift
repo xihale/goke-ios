@@ -232,7 +232,7 @@ public struct ErkeView: View {
     private var unsupportedBannerSection: some View {
         Section {
             Label {
-                Text("当前半开源构建未包含第二课堂私有协议适配器，仅支持界面预览；请使用官方安装包。")
+                Text("当前版本暂不支持第二课堂在线服务，仅支持界面预览；请使用官方安装包。")
                     .font(.subheadline)
                     .foregroundStyle(theme.ink)
             } icon: {
@@ -356,7 +356,7 @@ public struct ErkeView: View {
         } else {
             emptyStateSection(
                 title: isSupported ? "尚未同步第二课堂数据" : "暂无本地缓存",
-                subtitle: isSupported ? "登录统一身份认证后可查看学时进度、已报活动与活动广场。" : "当前构建未包含适配器，无法在线同步。"
+                subtitle: isSupported ? "登录统一身份认证后可查看学时进度、已报活动与活动广场。" : "当前版本暂不支持在线同步，请使用官方安装包。"
             )
         }
     }
@@ -559,7 +559,7 @@ public struct ErkeView: View {
                         ? (selectedCampusId == nil
                             ? "下拉刷新或登录账号后浏览近期可报名的第二课堂活动。"
                             : "可尝试切换到「全部校区」或加载更多页面。")
-                        : "当前半开源构建未包含适配器。"
+                        : "当前版本暂不支持在线浏览活动广场，请使用官方安装包。"
                 )
 
                 if selectedCampusId != nil && squarePage.hasMore {

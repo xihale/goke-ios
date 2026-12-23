@@ -27,7 +27,7 @@ final class JxfwNoticesStore {
     private(set) var unreadIds: Set<String> = []
     private(set) var fetchedAtMs: Int64?
     private(set) var isBusy: Bool = false
-    private(set) var lastError: String?
+    private(set) var lastError: MappedGokeError?
     var publicEnabled: Bool = true
     var internalEnabled: Bool = true
 
@@ -147,25 +147,39 @@ final class JxfwNoticesStore {
         let publicEtag = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicEtag)
         let publicLastMod = (force || initialPublic.isEmpty) ? nil : ud.string(forKey: Keys.publicLastMod)
 
-        async let publicOutcome: (list: [JxfwNotice], ok: Bool, error: String?, etag: String?, lastMod: String?) = {
-            guard shouldFetchPublic else {
-                return ([], false, nil, nil, nil)
-            }
-            do {
-                let fetched = try await client.fetchPublicNotices(etag: publicEtag, lastModified: publicLastMod)
-                switch fetched {
-                case .notModified:
-                    return (initialPublic, true, nil, nil, nil)
-                case .fetched(let list, let respEtag, let respLastMod):
-                    return (list, true, nil, respEtag, respLastMod)
+        async let publicOutcome:
+            (
+                list: [JxfwNotice], ok: Bool, error: MappedGokeError?, etag: String?, lastMod: String?
+            ) = {
+                guard shouldFetchPublic else {
+                    return ([], false, nil, nil, nil)
                 }
-            } catch {
-                return (initialPublic, false, "公开公告：\(error.localizedDescription)", nil, nil)
-            }
-        }()
+                do {
+                    let fetched = try await client.fetchPublicNotices(etag: publicEtag, lastModified: publicLastMod)
+                    switch fetched {
+                    case .notModified:
+                        return (initialPublic, true, nil, nil, nil)
+                    case .fetched(let list, let respEtag, let respLastMod):
+                        return (list, true, nil, respEtag, respLastMod)
+                    }
+                } catch {
+                    let mapped = GokeErrorMapper.map(error, fallback: "公开公告加载失败，请稍后重试")
+                    return (
+                        initialPublic,
+                        false,
+                        MappedGokeError(
+                            message: "公开公告：\(mapped.message)",
+                            diagnosticDetail: mapped.diagnosticDetail,
+                            suggestsRelogin: mapped.suggestsRelogin
+                        ),
+                        nil,
+                        nil
+                    )
+                }
+            }()
 
         let alreadyAuthed = hasAuthenticatedInternal
-        async let internalOutcome: (list: [JxfwNotice], ok: Bool, error: String?, authed: Bool?) = {
+        async let internalOutcome: (list: [JxfwNotice], ok: Bool, error: MappedGokeError?, authed: Bool?) = {
             guard shouldFetchInternal else {
                 return ([], false, nil, nil)
             }
@@ -187,7 +201,17 @@ final class JxfwNoticesStore {
                     return (list, true, nil, true)
                 }
             } catch {
-                return (initialInternal, false, "站内消息：\(error.localizedDescription)", false)
+                let mapped = GokeErrorMapper.map(error, fallback: "站内消息加载失败，请稍后重试")
+                return (
+                    initialInternal,
+                    false,
+                    MappedGokeError(
+                        message: "站内消息：\(mapped.message)",
+                        diagnosticDetail: mapped.diagnosticDetail,
+                        suggestsRelogin: mapped.suggestsRelogin
+                    ),
+                    false
+                )
             }
         }()
 
@@ -238,7 +262,13 @@ final class JxfwNoticesStore {
         }
 
         if !errors.isEmpty {
-            lastError = errors.joined(separator: "\n")
+            let combinedMessage = errors.map(\.message).joined(separator: "\n")
+            let combinedDetail = errors.compactMap(\.diagnosticDetail).joined(separator: "\n---\n")
+            lastError = MappedGokeError(
+                message: combinedMessage,
+                diagnosticDetail: combinedDetail.isEmpty ? nil : combinedDetail,
+                suggestsRelogin: errors.contains(where: \.suggestsRelogin)
+            )
         }
         return anySuccess
     }
@@ -268,6 +298,7 @@ public struct JxfwNoticesView: View {
     }
 
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.openURL) private var openURL
 
@@ -304,7 +335,7 @@ public struct JxfwNoticesView: View {
         VStack(spacing: 0) {
             if !store.isSupported {
                 Label(
-                    "当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包",
+                    "当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.footnote)
@@ -327,26 +358,28 @@ public struct JxfwNoticesView: View {
                 emptyContent
             } else {
                 List {
-                    if store.fetchedAtMs != nil || store.lastError != nil {
+                    if let ts = store.fetchedAtMs {
                         Section {
-                            if let ts = store.fetchedAtMs {
-                                Text("上次更新：\(Self.formatTimestamp(ts))")
-                                    .font(GokeTypography.labelMedium)
-                                    .monospacedDigit()
-                                    .foregroundStyle(theme.muted)
-                            }
-                            if let err = store.lastError {
-                                Label {
-                                    Text(err)
-                                        .font(.subheadline)
-                                        .foregroundStyle(theme.error)
-                                } icon: {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(theme.error)
-                                }
-                            }
+                            Text("上次更新：\(Self.formatTimestamp(ts))")
+                                .font(GokeTypography.labelMedium)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.muted)
                         }
                         .listRowBackground(theme.surface)
+                    }
+
+                    if let bannerError = store.lastError {
+                        GokeErrorBannerSection(
+                            message: bannerError.message,
+                            onRetry: {
+                                Task { await store.refresh(force: true) }
+                            },
+                            retryDisabled: store.isBusy,
+                            secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
+                            onSecondaryAction: bannerError.suggestsRelogin ? { router.push(.jxfw) } : nil,
+                            diagnosticSource: "Jxfw.notices",
+                            diagnosticDetail: bannerError.diagnosticDetail
+                        )
                     }
 
                     Section {
@@ -447,14 +480,33 @@ public struct JxfwNoticesView: View {
     private var emptyContent: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if let err = store.lastError {
-                    Label {
-                        Text(err)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
+                if let bannerError = store.lastError {
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Label {
+                            Text(bannerError.message)
+                                .font(.subheadline)
+                                .foregroundStyle(theme.error)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.error)
+                        }
+
+                        HStack(spacing: GokeSpacing.sm) {
+                            Button("重试") {
+                                Task { await store.refresh(force: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(store.isBusy)
+
+                            if bannerError.suggestsRelogin {
+                                Button("重新登录") {
+                                    router.push(.jxfw)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, GokeSpacing.lg)
