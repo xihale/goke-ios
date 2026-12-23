@@ -2770,7 +2770,7 @@ public struct TrashView: View {
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
 
-    @State private var selectedFilter: EntityType? = nil
+    @State private var selectedFilter: EntityType?
     @State private var searchText: String = ""
     @State private var showEmptyConfirm: Bool = false
     @State private var pendingPurgeRecord: Record?

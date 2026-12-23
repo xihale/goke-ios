@@ -45,7 +45,7 @@ struct GokeAgendaRow: View {
     let listColors: [String: Int]
     let onOpenCourse: (String) -> Void
     let onOpenEvent: (String) -> Void
-    var onEditEvent: ((String) -> Void)? = nil
+    var onEditEvent: ((String) -> Void)?
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
 
@@ -221,7 +221,7 @@ struct GokeAgendaRowShell: View {
     let time: String
     let endTime: String?
     let barColor: Color
-    var progressPair: CourseColorPair? = nil
+    var progressPair: CourseColorPair?
     let title: String
     let subtitle: String
     let phase: TimePhase
@@ -299,8 +299,8 @@ struct GokeAgendaRowShell: View {
 struct GokeTaskRow: View {
     let task: GokeTask
     let subtitle: String?
-    var subtitleColor: Color? = nil
-    var listColor: Color? = nil
+    var subtitleColor: Color?
+    var listColor: Color?
     let onToggle: () -> Void
     let onOpen: () -> Void
 
@@ -369,7 +369,7 @@ struct GokeEventDetailSheet: View {
     let event: Event
     let snapshot: AppSnapshot
     let onDismiss: () -> Void
-    var onEdit: (() -> Void)? = nil
+    var onEdit: (() -> Void)?
     let onOpenConvertedTask: (String) -> Void
 
     @Environment(ActionDispatcher.self) private var actions

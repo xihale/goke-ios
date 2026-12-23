@@ -2328,8 +2328,8 @@ struct SemesterFormSheet: View {
     @State private var totalWeeks: Int = 20
     @State private var makeCurrent: Bool = true
     @State private var isReference: Bool = false
-    @State private var accentColorIndex: Int? = nil
-    @State private var showWeekendOverride: Bool? = nil
+    @State private var accentColorIndex: Int?
+    @State private var showWeekendOverride: Bool?
     @State private var didInit: Bool = false
 
     init(
