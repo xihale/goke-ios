@@ -22,6 +22,16 @@ private struct TimelineBlockMoveSession: Equatable {
     var translation: CGSize
 }
 
+private struct TimelineAllDayOverflowTarget: Identifiable, Hashable {
+    let date: LocalDate
+    var id: LocalDate { date }
+}
+
+private enum TimelineAllDayOverflowAction {
+    case openEvent(Event)
+    case openTask(String)
+}
+
 private struct TimelineBlockResizeSession: Equatable {
     let task: GokeTask
     let startMinute: Int
@@ -85,6 +95,9 @@ struct CalendarTimelineView: View {
     @State private var filter: UnscheduledTaskFilter = .today
     @State private var tapToPlaceTask: GokeTask?
     @State private var activeBlockTask: GokeTask?
+    @State private var pendingRouteAfterBlockDismiss: GokeSheet?
+    @State private var overflowAllDayTarget: TimelineAllDayOverflowTarget?
+    @State private var pendingOverflowAction: TimelineAllDayOverflowAction?
 
     @State private var drawerDrag: TimelineDrawerDragSession?
     @State private var blockMove: TimelineBlockMoveSession?
@@ -171,9 +184,35 @@ struct CalendarTimelineView: View {
             }
             tapToPlaceTask = latest
         }
-        .sheet(item: $activeBlockTask) { task in
+        .sheet(
+            item: $activeBlockTask,
+            onDismiss: {
+                if let pending = pendingRouteAfterBlockDismiss {
+                    pendingRouteAfterBlockDismiss = nil
+                    router.present(pending)
+                }
+            }
+        ) { task in
             let latest = container.liveSnapshot.tasks.first { $0.id == task.id && $0.deletedAt == nil } ?? task
             blockQuickActionSheet(task: latest)
+                .gokeSheet(detents: [.medium])
+        }
+        .sheet(
+            item: $overflowAllDayTarget,
+            onDismiss: {
+                if let action = pendingOverflowAction {
+                    pendingOverflowAction = nil
+                    switch action {
+                    case .openEvent(let event):
+                        onOpenEvent(event)
+                    case .openTask(let taskId):
+                        router.present(.todoEdit(taskId: taskId))
+                    }
+                }
+            }
+        ) { target in
+            let items = layouts.first { $0.date == target.date }?.allDayItems ?? []
+            allDayOverflowSheet(date: target.date, items: items)
                 .gokeSheet(detents: [.medium])
         }
     }
@@ -281,9 +320,28 @@ struct CalendarTimelineView: View {
                 .padding(.top, 4)
 
             ForEach(dayLayouts) { layout in
+                let overflowCount = layout.allDayItems.count - 3
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(layout.allDayItems.prefix(3)) { item in
                         allDayChip(item)
+                    }
+                    if overflowCount > 0 {
+                        Button {
+                            overflowAllDayTarget = TimelineAllDayOverflowTarget(date: layout.date)
+                        } label: {
+                            Text("+\(overflowCount)")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -335,6 +393,58 @@ struct CalendarTimelineView: View {
             .buttonStyle(.plain)
         default:
             EmptyView()
+        }
+    }
+
+    private func allDayOverflowSheet(date: LocalDate, items: [AgendaItem]) -> some View {
+        NavigationStack {
+            List {
+                ForEach(items) { item in
+                    switch item {
+                    case .event(let event, _, _, _):
+                        Button {
+                            pendingOverflowAction = .openEvent(event)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(theme.secondary)
+                                    .frame(width: 8, height: 8)
+                                Text(event.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    case .task(let task, _, _):
+                        Button {
+                            pendingOverflowAction = .openTask(task.id)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(theme.accent)
+                                    .frame(width: 8, height: 8)
+                                Text(task.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .strikethrough(task.done)
+                                    .foregroundStyle(task.done ? .secondary : .primary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    default:
+                        EmptyView()
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("\(date.month)月\(date.day)日 · 全天")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { overflowAllDayTarget = nil }
+                }
+            }
         }
     }
 
@@ -856,10 +966,30 @@ struct CalendarTimelineView: View {
                     .padding(.horizontal, 16)
 
                     if tasks.isEmpty {
-                        Text("暂无未排期任务")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
+                        if totalUnscheduledCount > 0 && filter != .all {
+                            let emptyText = filter == .today ? "今天暂无未排期任务" : "收集箱暂无未排期任务"
+                            HStack(spacing: 8) {
+                                Text(emptyText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button("查看全部 (\(totalUnscheduledCount))") {
+                                    withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                                        filter = .all
+                                    }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                        } else {
+                            Text("暂无未排期任务")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 12)
+                        }
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -1023,8 +1153,8 @@ struct CalendarTimelineView: View {
                     }
 
                     Button {
+                        pendingRouteAfterBlockDismiss = .todoEdit(taskId: task.id)
                         activeBlockTask = nil
-                        router.present(.todoEdit(taskId: task.id))
                     } label: {
                         Label("编辑任务", systemImage: "pencil")
                     }
