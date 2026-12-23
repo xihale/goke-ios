@@ -80,9 +80,7 @@ struct CourseDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("课程详情")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课程详情")
         .toolbar {
             if let course {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -561,11 +559,28 @@ private struct CourseExceptionSheet: View {
     @State private var newEndPeriod: Int = 2
     @State private var newRoom: String = ""
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     private var totalWeeks: Int { max(1, semester?.totalWeeks ?? 20) }
     private var periods: [PeriodTime] { semester?.periods.sorted { $0.index < $1.index } ?? GdutPeriods.default }
     private var selectableSourceWeeks: [Int] {
         course.weeks.isEmpty ? Array(1...totalWeeks) : course.weeks.sorted()
+    }
+
+    private var signature: String {
+        [
+            "\(sourceWeek)",
+            "\(exceptionType)",
+            "\(newWeek)",
+            "\(newDayOfWeek)",
+            "\(newStartPeriod)",
+            "\(newEndPeriod)",
+            newRoom.trimmingCharacters(in: .whitespacesAndNewlines),
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -629,19 +644,13 @@ private struct CourseExceptionSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("单周调停课")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        saveException()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "单周调停课",
+                canSave: true,
+                isDirty: isDirty,
+                onCancel: { dismiss() },
+                onSave: { saveException() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -653,6 +662,7 @@ private struct CourseExceptionSheet: View {
                 newStartPeriod = course.startPeriod
                 newEndPeriod = course.endPeriod
                 newRoom = ""
+                baselineSignature = signature
             }
         }
     }
@@ -908,12 +918,16 @@ struct CourseEditView: View {
         return results
     }
 
+    private var navTitle: String {
+        existingCourse == nil ? "新建课程" : "编辑课程"
+    }
+
     var body: some View {
         if isSheet {
             NavigationStack {
                 editorForm
                     .gokeEditorToolbar(
-                        title: nil,
+                        title: navTitle,
                         canSave: canSave,
                         isDirty: isDirty,
                         onCancel: { dismiss() },
@@ -922,6 +936,7 @@ struct CourseEditView: View {
             }
         } else {
             editorForm
+                .gokeDetailScreen(title: navTitle)
                 .navigationBarBackButtonHidden(isDirty)
                 .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                     Button("放弃更改", role: .destructive) {
@@ -1214,9 +1229,6 @@ struct CourseEditView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle(existingCourse == nil ? "新建课程" : "编辑课程")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !isSheet {
                 if isDirty {
@@ -1798,24 +1810,20 @@ struct EditTimetableView: View {
                 )
             }
         }
-        .navigationTitle("课表与学期")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课表与学期")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("新建学期", systemImage: "calendar.badge.plus") {
-                        activeSheet = .createSemester
-                    }
-                    if live.currentSemester != nil {
-                        Button("添加课程", systemImage: "plus.square") {
-                            router.present(.courseEdit())
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
+            GokeAddToolbarMenu(
+                label: "添加",
+                accessibilityLabel: "新建学期或添加课程"
+            ) {
+                Button("新建学期", systemImage: "calendar.badge.plus") {
+                    activeSheet = .createSemester
                 }
-                .accessibilityLabel("新建学期或添加课程")
+                if live.currentSemester != nil {
+                    Button("添加课程", systemImage: "plus.square") {
+                        router.present(.courseEdit())
+                    }
+                }
             }
         }
         .task {
@@ -2251,9 +2259,24 @@ private struct CopySemesterSheet: View {
     @State private var totalWeeks: Int = 20
     @State private var copyCourses: Bool = true
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var signature: String {
+        let day = LocalDateTime.fromDate(week1Date).date
+        return [
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(day.year)-\(day.month)-\(day.day)",
+            "\(totalWeeks)",
+            "\(copyCourses)",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -2284,18 +2307,14 @@ private struct CopySemesterSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("复制到下学期")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") { performCopy() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "复制到下学期",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { performCopy() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -2303,6 +2322,7 @@ private struct CopySemesterSheet: View {
                 let suggestedMonday = source.week1Monday.addingWeeks(source.totalWeeks + 8)
                 week1Date = suggestedMonday.atStartOfDay().toDate()
                 totalWeeks = source.totalWeeks
+                baselineSignature = signature
             }
         }
     }
@@ -2375,6 +2395,7 @@ struct SemesterFormSheet: View {
     @State private var accentColorIndex: Int?
     @State private var showWeekendOverride: Bool?
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     init(
         semester: Semester?,
@@ -2388,6 +2409,23 @@ struct SemesterFormSheet: View {
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var signature: String {
+        let day = LocalDateTime.fromDate(week1Date).date
+        return [
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(day.year)-\(day.month)-\(day.day)",
+            "\(totalWeeks)",
+            "\(makeCurrent)",
+            "\(isReference)",
+            accentColorIndex.map(String.init) ?? "nil",
+            showWeekendOverride.map(String.init) ?? "nil",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -2505,18 +2543,13 @@ struct SemesterFormSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle(semester == nil ? (isReference ? "新建参考课表" : "新建课表") : "编辑课表")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                }
-            }
+            .gokeEditorToolbar(
+                title: semester == nil ? (isReference ? "新建参考课表" : "新建课表") : "编辑课表",
+                canSave: canSave,
+                isDirty: isDirty,
+                onCancel: { dismiss() },
+                onSave: { save() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -2538,6 +2571,7 @@ struct SemesterFormSheet: View {
                     accentColorIndex = nil
                     showWeekendOverride = nil
                 }
+                baselineSignature = signature
             }
         }
     }
@@ -2679,9 +2713,7 @@ struct PeriodsEditView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("节次时间设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "节次时间设置")
         .navigationBarBackButtonHidden(isDirty)
         .toolbar {
             if isDirty {
@@ -2783,7 +2815,6 @@ struct PeriodsEditView: View {
 
                 if periods.count > 1 {
                     Button(role: .destructive) {
-                        GokeHaptics.destructiveConfirm()
                         periods.removeLast()
                     } label: {
                         Label("删除最后一节（第 \(periods.count) 节）", systemImage: "minus.circle")

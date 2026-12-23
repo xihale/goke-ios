@@ -240,11 +240,7 @@ public struct JxfwImportView: View {
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle("教务系统")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "教务系统")
         .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
             TextField("如 202601", text: $customTermInput)
                 .keyboardType(.numberPad)
@@ -263,6 +259,7 @@ public struct JxfwImportView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .sheet(isPresented: $showDiffSheet) {
@@ -277,6 +274,7 @@ public struct JxfwImportView: View {
                         Task { await commitPendingPlan(plan) }
                     }
                 )
+                .gokeSheet(detents: [.large])
             }
         }
         .task {
@@ -1057,11 +1055,7 @@ public struct GradesView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("成绩与绩点")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "成绩与绩点")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if container.jxfwClient.isSupported {
@@ -1114,6 +1108,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showRootCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
@@ -1611,6 +1606,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
     }
@@ -2138,11 +2134,7 @@ public struct PhysicalTestView: View {
                 await refreshUsingSessionOrPrompt()
             }
         }
-        .navigationTitle("体测成绩")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "体测成绩")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -2767,11 +2759,7 @@ public struct EmptyClassroomsView: View {
                 await loadRoomsAndOccupancy()
             }
         }
-        .navigationTitle("空教室")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "空教室")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -2907,31 +2895,13 @@ public struct EmptyClassroomsView: View {
             }
 
             if !campusBuildings.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GokeSpacing.sm) {
-                        ForEach(campusBuildings, id: \.code) { building in
-                            let isSelected = building.code == selectedBuildingCode
-                            Button {
-                                selectedBuildingCode = building.code
-                            } label: {
-                                Text(building.name)
-                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, GokeSpacing.md)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected ? theme.accentContainer : theme.surfaceHighest,
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 2)
+                GokeInlineFilterStrip(
+                    items: campusBuildings.map { GokeInlineFilterItem(id: $0.code, title: $0.name) },
+                    selectedID: selectedBuildingCode
+                ) { buildingCode in
+                    selectedBuildingCode = buildingCode
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
 
             DatePicker(

@@ -365,11 +365,7 @@ public struct JxfwNoticesView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("教务通知")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "教务通知")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !store.activeUnreadIds.isEmpty {

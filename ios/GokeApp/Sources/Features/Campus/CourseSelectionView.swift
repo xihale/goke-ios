@@ -231,11 +231,7 @@ public struct CourseSelectionView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("选课")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "选课")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if window?.isOpen == true && activeTab == .available {
