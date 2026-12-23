@@ -141,6 +141,12 @@ enum GokeErrorMapper: Sendable {
     ) -> MappedGokeError {
         let rawDetail = String(reflecting: error)
 
+        if let jxfwError = error as? JxfwError {
+            return mapJxfwError(jxfwError, rawDetail: rawDetail, fallback: fallback)
+        }
+        if let tzcsError = error as? TzcsError {
+            return mapTzcsError(tzcsError, rawDetail: rawDetail, fallback: fallback)
+        }
         if let repairError = error as? RepairError {
             return mapRepairError(repairError, rawDetail: rawDetail, fallback: fallback)
         }
@@ -224,6 +230,104 @@ enum GokeErrorMapper: Sendable {
             diagnosticDetail: detail,
             suggestsRelogin: suggestsRelogin
         )
+    }
+
+    private static func mapJxfwError(
+        _ error: JxfwError,
+        rawDetail: String,
+        fallback: String
+    ) -> MappedGokeError {
+        switch error.kind {
+        case .credentials:
+            return MappedGokeError(
+                message: "账号或密码校验失败，请重新登录后重试",
+                diagnosticDetail: nil,
+                suggestsRelogin: true
+            )
+        case .session:
+            return MappedGokeError(
+                message: "教务会话已过期，请重新登录后重试",
+                diagnosticDetail: nil,
+                suggestsRelogin: true
+            )
+        case .captcha:
+            return MappedGokeError(
+                message: "统一认证触发了图形验证码，请先在浏览器完成一次登录后重试。",
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .sms:
+            return MappedGokeError(
+                message: "统一认证需要短信二次验证，请先在校园网或浏览器完成认证。",
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .blocked:
+            return MappedGokeError(
+                message: "当前网络或 IP 触发了学校安全防护/风控拦截，请尝试切换校园网、关闭代理或稍后重试",
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .network:
+            return MappedGokeError(
+                message: timeoutTokens.contains(where: { error.message.lowercased().contains($0) })
+                    ? "请求超时，教务服务响应较慢，请稍后重试"
+                    : CampusErrorPresentation.plainNetworkMessage,
+                diagnosticDetail: rawDetail,
+                suggestsRelogin: false
+            )
+        case .unsupported:
+            return MappedGokeError(
+                message: error.message.isEmpty ? CampusAdapterErrorMessages.unsupported : error.message,
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .protocolError, .other:
+            return mapMessage(error.message, rawDetail: rawDetail, fallback: fallback)
+        }
+    }
+
+    private static func mapTzcsError(
+        _ error: TzcsError,
+        rawDetail: String,
+        fallback: String
+    ) -> MappedGokeError {
+        switch error.kind {
+        case .credentials:
+            return MappedGokeError(
+                message: "账号或密码校验失败，请重新登录后重试",
+                diagnosticDetail: nil,
+                suggestsRelogin: true
+            )
+        case .session:
+            return MappedGokeError(
+                message: "体测会话已过期，请重新登录后重试",
+                diagnosticDetail: nil,
+                suggestsRelogin: true
+            )
+        case .captcha:
+            return MappedGokeError(
+                message: looksTechnical(error.message) ? "验证码校验失败，请刷新验证码后重试" : error.message,
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .network:
+            return MappedGokeError(
+                message: timeoutTokens.contains(where: { error.message.lowercased().contains($0) })
+                    ? "请求超时，体测服务响应较慢，请稍后重试"
+                    : CampusErrorPresentation.plainNetworkMessage,
+                diagnosticDetail: rawDetail,
+                suggestsRelogin: false
+            )
+        case .unsupported:
+            return MappedGokeError(
+                message: error.message.isEmpty ? CampusAdapterErrorMessages.unsupported : error.message,
+                diagnosticDetail: nil,
+                suggestsRelogin: false
+            )
+        case .protocolError, .other:
+            return mapMessage(error.message, rawDetail: rawDetail, fallback: fallback)
+        }
     }
 
     private static func mapRepairError(
