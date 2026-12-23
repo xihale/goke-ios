@@ -3838,6 +3838,7 @@ public struct AboutView: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var qrFallbackIconSize: CGFloat = 72
 
     private enum AboutActiveSheet: Identifiable {
         case qqGroup
@@ -4097,7 +4098,7 @@ public struct AboutView: View {
                     HStack(spacing: 6) {
                         Text(errorLogs.isEmpty ? "无异常" : "\(errorLogs.count) 条")
                             .monospacedDigit()
-                            .foregroundStyle(errorLogs.isEmpty ? Color.secondary : Color.red)
+                            .foregroundStyle(errorLogs.isEmpty ? Color.secondary : theme.error)
                         disclosureChevron
                     }
                 } label: {
@@ -4193,7 +4194,7 @@ public struct AboutView: View {
                             HStack {
                                 Text(entry.source)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(entry.isFatal ? Color.red : Color.secondary)
+                                    .foregroundStyle(entry.isFatal ? theme.error : Color.secondary)
                                 Spacer()
                                 Text(entry.formattedDateTime)
                                     .font(.caption2)
@@ -4399,7 +4400,10 @@ public struct AboutView: View {
                         qrCodeView(payload: Self.qqGroupURLString)
                             .frame(width: 200, height: 200)
                             .padding(10)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(
+                                Color.white,
+                                in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
+                            )
                             .accessibilityLabel("Goke 会员制餐厅二维码，QQ \(Self.qqGroupNumber)")
 
                         VStack(spacing: 4) {
@@ -4471,12 +4475,16 @@ public struct AboutView: View {
                     .scaledToFit()
             } else {
                 Image(systemName: "qrcode")
-                    .font(.system(size: 72))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: qrFallbackIconSize, height: qrFallbackIconSize)
                     .foregroundStyle(.secondary)
             }
         #else
             Image(systemName: "qrcode")
-                .font(.system(size: 72))
+                .resizable()
+                .scaledToFit()
+                .frame(width: qrFallbackIconSize, height: qrFallbackIconSize)
                 .foregroundStyle(.secondary)
         #endif
     }

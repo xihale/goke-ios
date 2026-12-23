@@ -462,7 +462,7 @@ struct TzcsGraduationBannerSection: View {
         case .finalPass, .comfortable:
             theme.accent
         case .finalGradOnly, .moderate, .highRisk:
-            .orange
+            theme.secondary
         case .finalFail, .critical:
             theme.error
         case .noData:

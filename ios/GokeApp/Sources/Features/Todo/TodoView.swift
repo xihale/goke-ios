@@ -917,7 +917,7 @@ struct TodoView: View {
         isCollapsed: Bool,
         onToggleCollapse: @escaping () -> Void
     ) -> some View {
-        let titleStyle: Color = bucket == .OVERDUE ? .red : .secondary
+        let titleStyle: Color = bucket == .OVERDUE ? theme.error : .secondary
 
         return HStack(spacing: 6) {
             Button(action: onToggleCollapse) {
@@ -948,7 +948,7 @@ struct TodoView: View {
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .controlSize(.mini)
-                .tint(.red)
+                .tint(theme.error)
                 .accessibilityLabel("整理逾期待办")
             }
         }
@@ -1146,7 +1146,7 @@ struct TodoView: View {
                 systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"
             )
         }
-        .tint(task.done ? Color.gray : Color.green)
+        .tint(task.done ? theme.muted : theme.success)
     }
 
     private func rescheduleSwipeButton(_ task: GokeTask) -> some View {
@@ -1156,7 +1156,7 @@ struct TodoView: View {
         } label: {
             Label("改期", systemImage: "calendar.badge.clock")
         }
-        .tint(.orange)
+        .tint(theme.secondary)
     }
 
     private func deleteSwipeButton(_ task: GokeTask) -> some View {
@@ -1175,7 +1175,7 @@ struct TodoView: View {
             Text(focus.hideNonAcademicTasks ? "仅课程待办" : "仅 #\(focus.focusTag ?? "")")
         } icon: {
             Image(systemName: "moon.stars.fill")
-                .foregroundStyle(.indigo)
+                .foregroundStyle(theme.tertiary)
         }
         .font(.subheadline)
     }
@@ -1801,7 +1801,7 @@ private struct TodoTaskRow: View {
         if task.isExam {
             let split = JxfwSyncMapper.splitExamDisplay(task.title)
             display = split.title
-            exam = Text(split.badgeShort).fontWeight(.semibold).foregroundStyle(.orange)
+            exam = Text(split.badgeShort).fontWeight(.semibold).foregroundStyle(theme.secondary)
         }
         var result = Text(display)
         if let exam { result = Text("\(exam) \(result)") }
@@ -1828,7 +1828,7 @@ private struct TodoTaskRow: View {
             )
             var dueText = Text(label).monospacedDigit()
             if isOverdue {
-                dueText = dueText.foregroundStyle(.red)
+                dueText = dueText.foregroundStyle(theme.error)
             } else if due.date == now.date {
                 dueText = dueText.foregroundStyle(Color.accentColor)
             }

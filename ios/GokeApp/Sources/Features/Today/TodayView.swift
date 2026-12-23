@@ -340,7 +340,7 @@ struct GokeTaskRow: View {
                         if let examDisplay {
                             Text(examDisplay.badgeFull)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(theme.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -1290,13 +1290,14 @@ struct TodayView: View {
         let progress: Double
         let simplifyMotion: Bool
 
+        @Environment(\.gokeTheme) private var theme
         @State private var isPulsing: Bool = false
 
         private var clamped: Double { min(max(progress, 0.0), 1.0) }
         private var complete: Bool { clamped >= 1.0 }
 
         var body: some View {
-            let strokeColor: Color = complete ? Color.green : Color.accentColor
+            let strokeColor: Color = complete ? theme.success : theme.accent
             ZStack {
                 Circle()
                     .stroke(Color.secondary.opacity(0.18), lineWidth: 3.5)
@@ -1312,7 +1313,7 @@ struct TodayView: View {
                 Text("\(done)/\(total)")
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(complete ? Color.green : Color.primary)
+                    .foregroundStyle(complete ? theme.success : Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .padding(.horizontal, 4)
@@ -1397,7 +1398,7 @@ struct TodayView: View {
                 .frame(width: 28, height: 28)
                 .background(
                     (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.8),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1445,7 +1446,7 @@ struct TodayView: View {
             GokeTaskRow(
                 task: task,
                 subtitle: overdueSub,
-                subtitleColor: .red,
+                subtitleColor: theme.error,
                 listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
                 onToggle: {
                     GokeAgendaActions.toggleTask(
@@ -1466,7 +1467,7 @@ struct TodayView: View {
                 Spacer()
                 Text("1").monospacedDigit()
             }
-            .foregroundStyle(.red)
+            .foregroundStyle(theme.error)
         }
     }
 
@@ -1478,7 +1479,7 @@ struct TodayView: View {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                     Text("已逾期 · \(count)")
                         .font(.body)
                         .monospacedDigit()
