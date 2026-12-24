@@ -94,23 +94,6 @@ extension View {
         toolbar(.hidden, for: .tabBar)
     }
 
-    /// Trailing "plus" toolbar button — replaces the Material FAB.
-    func gokeAddToolbarItem(
-        label: String = "快速添加",
-        accessibilityLabel: String? = nil,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        toolbar {
-            GokeAddToolbarItem(
-                label: label,
-                accessibilityLabel: accessibilityLabel,
-                disabled: disabled,
-                action: action
-            )
-        }
-    }
-
     /// Cancel / Save toolbar for editors. When `isDirty` or `isSaving`, swipe-to-dismiss is blocked.
     /// When `isDirty`, tapping cancel asks for confirmation before calling `onCancel`.
     func gokeEditorToolbar(

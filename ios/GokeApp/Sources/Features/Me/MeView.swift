@@ -315,7 +315,7 @@ struct MeView: View {
 
     private var campusHubSection: some View {
         Section {
-            NavigationLink(value: GokeRoute.jxfw) {
+            NavigationLink(value: GokeRoute.jxfw()) {
                 MeProfileRow(title: campusHubTitle, subtitle: campusHubSubtitle)
             }
             .id("me.top")
@@ -841,7 +841,7 @@ private enum MeSettingsSearchCatalog {
             subtitle: "同步课表、考试与成绩",
             keywords: ["教务", "课表", "导入", "考试", "gdut", "jxfw", "学号", "统一身份认证"],
             systemImage: "graduationcap",
-            route: .jxfw,
+            route: .jxfw(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(
@@ -972,6 +972,20 @@ private enum MeSettingsSearchCatalog {
             keywords: ["演出", "短信", "秀动", "大麦", "猫眼", "票星球", "摩天轮", "纷玩岛", "演唱会", "音乐节", "livehouse", "show"],
             systemImage: "ticket",
             route: .showSms,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "timetableStyle",
+            title: "课表样式",
+            section: "设置",
+            subtitle: "壁纸、透明度、圆角与卡片样式",
+            keywords: [
+                "课表样式", "课表", "样式", "卡片", "壁纸", "背景", "背景图",
+                "透明度", "半透明", "圆角", "边框", "字号", "行高", "网格线",
+                "timetable", "style", "wallpaper", "opacity", "corner", "radius",
+            ],
+            systemImage: "paintbrush",
+            route: .timetableStyle,
             isTopLevel: true
         ),
         MeSettingsSearchItem(

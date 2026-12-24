@@ -54,18 +54,15 @@ public enum TimetableShareLinkParser {
         return nil
     }
 
+    private static var urlRegex: Regex<Substring> {
+        #/(?:https?|goke)://[A-Za-z0-9._~:/?#\[\]@!$&'*+,;=%-]+/#.ignoresCase()
+    }
+
     private static func extractFirstURL(from text: String) -> String? {
-        let pattern = "(?:https?|goke)://[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]+"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        guard let match = text.firstMatch(of: urlRegex) else {
             return nil
         }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-            let swiftRange = Range(match.range, in: text)
-        else {
-            return nil
-        }
-        var found = String(text[swiftRange])
+        var found = String(match.output)
         while let last = found.last, ".,;:!?)]}>".contains(last) {
             found.removeLast()
         }

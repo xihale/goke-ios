@@ -617,19 +617,18 @@ public enum TzcsCalculator {
         guard !text.isEmpty else { return nil }
 
         // 匹配整分形式：4' / 4分 / 4分整
-        if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分]\s*整?$"#),
-            m.count == 1,
-            let minVal = Int(m[0]),
+        if let m = text.firstMatch(of: /^(\d{1,2})\s*['′’分]\s*整?$/.asciiOnlyDigits()),
+            let minVal = Int(m.output.1),
             (1...15).contains(minVal)
         {
             return minVal * 60
         }
 
         // 匹配 m'ss" / m:ss / m分ss.x秒（小数秒按国家标准向上取整）
-        if let m = matchGroups(text, pattern: #"^(\d{1,2})\s*['′’分:：]\s*(\d{1,2}(?:\.\d+)?)\s*["″”秒sS]?$"#),
-            m.count == 2,
-            let minVal = Int(m[0]),
-            let secDouble = Double(m[1]),
+        if let m = text.firstMatch(
+            of: /^(\d{1,2})\s*['′’分:：]\s*(\d{1,2}(?:\.\d+)?)\s*["″”秒sS]?$/.asciiOnlyDigits()),
+            let minVal = Int(m.output.1),
+            let secDouble = Double(m.output.2),
             secDouble.isFinite
         {
             let secVal = Int(ceil(secDouble - 1e-9))
@@ -643,12 +642,11 @@ public enum TzcsCalculator {
         }
 
         // 匹配 3.45 形式
-        if let m = matchGroups(text, pattern: #"^(\d{1,2})\.(\d{1,2})$"#),
-            m.count == 2,
-            let minVal = Int(m[0]),
-            let secParsed = Int(m[1])
+        if let m = text.firstMatch(of: /^(\d{1,2})\.(\d{1,2})$/.asciiOnlyDigits()),
+            let minVal = Int(m.output.1),
+            let secParsed = Int(m.output.2)
         {
-            let secVal = m[1].count == 1 ? secParsed * 10 : secParsed
+            let secVal = m.output.2.count == 1 ? secParsed * 10 : secParsed
             if (0...59).contains(secVal), (1...15).contains(minVal) {
                 return minVal * 60 + secVal
             }
@@ -776,34 +774,20 @@ public enum TzcsCalculator {
         (value * 10.0).rounded() / 10.0
     }
 
-    private static func matchGroups(_ text: String, pattern: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let ns = text as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
-        return (1..<match.numberOfRanges).compactMap { idx in
-            let r = match.range(at: idx)
-            guard r.location != NSNotFound else { return nil }
-            return ns.substring(with: r)
-        }
+    private static var numberRegex: Regex<Substring> {
+        /-?\d+(?:\.\d+)?/.asciiOnlyDigits()
     }
 
     private static func extractNumber(_ raw: String) -> Double? {
         let normalized = normalizeNumericText(raw)
-        guard let regex = try? NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?"#) else { return nil }
-        let ns = normalized as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard let match = regex.firstMatch(in: normalized, range: range) else { return nil }
-        return Double(ns.substring(with: match.range))
+        guard let match = normalized.firstMatch(of: numberRegex) else { return nil }
+        return Double(match.output)
     }
 
     private static func extractAllNumbers(_ raw: String) -> [Double] {
         let normalized = normalizeNumericText(raw)
-        guard let regex = try? NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?"#) else { return [] }
-        let ns = normalized as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        return regex.matches(in: normalized, range: range).compactMap { match in
-            Double(ns.substring(with: match.range))
+        return normalized.matches(of: numberRegex).compactMap { match in
+            Double(match.output)
         }
     }
 

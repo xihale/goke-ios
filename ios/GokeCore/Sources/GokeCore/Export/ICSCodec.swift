@@ -152,9 +152,12 @@ public enum Palette {
 public enum ICSCodec {
     public static let shanghaiTimeZone = TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600)!
     private static let utcTimeZone = TimeZone(secondsFromGMT: 0)!
-    private static let triggerRegex = try! NSRegularExpression(
-        pattern: "^(-?)P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$")
-    private static let periodRegex = try! NSRegularExpression(pattern: "第\\s*(\\d+)\\s*[-–~－]\\s*(\\d+)\\s*节")
+    private static var triggerRegex: Regex<(Substring, Substring, Substring?, Substring?, Substring?, Substring?)> {
+        /^(-?)P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/
+    }
+    private static var periodRegex: Regex<(Substring, Substring, Substring)> {
+        /第\s*(\d+)\s*[-–~－]\s*(\d+)\s*节/
+    }
 
     // MARK: - Parse
 
@@ -329,18 +332,13 @@ public enum ICSCodec {
 
     public static func parseTriggerMinutes(_ value: String) -> Int? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let m = triggerRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) else {
+        guard let m = trimmed.firstMatch(of: triggerRegex) else {
             return nil
         }
-        func group(_ idx: Int) -> String? {
-            let r = m.range(at: idx)
-            guard r.location != NSNotFound, let sr = Range(r, in: trimmed) else { return nil }
-            return String(trimmed[sr])
-        }
-        let neg = group(1) == "-"
-        let d = group(2).flatMap(Int.init) ?? 0
-        let h = group(3).flatMap(Int.init) ?? 0
-        let mi = group(4).flatMap(Int.init) ?? 0
+        let neg = m.output.1 == "-"
+        let d = m.output.2.flatMap { Int($0) } ?? 0
+        let h = m.output.3.flatMap { Int($0) } ?? 0
+        let mi = m.output.4.flatMap { Int($0) } ?? 0
         let total = d * 1440 + h * 60 + mi
         return neg ? total : -total
     }
@@ -711,8 +709,7 @@ public enum ICSCodec {
     public static func looksLikeTimetable(_ cal: IcsCalendar) -> Bool {
         if cal.prodId.localizedCaseInsensitiveContains("WakeUp") { return true }
         let matched = cal.events.filter { ev in
-            periodRegex.firstMatch(in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description))
-                != nil
+            ev.description.firstMatch(of: periodRegex) != nil
         }.count
         return matched * 2 >= max(1, cal.events.count)
     }
@@ -748,8 +745,7 @@ public enum ICSCodec {
         for ev in cal.events {
             guard let start = ev.start else { continue }
             let end = ev.end ?? start
-            let match = periodRegex.firstMatch(
-                in: ev.description, range: NSRange(ev.description.startIndex..., in: ev.description))
+            let match = ev.description.firstMatch(of: periodRegex)
             let lines = ev.description.split(separator: "\n", omittingEmptySubsequences: false).map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -759,12 +755,9 @@ public enum ICSCodec {
 
             let sp: Int?
             let ep: Int?
-            if let m = match,
-                let r1 = Range(m.range(at: 1), in: ev.description),
-                let r2 = Range(m.range(at: 2), in: ev.description)
-            {
-                sp = Int(ev.description[r1])
-                ep = Int(ev.description[r2])
+            if let m = match {
+                sp = Int(m.output.1)
+                ep = Int(m.output.2)
             } else {
                 sp = sc.periodAtOrBefore(start.time)
                 ep = sc.periodEndingAtOrAfter(end.time)

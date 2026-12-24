@@ -352,6 +352,7 @@ struct TodoView: View {
     @State private var collapsedBuckets: Set<TaskBucket> = [.LATER, .DONE]
     @State private var expandedSubtaskParents: Set<String> = []
     @State private var inlineSubtaskDrafts: [String: String] = [:]
+    @FocusState private var focusedInlineSubtaskParentId: String?
 
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
@@ -374,11 +375,18 @@ struct TodoView: View {
         return true
     }
 
-    private var hasActiveFilter: Bool {
+    private var hasNonSearchFilter: Bool {
         selectedFilter != .timeline
             || selectedPriority != nil
             || (supportsShowCompletedToggle && !showCompleted)
-            || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasSearchQuery: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasActiveFilter: Bool {
+        hasNonSearchFilter || hasSearchQuery
     }
 
     private var activeListIdForQuickAdd: String? {
@@ -857,7 +865,8 @@ struct TodoView: View {
         derived: TodoDerivedViewData,
         now: LocalDateTime
     ) -> some View {
-        let isCollapsed = collapsedBuckets.contains(section.bucket)
+        let isSearchQueryActive = hasSearchQuery
+        let isCollapsed = !isSearchQueryActive && collapsedBuckets.contains(section.bucket)
         let orderedTasks = section.tasks
         let displayTasks =
             section.bucket == .DONE
@@ -874,7 +883,11 @@ struct TodoView: View {
                 title: bucketTitle(section.bucket),
                 count: orderedTasks.count,
                 isCollapsed: isCollapsed,
-                onToggleCollapse: { toggleBucket(section.bucket) }
+                onToggleCollapse: {
+                    if !isSearchQueryActive {
+                        toggleBucket(section.bucket)
+                    }
+                }
             )
         } footer: {
             if !isCollapsed && section.bucket == .DONE && orderedTasks.count > Self.maxDoneVisible {
@@ -996,12 +1009,15 @@ struct TodoView: View {
                     router.present(.todoEdit(taskId: task.id))
                 }
             },
-            onToggleExpandSubtasks: subtasks.isEmpty
+            onToggleExpandSubtasks: (subtasks.isEmpty && !isExpanded)
                 ? nil
                 : {
                     withAnimation(GokeMotion.snappy(policy: performance)) {
                         if isExpanded {
                             expandedSubtaskParents.remove(task.id)
+                            if focusedInlineSubtaskParentId == task.id {
+                                focusedInlineSubtaskParentId = nil
+                            }
                         } else {
                             expandedSubtaskParents.insert(task.id)
                         }
@@ -1050,6 +1066,11 @@ struct TodoView: View {
             }
             if !task.done {
                 Button {
+                    startInlineSubtaskAdd(for: task)
+                } label: {
+                    Label("添加子任务", systemImage: "plus.circle")
+                }
+                Button {
                     withAnimation(GokeMotion.snappy(policy: performance)) {
                         isSelecting = true
                         selectedIds = [task.id]
@@ -1071,12 +1092,17 @@ struct TodoView: View {
         .accessibilityAction(named: "改期") {
             router.present(.rescheduleTask(taskId: task.id))
         }
+        .accessibilityAction(named: "添加子任务") {
+            if !task.done {
+                startInlineSubtaskAdd(for: task)
+            }
+        }
         .accessibilityAction(named: "删除") {
             deleteTask(task)
         }
 
         // Inline expanded subtasks + quick add
-        if isExpanded && !subtasks.isEmpty {
+        if isExpanded && (!subtasks.isEmpty || !task.done) {
             ForEach(subtasks) { sub in
                 HStack(spacing: 12) {
                     Button {
@@ -1119,6 +1145,7 @@ struct TodoView: View {
                     )
                 )
                 .font(.subheadline)
+                .focused($focusedInlineSubtaskParentId, equals: task.id)
                 .submitLabel(.done)
                 .onSubmit {
                     commitInlineSubtask(parent: task, existingCount: subtasks.count)
@@ -1185,8 +1212,20 @@ struct TodoView: View {
         let hasFocusFilter =
             focus.hideNonAcademicTasks
             || (focus.focusTag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView.search(text: searchText)
+        if hasSearchQuery {
+            if hasNonSearchFilter {
+                let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                ContentUnavailableView {
+                    Label("无“\(trimmedQuery)”的匹配结果", systemImage: "magnifyingglass")
+                } description: {
+                    Text("当前筛选条件缩小了搜索范围，清除筛选可查看全部匹配待办")
+                } actions: {
+                    Button("清除筛选") { clearAllFilters() }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView.search(text: searchText)
+            }
         } else if hasFocusFilter {
             ContentUnavailableView {
                 Label("专注模式已隐藏部分待办", systemImage: "moon.stars")
@@ -1362,6 +1401,13 @@ struct TodoView: View {
         Task {
             await actions.commit(cs, label: label)
         }
+    }
+
+    private func startInlineSubtaskAdd(for task: GokeTask) {
+        withAnimation(GokeMotion.snappy(policy: performance)) {
+            expandedSubtaskParents.insert(task.id)
+        }
+        focusedInlineSubtaskParentId = task.id
     }
 
     private func commitInlineSubtask(parent: GokeTask, existingCount: Int) {
