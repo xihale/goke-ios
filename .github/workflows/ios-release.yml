@@ -290,7 +290,7 @@ jobs:
           ls -lh "release-payload/${ASSET_NAME}"
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-payload/app.goke.ios.ipa
 
