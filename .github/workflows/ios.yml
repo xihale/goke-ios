@@ -28,6 +28,7 @@ jobs:
       run: ${{ steps.release_gate.outputs.run }}
       ios: ${{ steps.scope.outputs.ios }}
       repo_checks: ${{ steps.scope.outputs.repo_checks }}
+      adapters_sha: ${{ steps.adapters_ref.outputs.adapters_sha }}
     steps:
       - name: Check if iOS release tag already triggers iOS Release workflow
         id: release_gate
@@ -109,12 +110,12 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              ios/*|scripts/sync_ios_version.py|scripts/restore_git_mtime.py|.github/workflows/ios.yml)
+              ios/*|.adapters-ref|scripts/sync_ios_version.py|scripts/restore_git_mtime.py|.github/workflows/ios.yml)
                 IOS=true
                 ;;
             esac
             case "$file" in
-              ios/*|scripts/*|altstore.json|.github/workflows/ios*.yml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml)
                 REPO_CHECKS=true
                 ;;
             esac
@@ -123,6 +124,34 @@ jobs:
           echo "Detected scopes: ios=${IOS} repo_checks=${REPO_CHECKS}"
           echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
           echo "repo_checks=${REPO_CHECKS}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve adapters ref
+        id: adapters_ref
+        if: steps.scope.outputs.ios == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f .adapters-ref ]; then
+            echo "::error::Missing .adapters-ref at repository root. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref."
+            exit 1
+          fi
+          NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
+          if [ "$NON_EMPTY_LINES" -ne 1 ]; then
+            echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
+            exit 1
+          fi
+          RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid adapters commit SHA in .adapters-ref: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+            exit 1
+          fi
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved xihale/goke-adapters SHA from .adapters-ref: ${RAW_SHA}"
+          {
+            echo "### Resolved Adapters Ref"
+            echo "- Repository: \`xihale/goke-adapters\`"
+            echo "- Commit SHA: \`${RAW_SHA}\`"
+            echo "- Source: .adapters-ref"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     needs: gate
@@ -228,6 +257,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.gate.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
@@ -293,6 +323,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.gate.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
