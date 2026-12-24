@@ -39,6 +39,43 @@ public struct CourseOccurrence: Sendable, Hashable, Identifiable {
     }
 }
 
+/// A concrete cancelled course occurrence for a specific semester week, used exclusively
+/// for week recovery strip and unoccupied grid ghost cards without altering active expansion.
+public struct CancelledCourseOccurrence: Sendable, Hashable, Identifiable {
+    public var id: String { "\(course.id)#\(week)#\(exception.id)" }
+    public let course: Course
+    public let exception: CourseException
+    public let week: Int
+    public let date: LocalDate
+    public let startPeriod: Int
+    public let endPeriod: Int
+    public let start: LocalDateTime
+    public let end: LocalDateTime
+    public let room: String
+
+    public init(
+        course: Course,
+        exception: CourseException,
+        week: Int,
+        date: LocalDate,
+        startPeriod: Int,
+        endPeriod: Int,
+        start: LocalDateTime,
+        end: LocalDateTime,
+        room: String
+    ) {
+        self.course = course
+        self.exception = exception
+        self.week = week
+        self.date = date
+        self.startPeriod = startPeriod
+        self.endPeriod = endPeriod
+        self.start = start
+        self.end = end
+        self.room = room
+    }
+}
+
 /// Immutable, `Sendable` per-pass index of course occurrences for a single semester.
 /// Precomputes `SemesterCalendar`, live courses by `courseId` and `(semesterId, trimmedName)`,
 /// live exceptions by `(courseId, week)`, O(1) session & same-date lookups, and sorted
@@ -383,6 +420,53 @@ public enum CourseExpander {
             from: cal.weekStart(week),
             to: cal.weekEnd(week)
         )
+    }
+
+    /// Returns all active `.CANCEL` exceptions for `semester` and `week`, sorted by original date,
+    /// period range, and course name. Kept strictly separate from `occurrences` / `occurrencesInWeek`.
+    public static func cancelledInWeek(
+        semester: Semester,
+        courses: [Course],
+        exceptions: [CourseException],
+        week: Int
+    ) -> [CancelledCourseOccurrence] {
+        guard !exceptions.isEmpty else { return [] }
+        let cal = SemesterCalendar(semester: semester)
+        var exByCourse: [String: CourseException] = [:]
+        for ex in exceptions where ex.deletedAt == nil && ex.week == week {
+            exByCourse[ex.courseId] = ex
+        }
+        guard !exByCourse.isEmpty else { return [] }
+        var out: [CancelledCourseOccurrence] = []
+        for c in courses where c.deletedAt == nil && c.semesterId == semester.id {
+            guard c.weeks.contains(week) else { continue }
+            guard let ex = exByCourse[c.id], ex.type == .CANCEL else { continue }
+            let date = cal.dateOf(week: week, dayOfWeek: c.dayOfWeek)
+            guard let st = c.startLocalTime ?? cal.startTime(period: c.startPeriod),
+                let et = c.endLocalTime ?? cal.endTime(period: c.endPeriod)
+            else {
+                continue
+            }
+            out.append(
+                CancelledCourseOccurrence(
+                    course: c,
+                    exception: ex,
+                    week: week,
+                    date: date,
+                    startPeriod: c.startPeriod,
+                    endPeriod: c.endPeriod,
+                    start: date.atTime(st),
+                    end: date.atTime(et),
+                    room: c.room
+                )
+            )
+        }
+        return out.sorted { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date < rhs.date }
+            if lhs.startPeriod != rhs.startPeriod { return lhs.startPeriod < rhs.startPeriod }
+            if lhs.endPeriod != rhs.endPeriod { return lhs.endPeriod < rhs.endPeriod }
+            return lhs.course.name < rhs.course.name
+        }
     }
 
     /// Finds the next occurrence strictly after `after`, merging multi-slot courses with the same name in the same semester.

@@ -1615,9 +1615,20 @@ struct EditTimetableView: View {
         var primary: Course { courses[0] }
     }
 
-    init() {}
+    let semesterId: String?
+
+    init(semesterId: String? = nil) {
+        self.semesterId = semesterId
+    }
 
     private var live: AppSnapshot { container.liveSnapshot }
+
+    private var targetSemester: Semester? {
+        if let semesterId, let found = live.semesters.first(where: { $0.id == semesterId }) {
+            return found
+        }
+        return live.currentSemester
+    }
 
     private var semesters: [Semester] {
         live.semesters.sorted { lhs, rhs in
@@ -1636,7 +1647,7 @@ struct EditTimetableView: View {
     }
 
     private var currentSemesterCourses: [Course] {
-        guard let current = live.currentSemester else { return [] }
+        guard let current = targetSemester else { return [] }
         let base = live.courses
             .filter { $0.semesterId == current.id }
             .sorted { lhs, rhs in
@@ -1685,7 +1696,7 @@ struct EditTimetableView: View {
                         }
                     }
 
-                    if trimmedQuery.isEmpty, let current = live.currentSemester {
+                    if trimmedQuery.isEmpty, let current = targetSemester {
                         Section("作息与节次") {
                             NavigationLink(value: GokeRoute.periods(semesterId: current.id)) {
                                 LabeledContent {
@@ -1699,22 +1710,30 @@ struct EditTimetableView: View {
                     }
 
                     if !groupedCurrentSemesterCourses.isEmpty {
-                        Section("当前学期课程（\(groupedCurrentSemesterCourses.count) 门）") {
+                        let courseSectionTitle =
+                            if let current = targetSemester, current.id != live.currentSemester?.id {
+                                "\(current.name)课程（\(groupedCurrentSemesterCourses.count) 门）"
+                            } else {
+                                "当前学期课程（\(groupedCurrentSemesterCourses.count) 门）"
+                            }
+                        Section(courseSectionTitle) {
                             ForEach(groupedCurrentSemesterCourses) { group in
                                 courseGroupRow(group)
                             }
                         }
-                    } else if trimmedQuery.isEmpty, live.currentSemester != nil {
-                        Section("当前学期课程") {
+                    } else if trimmedQuery.isEmpty, let current = targetSemester {
+                        let emptyCourseSectionTitle =
+                            current.id != live.currentSemester?.id ? "\(current.name)课程" : "当前学期课程"
+                        Section(emptyCourseSectionTitle) {
                             Button {
-                                router.present(.courseEdit())
+                                router.present(.courseEdit(semesterId: current.id))
                             } label: {
                                 Label("添加第一门课程", systemImage: "plus.circle")
                             }
                         }
                     }
 
-                    if trimmedQuery.isEmpty, let current = live.currentSemester {
+                    if trimmedQuery.isEmpty, let current = targetSemester {
                         Section("工具") {
                             Button {
                                 router.present(.timetableExport)
