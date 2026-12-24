@@ -128,10 +128,7 @@ public enum QuickAddParser {
     private static let remindRB = "(?=$|[\\s,，。.;；:：、)\\]】）#@/]|[!！](?:高|中|低|[123])(?![0-9]))"
     private static let durNum = "(\\d{1,4}|[一二两三四五六七八九十]{1,3})"
     private static let durUnit = "(分钟|分|小时|时|天|min|m|h|d)"
-    private static let periodPattern = "(清晨|早晨|早间|早上|上午|中午|午间|午后|下午|傍晚|晚间|晚上|夜间|夜里|半夜|深夜|凌晨)"
-    private static let hourPart = "(\\d{1,2}|[一二两三四五六七八九十]{1,3})"
-    private static let cnMin = "(?:[零〇][一二三四五六七八九]|[一二三四五]?十[一二三四五六七八九]?|[一二三四五六七八九](?=分))"
-    private static let minPart = "(半|一刻|两刻|二刻|三刻|\\d{1,2}(?![A-Za-z])|\(cnMin))"
+    private static let regexMetacharacters: Set<Character> = Set(#"\.+*?()[]{}^$|/#-"#)
 
     private static let pmPeriods: Set<String> = ["下午", "午后", "傍晚", "晚上", "晚间", "夜间", "夜里"]
     private static let nightTwelvePeriods: Set<String> = ["晚上", "夜间", "夜里"]
@@ -148,8 +145,82 @@ public enum QuickAddParser {
         "saturday": 6, "sat": 6,
         "sunday": 7, "sun": 7,
     ]
-    private static let enRepeatLB = "(?<![A-Za-z0-9_])"
-    private static let enRepeatRB = "(?![A-Za-z0-9_])"
+
+    private static var priorityRegex: Regex<(Substring, Substring, Substring)> {
+        /(?:^|[^!！])([!！](高|中|低|[123]))(?![0-9])/
+    }
+    private static var listRegex: Regex<(Substring, Substring)> {
+        /#([^\s#@!！，,。.？?]+)[，,。.？?]*/
+    }
+    private static var tagRegex: Regex<(Substring, Substring)> {
+        /@([^\s#@!！，,。.？?]+)[，,。.？?]*/
+    }
+    private static var courseRegex: Regex<(Substring, Substring)> {
+        #/(?:^|\s)/([^\s#@!！/，,。.？?]+)/#
+    }
+    private static var monthlyRepeatRegex: Regex<(Substring, Substring)> {
+        /每月(\d{1,2})[号日]/.asciiOnlyDigits()
+    }
+    private static var weeklyRepeatRegex: Regex<(Substring, Substring)> {
+        /每(?:周|星期|礼拜)([一二三四五六日天1-7])/
+    }
+    private static var workdayRepeatRegex: Regex<(Substring, Substring, Substring)> {
+        #/(^|[\s,，。.;；:：、(\[【（])((?:每个?|每)?工作日)(?=$|[\s,，。.;；:：、)\]】）#@/]|[!！](?:高|中|低|[123])(?![0-9]))/#
+    }
+    private static var dailyRepeatRegex: Regex<(Substring, Substring)> {
+        /(每天|每日)/
+    }
+    private static var enWeeklyRepeatRegex: Regex<(Substring, Substring, Substring)> {
+        /(?:^|[^A-Za-z0-9_])(every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun))(?![A-Za-z0-9_])/
+            .ignoresCase()
+    }
+    private static var enWeekdayRepeatRegex: Regex<(Substring, Substring)> {
+        /(?:^|[^A-Za-z0-9_])(every\s+weekday)(?![A-Za-z0-9_])/.ignoresCase()
+    }
+    private static var enDailyRepeatRegex: Regex<(Substring, Substring)> {
+        /(?:^|[^A-Za-z0-9_])(every\s+day)(?![A-Za-z0-9_])/.ignoresCase()
+    }
+    private static var weekendDateRegex: Regex<(Substring, Substring?)> {
+        /(下下|下|这|本)?周末/
+    }
+    private static var weekdayDateRegex: Regex<(Substring, Substring?, Substring, Substring)> {
+        /(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])/
+    }
+    private static var relativeDateRegex: Regex<(Substring, Substring)> {
+        /(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)/
+    }
+    private static var bareNextWeekRegex: Regex<(Substring, Substring)> {
+        /(下下|下)周(?!\s*[一二三四五六日天])/
+    }
+    private static var daysAfterDateRegex: Regex<(Substring, Substring)> {
+        /(\d{1,3}|[一二两三四五六七八九十]{1,3})天后/.asciiOnlyDigits()
+    }
+    private static var monthEndDateRegex: Regex<(Substring, Substring?)> {
+        /(这|本)?月底/
+    }
+    private static var cnMonthDayRegex: Regex<(Substring, Substring, Substring)> {
+        /(\d{1,2})月(\d{1,2})[日号]?/.asciiOnlyDigits()
+    }
+    private static var isoDateRegex: Regex<(Substring, Substring, Substring, Substring)> {
+        /(\d{4})-(\d{1,2})-(\d{1,2})/.asciiOnlyDigits()
+    }
+    private static var slashDashDateRegex: Regex<(Substring, Substring, Substring)> {
+        #/(\d{1,2})[/-](\d{1,2})/#.asciiOnlyDigits()
+    }
+    private static var dayOfMonthRegex: Regex<(Substring, Substring)> {
+        /(\d{1,2})\s*号/.asciiOnlyDigits()
+    }
+    private static var diffTimeRegex: Regex<(Substring, Substring?, Substring, Substring?, Substring)> {
+        /(清晨|早晨|早间|早上|上午|中午|午间|午后|下午|傍晚|晚间|晚上|夜间|夜里|半夜|深夜|凌晨)?\s*差\s*(一刻|半|\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\s*(?:分钟|分)?\s*(?:到)?\s*(清晨|早晨|早间|早上|上午|中午|午间|午后|下午|傍晚|晚间|晚上|夜间|夜里|半夜|深夜|凌晨)?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:点钟?|时)/
+            .asciiOnlyDigits()
+    }
+    private static var stdTimeRegex: Regex<(Substring, Substring?, Substring, Substring?, Substring?)> {
+        /(清晨|早晨|早间|早上|上午|中午|午间|午后|下午|傍晚|晚间|晚上|夜间|夜里|半夜|深夜|凌晨)?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:(?:点|时)\s*(?:过\s*)?(?:(半|一刻|两刻|二刻|三刻|\d{1,2}(?![A-Za-z])|(?:[零〇][一二三四五六七八九]|[一二三四五]?十[一二三四五六七八九]?|[一二三四五六七八九](?=分)))\s*(?:分钟|分)?|整|钟)?|(?:[:：])\s*(\d{1,2}(?![A-Za-z]))\s*(?:分钟|分)?)/
+            .asciiOnlyDigits()
+    }
+    private static var dashLineRegex: Regex<Substring> {
+        /^\s*[-*]\s+/
+    }
 
     private static func synthesizeAnchorDate(repeatRule: Recurrence, startDay: LocalDate) -> LocalDate {
         switch repeatRule.freq {
@@ -250,54 +321,506 @@ public enum QuickAddParser {
         return (0...23).contains(h) ? h : nil
     }
 
-    private struct RegexCacheKey: Hashable {
-        let pattern: String
-        let optionsRawValue: UInt
-    }
-
-    private static let regexCacheLock = NSLock()
-    private nonisolated(unsafe) static var regexCache: [RegexCacheKey: NSRegularExpression] = [:]
-
-    private static func cachedRegex(_ pattern: String, options: NSRegularExpression.Options = [])
-        -> NSRegularExpression?
-    {
-        let key = RegexCacheKey(pattern: pattern, optionsRawValue: options.rawValue)
-        if let existing = regexCacheLock.withLock({ regexCache[key] }) {
-            return existing
-        }
-        guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
-        regexCacheLock.withLock {
-            if regexCache.count >= 64 {
-                regexCache.removeAll(keepingCapacity: true)
+    private static func escapeRegexPattern(_ literal: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(literal.count)
+        for ch in literal {
+            if regexMetacharacters.contains(ch) {
+                escaped.append("\\")
             }
-            regexCache[key] = compiled
+            escaped.append(ch)
         }
-        return compiled
+        return escaped
     }
 
-    private static func firstMatch(
-        _ pattern: String, in text: String, options: NSRegularExpression.Options = [], fromUtf16Offset: Int = 0
-    ) -> NSTextCheckingResult? {
-        guard let regex = cachedRegex(pattern, options: options) else { return nil }
-        let nsText = text as NSString
-        guard fromUtf16Offset <= nsText.length else { return nil }
-        let searchRange = NSRange(location: fromUtf16Offset, length: nsText.length - fromUtf16Offset)
-        return regex.firstMatch(in: text, options: [], range: searchRange)
+    private static func captureString(_ match: Regex<AnyRegexOutput>.Match, _ index: Int) -> String {
+        guard index < match.output.count, let sub = match.output[index].substring else { return "" }
+        return String(sub)
     }
 
-    private static func allMatches(_ pattern: String, in text: String, options: NSRegularExpression.Options = [])
-        -> [NSTextCheckingResult]
-    {
-        guard let regex = cachedRegex(pattern, options: options) else { return [] }
-        let nsText = text as NSString
-        return regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+    private static func blankToken(
+        at scanRange: Range<String.Index>,
+        in scan: inout String,
+        text: inout String,
+        alsoInText: Bool
+    ) {
+        let startOffset = scan.distance(from: scan.startIndex, to: scanRange.lowerBound)
+        let charCount = scan.distance(from: scanRange.lowerBound, to: scanRange.upperBound)
+        let blank = String(repeating: " ", count: charCount)
+        scan.replaceSubrange(scanRange, with: blank)
+        if alsoInText {
+            let textStart = text.index(text.startIndex, offsetBy: startOffset)
+            let textEnd = text.index(textStart, offsetBy: charCount)
+            text.replaceSubrange(textStart..<textEnd, with: blank)
+        }
     }
 
-    private static func group(_ match: NSTextCheckingResult, _ index: Int, in text: String) -> String {
-        guard index < match.numberOfRanges else { return "" }
-        let r = match.range(at: index)
-        guard r.location != NSNotFound, let swiftRange = Range(r, in: text) else { return "" }
-        return String(text[swiftRange])
+    private static func consumeToken(
+        _ scanRange: Range<String.Index>,
+        kind: QuickTokenKind,
+        scan: inout String,
+        text: inout String,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken]
+    ) -> Bool {
+        let raw = String(scan[scanRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tok = QuickToken(text: raw, kind: kind)
+        if ignoredTokens.contains(tok) {
+            blankToken(at: scanRange, in: &scan, text: &text, alsoInText: false)
+            return false
+        }
+        tokens.append(tok)
+        blankToken(at: scanRange, in: &scan, text: &text, alsoInText: true)
+        return true
+    }
+
+    private static func parseReminders(
+        text: inout String,
+        config: QuickAddConfig,
+        tokens: inout [QuickToken],
+        remindOffsets: inout [Int],
+        remindPersistent: inout Bool
+    ) {
+        let kw = config.normalizedKeyword
+        guard !kw.isEmpty else { return }
+
+        let escKw = escapeRegexPattern(kw)
+        let kwPattern = "(?:重要提醒|持续提醒|\(escKw))"
+        func isPersistentAlias(_ tokenText: String) -> Bool {
+            tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
+        }
+        func eatRange(_ range: Range<String.Index>) {
+            let raw = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            tokens.append(QuickToken(text: raw, kind: .remind))
+            text.replaceSubrange(range, with: " ")
+        }
+
+        let prefixPattern =
+            "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
+        let suffixPattern =
+            "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
+        let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
+
+        func consumeOffsetPattern(_ pattern: String) {
+            guard let regex = try? Regex(pattern).ignoresCase().asciiOnlyDigits() else { return }
+            var searchStart = text.startIndex
+            while searchStart <= text.endIndex {
+                guard let m = text[searchStart...].firstMatch(of: regex) else {
+                    break
+                }
+                if m.output[1].range?.isEmpty == true && m.range.lowerBound != text.startIndex {
+                    searchStart = text.index(after: m.range.lowerBound)
+                    continue
+                }
+                guard let tokenRange = m.output[2].range else {
+                    break
+                }
+                let halfStr = captureString(m, 3)
+                let mins: Int? =
+                    if halfStr == "半" {
+                        30
+                    } else {
+                        parseDurationMinutes(numStr: captureString(m, 4), unit: captureString(m, 5))
+                    }
+                guard let validMins = mins else {
+                    searchStart = tokenRange.upperBound
+                    continue
+                }
+                remindOffsets.append(validMins)
+                let hasBang = !captureString(m, 6).isEmpty || isPersistentAlias(captureString(m, 2))
+                if hasBang && config.bangPersistent {
+                    remindPersistent = true
+                }
+                eatRange(tokenRange)
+                searchStart = text.startIndex
+            }
+        }
+
+        consumeOffsetPattern(prefixPattern)
+        consumeOffsetPattern(suffixPattern)
+
+        if let standaloneRegex = try? Regex(standalonePattern) {
+            while let m = text.firstMatch(of: standaloneRegex), let tokenRange = m.output[2].range {
+                let hasBang = !captureString(m, 3).isEmpty || isPersistentAlias(captureString(m, 2))
+                if hasBang {
+                    remindOffsets.append(contentsOf: config.effectivePersistentRemindMinutes)
+                    if config.bangPersistent {
+                        remindPersistent = true
+                    }
+                } else {
+                    remindOffsets.append(contentsOf: config.effectiveRemindMinutes)
+                }
+                eatRange(tokenRange)
+            }
+        }
+    }
+
+    private static func findRepeatToken<Output>(
+        _ regex: Regex<Output>,
+        repeatRule: inout Recurrence?,
+        scan: inout String,
+        text: inout String,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken],
+        targetRange: ((Regex<Output>.Match) -> Range<String.Index>)? = nil,
+        onMatch: (Regex<Output>.Match) -> Recurrence?
+    ) {
+        if repeatRule != nil { return }
+        while let m = scan.firstMatch(of: regex) {
+            let range = targetRange?(m) ?? m.range
+            if consumeToken(
+                range, kind: .repeat, scan: &scan, text: &text,
+                ignoredTokens: ignoredTokens, tokens: &tokens)
+            {
+                repeatRule = onMatch(m)
+                break
+            }
+        }
+    }
+
+    private static func findDateToken<Output>(
+        _ regex: Regex<Output>,
+        scan: inout String,
+        text: inout String,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken],
+        onMatch: (Regex<Output>.Match) -> Void
+    ) {
+        var matchedText: String?
+        while let m = scan.firstMatch(of: regex) {
+            if let matchedText {
+                let raw = String(scan[m.range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw == matchedText {
+                    blankToken(at: m.range, in: &scan, text: &text, alsoInText: true)
+                    continue
+                }
+                break
+            }
+            if consumeToken(
+                m.range, kind: .date, scan: &scan, text: &text,
+                ignoredTokens: ignoredTokens, tokens: &tokens)
+            {
+                onMatch(m)
+                matchedText = tokens.last?.text
+            }
+        }
+    }
+
+    private static func parseRecurrence(
+        scan: inout String,
+        text: inout String,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken]
+    ) -> Recurrence? {
+        var repeatRule: Recurrence?
+
+        do {
+            var searchStart = scan.startIndex
+            while repeatRule == nil, searchStart <= scan.endIndex {
+                guard let m = scan[searchStart...].firstMatch(of: monthlyRepeatRegex) else {
+                    break
+                }
+                let nextOffset = scan.distance(from: scan.startIndex, to: m.range.upperBound)
+                guard let validDay = Int(m.output.1), (1...31).contains(validDay) else {
+                    searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+                    continue
+                }
+                if consumeToken(
+                    m.range, kind: .repeat, scan: &scan, text: &text,
+                    ignoredTokens: ignoredTokens, tokens: &tokens)
+                {
+                    repeatRule = Recurrence(freq: .MONTHLY, byDays: [validDay])
+                    break
+                }
+                searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+            }
+        }
+
+        findRepeatToken(
+            weeklyRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            let dow: Int
+            switch m.output.1 {
+            case "一", "1": dow = 1
+            case "二", "2": dow = 2
+            case "三", "3": dow = 3
+            case "四", "4": dow = 4
+            case "五", "5": dow = 5
+            case "六", "6": dow = 6
+            default: dow = 7
+            }
+            return Recurrence(freq: .WEEKLY, byDays: [dow])
+        }
+
+        findRepeatToken(
+            workdayRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens,
+            targetRange: { $0.output.2.startIndex..<$0.output.2.endIndex }
+        ) { _ in
+            Recurrence(freq: .WEEKLY, byDays: workdaySet)
+        }
+
+        findRepeatToken(
+            dailyRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { _ in
+            Recurrence(freq: .DAILY)
+        }
+
+        findRepeatToken(
+            enWeeklyRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens,
+            targetRange: { $0.output.1.startIndex..<$0.output.1.endIndex }
+        ) { m in
+            enWeekdays[m.output.2.lowercased()].map { Recurrence(freq: .WEEKLY, byDays: [$0]) }
+        }
+
+        findRepeatToken(
+            enWeekdayRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens,
+            targetRange: { $0.output.1.startIndex..<$0.output.1.endIndex }
+        ) { _ in
+            Recurrence(freq: .WEEKLY, byDays: workdaySet)
+        }
+
+        findRepeatToken(
+            enDailyRepeatRegex, repeatRule: &repeatRule, scan: &scan, text: &text,
+            ignoredTokens: ignoredTokens, tokens: &tokens,
+            targetRange: { $0.output.1.startIndex..<$0.output.1.endIndex }
+        ) { _ in
+            Recurrence(freq: .DAILY)
+        }
+
+        return repeatRule
+    }
+
+    private static func parseDate(
+        scan: inout String,
+        text: inout String,
+        today: LocalDate,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken],
+        time: inout LocalTime?,
+        impliedPm: inout Bool
+    ) -> LocalDate? {
+        var date: LocalDate?
+
+        // 「周末」 before 「周X」
+        findDateToken(
+            weekendDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            var d = today.startOfWeekMonday.addingDays(5)  // Saturday
+            if d < today { d = d.addingWeeks(1) }
+            let mod = m.output.1.map(String.init) ?? ""
+            let offsetWeeks = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
+            date = d.addingWeeks(offsetWeeks)
+        }
+
+        findDateToken(
+            weekdayDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            let dow: Int
+            switch m.output.3 {
+            case "一", "1": dow = 1
+            case "二", "2": dow = 2
+            case "三", "3": dow = 3
+            case "四", "4": dow = 4
+            case "五", "5": dow = 5
+            case "六", "6": dow = 6
+            default: dow = 7
+            }
+            let mod = m.output.1.map(String.init) ?? ""
+            let weekOffset = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
+            var d = today.startOfWeekMonday.addingWeeks(weekOffset).addingDays(dow - 1)
+            if weekOffset == 0 && d < today { d = d.addingWeeks(1) }
+            date = d
+        }
+
+        findDateToken(
+            relativeDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            let val = String(m.output.0)
+            switch val {
+            case "大后天": date = today.addingDays(3)
+            case "后天": date = today.addingDays(2)
+            case "明天", "明日", "明早", "明晚": date = today.addingDays(1)
+            default: date = today
+            }
+            if val.hasSuffix("晚") {
+                time = LocalTime(hour: 20, minute: 0)
+                impliedPm = true
+            } else if val.hasSuffix("早") {
+                time = LocalTime(hour: 8, minute: 0)
+            }
+        }
+
+        // Bare 「下周」 / 「下下周」
+        findDateToken(
+            bareNextWeekRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            date = today.startOfWeekMonday.addingWeeks(m.output.1 == "下下" ? 2 : 1)
+        }
+
+        findDateToken(
+            daysAfterDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            if let days = cnNumber(String(m.output.1)) {
+                date = today.addingDays(days)
+            }
+        }
+
+        findDateToken(
+            monthEndDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { _ in
+            date = today.withDayOfMonth(today.lengthOfMonth)
+        }
+
+        findDateToken(
+            cnMonthDayRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            if let mo = Int(m.output.1),
+                let da = Int(m.output.2),
+                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
+            {
+                if d < today { d = d.addingYears(1) }
+                date = d
+            }
+        }
+
+        findDateToken(
+            isoDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            if let y = Int(m.output.1),
+                let mo = Int(m.output.2),
+                let da = Int(m.output.3),
+                let d = LocalDate(validatingYear: y, month: mo, day: da)
+            {
+                date = d
+            }
+        }
+
+        // M/D or M-D (after ISO YYYY-MM-DD)
+        findDateToken(
+            slashDashDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+        ) { m in
+            if let mo = Int(m.output.1),
+                let da = Int(m.output.2),
+                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
+            {
+                if d < today { d = d.addingYears(1) }
+                date = d
+            }
+        }
+
+        // 「N号」
+        do {
+            var searchStart = scan.startIndex
+            while searchStart <= scan.endIndex {
+                guard let m = scan[searchStart...].firstMatch(of: dayOfMonthRegex) else {
+                    break
+                }
+                let nextOffset = scan.distance(from: scan.startIndex, to: m.range.upperBound)
+                guard let da = Int(m.output.1),
+                    var d = LocalDate(validatingYear: today.year, month: today.month, day: da)
+                else {
+                    searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+                    continue
+                }
+                if d <= today { d = d.addingMonths(1) }
+                if consumeToken(
+                    m.range, kind: .date, scan: &scan, text: &text,
+                    ignoredTokens: ignoredTokens, tokens: &tokens)
+                {
+                    date = d
+                    break
+                }
+                searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+            }
+        }
+
+        return date
+    }
+
+    private static func parseTime(
+        scan: inout String,
+        text: inout String,
+        impliedPm: Bool,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken]
+    ) -> LocalTime? {
+        // First 「差X分Y点」
+        do {
+            var searchStart = scan.startIndex
+            while searchStart <= scan.endIndex {
+                guard let m = scan[searchStart...].firstMatch(of: diffTimeRegex) else {
+                    break
+                }
+                let nextOffset = scan.distance(from: scan.startIndex, to: m.range.upperBound)
+                let p1 = m.output.1.map(String.init) ?? ""
+                let p3 = m.output.3.map(String.init) ?? ""
+                let period = p1.isEmpty ? p3 : p1
+                let subStr = String(m.output.2)
+                let subMin: Int? =
+                    switch subStr {
+                    case "一刻": 15
+                    case "半": 30
+                    default: cnNumber(subStr)
+                    }
+                let targetHour = cnNumber(String(m.output.4)).flatMap {
+                    adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
+                }
+                if let subMin, (1...59).contains(subMin), let targetHour {
+                    if consumeToken(
+                        m.range, kind: .time, scan: &scan, text: &text,
+                        ignoredTokens: ignoredTokens, tokens: &tokens)
+                    {
+                        let total = ((targetHour * 60 - subMin) % 1440 + 1440) % 1440
+                        return LocalTime(hour: total / 60, minute: total % 60)
+                    }
+                }
+                searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+            }
+        }
+
+        // Then Chinese/mixed/colon time
+        var searchStart = scan.startIndex
+        while searchStart <= scan.endIndex {
+            guard let m = scan[searchStart...].firstMatch(of: stdTimeRegex) else {
+                break
+            }
+            let nextOffset = scan.distance(from: scan.startIndex, to: m.range.upperBound)
+            let period = m.output.1.map(String.init) ?? ""
+            let hour = cnNumber(String(m.output.2)).flatMap {
+                adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
+            }
+            let g3 = m.output.3.map(String.init) ?? ""
+            let g4 = m.output.4.map(String.init) ?? ""
+            let minStr = g3.isEmpty ? g4 : g3
+            let mm: Int?
+            switch minStr {
+            case "半", "两刻", "二刻": mm = 30
+            case "一刻": mm = 15
+            case "三刻": mm = 45
+            case "": mm = 0
+            default:
+                if let n = cnNumber(minStr), (0...59).contains(n) {
+                    mm = n
+                } else {
+                    mm = nil
+                }
+            }
+            if let hour, let mm {
+                if consumeToken(
+                    m.range, kind: .time, scan: &scan, text: &text,
+                    ignoredTokens: ignoredTokens, tokens: &tokens)
+                {
+                    return LocalTime(hour: hour, minute: mm)
+                }
+            }
+            searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
+        }
+        return nil
     }
 
     public static func parse(
@@ -320,93 +843,37 @@ public enum QuickAddParser {
             text = text.replacingOccurrences(of: value, with: " ")
         }
 
-        func eatNSRange(_ nsRange: NSRange, kind: QuickTokenKind) {
-            guard let swiftRange = Range(nsRange, in: text) else { return }
-            let raw = String(text[swiftRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            tokens.append(QuickToken(text: raw, kind: kind))
-            text.replaceSubrange(swiftRange, with: " ")
-        }
-
         // 1. Configurable reminder shorthands
-        let kw = config.normalizedKeyword
-        if !kw.isEmpty {
-            let escKw = NSRegularExpression.escapedPattern(for: kw)
-            let kwPattern = "(?:重要提醒|持续提醒|\(escKw))"
-            func isPersistentAlias(_ tokenText: String) -> Bool {
-                tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
-            }
-            let prefixPattern =
-                "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
-            let suffixPattern =
-                "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
-            let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
-
-            func consumeOffsetPattern(_ pattern: String) {
-                var offset = 0
-                while offset <= (text as NSString).length {
-                    guard let m = firstMatch(pattern, in: text, options: [.caseInsensitive], fromUtf16Offset: offset)
-                    else {
-                        break
-                    }
-                    let halfStr = group(m, 3, in: text)
-                    let mins: Int? =
-                        if halfStr == "半" {
-                            30
-                        } else {
-                            parseDurationMinutes(numStr: group(m, 4, in: text), unit: group(m, 5, in: text))
-                        }
-                    let tokenRange = m.range(at: 2)
-                    guard let validMins = mins else {
-                        offset = tokenRange.location + tokenRange.length
-                        continue
-                    }
-                    remindOffsets.append(validMins)
-                    let hasBang = !group(m, 6, in: text).isEmpty || isPersistentAlias(group(m, 2, in: text))
-                    if hasBang && config.bangPersistent {
-                        remindPersistent = true
-                    }
-                    eatNSRange(tokenRange, kind: .remind)
-                    offset = 0
-                }
-            }
-
-            consumeOffsetPattern(prefixPattern)
-            consumeOffsetPattern(suffixPattern)
-
-            while let m = firstMatch(standalonePattern, in: text) {
-                let hasBang = !group(m, 3, in: text).isEmpty || isPersistentAlias(group(m, 2, in: text))
-                if hasBang {
-                    remindOffsets.append(contentsOf: config.effectivePersistentRemindMinutes)
-                    if config.bangPersistent {
-                        remindPersistent = true
-                    }
-                } else {
-                    remindOffsets.append(contentsOf: config.effectiveRemindMinutes)
-                }
-                eatNSRange(m.range(at: 2), kind: .remind)
-            }
-        }
+        parseReminders(
+            text: &text,
+            config: config,
+            tokens: &tokens,
+            remindOffsets: &remindOffsets,
+            remindPersistent: &remindPersistent
+        )
 
         // 2. Priority
-        if let m = firstMatch("(?<![!！])[!！](高|中|低|[123])(?![0-9])", in: text) {
-            switch group(m, 1, in: text) {
+        if let m = text.firstMatch(of: priorityRegex) {
+            switch m.output.2 {
             case "高", "3": priority = 3
             case "中", "2": priority = 2
             default: priority = 1
             }
-            eatNSRange(m.range, kind: .priority)
+            let range = m.output.1.startIndex..<m.output.1.endIndex
+            let raw = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            tokens.append(QuickToken(text: raw, kind: .priority))
+            text.replaceSubrange(range, with: " ")
         }
 
         // 3. List (#list)
-        if let m = firstMatch("#([^\\s#@!！，,。.？?]+)[，,。.？?]*", in: text) {
-            listName = group(m, 1, in: text)
-            eat(group(m, 0, in: text), kind: .list)
+        if let m = text.firstMatch(of: listRegex) {
+            listName = String(m.output.1)
+            eat(String(m.output.0), kind: .list)
         }
 
         // 4. Tags (@tag)
-        let tagMatches = allMatches("@([^\\s#@!！，,。.？?]+)[，,。.？?]*", in: text)
-        let tagValues: [(full: String, name: String)] = tagMatches.map {
-            (group($0, 0, in: text), group($0, 1, in: text))
+        let tagValues: [(full: String, name: String)] = text.matches(of: tagRegex).map {
+            (String($0.output.0), String($0.output.1))
         }
         for pair in tagValues {
             tags.append(pair.name)
@@ -414,321 +881,40 @@ public enum QuickAddParser {
         }
 
         // 5. Course (/courseName) — start or after whitespace, avoiding 10/26 dates
-        if let m = firstMatch("(?:^|\\s)/([^\\s#@!！/，,。.？?]+)", in: text) {
-            courseName = group(m, 1, in: text)
-            eat(group(m, 0, in: text), kind: .course)
+        if let m = text.firstMatch(of: courseRegex) {
+            courseName = String(m.output.1)
+            eat(String(m.output.0), kind: .course)
         }
 
-        var date: LocalDate?
         var time: LocalTime?
-        var repeatRule: Recurrence?
         var impliedPm = false
         let today = now.date
         var scan = text
 
-        func consumeToken(_ nsRange: NSRange, kind: QuickTokenKind) -> Bool {
-            guard let swiftScanRange = Range(nsRange, in: scan) else { return false }
-            let raw = String(scan[swiftScanRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let tok = QuickToken(text: raw, kind: kind)
-            let blank = String(repeating: " ", count: nsRange.length)
-            scan.replaceSubrange(swiftScanRange, with: blank)
-            if ignoredTokens.contains(tok) {
-                return false
-            }
-            tokens.append(tok)
-            if let swiftTextRange = Range(nsRange, in: text) {
-                text.replaceSubrange(swiftTextRange, with: blank)
-            }
-            return true
-        }
-
-        func findRepeatToken(
-            _ pattern: String,
-            options: NSRegularExpression.Options = [],
-            groupIndex: Int = 0,
-            onMatch: (NSTextCheckingResult, String) -> Void
-        ) {
-            if repeatRule != nil { return }
-            while let m = firstMatch(pattern, in: scan, options: options) {
-                let snapshot = scan
-                let targetRange = groupIndex == 0 ? m.range : m.range(at: groupIndex)
-                if consumeToken(targetRange, kind: .repeat) {
-                    onMatch(m, snapshot)
-                    break
-                }
-            }
-        }
-
-        func findDateToken(
-            _ pattern: String,
-            onMatch: (NSTextCheckingResult, String) -> Void
-        ) {
-            var matchedText: String?
-            while let m = firstMatch(pattern, in: scan) {
-                let snapshot = scan
-                if let matchedText {
-                    guard let swiftScanRange = Range(m.range, in: scan) else { break }
-                    let raw = String(scan[swiftScanRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if raw == matchedText {
-                        let blank = String(repeating: " ", count: m.range.length)
-                        scan.replaceSubrange(swiftScanRange, with: blank)
-                        if let swiftTextRange = Range(m.range, in: text) {
-                            text.replaceSubrange(swiftTextRange, with: blank)
-                        }
-                        continue
-                    }
-                    break
-                }
-                if consumeToken(m.range, kind: .date) {
-                    onMatch(m, snapshot)
-                    matchedText = tokens.last?.text
-                }
-            }
-        }
-
         // 5b. Recurrence (before dates so partial phrases like 「周五」/「15号」 are never consumed as one-time dates)
-        do {
-            var offset = 0
-            while repeatRule == nil, offset <= (scan as NSString).length {
-                guard let m = firstMatch("每月(\\d{1,2})[号日]", in: scan, fromUtf16Offset: offset) else {
-                    break
-                }
-                let day = Int(group(m, 1, in: scan))
-                guard let validDay = day, (1...31).contains(validDay) else {
-                    offset = m.range.location + m.range.length
-                    continue
-                }
-                if consumeToken(m.range, kind: .repeat) {
-                    repeatRule = Recurrence(freq: .MONTHLY, byDays: [validDay])
-                    break
-                }
-                offset = m.range.location + m.range.length
-            }
-        }
-
-        findRepeatToken("每(?:周|星期|礼拜)([一二三四五六日天1-7])") { m, snapshot in
-            let dow: Int
-            switch group(m, 1, in: snapshot) {
-            case "一", "1": dow = 1
-            case "二", "2": dow = 2
-            case "三", "3": dow = 3
-            case "四", "4": dow = 4
-            case "五", "5": dow = 5
-            case "六", "6": dow = 6
-            default: dow = 7
-            }
-            repeatRule = Recurrence(freq: .WEEKLY, byDays: [dow])
-        }
-
-        findRepeatToken("\(remindLB)((?:每个?|每)?工作日)\(remindRB)", groupIndex: 2) { _, _ in
-            repeatRule = Recurrence(freq: .WEEKLY, byDays: workdaySet)
-        }
-
-        findRepeatToken("(每天|每日)") { _, _ in
-            repeatRule = Recurrence(freq: .DAILY)
-        }
-
-        findRepeatToken(
-            "\(enRepeatLB)every\\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\(enRepeatRB)",
-            options: [.caseInsensitive]
-        ) { m, snapshot in
-            if let dow = enWeekdays[group(m, 1, in: snapshot).lowercased()] {
-                repeatRule = Recurrence(freq: .WEEKLY, byDays: [dow])
-            }
-        }
-
-        findRepeatToken("\(enRepeatLB)every\\s+weekday\(enRepeatRB)", options: [.caseInsensitive]) { _, _ in
-            repeatRule = Recurrence(freq: .WEEKLY, byDays: workdaySet)
-        }
-
-        findRepeatToken("\(enRepeatLB)every\\s+day\(enRepeatRB)", options: [.caseInsensitive]) { _, _ in
-            repeatRule = Recurrence(freq: .DAILY)
-        }
+        let repeatRule = parseRecurrence(
+            scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens)
 
         // 6. Dates
-        // 「周末」 before 「周X」
-        findDateToken("(下下|下|这|本)?周末") { m, snapshot in
-            var d = today.startOfWeekMonday.addingDays(5)  // Saturday
-            if d < today { d = d.addingWeeks(1) }
-            let mod = group(m, 1, in: snapshot)
-            let offsetWeeks = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
-            date = d.addingWeeks(offsetWeeks)
-        }
+        let date = parseDate(
+            scan: &scan,
+            text: &text,
+            today: today,
+            ignoredTokens: ignoredTokens,
+            tokens: &tokens,
+            time: &time,
+            impliedPm: &impliedPm
+        )
 
-        findDateToken("(下下|下|这|本)?(周|星期|礼拜)([一二三四五六日天1-7])") { m, snapshot in
-            let dow: Int
-            switch group(m, 3, in: snapshot) {
-            case "一", "1": dow = 1
-            case "二", "2": dow = 2
-            case "三", "3": dow = 3
-            case "四", "4": dow = 4
-            case "五", "5": dow = 5
-            case "六", "6": dow = 6
-            default: dow = 7
-            }
-            let mod = group(m, 1, in: snapshot)
-            let weekOffset = mod == "下" ? 1 : (mod == "下下" ? 2 : 0)
-            var d = today.startOfWeekMonday.addingWeeks(weekOffset).addingDays(dow - 1)
-            if weekOffset == 0 && d < today { d = d.addingWeeks(1) }
-            date = d
-        }
-
-        findDateToken("(大后天|后天|明天|明早|明晚|今天|今晚|今早|今日|明日)") { m, snapshot in
-            let val = group(m, 0, in: snapshot)
-            switch val {
-            case "大后天": date = today.addingDays(3)
-            case "后天": date = today.addingDays(2)
-            case "明天", "明日", "明早", "明晚": date = today.addingDays(1)
-            default: date = today
-            }
-            if val.hasSuffix("晚") {
-                time = LocalTime(hour: 20, minute: 0)
-                impliedPm = true
-            } else if val.hasSuffix("早") {
-                time = LocalTime(hour: 8, minute: 0)
-            }
-        }
-
-        // Bare 「下周」 / 「下下周」
-        findDateToken("(下下|下)周(?!\\s*[一二三四五六日天])") { m, snapshot in
-            let mod = group(m, 1, in: snapshot)
-            date = today.startOfWeekMonday.addingWeeks(mod == "下下" ? 2 : 1)
-        }
-
-        findDateToken("(\\d{1,3}|[一二两三四五六七八九十]{1,3})天后") { m, snapshot in
-            if let days = cnNumber(group(m, 1, in: snapshot)) {
-                date = today.addingDays(days)
-            }
-        }
-
-        findDateToken("(这|本)?月底") { _, _ in
-            date = today.withDayOfMonth(today.lengthOfMonth)
-        }
-
-        findDateToken("(\\d{1,2})月(\\d{1,2})[日号]?") { m, snapshot in
-            if let mo = Int(group(m, 1, in: snapshot)),
-                let da = Int(group(m, 2, in: snapshot)),
-                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
-            {
-                if d < today { d = d.addingYears(1) }
-                date = d
-            }
-        }
-
-        findDateToken("(\\d{4})-(\\d{1,2})-(\\d{1,2})") { m, snapshot in
-            if let y = Int(group(m, 1, in: snapshot)),
-                let mo = Int(group(m, 2, in: snapshot)),
-                let da = Int(group(m, 3, in: snapshot)),
-                let d = LocalDate(validatingYear: y, month: mo, day: da)
-            {
-                date = d
-            }
-        }
-
-        // M/D or M-D (after ISO YYYY-MM-DD)
-        findDateToken("(\\d{1,2})[/-](\\d{1,2})") { m, snapshot in
-            if let mo = Int(group(m, 1, in: snapshot)),
-                let da = Int(group(m, 2, in: snapshot)),
-                var d = LocalDate(validatingYear: today.year, month: mo, day: da)
-            {
-                if d < today { d = d.addingYears(1) }
-                date = d
-            }
-        }
-
-        // 「N号」
-        do {
-            var offset = 0
-            while offset <= (scan as NSString).length {
-                guard let m = firstMatch("(\\d{1,2})\\s*号", in: scan, fromUtf16Offset: offset) else {
-                    break
-                }
-                guard let da = Int(group(m, 1, in: scan)),
-                    var d = LocalDate(validatingYear: today.year, month: today.month, day: da)
-                else {
-                    offset = m.range.location + m.range.length
-                    continue
-                }
-                if d <= today { d = d.addingMonths(1) }
-                if consumeToken(m.range, kind: .date) {
-                    date = d
-                    break
-                }
-                offset = m.range.location + m.range.length
-            }
-        }
-
-        // 7. Times: first 「差X分Y点」, then Chinese/mixed/colon time
-        var parsedExplicitTime = false
-        do {
-            let diffTimePattern =
-                "\(periodPattern)?\\s*差\\s*(一刻|半|\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\\s*(?:分钟|分)?\\s*(?:到)?\\s*\(periodPattern)?\\s*(\\d{1,2}|[一二两三四五六七八九十]{1,3})\\s*(?:点钟?|时)"
-            var offset = 0
-            while offset <= (scan as NSString).length {
-                guard let m = firstMatch(diffTimePattern, in: scan, fromUtf16Offset: offset) else {
-                    break
-                }
-                let p1 = group(m, 1, in: scan)
-                let p3 = group(m, 3, in: scan)
-                let period = p1.isEmpty ? p3 : p1
-                let subStr = group(m, 2, in: scan)
-                let subMin: Int? =
-                    switch subStr {
-                    case "一刻": 15
-                    case "半": 30
-                    default: cnNumber(subStr)
-                    }
-                let targetHour = cnNumber(group(m, 4, in: scan)).flatMap {
-                    adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
-                }
-                if let subMin, (1...59).contains(subMin), let targetHour {
-                    if consumeToken(m.range, kind: .time) {
-                        let total = ((targetHour * 60 - subMin) % 1440 + 1440) % 1440
-                        time = LocalTime(hour: total / 60, minute: total % 60)
-                        parsedExplicitTime = true
-                        break
-                    }
-                }
-                offset = m.range.location + m.range.length
-            }
-        }
-
-        if !parsedExplicitTime {
-            let stdTimePattern =
-                "\(periodPattern)?\\s*\(hourPart)\\s*(?:(?:点|时)\\s*(?:过\\s*)?(?:\(minPart)\\s*(?:分钟|分)?|整|钟)?|(?:[:：])\\s*(\\d{1,2}(?![A-Za-z]))\\s*(?:分钟|分)?)"
-            var offset = 0
-            while offset <= (scan as NSString).length {
-                guard let m = firstMatch(stdTimePattern, in: scan, fromUtf16Offset: offset) else {
-                    break
-                }
-                let period = group(m, 1, in: scan)
-                let hour = cnNumber(group(m, 2, in: scan)).flatMap {
-                    adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
-                }
-                let g3 = group(m, 3, in: scan)
-                let g4 = group(m, 4, in: scan)
-                let minStr = g3.isEmpty ? g4 : g3
-                let mm: Int?
-                switch minStr {
-                case "半", "两刻", "二刻": mm = 30
-                case "一刻": mm = 15
-                case "三刻": mm = 45
-                case "": mm = 0
-                default:
-                    if let n = cnNumber(minStr), (0...59).contains(n) {
-                        mm = n
-                    } else {
-                        mm = nil
-                    }
-                }
-                if let hour, let mm {
-                    if consumeToken(m.range, kind: .time) {
-                        time = LocalTime(hour: hour, minute: mm)
-                        break
-                    }
-                }
-                offset = m.range.location + m.range.length
-            }
+        // 7. Times
+        if let explicitTime = parseTime(
+            scan: &scan,
+            text: &text,
+            impliedPm: impliedPm,
+            ignoredTokens: ignoredTokens,
+            tokens: &tokens
+        ) {
+            time = explicitTime
         }
 
         let hasTime = time != nil
@@ -1001,7 +1187,7 @@ public enum QuickAddParser {
         for raw in input.components(separatedBy: .newlines) {
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
             let indented = raw.hasPrefix(" ") || raw.hasPrefix("\t") || raw.hasPrefix("\u{3000}")
-            let dash = firstMatch("^\\s*[-*]\\s+", in: raw) != nil
+            let dash = raw.firstMatch(of: dashLineRegex) != nil
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let body =
                 trimmed

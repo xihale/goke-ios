@@ -35,9 +35,9 @@ public struct SemVer: Sendable, Equatable, Hashable, Comparable {
         if let plusIndex = value.firstIndex(of: "+") {
             value = String(value[..<plusIndex])
         }
-        value = stripTrailingSuffix(value, pattern: #"-(debug|bench)$"#)
-        value = stripTrailingSuffix(value, pattern: #"-dirty$"#)
-        value = stripTrailingSuffix(value, pattern: #"-\d+-g[0-9a-fA-F]+$"#)
+        value = value.replacing(/-(?:debug|bench)$/, with: "")
+        value = value.replacing(/-dirty$/, with: "")
+        value = value.replacing(/-\d+-g[0-9a-fA-F]+$/, with: "")
         return value
     }
 
@@ -119,12 +119,6 @@ public struct SemVer: Sendable, Equatable, Hashable, Comparable {
             return false
         }
         return c > cur
-    }
-
-    private static func stripTrailingSuffix(_ input: String, pattern: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
-        let range = NSRange(input.startIndex..<input.endIndex, in: input)
-        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: "")
     }
 }
 

@@ -1128,17 +1128,9 @@ public struct CourseSelectionView: View {
         var text = notice.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
         // Strip scraped web button labels ("刷新") and duplicate status clauses already shown in windowStatusPills.
-        let patterns: [String] = [
-            #"(?:^|\s)刷新(?:\s|$)"#,
-            #"限选\s*\d+\s*[（(]?\s*门\s*[）)]?"#,
-            #"不可退选|禁止退选|允许退选|可退选"#,
-        ]
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
-            }
-        }
+        text = text.replacing(/(?:^|\s)刷新(?:\s|$)/, with: " ")
+        text = text.replacing(/限选\s*\d+\s*[（(]?\s*门\s*[）)]?/, with: " ")
+        text = text.replacing(/不可退选|禁止退选|允许退选|可退选/, with: " ")
         let collapsed =
             text
             .components(separatedBy: .whitespacesAndNewlines)
