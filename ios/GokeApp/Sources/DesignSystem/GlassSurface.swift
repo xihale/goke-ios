@@ -266,12 +266,4 @@ public extension View {
             self
         #endif
     }
-
-    /// Keeps toolbars on system-provided glass/material: no custom bar background is painted.
-    /// On iOS 26 this lets the scroll-edge effect render; earlier systems use default bar materials.
-    func gokeToolbarGlass() -> some View {
-        self
-            .toolbarBackground(.automatic, for: .navigationBar)
-            .toolbarBackground(.automatic, for: .tabBar)
-    }
 }
