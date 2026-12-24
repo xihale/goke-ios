@@ -36,7 +36,7 @@ enum GokeTab: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 /// Typed navigation destinations pushed onto each tab's `NavigationPath`.
 enum GokeRoute: Hashable, Sendable {
-    case editTimetable
+    case editTimetable(semesterId: String? = nil)
     case periods(semesterId: String? = nil)
     case courseDetail(courseId: String, zoomSourceId: String? = nil)
     case courseEdit(courseId: String? = nil, semesterId: String? = nil)
