@@ -315,7 +315,7 @@ struct MeView: View {
 
     private var campusHubSection: some View {
         Section {
-            NavigationLink(value: GokeRoute.jxfw) {
+            NavigationLink(value: GokeRoute.jxfw()) {
                 MeProfileRow(title: campusHubTitle, subtitle: campusHubSubtitle)
             }
             .id("me.top")
@@ -351,7 +351,7 @@ struct MeView: View {
                 "课表与学期",
                 systemImage: "tablecells",
                 tint: academicTint,
-                route: .editTimetable
+                route: .editTimetable()
             )
             let upcomingExams = upcomingExamCount
             navRow(
@@ -841,7 +841,7 @@ private enum MeSettingsSearchCatalog {
             subtitle: "同步课表、考试与成绩",
             keywords: ["教务", "课表", "导入", "考试", "gdut", "jxfw", "学号", "统一身份认证"],
             systemImage: "graduationcap",
-            route: .jxfw,
+            route: .jxfw(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(
@@ -1024,7 +1024,7 @@ private enum MeSettingsSearchCatalog {
             subtitle: "切换学期与节次",
             keywords: ["学期", "开学日期", "周数", "课表管理", "复制学期"],
             systemImage: "tablecells",
-            route: .editTimetable,
+            route: .editTimetable(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(

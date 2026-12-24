@@ -742,4 +742,72 @@ struct QuickAddTokenSpanAndRewriteTests {
         #expect(batch[1].result.repeatRule == nil)
         #expect(batch[1].result.due == nil)
     }
+
+    @Test("Dynamic remind keyword containing regex metacharacters is escaped verbatim")
+    func dynamicRemindKeywordWithRegexMetacharacters() {
+        let plusCfg = QuickAddConfig(remindKeyword: "a+b")
+        let exactPlus = QuickAddParser.parse("明天 开会 a+b", now: now, config: plusCfg)
+        #expect(exactPlus.title == "开会")
+        #expect(exactPlus.remindMinutesList == [0, 15])
+        #expect(!exactPlus.remindPersistent)
+        #expect(exactPlus.tokens.contains(QuickToken(text: "a+b", kind: .remind)))
+
+        let quantifierProbe = QuickAddParser.parse("明天 开会 aaab", now: now, config: plusCfg)
+        #expect(quantifierProbe.title == "开会 aaab")
+        #expect(quantifierProbe.remindMinutesList.isEmpty)
+
+        let bracketCfg = QuickAddConfig(remindKeyword: "[提醒]")
+        let prefixBracket = QuickAddParser.parse("提前10分钟[提醒]! 交作业", now: now, config: bracketCfg)
+        #expect(prefixBracket.title == "交作业")
+        #expect(prefixBracket.remindMinutesList == [10])
+        #expect(prefixBracket.remindPersistent)
+        #expect(prefixBracket.tokens.contains(QuickToken(text: "提前10分钟[提醒]!", kind: .remind)))
+
+        let dotQCfg = QuickAddConfig(remindKeyword: "r.m?")
+        let suffixDotQ = QuickAddParser.parse("开会 r.m?15m", now: now, config: dotQCfg)
+        #expect(suffixDotQ.title == "开会")
+        #expect(suffixDotQ.remindMinutesList == [15])
+        #expect(!suffixDotQ.remindPersistent)
+
+        let wildcardProbe = QuickAddParser.parse("开会 rxm", now: now, config: dotQCfg)
+        #expect(wildcardProbe.title == "开会 rxm")
+        #expect(wildcardProbe.remindMinutesList.isEmpty)
+
+        let anchorCfg = QuickAddConfig(remindKeyword: "$alert^")
+        let anchorMatch = QuickAddParser.parse("交作业 $alert^", now: now, config: anchorCfg)
+        #expect(anchorMatch.title == "交作业")
+        #expect(anchorMatch.remindMinutesList == [0, 15])
+    }
+
+    @Test("Multi-byte Unicode and emoji text around consumed tokens stays intact and aligned")
+    func multiByteUnicodeAndEmojiAroundTokens() {
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let emojiResult = QuickAddParser.parse("🎉 明天 下午3点 👨‍👩‍👧‍👦 聚餐 !高 提醒!", now: monNow)
+        #expect(emojiResult.title == "🎉 👨‍👩‍👧‍👦 聚餐")
+        #expect(emojiResult.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 15, minute: 0))
+        #expect(emojiResult.dueHasTime)
+        #expect(emojiResult.priority == 3)
+        #expect(emojiResult.remindMinutesList == [0, 15])
+        #expect(emojiResult.remindPersistent)
+
+        let repeatEmoji = QuickAddParser.parse("🚀 每周五 9:30 👋🏽 站会 #工作 @团队", now: monNow)
+        #expect(repeatEmoji.title == "🚀 👋🏽 站会")
+        #expect(repeatEmoji.repeatRule == Recurrence(freq: .WEEKLY, byDays: [5]))
+        #expect(repeatEmoji.due == LocalDateTime(year: 2026, month: 10, day: 30, hour: 9, minute: 30))
+        #expect(repeatEmoji.dueHasTime)
+        #expect(repeatEmoji.listName == "工作")
+        #expect(repeatEmoji.tags == ["团队"])
+
+        let spanInput = "🎉👨‍👩‍👧‍👦 明天 提醒 !高"
+        let parsed = QuickAddParser.parse(spanInput, now: monNow)
+        let spans = QuickAddParser.tokenRanges(in: spanInput, tokens: parsed.tokens)
+        #expect(spans.first(where: { $0.token.kind == .date }).map { String(spanInput[$0.range]) } == "明天")
+        #expect(spans.first(where: { $0.token.kind == .remind }).map { String(spanInput[$0.range]) } == "提醒")
+        #expect(spans.first(where: { $0.token.kind == .priority }).map { String(spanInput[$0.range]) } == "!高")
+        let sorted = spans.sorted { $0.utf16Range.lowerBound < $1.utf16Range.lowerBound }
+        for i in 1..<sorted.count {
+            #expect(sorted[i - 1].utf16Range.upperBound <= sorted[i].utf16Range.lowerBound)
+        }
+    }
 }

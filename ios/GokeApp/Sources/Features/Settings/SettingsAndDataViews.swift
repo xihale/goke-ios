@@ -22,69 +22,6 @@ import SwiftUI
     import os
 #endif
 
-// MARK: - Shared native sub-screen primitives
-
-/// Wrapping flow layout so chip groups never clip mid-pill on 414pt screens.
-internal struct GokeMintFlowLayout: Layout, Sendable {
-    var horizontalSpacing: CGFloat = 8
-    var verticalSpacing: CGFloat = 8
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var maxRowWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
-                maxRowWidth = max(maxRowWidth, currentX - horizontalSpacing)
-                currentX = 0
-                currentY += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            currentX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        maxRowWidth = max(maxRowWidth, max(0, currentX - horizontalSpacing))
-        return CGSize(
-            width: maxWidth.isFinite ? maxWidth : maxRowWidth,
-            height: currentY + rowHeight
-        )
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
-                currentX = bounds.minX
-                currentY += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                proposal: ProposedViewSize(size)
-            )
-            currentX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
-
 // MARK: - Shared Settings UI Helpers
 
 private enum NotificationPermissionState: Sendable, Equatable {

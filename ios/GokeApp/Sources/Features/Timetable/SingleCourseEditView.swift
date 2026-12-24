@@ -52,12 +52,6 @@ struct SingleCourseEditView: View {
     @State private var showDeleteConfirm: Bool = false
     @State private var isSaving: Bool = false
 
-    private struct ConflictItem: Identifiable {
-        let id: String
-        let title: String
-        let detail: String
-    }
-
     private var live: AppSnapshot { container.liveSnapshot }
 
     private var target: Course? {
@@ -147,14 +141,14 @@ struct SingleCourseEditView: View {
             || (syncOtherSlots && otherSlotsCount > 0)
     }
 
-    private var conflicts: [ConflictItem] {
+    private var conflicts: [CourseConflictItem] {
         guard let target else { return [] }
         let weeks = affectedWeeks
         guard !weeks.isEmpty else { return [] }
         let groupIds = Set(CourseEditPlanner.similarGroup(snapshot: live, target: target).map(\.id))
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedEnd = max(startPeriod, endPeriod)
-        var results: [ConflictItem] = []
+        var results: [CourseConflictItem] = []
 
         for other in live.courses where other.semesterId == target.semesterId {
             guard other.dayOfWeek == dayOfWeek,
@@ -193,7 +187,7 @@ struct SingleCourseEditView: View {
                 : "第\(other.startPeriod)–\(other.endPeriod)节"
             let weekText = WeekSets.format(overlap)
             results.append(
-                ConflictItem(
+                CourseConflictItem(
                     id: other.id,
                     title: other.name,
                     detail: "\(TodayFormatters.weekdayLabel(other.dayOfWeek)) \(spanText) · 第 \(weekText) 周"
@@ -201,17 +195,6 @@ struct SingleCourseEditView: View {
             )
         }
         return results
-    }
-
-    private var reminderSummary: String {
-        if suppressReminder {
-            return "不提醒"
-        }
-        let normalized = Reminders.normalize(remindMinutesList)
-        if normalized.isEmpty {
-            return "跟随全局"
-        }
-        return normalized.map { "课前 \($0) 分钟" }.joined(separator: "、")
     }
 
     private func deleteDialogTitle(courseName: String) -> String {
@@ -328,196 +311,40 @@ struct SingleCourseEditView: View {
                 }
             }
 
-            if !conflicts.isEmpty {
-                Section {
-                    ForEach(conflicts.prefix(4)) { item in
-                        Text("\(item.title)（\(item.detail)）")
-                            .font(.subheadline)
-                            .monospacedDigit()
-                    }
-                    if conflicts.count > 4 {
-                        Text("另有 \(conflicts.count - 4) 处冲突")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                        .textCase(nil)
-                }
-            }
+            CourseConflictWarningSection(conflicts: conflicts)
 
-            Section("基本信息") {
-                TextField("课程名称", text: $name)
-                    .font(.title3)
-
-                TextField("教师（选填）", text: $teacher)
-
-                Toggle(
-                    "标记为考试",
-                    isOn: Binding(
-                        get: { kind == .EXAM },
-                        set: { isExam in
-                            kind = isExam ? .EXAM : .NORMAL
-                            if isExam {
-                                remindPersistent = true
-                            }
-                        }
-                    )
-                )
-                .tint(theme.accent)
-
-                if kind == .EXAM {
-                    Toggle("考试持续提醒", isOn: $remindPersistent)
-                        .tint(theme.accent)
-                }
-
+            CourseBasicInfoSection(
+                name: $name,
+                teacher: $teacher,
+                kind: $kind,
+                remindPersistent: $remindPersistent
+            ) {
                 if otherSlotsCount > 0 {
                     Toggle("同时更新本课其他 \(otherSlotsCount) 个时段的名称与颜色", isOn: $syncOtherSlots)
                         .tint(theme.accent)
                 }
             }
 
-            Section("时间与地点") {
-                TextField("教室（选填）", text: $room)
-
-                Picker("星期", selection: $dayOfWeek) {
-                    ForEach(1...7, id: \.self) { dow in
-                        Text(TodayFormatters.weekdayLabel(dow)).tag(dow)
-                    }
-                }
-                .tint(theme.accent)
-
-                Picker("开始节次", selection: $startPeriod) {
-                    ForEach(periods) { p in
-                        Text("第 \(p.index) 节 · \(p.start.description)").tag(p.index)
-                    }
-                }
-                .monospacedDigit()
-                .tint(theme.accent)
-                .onChange(of: startPeriod) { _, nextStart in
-                    if endPeriod < nextStart {
-                        endPeriod = nextStart
-                    }
-                }
-
-                Picker("结束节次", selection: $endPeriod) {
-                    ForEach(periods.filter { $0.index >= startPeriod }) { p in
-                        Text("第 \(p.index) 节 · \(p.end.description)").tag(p.index)
-                    }
-                }
-                .monospacedDigit()
-                .tint(theme.accent)
-
-                LabeledContent("课前提醒") {
-                    Menu {
-                        Button {
-                            suppressReminder = false
-                            remindMinutesList = []
-                        } label: {
-                            if !suppressReminder && remindMinutesList.isEmpty {
-                                Label("跟随全局", systemImage: "checkmark")
-                            } else {
-                                Text("跟随全局")
-                            }
-                        }
-                        Button {
-                            suppressReminder = true
-                            remindMinutesList = []
-                        } label: {
-                            if suppressReminder {
-                                Label("不提醒", systemImage: "checkmark")
-                            } else {
-                                Text("不提醒")
-                            }
-                        }
-                        Divider()
-                        ForEach([5, 10, 15, 30, 60], id: \.self) { mins in
-                            let isOn = !suppressReminder && remindMinutesList.contains(mins)
-                            Button {
-                                suppressReminder = false
-                                var next = remindMinutesList
-                                if isOn {
-                                    next.removeAll { $0 == mins }
-                                } else {
-                                    next.append(mins)
-                                    next.sort()
-                                }
-                                remindMinutesList = next
-                            } label: {
-                                if isOn {
-                                    Label("课前 \(mins) 分钟", systemImage: "checkmark")
-                                } else {
-                                    Text("课前 \(mins) 分钟")
-                                }
-                            }
-                        }
-                    } label: {
-                        Text(reminderSummary)
-                            .foregroundStyle(theme.accent)
-                            .monospacedDigit()
-                    }
-                }
-            }
+            CourseScheduleSection(
+                header: "时间与地点",
+                room: $room,
+                dayOfWeek: $dayOfWeek,
+                startPeriod: $startPeriod,
+                endPeriod: $endPeriod,
+                periods: periods,
+                remindMinutesList: $remindMinutesList,
+                suppressReminder: $suppressReminder
+            )
 
             if canEditWeeks {
-                Section {
-                    WeekPresetStrip(
-                        options: [
-                            WeekPresetOption(title: "全选", weeks: WeekSets.all(totalWeeks)),
-                            WeekPresetOption(title: "1–16周", weeks: WeekSets.range(1, min(16, totalWeeks))),
-                            WeekPresetOption(title: "单周", weeks: WeekSets.odd(totalWeeks)),
-                            WeekPresetOption(title: "双周", weeks: WeekSets.even(totalWeeks)),
-                        ],
-                        selectedWeeks: selectedWeeks,
-                        onSelect: { selectedWeeks = $0 }
-                    )
-
-                    WeekRangeTrack(
-                        selectedWeeks: selectedWeeks,
-                        totalWeeks: totalWeeks,
-                        currentWeek: focusWeek,
-                        onChange: { selectedWeeks = $0 }
-                    )
-
-                    if !selectedWeeks.isEmpty {
-                        Button("清空", role: .destructive) {
-                            selectedWeeks = []
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                } header: {
-                    Text("上课周次")
-                } footer: {
-                    Text(
-                        selectedWeeks.isEmpty
-                            ? "请至少选 1 周"
-                            : "第 \(WeekSets.format(selectedWeeks)) 周 · 共 \(selectedWeeks.count) 周"
-                    )
-                    .monospacedDigit()
-                    .foregroundStyle(selectedWeeks.isEmpty ? theme.error : .secondary)
-                }
+                CourseWeeksSection(
+                    selectedWeeks: $selectedWeeks,
+                    totalWeeks: totalWeeks,
+                    currentWeek: focusWeek
+                )
             }
 
-            Section("课程配色") {
-                HStack(spacing: 0) {
-                    ForEach(theme.courseColors, id: \.index) { pair in
-                        let selected = colorIndex == pair.index
-                        Button {
-                            colorIndex = pair.index
-                        } label: {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(pair.foreground)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("配色 \(pair.name)")
-                    }
-                }
-            }
+            CourseColorPaletteSection(colorIndex: $colorIndex)
 
             Section(scope == .thisWeek ? "第 \(focusWeek) 周备注" : "备注") {
                 TextField("备注（选填）", text: $note, axis: .vertical)

@@ -1038,9 +1038,9 @@ enum WidgetFormat {
         return false
     }
 
-    private static let examPrefixRegex = try! NSRegularExpression(
-        pattern: #"^((?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*(.*)$"#
-    )
+    private static var examPrefixRegex: Regex<(Substring, Substring, Substring)> {
+        /^((?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*(.*)$/
+    }
 
     /// Formats an exam course location cleanly with extracted seat number when present.
     static func examLocationLine(room: String, note: String) -> String {
@@ -1061,15 +1061,11 @@ enum WidgetFormat {
 
         var extractedPrefix: String?
         var extractedRest: String?
-        if let match = examPrefixRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) {
-            if let r1 = Range(match.range(at: 1), in: trimmed) {
-                let p = String(trimmed[r1]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !p.isEmpty { extractedPrefix = p }
-            }
-            if let r2 = Range(match.range(at: 2), in: trimmed) {
-                let rest = String(trimmed[r2]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !rest.isEmpty { extractedRest = rest }
-            }
+        if let match = trimmed.firstMatch(of: examPrefixRegex) {
+            let p = String(match.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty { extractedPrefix = p }
+            let rest = String(match.output.2).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty { extractedRest = rest }
         }
 
         let cleanTitle = (extractedRest ?? trimmed)

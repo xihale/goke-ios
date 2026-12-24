@@ -3,23 +3,22 @@ import Foundation
 /// Lightweight exam remark/seat/name matching helpers shared by `CourseExpander`,
 /// `JxfwSyncMapper`, and `GokeWidgetExtension` without pulling in JXFW networking/parsing.
 public enum ExamTextHelper {
-    private static let examRemarkIncludeRegex = try! NSRegularExpression(
-        pattern:
-            #"考试|测验|小测|机考|机试|笔试|口试|补考|重考|缓考|随堂考|结课考|实验考|(?:期中|期末|随堂|结课)(?:测试|考核)|实验考核|\b(?:midterm|final\s+exam|quiz)\b"#,
-        options: [.caseInsensitive]
-    )
-    private static let examRemarkExcludeRegex = try! NSRegularExpression(
-        pattern: #"复习|答疑|辅导|讲评|讲解|动员|不考|免考|无考|取消"#
-    )
-    private static let examNamePrefixRegex = try! NSRegularExpression(
-        pattern: #"^(?:(?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*"#
-    )
-    private static let examNameSuffixRegex = try! NSRegularExpression(
-        pattern: #"\s*[:：·\-—]?\s*(?:(?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)$"#
-    )
-    private static let examSeatRegex = try! NSRegularExpression(
-        pattern: #"座位号\s*([^\s·,，;；]+)"#
-    )
+    private static var examRemarkIncludeRegex: Regex<Substring> {
+        /考试|测验|小测|机考|机试|笔试|口试|补考|重考|缓考|随堂考|结课考|实验考|(?:期中|期末|随堂|结课)(?:测试|考核)|实验考核|\b(?:midterm|final\s+exam|quiz)\b/
+            .ignoresCase()
+    }
+    private static var examRemarkExcludeRegex: Regex<Substring> {
+        /复习|答疑|辅导|讲评|讲解|动员|不考|免考|无考|取消/
+    }
+    private static var examNamePrefixRegex: Regex<Substring> {
+        /^(?:(?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*/
+    }
+    private static var examNameSuffixRegex: Regex<Substring> {
+        /\s*[:：·\-—]?\s*(?:(?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)$/
+    }
+    private static var examSeatRegex: Regex<(Substring, Substring)> {
+        /座位号\s*([^\s·,，;；]+)/
+    }
 
     /// Normalizes a course/exam name by stripping exam prefixes/suffixes, brackets, and whitespace.
     public static func normalizeCourseNameForExam(_ raw: String) -> String {
@@ -33,10 +32,8 @@ public enum ExamTextHelper {
         var prev = ""
         while s != prev && !s.isEmpty {
             prev = s
-            let r1 = NSRange(location: 0, length: (s as NSString).length)
-            s = examNamePrefixRegex.stringByReplacingMatches(in: s, range: r1, withTemplate: "")
-            let r2 = NSRange(location: 0, length: (s as NSString).length)
-            s = examNameSuffixRegex.stringByReplacingMatches(in: s, range: r2, withTemplate: "")
+            s = s.replacing(examNamePrefixRegex, with: "")
+            s = s.replacing(examNameSuffixRegex, with: "")
             s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return s.lowercased()
@@ -53,23 +50,15 @@ public enum ExamTextHelper {
     public static func isExamRemark(_ remark: String) -> Bool {
         let text = remark.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        let ns = text as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard examRemarkIncludeRegex.firstMatch(in: text, range: range) != nil else { return false }
-        return examRemarkExcludeRegex.firstMatch(in: text, range: range) == nil
+        guard text.firstMatch(of: examRemarkIncludeRegex) != nil else { return false }
+        return text.firstMatch(of: examRemarkExcludeRegex) == nil
     }
 
     public static func extractExamSeat(from note: String) -> String? {
-        let ns = note as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard let match = examSeatRegex.firstMatch(in: note, range: range),
-            match.numberOfRanges > 1
-        else {
+        guard let match = note.firstMatch(of: examSeatRegex) else {
             return nil
         }
-        let captureRange = match.range(at: 1)
-        guard captureRange.location != NSNotFound else { return nil }
-        let trimmed = ns.substring(with: captureRange).trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = String(match.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 }
