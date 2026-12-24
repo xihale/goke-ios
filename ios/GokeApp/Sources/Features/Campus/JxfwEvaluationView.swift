@@ -41,6 +41,7 @@ public struct JxfwEvaluationView: View {
     @State private var showCaptchaSheet: Bool = false
     @State private var captchaContinuation: EvalCaptchaContinuation?
     @State private var isPreparingCaptcha: Bool = false
+    @State private var lastHandledJxfwAuthTick: Int?
 
     public init(targetCourseName: String? = nil) {
         self.targetCourseName = targetCourseName
@@ -84,6 +85,16 @@ public struct JxfwEvaluationView: View {
                 }
                 .disabled(isLoading || isBatchRunning || isPreparingCaptcha)
                 .accessibilityLabel("刷新")
+            }
+        }
+        .onAppear {
+            if let lastTick = lastHandledJxfwAuthTick {
+                if router.jxfwAuthTick != lastTick {
+                    lastHandledJxfwAuthTick = router.jxfwAuthTick
+                    Task { await refresh() }
+                }
+            } else {
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
             }
         }
         .task { await refresh() }
@@ -258,7 +269,7 @@ public struct JxfwEvaluationView: View {
             },
             retryDisabled: isLoading || isBatchRunning || isPreparingCaptcha,
             secondaryTitle: error.suggestsRelogin ? "教务账号" : nil,
-            onSecondaryAction: error.suggestsRelogin ? { router.push(.jxfw) } : nil,
+            onSecondaryAction: error.suggestsRelogin ? { router.push(.jxfw(returnToCaller: true)) } : nil,
             diagnosticSource: "Jxfw.evaluation",
             diagnosticDetail: error.diagnosticDetail
         )
@@ -279,7 +290,7 @@ public struct JxfwEvaluationView: View {
         } description: {
             Text("本机没有可用的教务账号，请先在「教务系统」页登录")
         } actions: {
-            NavigationLink(value: GokeRoute.jxfw) {
+            NavigationLink(value: GokeRoute.jxfw(returnToCaller: true)) {
                 Text("登录教务")
             }
             .buttonStyle(.borderedProminent)
