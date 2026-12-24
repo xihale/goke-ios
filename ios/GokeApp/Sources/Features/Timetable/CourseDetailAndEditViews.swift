@@ -1407,12 +1407,15 @@ struct CourseEditView: View {
 /// Native iOS HIG `List(.insetGrouped)` manager for semesters and courses with `.searchable`,
 /// `NavigationLink` course navigation, swipe actions, and timetable tools.
 struct EditTimetableView: View {
+    let semesterId: String?
+
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
@@ -1447,9 +1450,30 @@ struct EditTimetableView: View {
         var primary: Course { courses[0] }
     }
 
-    init() {}
+    init(semesterId: String? = nil) {
+        self.semesterId = semesterId
+    }
 
     private var live: AppSnapshot { container.liveSnapshot }
+
+    private var targetSemester: Semester? {
+        if let semesterId {
+            return live.semesters.first(where: { $0.id == semesterId && $0.deletedAt == nil })
+        }
+        return live.currentSemester
+    }
+
+    private var isEditingNonPrimary: Bool {
+        guard let target = targetSemester else { return false }
+        return target.isReference || target.id != live.currentSemester?.id
+    }
+
+    private var courseSectionTitle: String {
+        if isEditingNonPrimary, let target = targetSemester {
+            return "\(target.name) 课程（\(groupedCurrentSemesterCourses.count) 门）"
+        }
+        return "当前学期课程（\(groupedCurrentSemesterCourses.count) 门）"
+    }
 
     private var semesters: [Semester] {
         live.semesters.sorted { lhs, rhs in
@@ -1468,9 +1492,9 @@ struct EditTimetableView: View {
     }
 
     private var currentSemesterCourses: [Course] {
-        guard let current = live.currentSemester else { return [] }
+        guard let target = targetSemester else { return [] }
         let base = live.courses
-            .filter { $0.semesterId == current.id }
+            .filter { $0.semesterId == target.id }
             .sorted { lhs, rhs in
                 if lhs.dayOfWeek != rhs.dayOfWeek { return lhs.dayOfWeek < rhs.dayOfWeek }
                 if lhs.startPeriod != rhs.startPeriod { return lhs.startPeriod < rhs.startPeriod }
@@ -1502,6 +1526,12 @@ struct EditTimetableView: View {
     var body: some View {
         Form {
             Group {
+                if isEditingNonPrimary, let target = targetSemester {
+                    Section {
+                        targetSemesterBanner(target)
+                    }
+                }
+
                 if trimmedQuery.isEmpty {
                     Section {
                         jxfwSyncCard
@@ -1517,11 +1547,11 @@ struct EditTimetableView: View {
                         }
                     }
 
-                    if trimmedQuery.isEmpty, let current = live.currentSemester {
+                    if trimmedQuery.isEmpty, let target = targetSemester {
                         Section("作息与节次") {
-                            NavigationLink(value: GokeRoute.periods(semesterId: current.id)) {
+                            NavigationLink(value: GokeRoute.periods(semesterId: target.id)) {
                                 LabeledContent {
-                                    Text("\(current.periods.count) 节")
+                                    Text("\(target.periods.count) 节")
                                         .monospacedDigit()
                                 } label: {
                                     Label("节次时间", systemImage: "clock")
@@ -1531,22 +1561,22 @@ struct EditTimetableView: View {
                     }
 
                     if !groupedCurrentSemesterCourses.isEmpty {
-                        Section("当前学期课程（\(groupedCurrentSemesterCourses.count) 门）") {
+                        Section(courseSectionTitle) {
                             ForEach(groupedCurrentSemesterCourses) { group in
                                 courseGroupRow(group)
                             }
                         }
-                    } else if trimmedQuery.isEmpty, live.currentSemester != nil {
-                        Section("当前学期课程") {
+                    } else if trimmedQuery.isEmpty, let target = targetSemester {
+                        Section(isEditingNonPrimary ? "\(target.name) 课程" : "当前学期课程") {
                             Button {
-                                router.present(.courseEdit())
+                                router.present(.courseEdit(semesterId: target.id))
                             } label: {
                                 Label("添加第一门课程", systemImage: "plus.circle")
                             }
                         }
                     }
 
-                    if trimmedQuery.isEmpty, let current = live.currentSemester {
+                    if trimmedQuery.isEmpty, let target = targetSemester {
                         Section("工具") {
                             Button {
                                 router.present(.timetableExport)
@@ -1567,7 +1597,7 @@ struct EditTimetableView: View {
                             }
 
                             Button {
-                                activeSheet = .copySemester(current)
+                                activeSheet = .copySemester(target)
                             } label: {
                                 Label("复制到下学期", systemImage: "doc.on.doc")
                             }
@@ -1607,11 +1637,21 @@ struct EditTimetableView: View {
                 Button("新建学期", systemImage: "calendar.badge.plus") {
                     activeSheet = .createSemester
                 }
-                if live.currentSemester != nil {
+                if let target = targetSemester {
                     Button("添加课程", systemImage: "plus.square") {
-                        router.present(.courseEdit())
+                        router.present(.courseEdit(semesterId: target.id))
                     }
                 }
+            }
+        }
+        .onAppear {
+            if semesterId != nil && targetSemester == nil {
+                dismiss()
+            }
+        }
+        .onChange(of: targetSemester == nil) { _, isMissing in
+            if semesterId != nil && isMissing {
+                dismiss()
             }
         }
         .task {
@@ -1694,6 +1734,24 @@ struct EditTimetableView: View {
             }
         } message: {
             Text("将同时移除该课程所有时段及关联调停课记录，可在回收站恢复。")
+        }
+    }
+
+    private func targetSemesterBanner(_ sem: Semester) -> some View {
+        HStack(spacing: GokeSpacing.sm) {
+            Text(sem.isReference ? "参考课表" : "往期课表")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(sem.isReference ? theme.accent : theme.muted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    (sem.isReference ? theme.accent : theme.muted).opacity(0.14),
+                    in: Capsule()
+                )
+            Text(sem.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
         }
     }
 
@@ -2482,9 +2540,14 @@ struct PeriodsEditView: View {
     private var targetSemester: Semester? {
         let live = container.liveSnapshot
         if let semesterId {
-            return live.semesters.first(where: { $0.id == semesterId }) ?? live.currentSemester
+            return live.semesters.first(where: { $0.id == semesterId && $0.deletedAt == nil })
         }
         return live.currentSemester
+    }
+
+    private var isEditingNonPrimary: Bool {
+        guard let sem = targetSemester else { return false }
+        return sem.isReference || sem.id != container.liveSnapshot.currentSemester?.id
     }
 
     var body: some View {
@@ -2534,7 +2597,16 @@ struct PeriodsEditView: View {
             Button("继续编辑", role: .cancel) {}
         }
         .onAppear {
+            if semesterId != nil && targetSemester == nil {
+                dismiss()
+                return
+            }
             loadInitialPeriods()
+        }
+        .onChange(of: targetSemester == nil) { _, isMissing in
+            if semesterId != nil && isMissing {
+                dismiss()
+            }
         }
     }
 
@@ -2546,6 +2618,26 @@ struct PeriodsEditView: View {
         let eveningIndices = periods.count > 9 ? Array(9..<periods.count) : []
 
         return Form {
+            if isEditingNonPrimary {
+                Section {
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text(semester.isReference ? "参考课表" : "往期课表")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(semester.isReference ? theme.accent : theme.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                (semester.isReference ? theme.accent : theme.muted).opacity(0.14),
+                                in: Capsule()
+                            )
+                        Text(semester.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
             if !overlappingPeriodPairs.isEmpty {
                 Section {
                     Label(
