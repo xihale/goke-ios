@@ -127,7 +127,7 @@ public struct JxfwImportView: View {
 
     @State private var isBusy: Bool = false
     @State private var progressMessage: String?
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
     @State private var pendingPlan: JxfwPlan?
     @State private var pendingDiffBefore: AppSnapshot?
     @State private var showDiffSheet: Bool = false
@@ -161,7 +161,7 @@ public struct JxfwImportView: View {
             if !container.jxfwClient.isSupported {
                 Section {
                     Label {
-                        Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {
@@ -190,53 +190,17 @@ public struct JxfwImportView: View {
                 .listRowBackground(theme.surface)
             }
 
-            if let errorMessage {
-                Section {
-                    VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-                        Label {
-                            Text(errorMessage)
-                                .font(.subheadline)
-                                .foregroundStyle(theme.error)
-                                .textSelection(.enabled)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(theme.error)
-                        }
-                        if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                            HStack(spacing: GokeSpacing.md) {
-                                Button("重试") {
-                                    Task { await runFetchAndPreview() }
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .disabled(isBusy || isPreparingCaptcha)
-
-                                Button {
-                                    #if canImport(UIKit)
-                                        UIPasteboard.general.string = errorMessage
-                                    #endif
-                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                                } label: {
-                                    Label("复制报错信息", systemImage: "doc.on.doc")
-                                        .font(.caption.weight(.medium))
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                            }
-                        } else {
-                            Button("重试") {
-                                Task { await runFetchAndPreview() }
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .disabled(isBusy || isPreparingCaptcha)
-                        }
-                    }
-                }
-                .listRowBackground(theme.errorContainer)
+            if let bannerError {
+                GokeErrorBannerSection(
+                    message: bannerError.message,
+                    retryTitle: "重试",
+                    onRetry: {
+                        Task { await runFetchAndPreview() }
+                    },
+                    retryDisabled: isBusy || isPreparingCaptcha,
+                    diagnosticSource: "Jxfw.import",
+                    diagnosticDetail: bannerError.diagnosticDetail
+                )
             }
 
             if isFirstRun {
@@ -276,11 +240,7 @@ public struct JxfwImportView: View {
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle("教务系统")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "教务系统")
         .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
             TextField("如 202601", text: $customTermInput)
                 .keyboardType(.numberPad)
@@ -299,6 +259,7 @@ public struct JxfwImportView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .sheet(isPresented: $showDiffSheet) {
@@ -313,6 +274,7 @@ public struct JxfwImportView: View {
                         Task { await commitPendingPlan(plan) }
                     }
                 )
+                .gokeSheet(detents: [.large])
             }
         }
         .task {
@@ -616,7 +578,7 @@ public struct JxfwImportView: View {
         guard !user.isEmpty, !pwd.isEmpty else { return }
 
         isBusy = true
-        errorMessage = nil
+        bannerError = nil
         pendingPlan = nil
         pendingDiffBefore = nil
         fetchedWeek1Monday = nil
@@ -703,7 +665,9 @@ public struct JxfwImportView: View {
 
             case .weekly:
                 guard let semester = currentSemester else {
-                    errorMessage = "单周校准需要先有学期，请改用「全量同步」自动创建学期并导入课表。"
+                    bannerError = GokeErrorMapper.mapMessage(
+                        "单周校准需要先有学期，请改用「全量同步」自动创建学期并导入课表。"
+                    )
                     return
                 }
                 progressMessage = "正在拉取第 \(selectedWeek) 周课表..."
@@ -725,7 +689,7 @@ public struct JxfwImportView: View {
             // 登录被滑块验证码拦截：重新准备一次挑战（有界重试）。
             await presentCaptchaForRetry(retryLeft: retryLeft - 1)
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "同步教务课表失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.import", error: error)
             }
@@ -744,7 +708,7 @@ public struct JxfwImportView: View {
             }
             await performFetchAndPreview(retryLeft: retryLeft)
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "准备登录验证失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.import", error: error)
             }
@@ -807,7 +771,7 @@ public struct GradesView: View {
 
     @State private var grades: [JxfwGrade] = []
     @State private var lastUpdatedMillis: Int64?
-    @State private var selectedTerm: String? = nil
+    @State private var selectedTerm: String?
     @State private var isSimulatorMode: Bool = false
     @State private var excludedCategories: Set<String> = []
     @State private var excludedKeys: Set<String> = []
@@ -829,7 +793,7 @@ public struct GradesView: View {
     @State private var isTranscriptLoading: Bool = false
     @State private var showTranscriptConfirmSheet: Bool = false
     @State private var lastFailedAction: GradesLoadAction = .refresh
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
     @State private var finishedExamsExpanded: Bool = false
 
     private var isBusy: Bool { isLoading || isTranscriptLoading }
@@ -984,17 +948,17 @@ public struct GradesView: View {
 
     public var body: some View {
         Group {
-            if grades.isEmpty && !isBusy && errorMessage == nil {
+            if grades.isEmpty && !isBusy && bannerError == nil {
                 ContentUnavailableView {
                     Label(
-                        container.jxfwClient.isSupported ? "暂无成绩" : "半开源构建未包含教务适配器",
+                        container.jxfwClient.isSupported ? "暂无成绩" : "当前版本暂不支持成绩同步",
                         systemImage: "chart.bar.doc.horizontal"
                     )
                 } description: {
                     Text(
                         container.jxfwClient.isSupported
                             ? (hasSavedCredentials ? "下拉或点击下方按钮获取最新成绩" : "登录教务后获取")
-                            : "当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包"
+                            : "当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包"
                     )
                 } actions: {
                     if container.jxfwClient.isSupported {
@@ -1015,7 +979,7 @@ public struct GradesView: View {
                     if !container.jxfwClient.isSupported {
                         Section {
                             Label {
-                                Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                                Text("当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包")
                                     .font(.subheadline)
                                     .foregroundStyle(theme.ink)
                             } icon: {
@@ -1039,56 +1003,28 @@ public struct GradesView: View {
                         .listRowBackground(theme.surface)
                     }
 
-                    if let errorMessage {
-                        Section {
-                            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                                Label {
-                                    Text(errorMessage)
-                                        .font(.subheadline)
-                                        .foregroundStyle(theme.error)
-                                        .textSelection(.enabled)
-                                } icon: {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(theme.error)
-                                }
-                                HStack(spacing: GokeSpacing.md) {
-                                    Button("重试") {
-                                        Task {
-                                            switch lastFailedAction {
-                                            case .refresh:
-                                                await refreshGrades(allowPrompt: false)
-                                            case .transcript:
-                                                await fetchGradesViaTranscript()
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-                                    .disabled(isBusy)
-
-                                    Button("重新登录") {
-                                        showLoginSheet = true
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .buttonBorderShape(.capsule)
-                                    .controlSize(.small)
-
-                                    if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                                        Button("复制报错信息") {
-                                            #if canImport(UIKit)
-                                                UIPasteboard.general.string = errorMessage
-                                            #endif
-                                            actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .buttonBorderShape(.capsule)
-                                        .controlSize(.small)
+                    if let bannerError {
+                        GokeErrorBannerSection(
+                            message: bannerError.message,
+                            retryTitle: "重试",
+                            onRetry: {
+                                Task {
+                                    switch lastFailedAction {
+                                    case .refresh:
+                                        await refreshGrades(allowPrompt: false)
+                                    case .transcript:
+                                        await fetchGradesViaTranscript()
                                     }
                                 }
-                            }
-                        }
-                        .listRowBackground(theme.errorContainer)
+                            },
+                            retryDisabled: isBusy,
+                            secondaryTitle: "重新登录",
+                            onSecondaryAction: {
+                                showLoginSheet = true
+                            },
+                            diagnosticSource: lastFailedAction == .transcript ? "Jxfw.transcript" : "Jxfw.grades",
+                            diagnosticDetail: bannerError.diagnosticDetail
+                        )
                     }
 
                     if !grades.isEmpty {
@@ -1119,11 +1055,7 @@ public struct GradesView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("成绩与绩点")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "成绩与绩点")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if container.jxfwClient.isSupported {
@@ -1176,6 +1108,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showRootCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
@@ -1673,6 +1606,7 @@ public struct GradesView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
     }
@@ -1832,6 +1766,13 @@ public struct GradesView: View {
         )
         AppSettingsStore.setGradeCheckHasBaseline(true, in: defaults)
         AppSettingsStore.setGradeCheckKnownEffectiveKeys(effectiveKeys, in: defaults)
+        ExamAutoDeferralSync.sync(
+            snapshot: container.liveSnapshot,
+            settings: container.settingsStore.settings,
+            grades: list,
+            source: .userMutation,
+            container: container.appGroup
+        )
     }
 
     private func loadSavedCredentials() async {
@@ -1909,7 +1850,7 @@ public struct GradesView: View {
         guard !isBusy else { return }
         isLoading = true
         lastFailedAction = .refresh
-        errorMessage = nil
+        bannerError = nil
         defer { isLoading = false }
 
         do {
@@ -1937,7 +1878,7 @@ public struct GradesView: View {
         guard !isBusy else { return }
         isTranscriptLoading = true
         lastFailedAction = .transcript
-        errorMessage = nil
+        bannerError = nil
         defer { isTranscriptLoading = false }
 
         do {
@@ -1985,7 +1926,7 @@ public struct GradesView: View {
     }
 
     private func handleLoadError(_ error: Error, source: String = "Jxfw.grades") {
-        errorMessage = CampusHelpers.jxfwErrorMessage(error)
+        bannerError = GokeErrorMapper.map(error, fallback: "加载成绩失败，请稍后重试")
         if CampusHelpers.isUnexpectedJxfwError(error) {
             container.recordError(source: source, error: error)
         }
@@ -2012,7 +1953,7 @@ public struct GradesView: View {
     /// 验证码通过或无需验证码后的登录 + 拉取成绩。
     private func completeLogin(user: String, resetSession: Bool, allowCaptchaRetry: Bool) async {
         isLoading = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoading = false }
 
         do {
@@ -2121,7 +2062,8 @@ public struct PhysicalTestView: View {
 
     @State private var isLoading: Bool = false
     @State private var isFetchingCaptcha: Bool = false
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
+    @State private var showCleartextConsentAlert: Bool = false
 
     public init() {}
 
@@ -2150,7 +2092,7 @@ public struct PhysicalTestView: View {
             if !container.tzcsClient.isSupported {
                 Section {
                     Label {
-                        Text("当前半开源构建未包含体测协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前版本暂不支持体测在线查询，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {
@@ -2161,53 +2103,17 @@ public struct PhysicalTestView: View {
                 .listRowBackground(theme.surface)
             }
 
-            if let errorMessage {
-                Section {
-                    VStack(alignment: .leading, spacing: GokeSpacing.xs) {
-                        Label {
-                            Text(errorMessage)
-                                .font(.subheadline)
-                                .foregroundStyle(theme.error)
-                                .textSelection(.enabled)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(theme.error)
-                        }
-                        if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                            HStack(spacing: GokeSpacing.md) {
-                                Button("重试") {
-                                    Task { await refreshUsingSessionOrPrompt() }
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .disabled(isLoading)
-
-                                Button {
-                                    #if canImport(UIKit)
-                                        UIPasteboard.general.string = errorMessage
-                                    #endif
-                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                                } label: {
-                                    Label("复制报错信息", systemImage: "doc.on.doc")
-                                        .font(.caption.weight(.medium))
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                            }
-                        } else {
-                            Button("重试") {
-                                Task { await refreshUsingSessionOrPrompt() }
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .disabled(isLoading)
-                        }
-                    }
-                }
-                .listRowBackground(theme.errorContainer)
+            if let bannerError {
+                GokeErrorBannerSection(
+                    message: bannerError.message,
+                    retryTitle: "重试",
+                    onRetry: {
+                        Task { await refreshUsingSessionOrPrompt() }
+                    },
+                    retryDisabled: isLoading,
+                    diagnosticSource: "Tzcs",
+                    diagnosticDetail: bannerError.diagnosticDetail
+                )
             }
 
             if showLoginCard || reports.isEmpty {
@@ -2236,11 +2142,7 @@ public struct PhysicalTestView: View {
                 await refreshUsingSessionOrPrompt()
             }
         }
-        .navigationTitle("体测成绩")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "体测成绩")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -2264,6 +2166,14 @@ public struct PhysicalTestView: View {
                 showLoginCard = true
                 await loadCaptcha()
             }
+        }
+        .alert("确认使用明文 HTTP 登录？", isPresented: $showCleartextConsentAlert) {
+            Button("继续登录") {
+                Task { await loginAndFetchReports(allowCleartextLogin: true) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("学校体测平台（tzcs.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输体测密码及会话 Cookie。请仅在校园网或可信网络下继续。")
         }
     }
 
@@ -2339,7 +2249,11 @@ public struct PhysicalTestView: View {
 
             Section {
                 Button {
-                    Task { await loginAndFetchReports() }
+                    if container.tzcsClient.requiresCleartextLogin {
+                        showCleartextConsentAlert = true
+                    } else {
+                        Task { await loginAndFetchReports(allowCleartextLogin: false) }
+                    }
                 } label: {
                     HStack(spacing: 8) {
                         if isLoading {
@@ -2613,22 +2527,22 @@ public struct PhysicalTestView: View {
     private func loadCaptcha(clearError: Bool = true) async {
         isFetchingCaptcha = true
         if clearError {
-            errorMessage = nil
+            bannerError = nil
         }
         defer { isFetchingCaptcha = false }
         do {
             captchaData = try await container.tzcsClient.fetchCaptchaChallenge()
             vercode = ""
         } catch {
-            if errorMessage == nil {
-                errorMessage = CampusHelpers.campusErrorMessage(error)
+            if bannerError == nil {
+                bannerError = GokeErrorMapper.map(error, fallback: "获取体测验证码失败，请稍后重试")
             }
         }
     }
 
     private func refreshUsingSessionOrPrompt() async {
         isLoading = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoading = false }
         do {
             let fetched = try await container.tzcsClient.fetchAllReports()
@@ -2638,22 +2552,27 @@ public struct PhysicalTestView: View {
             actions.showToast(message: "体测成绩已刷新")
         } catch {
             showLoginCard = true
-            errorMessage = CampusHelpers.campusErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "刷新体测成绩失败，请稍后重试")
             await loadCaptcha(clearError: false)
         }
     }
 
-    private func loginAndFetchReports() async {
+    private func loginAndFetchReports(allowCleartextLogin: Bool = false) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = vercode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty, !code.isEmpty else { return }
 
         isLoading = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoading = false }
 
         do {
-            try await container.tzcsClient.login(username: user, password: password, vercode: code)
+            try await container.tzcsClient.login(
+                username: user,
+                password: password,
+                vercode: code,
+                allowCleartextLogin: allowCleartextLogin
+            )
             try? await container.keychain.set(user, for: .jxfwAccount)
             try? await container.keychain.set(password, for: .tzcsPassword)
             let exportedCookies = await container.tzcsClient.exportCookies()
@@ -2665,7 +2584,7 @@ public struct PhysicalTestView: View {
             GokeFeedback.play(.success)
             actions.showToast(message: "已获取 \(fetched.count) 个学年体测报告")
         } catch {
-            errorMessage = CampusHelpers.campusErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "登录体测系统失败，请稍后重试")
             if let tzErr = error as? TzcsError, tzErr.kind == .captcha {
                 await loadCaptcha(clearError: false)
             }
@@ -2714,7 +2633,7 @@ public struct EmptyClassroomsView: View {
 
     @State private var isLoadingAuth: Bool = false
     @State private var isLoadingRooms: Bool = false
-    @State private var errorMessage: String?
+    @State private var bannerError: MappedGokeError?
 
     @State private var dragAnchorPeriod: Int?
     @State private var dragSelectMode: Bool = true
@@ -2820,7 +2739,7 @@ public struct EmptyClassroomsView: View {
             if !container.jwcwxClient.isSupported {
                 Section {
                     Label {
-                        Text("当前半开源构建未包含教务协议适配器，仅支持界面预览；请使用官方安装包")
+                        Text("当前版本暂不支持教务在线同步，仅支持界面预览；请使用官方安装包")
                             .font(.subheadline)
                             .foregroundStyle(theme.ink)
                     } icon: {
@@ -2831,50 +2750,20 @@ public struct EmptyClassroomsView: View {
                 .listRowBackground(theme.surface)
             }
 
-            if let errorMessage {
-                Section {
-                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                        Label {
-                            Text(errorMessage)
-                                .font(.subheadline)
-                                .foregroundStyle(theme.error)
-                                .textSelection(.enabled)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(theme.error)
-                        }
-                        HStack(spacing: GokeSpacing.md) {
-                            if isAuthenticated && !selectedBuildingCode.isEmpty {
-                                Button("重试") {
-                                    Task { await loadRoomsAndOccupancy() }
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                            }
-
-                            Button("重新登录") {
-                                showLoginSheet = true
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-
-                            if CampusHelpers.isUnexpectedBannerMessage(errorMessage) {
-                                Button("复制报错信息") {
-                                    #if canImport(UIKit)
-                                        UIPasteboard.general.string = errorMessage
-                                    #endif
-                                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                                }
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                }
-                .listRowBackground(theme.errorContainer)
+            if let bannerError {
+                let canRetry = isAuthenticated && !selectedBuildingCode.isEmpty
+                GokeErrorBannerSection(
+                    message: bannerError.message,
+                    retryTitle: "重试",
+                    onRetry: canRetry ? { Task { await loadRoomsAndOccupancy() } } : nil,
+                    retryDisabled: isLoadingRooms || isLoadingAuth,
+                    secondaryTitle: "重新登录",
+                    onSecondaryAction: {
+                        showLoginSheet = true
+                    },
+                    diagnosticSource: "Jwcwx",
+                    diagnosticDetail: bannerError.diagnosticDetail
+                )
             }
 
             if !isAuthenticated && buildings.isEmpty {
@@ -2895,11 +2784,7 @@ public struct EmptyClassroomsView: View {
                 await loadRoomsAndOccupancy()
             }
         }
-        .navigationTitle("空教室")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "空教室")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
@@ -3035,31 +2920,13 @@ public struct EmptyClassroomsView: View {
             }
 
             if !campusBuildings.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: GokeSpacing.sm) {
-                        ForEach(campusBuildings, id: \.code) { building in
-                            let isSelected = building.code == selectedBuildingCode
-                            Button {
-                                selectedBuildingCode = building.code
-                            } label: {
-                                Text(building.name)
-                                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, GokeSpacing.md)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected ? theme.accentContainer : theme.surfaceHighest,
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(isSelected ? theme.onAccentContainer : theme.ink)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 2)
+                GokeInlineFilterStrip(
+                    items: campusBuildings.map { GokeInlineFilterItem(id: $0.code, title: $0.name) },
+                    selectedID: selectedBuildingCode
+                ) { buildingCode in
+                    selectedBuildingCode = buildingCode
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
 
             DatePicker(
@@ -3106,13 +2973,15 @@ public struct EmptyClassroomsView: View {
                 ForEach(1...12, id: \.self) { p in
                     let isSelected = displaySelected.contains(p)
                     Text("\(p)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(GokeTypography.labelSmall)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(isSelected ? theme.onAccent : theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
                         .background(
                             isSelected ? theme.accent : theme.surfaceHighest,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                         )
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -3123,6 +2992,7 @@ public struct EmptyClassroomsView: View {
                     }
                 }
             }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -3304,13 +3174,15 @@ public struct EmptyClassroomsView: View {
                                             let borderColor: Color =
                                                 (hasLoadedOccupancy && isOcc) ? theme.error : theme.accent
 
-                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                            RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                                                 .fill(fillColor)
                                                 .frame(height: 8)
                                                 .overlay {
                                                     if isTargeted {
-                                                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                                            .strokeBorder(borderColor, lineWidth: 1)
+                                                        RoundedRectangle(
+                                                            cornerRadius: GokeRadius.xs, style: .continuous
+                                                        )
+                                                        .strokeBorder(borderColor, lineWidth: 1)
                                                     }
                                                 }
 
@@ -3328,7 +3200,7 @@ public struct EmptyClassroomsView: View {
                                         Spacer()
                                         Text("10–12")
                                     }
-                                    .font(.system(size: 10))
+                                    .font(GokeTypography.caption)
                                     .monospacedDigit()
                                     .foregroundStyle(theme.muted)
                                 }
@@ -3463,7 +3335,7 @@ public struct EmptyClassroomsView: View {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty else { return }
         isLoadingAuth = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoadingAuth = false }
 
         do {
@@ -3479,7 +3351,7 @@ public struct EmptyClassroomsView: View {
                 await loadRoomsAndOccupancy()
             }
         } catch {
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "登录空教室查询失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jwcwx.login", error: error)
             }
@@ -3501,7 +3373,7 @@ public struct EmptyClassroomsView: View {
 
     private func loadBuildings() async {
         isLoadingAuth = true
-        errorMessage = nil
+        bannerError = nil
         defer { isLoadingAuth = false }
         do {
             let list: [ClassroomBuilding]
@@ -3525,7 +3397,7 @@ public struct EmptyClassroomsView: View {
             if let err = error as? JxfwError, err.kind == .session {
                 isAuthenticated = false
             }
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "加载教学楼列表失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jwcwx.buildings", error: error)
             }
@@ -3537,7 +3409,7 @@ public struct EmptyClassroomsView: View {
         loadGeneration += 1
         let gen = loadGeneration
         isLoadingRooms = true
-        errorMessage = nil
+        bannerError = nil
         defer {
             if gen == loadGeneration {
                 isLoadingRooms = false
@@ -3576,7 +3448,7 @@ public struct EmptyClassroomsView: View {
             if let err = error as? JxfwError, err.kind == .session {
                 isAuthenticated = false
             }
-            errorMessage = CampusHelpers.jxfwErrorMessage(error)
+            bannerError = GokeErrorMapper.map(error, fallback: "加载空教室数据失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jwcwx.rooms", error: error)
             }

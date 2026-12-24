@@ -80,9 +80,7 @@ struct CourseDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("课程详情")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课程详情")
         .toolbar {
             if let course {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -561,11 +559,28 @@ private struct CourseExceptionSheet: View {
     @State private var newEndPeriod: Int = 2
     @State private var newRoom: String = ""
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     private var totalWeeks: Int { max(1, semester?.totalWeeks ?? 20) }
     private var periods: [PeriodTime] { semester?.periods.sorted { $0.index < $1.index } ?? GdutPeriods.default }
     private var selectableSourceWeeks: [Int] {
         course.weeks.isEmpty ? Array(1...totalWeeks) : course.weeks.sorted()
+    }
+
+    private var signature: String {
+        [
+            "\(sourceWeek)",
+            "\(exceptionType)",
+            "\(newWeek)",
+            "\(newDayOfWeek)",
+            "\(newStartPeriod)",
+            "\(newEndPeriod)",
+            newRoom.trimmingCharacters(in: .whitespacesAndNewlines),
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -629,19 +644,13 @@ private struct CourseExceptionSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle("单周调停课")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        saveException()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "单周调停课",
+                canSave: true,
+                isDirty: isDirty,
+                onCancel: { dismiss() },
+                onSave: { saveException() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -653,6 +662,7 @@ private struct CourseExceptionSheet: View {
                 newStartPeriod = course.startPeriod
                 newEndPeriod = course.endPeriod
                 newRoom = ""
+                baselineSignature = signature
             }
         }
     }
@@ -908,12 +918,16 @@ struct CourseEditView: View {
         return results
     }
 
+    private var navTitle: String {
+        existingCourse == nil ? "新建课程" : "编辑课程"
+    }
+
     var body: some View {
         if isSheet {
             NavigationStack {
                 editorForm
                     .gokeEditorToolbar(
-                        title: nil,
+                        title: navTitle,
                         canSave: canSave,
                         isDirty: isDirty,
                         onCancel: { dismiss() },
@@ -922,6 +936,7 @@ struct CourseEditView: View {
             }
         } else {
             editorForm
+                .gokeDetailScreen(title: navTitle)
                 .navigationBarBackButtonHidden(isDirty)
                 .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                     Button("放弃更改", role: .destructive) {
@@ -960,7 +975,7 @@ struct CourseEditView: View {
                     }
                 } header: {
                     Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                         .textCase(nil)
                 }
             }
@@ -1146,19 +1161,29 @@ struct CourseEditView: View {
                 }
 
                 Section {
-                    HStack(spacing: 6) {
-                        weekPresetPill(title: "全选", target: WeekSets.all(totalWeeks), slotIndex: idx)
-                        weekPresetPill(title: "1–16周", target: WeekSets.range(1, min(16, totalWeeks)), slotIndex: idx)
-                        weekPresetPill(title: "单周", target: WeekSets.odd(totalWeeks), slotIndex: idx)
-                        weekPresetPill(title: "双周", target: WeekSets.even(totalWeeks), slotIndex: idx)
-                    }
-
-                    let gridCols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-                    LazyVGrid(columns: gridCols, spacing: 6) {
-                        ForEach(1...totalWeeks, id: \.self) { w in
-                            weekCellButton(week: w, selected: currentSlot.weeks.contains(w), slotIndex: idx)
+                    WeekPresetStrip(
+                        options: [
+                            WeekPresetOption(title: "全选", weeks: WeekSets.all(totalWeeks)),
+                            WeekPresetOption(title: "1–16周", weeks: WeekSets.range(1, min(16, totalWeeks))),
+                            WeekPresetOption(title: "单周", weeks: WeekSets.odd(totalWeeks)),
+                            WeekPresetOption(title: "双周", weeks: WeekSets.even(totalWeeks)),
+                        ],
+                        selectedWeeks: currentSlot.weeks,
+                        onSelect: { next in
+                            guard slots.indices.contains(idx) else { return }
+                            slots[idx].weeks = next
                         }
-                    }
+                    )
+
+                    WeekRangeTrack(
+                        selectedWeeks: currentSlot.weeks,
+                        totalWeeks: totalWeeks,
+                        currentWeek: targetSemester.map { SemesterCalendar(semester: $0).currentWeek(today: .today()) },
+                        onChange: { next in
+                            guard slots.indices.contains(idx) else { return }
+                            slots[idx].weeks = next
+                        }
+                    )
 
                     if !currentSlot.weeks.isEmpty {
                         Button("清空", role: .destructive) {
@@ -1175,6 +1200,7 @@ struct CourseEditView: View {
                             ? "请至少选 1 周"
                             : "第 \(WeekSets.format(currentSlot.weeks)) 周 · 共 \(currentSlot.weeks.count) 周"
                     )
+                    .monospacedDigit()
                     .foregroundStyle(currentSlot.weeks.isEmpty ? theme.error : .secondary)
                 }
             }
@@ -1214,9 +1240,6 @@ struct CourseEditView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .navigationTitle(existingCourse == nil ? "新建课程" : "编辑课程")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if !isSheet {
                 if isDirty {
@@ -1265,61 +1288,6 @@ struct CourseEditView: View {
             if !Task.isCancelled {
                 isNameFocused = true
             }
-        }
-    }
-
-    @ViewBuilder
-    private func weekPresetPill(title: String, target: Set<Int>, slotIndex: Int) -> some View {
-        let isActive = slotIndex < slots.count && slots[slotIndex].weeks == target
-        if isActive {
-            Button(title) {
-                guard slotIndex < slots.count else { return }
-                slots[slotIndex].weeks = target
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        } else {
-            Button(title) {
-                guard slotIndex < slots.count else { return }
-                slots[slotIndex].weeks = target
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func weekCellButton(week: Int, selected: Bool, slotIndex: Int) -> some View {
-        let action = {
-            guard slots.indices.contains(slotIndex) else { return }
-            if selected {
-                slots[slotIndex].weeks.remove(week)
-            } else {
-                slots[slotIndex].weeks.insert(week)
-            }
-        }
-        if selected {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        } else {
-            Button(action: action) {
-                Text("\(week)")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
     }
 
@@ -1798,24 +1766,20 @@ struct EditTimetableView: View {
                 )
             }
         }
-        .navigationTitle("课表与学期")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "课表与学期")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("新建学期", systemImage: "calendar.badge.plus") {
-                        activeSheet = .createSemester
-                    }
-                    if live.currentSemester != nil {
-                        Button("添加课程", systemImage: "plus.square") {
-                            router.present(.courseEdit())
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
+            GokeAddToolbarMenu(
+                label: "添加",
+                accessibilityLabel: "新建学期或添加课程"
+            ) {
+                Button("新建学期", systemImage: "calendar.badge.plus") {
+                    activeSheet = .createSemester
                 }
-                .accessibilityLabel("新建学期或添加课程")
+                if live.currentSemester != nil {
+                    Button("添加课程", systemImage: "plus.square") {
+                        router.present(.courseEdit())
+                    }
+                }
             }
         }
         .task {
@@ -2066,7 +2030,7 @@ struct EditTimetableView: View {
                 } label: {
                     HStack(spacing: GokeSpacing.sm) {
                         Image(systemName: "circle.fill")
-                            .font(.system(size: 10))
+                            .font(GokeTypography.caption)
                             .foregroundStyle(pair.foreground)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -2135,7 +2099,7 @@ struct EditTimetableView: View {
         return NavigationLink(value: GokeRoute.courseDetail(courseId: course.id)) {
             HStack(spacing: GokeSpacing.sm) {
                 Image(systemName: "circle.fill")
-                    .font(.system(size: 10))
+                    .font(GokeTypography.caption)
                     .foregroundStyle(pair.foreground)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -2251,9 +2215,24 @@ private struct CopySemesterSheet: View {
     @State private var totalWeeks: Int = 20
     @State private var copyCourses: Bool = true
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var signature: String {
+        let day = LocalDateTime.fromDate(week1Date).date
+        return [
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(day.year)-\(day.month)-\(day.day)",
+            "\(totalWeeks)",
+            "\(copyCourses)",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -2284,18 +2263,14 @@ private struct CopySemesterSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("复制到下学期")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") { performCopy() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "复制到下学期",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: "创建",
+                onCancel: { dismiss() },
+                onSave: { performCopy() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -2303,6 +2278,7 @@ private struct CopySemesterSheet: View {
                 let suggestedMonday = source.week1Monday.addingWeeks(source.totalWeeks + 8)
                 week1Date = suggestedMonday.atStartOfDay().toDate()
                 totalWeeks = source.totalWeeks
+                baselineSignature = signature
             }
         }
     }
@@ -2372,9 +2348,10 @@ struct SemesterFormSheet: View {
     @State private var totalWeeks: Int = 20
     @State private var makeCurrent: Bool = true
     @State private var isReference: Bool = false
-    @State private var accentColorIndex: Int? = nil
-    @State private var showWeekendOverride: Bool? = nil
+    @State private var accentColorIndex: Int?
+    @State private var showWeekendOverride: Bool?
     @State private var didInit: Bool = false
+    @State private var baselineSignature: String?
 
     init(
         semester: Semester?,
@@ -2388,6 +2365,23 @@ struct SemesterFormSheet: View {
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var signature: String {
+        let day = LocalDateTime.fromDate(week1Date).date
+        return [
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "\(day.year)-\(day.month)-\(day.day)",
+            "\(totalWeeks)",
+            "\(makeCurrent)",
+            "\(isReference)",
+            accentColorIndex.map(String.init) ?? "nil",
+            showWeekendOverride.map(String.init) ?? "nil",
+        ].joined(separator: "\u{1F}")
+    }
+
+    private var isDirty: Bool {
+        didInit && baselineSignature != nil && baselineSignature != signature
     }
 
     var body: some View {
@@ -2490,7 +2484,7 @@ struct SemesterFormSheet: View {
                                             if accentColorIndex == idx {
                                                 Image(systemName: "checkmark")
                                                     .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(.white)
+                                                    .foregroundStyle(theme.onAccent)
                                             }
                                         }
                                         .frame(width: 26, height: 26)
@@ -2505,18 +2499,13 @@ struct SemesterFormSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle(semester == nil ? (isReference ? "新建参考课表" : "新建课表") : "编辑课表")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                }
-            }
+            .gokeEditorToolbar(
+                title: semester == nil ? (isReference ? "新建参考课表" : "新建课表") : "编辑课表",
+                canSave: canSave,
+                isDirty: isDirty,
+                onCancel: { dismiss() },
+                onSave: { save() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
@@ -2538,6 +2527,7 @@ struct SemesterFormSheet: View {
                     accentColorIndex = nil
                     showWeekendOverride = nil
                 }
+                baselineSignature = signature
             }
         }
     }
@@ -2679,9 +2669,7 @@ struct PeriodsEditView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("节次时间设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .gokeDetailScreen(title: "节次时间设置")
         .navigationBarBackButtonHidden(isDirty)
         .toolbar {
             if isDirty {
@@ -2783,7 +2771,6 @@ struct PeriodsEditView: View {
 
                 if periods.count > 1 {
                     Button(role: .destructive) {
-                        GokeHaptics.destructiveConfirm()
                         periods.removeLast()
                     } label: {
                         Label("删除最后一节（第 \(periods.count) 节）", systemImage: "minus.circle")
@@ -2964,7 +2951,9 @@ struct TimetableExportSheet: View {
     @State private var exportedXLSXURL: URL?
     @State private var exportedICSURL: URL?
     @State private var exportedJSONURL: URL?
-    @State private var exportError: String?
+    @State private var imageExportError: String?
+    @State private var documentExportErrors: [String] = []
+    @State private var hasCompletedInitialImageExport: Bool = false
 
     // Quick Share (`goke.xeed.ink`) state
     @State private var shareDisplayName: String = ""
@@ -2984,18 +2973,29 @@ struct TimetableExportSheet: View {
         @State private var previewImage: UIImage?
     #endif
 
-    private struct RenderKey: Equatable {
-        let mode: Mode
-        let semesterId: String?
-        let week: Int
-        let showTeacher: Bool
-        let showPeriodTimes: Bool
-        let showWeekend: Bool
-        let useDarkScheme: Bool
-        let watermark: String
-        let exportScale: CGFloat
-        let theme: GokeTheme
-        let snapshotRevision: UInt64
+    private struct DocumentExportOutput: Sendable {
+        let xlsxURL: URL?
+        let icsURL: URL?
+        let jsonURL: URL?
+        let errors: [String]
+    }
+
+    private enum PNGWriteOutcome: Sendable {
+        case success(URL)
+        case failure(String)
+    }
+
+    private var exportError: String? {
+        var errors: [String] = []
+        if let imageExportError {
+            errors.append(imageExportError)
+        }
+        errors.append(contentsOf: documentExportErrors)
+        guard !errors.isEmpty else { return nil }
+        if errors.count == 1 && imageExportError == "当前周次无法生成课表布局。" {
+            return imageExportError
+        }
+        return "部分格式生成失败（\(errors.joined(separator: "；"))）"
     }
 
     init(initialWeek: Int? = nil) {
@@ -3027,9 +3027,9 @@ struct TimetableExportSheet: View {
         )
     }
 
-    private var renderKey: RenderKey {
-        RenderKey(
-            mode: mode,
+    private var imageExportKey: TimetableImageExportKey<GokeTheme> {
+        TimetableImageExportKey(
+            isLocalExport: mode == .localExport,
             semesterId: semester?.id,
             week: selectedWeek,
             showTeacher: showTeacher,
@@ -3037,8 +3037,19 @@ struct TimetableExportSheet: View {
             showWeekend: showWeekend,
             useDarkScheme: useDarkScheme,
             watermark: watermark,
-            exportScale: effectiveExportScale,
+            exportScale: Double(effectiveExportScale),
             theme: theme,
+            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+            snapshotRevision: container.snapshotRevision
+        )
+    }
+
+    private var documentExportKey: TimetableDocumentExportKey {
+        TimetableDocumentExportKey(
+            isLocalExport: mode == .localExport,
+            semesterId: semester?.id,
+            showTeacher: showTeacher,
+            shareDisplayName: shareDisplayName,
             snapshotRevision: container.snapshotRevision
         )
     }
@@ -3111,10 +3122,21 @@ struct TimetableExportSheet: View {
                     await refreshShareStatus()
                 }
             }
-            .task(id: renderKey) {
-                if mode == .localExport {
-                    regenerateOutputs()
+            .task(id: imageExportKey) {
+                guard mode == .localExport else { return }
+                if hasCompletedInitialImageExport {
+                    do {
+                        try await Task.sleep(for: .milliseconds(200))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
                 }
+                await regenerateImageOutput()
+            }
+            .task(id: documentExportKey) {
+                guard mode == .localExport else { return }
+                await regenerateDocumentOutputs()
             }
             .confirmationDialog(
                 "撤销在线分享链接？",
@@ -3575,101 +3597,183 @@ struct TimetableExportSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func regenerateOutputs() {
-        guard let sem = semester else { return }
-        exportError = nil
-        var exportErrors: [String] = []
-        let live = container.liveSnapshot
+    private func regenerateImageOutput() async {
+        guard !Task.isCancelled, let sem = semester else { return }
 
-        guard
-            let layout = TimetableLayout.buildWeek(
+        let live = container.liveSnapshot
+        let week = selectedWeek
+        let defaultBlockMinutes = settingsStore.settings.defaultBlockMinutes
+        let opts = exportOptions
+        let currentTheme = theme
+        let currentPerformance = performance
+
+        let layoutTask = Task.detached(priority: .userInitiated) { () -> TimetableWeekLayout? in
+            guard !Task.isCancelled else { return nil }
+            return TimetableLayout.buildWeek(
                 snapshot: live,
                 semester: sem,
-                week: selectedWeek,
-                defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                week: week,
+                defaultBlockMinutes: defaultBlockMinutes,
                 includeTimedEvents: true
             )
-        else {
-            exportError = "当前周次无法生成课表布局。"
+        }
+        let layout = await withTaskCancellationHandler {
+            await layoutTask.value
+        } onCancel: {
+            layoutTask.cancel()
+        }
+
+        guard !Task.isCancelled else { return }
+        guard let layout else {
+            #if canImport(UIKit)
+                previewImage = nil
+            #endif
+            exportedPNGURL = nil
+            imageExportError = "当前周次无法生成课表布局。"
+            hasCompletedInitialImageExport = true
             return
         }
 
-        let opts = exportOptions
         #if canImport(UIKit)
-            previewImage = TimetableImageExporter.renderUIImage(
+            let renderedImage = TimetableImageExporter.renderUIImage(
                 layout: layout,
                 semesterName: sem.name,
-                theme: theme,
-                options: opts
+                theme: currentTheme,
+                options: opts,
+                performance: currentPerformance
             )
-        #endif
+            guard !Task.isCancelled else { return }
+            previewImage = renderedImage
 
-        let safeName = sem.name
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: " ", with: "_")
+            guard let renderedImage else {
+                exportedPNGURL = nil
+                imageExportError = "PNG：\(TimetableExportError.renderingFailed.localizedDescription)"
+                hasCompletedInitialImageExport = true
+                return
+            }
 
-        do {
-            exportedPNGURL = try TimetableImageExporter.exportToTemporaryPNGFile(
-                layout: layout,
-                semesterName: sem.name,
-                theme: theme,
-                options: opts
-            )
-        } catch {
+            let semesterName = sem.name
+            let renderedWeek = layout.week
+            let pngTask = Task.detached(priority: .userInitiated) { () -> PNGWriteOutcome? in
+                guard !Task.isCancelled else { return nil }
+                do {
+                    let url = try TimetableImageExporter.writeTemporaryPNGFile(
+                        from: renderedImage,
+                        semesterName: semesterName,
+                        week: renderedWeek
+                    )
+                    return .success(url)
+                } catch {
+                    return .failure(error.localizedDescription)
+                }
+            }
+            let pngOutcome = await withTaskCancellationHandler {
+                await pngTask.value
+            } onCancel: {
+                pngTask.cancel()
+            }
+
+            guard !Task.isCancelled, let pngOutcome else { return }
+            switch pngOutcome {
+            case .success(let url):
+                exportedPNGURL = url
+                imageExportError = nil
+            case .failure(let message):
+                exportedPNGURL = nil
+                imageExportError = "PNG：\(message)"
+            }
+            hasCompletedInitialImageExport = true
+        #else
             exportedPNGURL = nil
-            exportErrors.append("PNG：\(error.localizedDescription)")
-        }
+            imageExportError = "PNG：\(TimetableExportError.renderingFailed.localizedDescription)"
+            hasCompletedInitialImageExport = true
+        #endif
+    }
 
-        do {
-            let xlsxData = try TimetableXlsxExporter.write(
-                snapshot: live,
-                includeTeacher: showTeacher
-            )
-            let xlsxURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Goke_\(safeName).xlsx")
-            try xlsxData.write(to: xlsxURL, options: .atomic)
-            exportedXLSXURL = xlsxURL
-        } catch {
-            exportedXLSXURL = nil
-            exportErrors.append("Excel：\(error.localizedDescription)")
-        }
+    private func regenerateDocumentOutputs() async {
+        guard !Task.isCancelled, let sem = semester else { return }
 
-        if let icsString = ICSCodec.writeTimetable(snapshot: live),
-            let data = icsString.data(using: .utf8)
-        {
-            let icsURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Goke_\(safeName)_timetable.ics")
+        let live = container.liveSnapshot
+        let includeTeacher = showTeacher
+        let displayName = shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let docsTask = Task.detached(priority: .userInitiated) { () -> DocumentExportOutput? in
+            guard !Task.isCancelled else { return nil }
+
+            let tempDir = FileManager.default.temporaryDirectory
+            let safeName = sem.name
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: " ", with: "_")
+
+            var xlsxURL: URL?
+            var icsURL: URL?
+            var jsonURL: URL?
+            var errors: [String] = []
+
             do {
-                try data.write(to: icsURL, options: .atomic)
-                exportedICSURL = icsURL
+                let xlsxData = try TimetableXlsxExporter.write(
+                    snapshot: live,
+                    includeTeacher: includeTeacher
+                )
+                guard !Task.isCancelled else { return nil }
+                let targetURL = tempDir.appendingPathComponent("Goke_\(safeName).xlsx")
+                try xlsxData.write(to: targetURL, options: .atomic)
+                xlsxURL = targetURL
             } catch {
-                exportedICSURL = nil
-                exportErrors.append("ICS：\(error.localizedDescription)")
+                errors.append("Excel：\(error.localizedDescription)")
             }
-        } else {
-            exportedICSURL = nil
-        }
 
-        do {
-            let payload = try SharedTimetable.fromSnapshot(
-                live,
-                displayName: shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
-                expiresAt: ShareExpiry.maxMillis(sem)
+            guard !Task.isCancelled else { return nil }
+            if let icsString = ICSCodec.writeTimetable(snapshot: live),
+                let data = icsString.data(using: .utf8)
+            {
+                guard !Task.isCancelled else { return nil }
+                let targetURL = tempDir.appendingPathComponent("Goke_\(safeName)_timetable.ics")
+                do {
+                    try data.write(to: targetURL, options: .atomic)
+                    icsURL = targetURL
+                } catch {
+                    errors.append("ICS：\(error.localizedDescription)")
+                }
+            }
+
+            guard !Task.isCancelled else { return nil }
+            do {
+                let payload = try SharedTimetable.fromSnapshot(
+                    live,
+                    displayName: displayName,
+                    expiresAt: ShareExpiry.maxMillis(sem)
+                )
+                let jsonString = try SharedTimetable.toJSON(payload)
+                if let data = jsonString.data(using: .utf8) {
+                    guard !Task.isCancelled else { return nil }
+                    let targetURL = tempDir.appendingPathComponent("Goke_\(safeName)_timetable.json")
+                    try data.write(to: targetURL, options: .atomic)
+                    jsonURL = targetURL
+                }
+            } catch {
+                errors.append("JSON：\(error.localizedDescription)")
+            }
+
+            guard !Task.isCancelled else { return nil }
+            return DocumentExportOutput(
+                xlsxURL: xlsxURL,
+                icsURL: icsURL,
+                jsonURL: jsonURL,
+                errors: errors
             )
-            let jsonString = try SharedTimetable.toJSON(payload)
-            if let data = jsonString.data(using: .utf8) {
-                let jsonURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("Goke_\(safeName)_timetable.json")
-                try data.write(to: jsonURL, options: .atomic)
-                exportedJSONURL = jsonURL
-            }
-        } catch {
-            exportedJSONURL = nil
-            exportErrors.append("JSON：\(error.localizedDescription)")
         }
 
-        if !exportErrors.isEmpty {
-            exportError = "部分格式生成失败（\(exportErrors.joined(separator: "；"))）"
+        let output = await withTaskCancellationHandler {
+            await docsTask.value
+        } onCancel: {
+            docsTask.cancel()
         }
+
+        guard !Task.isCancelled, let output else { return }
+        exportedXLSXURL = output.xlsxURL
+        exportedICSURL = output.icsURL
+        exportedJSONURL = output.jsonURL
+        documentExportErrors = output.errors
     }
 }

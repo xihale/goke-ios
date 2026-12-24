@@ -417,7 +417,7 @@ actor ReminderScheduler {
         var candidates: [PlannedReminder] = []
 
         // 1. Course & Exam-Course reminders (multi-offset)
-        if (settings.remindCourse || settings.remindExam), let sem = live.currentSemester {
+        if settings.remindCourse || settings.remindExam, let sem = live.currentSemester {
             let occurrences = CourseExpander.occurrences(
                 semester: sem,
                 courses: live.courses,
@@ -559,6 +559,7 @@ actor ReminderScheduler {
         if settings.remindTask || settings.remindExam || settings.remindEvent {
             let sem = live.currentSemester
             let horizonCutoff = endDate.atTime(.endOfDay)
+            var courseIndex: CourseOccurrenceIndex?
             for task in TaskLogic.topLevel(live.tasks) where !task.done && !task.dropped {
                 let isExam = task.isExam
                 let isShow = task.isShow
@@ -582,13 +583,24 @@ actor ReminderScheduler {
                 let leads = rawLeads.isEmpty ? defaultLeads : rawLeads
                 guard !leads.isEmpty else { continue }
 
-                let effDue = TaskLogic.effectiveDue(
-                    task: task,
-                    semester: sem,
-                    courses: live.courses,
-                    exceptions: live.exceptions,
-                    now: now
-                )
+                let effDue: LocalDateTime?
+                if task.dueBeforeNextClass, task.courseId != nil, let sem {
+                    let idx: CourseOccurrenceIndex
+                    if let existing = courseIndex {
+                        idx = existing
+                    } else {
+                        let built = CourseOccurrenceIndex(
+                            semester: sem,
+                            courses: live.courses,
+                            exceptions: live.exceptions
+                        )
+                        courseIndex = built
+                        idx = built
+                    }
+                    effDue = TaskLogic.effectiveDue(task: task, index: idx, now: now)
+                } else {
+                    effDue = task.due
+                }
                 let showLocPart: String = {
                     let loc = task.extra["location"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     return loc.isEmpty ? "" : " · \(loc)"
@@ -606,7 +618,7 @@ actor ReminderScheduler {
                     // Show tasks anchor all reminders to show start (`blockStart`); skip redundant `due` (+2h) reminders.
                     if !(isShow && task.blockStart != nil),
                         let due = effDue,
-                        (task.dueHasTime || task.dueBeforeNextClass)
+                        task.dueHasTime || task.dueBeforeNextClass
                     {
                         let fireAt = due.addingMinutes(-lead)
                         if fireAt > now && fireAt <= horizonCutoff {

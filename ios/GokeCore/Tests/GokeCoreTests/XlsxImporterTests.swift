@@ -522,4 +522,81 @@ struct XlsxImporterTests {
         )
         #expect(String(decoding: exact, as: UTF8.self) == "Hello, Goke XLSX!")
     }
+
+    @Test("XlsxReader.parseRef enforces coordinate bounds and prevents integer overflow")
+    func parseRefBoundsAndOverflowGuard() {
+        #expect(XlsxReader.parseRef("B12") == XlsxCellCoord(row: 12, col: 2))
+        #expect(XlsxReader.parseRef("AA3") == XlsxCellCoord(row: 3, col: 27))
+        #expect(
+            XlsxReader.parseRef("IV2000")
+                == XlsxCellCoord(row: XlsxReader.maxRow, col: XlsxReader.maxCol))
+
+        #expect(XlsxReader.parseRef("XFD1048576") == nil)
+        #expect(XlsxReader.parseRef("A20000000") == nil)
+        #expect(XlsxReader.parseRef("A9999999999") == nil)
+        #expect(XlsxReader.parseRef("AAAAAAAAAAAAAA1") == nil)
+        #expect(XlsxReader.parseRef("A0") == nil)
+        #expect(XlsxReader.parseRef("IW1") == nil)
+        #expect(XlsxReader.parseRef("A2001") == nil)
+    }
+
+    @Test("XlsxReader and TimetableXlsxImporter safely ignore extreme coordinates and merges")
+    func ignoresExtremeCoordinatesAndMerges() throws {
+        let wbXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+            </workbook>
+            """
+        let relsXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+            </Relationships>
+            """
+        let sheetXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+            <sheetData>
+            <row r="1">
+            <c r="B1" t="inlineStr"><is><t>周一</t></is></c>
+            <c r="C1" t="inlineStr"><is><t>周二</t></is></c>
+            <c r="D1" t="inlineStr"><is><t>周三</t></is></c>
+            <c r="E1" t="inlineStr"><is><t>周四</t></is></c>
+            <c r="F1" t="inlineStr"><is><t>周五</t></is></c>
+            </row>
+            <row r="2">
+            <c r="A20000000" t="inlineStr"><is><t>canary</t></is></c>
+            <c r="XFD1048576" t="inlineStr"><is><t>canary</t></is></c>
+            <c r="A9999999999" t="inlineStr"><is><t>canary</t></is></c>
+            <c r="AAAAAAAAAAAAAA1" t="inlineStr"><is><t>canary</t></is></c>
+            </row>
+            </sheetData>
+            <mergeCells count="3">
+            <mergeCell ref="A1:XFD1048576"/>
+            <mergeCell ref="B3:A2"/>
+            <mergeCell ref="B2:B3"/>
+            </mergeCells>
+            </worksheet>
+            """
+        let zip = Self.makeStoreZip(entries: [
+            (name: "xl/workbook.xml", data: Data(wbXml.utf8)),
+            (name: "xl/_rels/workbook.xml.rels", data: Data(relsXml.utf8)),
+            (name: "xl/worksheets/sheet1.xml", data: Data(sheetXml.utf8)),
+        ])
+
+        let read = XlsxReader.read(data: zip)
+        #expect(read.error == nil)
+        let sheets = try #require(read.value)
+        let sheet = try #require(sheets.first)
+        #expect(sheet.cells.count == 5)
+        #expect(sheet.merges == [XlsxCellRange(r1: 2, c1: 2, r2: 3, c2: 2)])
+
+        let imported = TimetableXlsxImporter.import(data: zip, semester: Self.makeSemester(), now: 0)
+        #expect(imported.value == nil)
+        #expect(imported.error == "no_courses")
+
+        #expect(ShiftScheduleImporter.looksLikeShiftXlsx(zip) == false)
+        #expect(ShiftScheduleImporter.parseXlsx(data: zip, semester: Self.makeSemester()) == nil)
+    }
 }

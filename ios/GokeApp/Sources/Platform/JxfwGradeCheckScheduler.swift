@@ -46,6 +46,38 @@ public actor JxfwGradeCheckScheduler {
         self.errorLog = errorLog
     }
 
+    /// Returns whether automatic post-exam grade check has active demand
+    /// (enabled, supported, credentials saved, and at least one pending post-exam course).
+    public func hasEligiblePendingExams(
+        snapshot: AppSnapshot,
+        settings: AppSettings,
+        jxfwClient: any JxfwAdapterClient,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) async -> Bool {
+        guard settings.autoGradeCheckEnabled else { return false }
+        guard jxfwClient.isSupported else { return false }
+
+        let rawAccount =
+            ((try? await keychain.get(.jxfwAccount)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawPassword = ((try? await keychain.get(.jxfwPassword)) ?? nil) ?? ""
+        guard !rawAccount.isEmpty, !rawPassword.isEmpty else {
+            return false
+        }
+
+        let cachedGrades = loadCachedGrades(from: appGroup.userDefaults)
+        let localNow = LocalDateTime.fromDate(now, in: timeZone)
+        let pending = JxfwGradeCheck.pendingExamsForGradeCheck(
+            snapshot: snapshot,
+            now: localNow,
+            grades: cachedGrades,
+            manualDeferredKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
+        )
+        return !pending.isEmpty
+    }
+
     /// Runs an eligible post-exam grade check if due, returning the structured outcome.
     @discardableResult
     public func checkIfDue(
@@ -66,6 +98,10 @@ public actor JxfwGradeCheckScheduler {
         let lastCheckAt = AppSettingsStore.gradeCheckLastCheckAtMillis(in: defaults)
         let latestTouchMillis = max(lastGradesUpdatedAt ?? 0, lastCheckAt ?? 0)
         if !force, latestTouchMillis > 0, (nowMillis - latestTouchMillis) < Self.minCheckIntervalMillis {
+            return .skippedThrottled
+        }
+        let failureRetryAfter = AppSettingsStore.gradeCheckFailureRetryAfterMillis(in: defaults)
+        if JxfwGradeCheck.isInFailureBackoff(nowMillis: nowMillis, retryAfterMillis: failureRetryAfter, force: force) {
             return .skippedThrottled
         }
 
@@ -107,6 +143,13 @@ public actor JxfwGradeCheckScheduler {
 
             let merged = JxfwParse.carryOverHidden(fresh: fetched, existing: cachedGrades)
             persistGradesCache(merged, atMillis: nowMillis, in: defaults)
+            ExamAutoDeferralSync.sync(
+                snapshot: snapshot,
+                settings: settings,
+                grades: merged,
+                source: .background,
+                container: appGroup
+            )
 
             let hadBaseline =
                 (lastGradesUpdatedAt != nil)
@@ -129,6 +172,7 @@ public actor JxfwGradeCheckScheduler {
             AppSettingsStore.setGradeCheckLastCheckAtMillis(nowMillis, in: defaults)
             AppSettingsStore.setGradeCheckHasBaseline(true, in: defaults)
             AppSettingsStore.setGradeCheckKnownEffectiveKeys(allEffectiveKeys, in: defaults)
+            AppSettingsStore.clearGradeCheckFailureBackoff(in: defaults)
 
             await MainActor.run {
                 NotificationCenter.default.post(name: .gokeCampusGradesCacheDidChange, object: nil)
@@ -144,17 +188,30 @@ public actor JxfwGradeCheckScheduler {
             switch err.kind {
             case .captcha, .sms, .blocked, .credentials, .session, .unsupported:
                 AppSettingsStore.setGradeCheckLastCheckAtMillis(nowMillis, in: defaults)
+                AppSettingsStore.clearGradeCheckFailureBackoff(in: defaults)
             case .network, .protocolError, .other:
+                recordFailureBackoff(nowMillis: nowMillis, in: defaults)
                 await errorLog.record(source: "JxfwGradeCheckScheduler.checkIfDue", error: err)
             }
             return .failed
         } catch {
+            recordFailureBackoff(nowMillis: nowMillis, in: defaults)
             await errorLog.record(source: "JxfwGradeCheckScheduler.checkIfDue", error: error)
             return .failed
         }
     }
 
     // MARK: - Persistence & Notifications
+
+    private func recordFailureBackoff(nowMillis: Int64, in defaults: UserDefaults) {
+        let nextFailures = AppSettingsStore.gradeCheckConsecutiveFailures(in: defaults) + 1
+        let retryAfterMillis = JxfwGradeCheck.nextFailureRetryAtMillis(
+            nowMillis: nowMillis,
+            consecutiveFailures: nextFailures
+        )
+        AppSettingsStore.setGradeCheckConsecutiveFailures(nextFailures, in: defaults)
+        AppSettingsStore.setGradeCheckFailureRetryAfterMillis(retryAfterMillis, in: defaults)
+    }
 
     private func loadCachedGrades(from defaults: UserDefaults) -> [JxfwGrade] {
         guard let data = defaults.data(forKey: CampusStorageKeys.gradesCache),

@@ -505,7 +505,7 @@ public struct EventEditView: View {
                                 )
                             if selected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(GokeTypography.caption.weight(.bold))
                                     .foregroundStyle(pair.foreground)
                             }
                         }

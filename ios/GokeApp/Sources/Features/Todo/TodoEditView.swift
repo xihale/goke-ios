@@ -540,7 +540,6 @@ struct TodoEditView: View {
             NavigationStack {
                 editorContent
             }
-            .gokeSheet()
         } else {
             editorContent
                 .gokeHidesTabBar()
@@ -802,6 +801,7 @@ struct TodoEditView: View {
                     }
                 )
             )
+            .gokeSheet(detents: [.medium, .large])
         }
         .sheet(isPresented: $showCustomRepeatSheet) {
             TodoCustomRepeatSheet(
@@ -816,6 +816,7 @@ struct TodoEditView: View {
                     }
                 }
             )
+            .gokeSheet(detents: [.medium, .large])
         }
         .onAppear {
             loadInitialStateIfNeeded()
@@ -880,7 +881,7 @@ struct TodoEditView: View {
                                 ? theme.accent
                                 : (theme.priorityColor(priority) ?? theme.muted)
                             Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 22, weight: .medium))
+                                .font(GokeTypography.title.weight(.medium))
                                 .foregroundStyle(ringColor)
                                 .padding(.top, 2)
                         }
@@ -1636,7 +1637,7 @@ struct TodoEditView: View {
                         }
                     } label: {
                         Image(systemName: sub.done ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20, weight: .medium))
+                            .font(GokeTypography.titleLarge.weight(.medium))
                             .foregroundStyle(sub.done ? theme.accent : Color.secondary)
                     }
                     .buttonStyle(.plain)
@@ -2492,23 +2493,32 @@ struct MorningTidySheet: View {
 
     init() {}
 
-    private func overdueTasks(live: AppSnapshot, now: LocalDateTime) -> [GokeTask] {
-        let sections = TaskLogic.timeline(live.tasks, now: now) { task in
-            TaskLogic.effectiveDue(
-                task: task,
-                semester: live.currentSemester,
-                courses: live.courses,
-                exceptions: live.exceptions,
-                now: now
-            )
+    private func overdueSnapshot(
+        live: AppSnapshot,
+        now: LocalDateTime
+    ) -> (tasks: [GokeTask], effectiveDueByTaskId: [String: LocalDateTime]) {
+        let topLevelTasks = TaskLogic.topLevel(live.tasks)
+        let courseIndex = live.currentSemester.map {
+            CourseOccurrenceIndex(semester: $0, courses: live.courses, exceptions: live.exceptions)
         }
-        return sections.first(where: { $0.bucket == .OVERDUE })?.tasks ?? []
+        var effectiveDueByTaskId: [String: LocalDateTime] = [:]
+        effectiveDueByTaskId.reserveCapacity(topLevelTasks.count)
+        for task in topLevelTasks {
+            if let due = TaskLogic.effectiveDue(task: task, index: courseIndex, now: now) {
+                effectiveDueByTaskId[task.id] = due
+            }
+        }
+        let sections = TaskLogic.timeline(live.tasks, now: now) { effectiveDueByTaskId[$0.id] }
+        let overdue = sections.first(where: { $0.bucket == .OVERDUE })?.tasks ?? []
+        return (overdue, effectiveDueByTaskId)
     }
 
     var body: some View {
         let now = LocalDateTime.now()
         let live = container.liveSnapshot
-        let overdue = overdueTasks(live: live, now: now)
+        let overdueData = overdueSnapshot(live: live, now: now)
+        let overdue = overdueData.tasks
+        let effectiveDueByTaskId = overdueData.effectiveDueByTaskId
 
         NavigationStack {
             Group {
@@ -2544,7 +2554,7 @@ struct MorningTidySheet: View {
 
                         Section {
                             ForEach(overdue, id: \.id) { task in
-                                tidyTaskRow(task, live: live, now: now)
+                                tidyTaskRow(task, effDue: effectiveDueByTaskId[task.id], now: now)
                             }
                         }
                     }
@@ -2579,14 +2589,7 @@ struct MorningTidySheet: View {
         .gokeSheet(detents: [.medium, .large])
     }
 
-    private func tidyTaskRow(_ task: GokeTask, live: AppSnapshot, now: LocalDateTime) -> some View {
-        let effDue = TaskLogic.effectiveDue(
-            task: task,
-            semester: live.currentSemester,
-            courses: live.courses,
-            exceptions: live.exceptions,
-            now: now
-        )
+    private func tidyTaskRow(_ task: GokeTask, effDue: LocalDateTime?, now: LocalDateTime) -> some View {
         let disabled = handledIds.contains(task.id)
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -2612,7 +2615,7 @@ struct MorningTidySheet: View {
                         )
                         .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -2967,7 +2970,6 @@ struct RescheduleTaskSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     private func presetRow(
@@ -3175,7 +3177,6 @@ private struct TodoMultiRemindSheet: View {
             }
         }
         .tint(theme.accent)
-        .gokeSheet(detents: [.medium, .large])
     }
 }
 
@@ -3236,7 +3237,9 @@ private struct TodoCustomRepeatSheet: View {
                                         .frame(maxWidth: .infinity, minHeight: 36)
                                         .background(selected ? theme.accent : Color(.secondarySystemFill))
                                         .foregroundStyle(selected ? theme.onAccent : .primary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .clipShape(
+                                            RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                                        )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -3306,6 +3309,5 @@ private struct TodoCustomRepeatSheet: View {
             }
         }
         .tint(theme.accent)
-        .gokeSheet(detents: [.medium, .large])
     }
 }

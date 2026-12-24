@@ -50,10 +50,9 @@ struct HotWaterWidgetProvider: TimelineProvider, Sendable {
     func getTimeline(in context: Context, completion: @escaping (Timeline<HotWaterWidgetEntry>) -> Void) {
         let now = Date()
         let entry = loadLiveEntry(now: now)
-        // Main app explicitly reloads timelines whenever balance/valve state updates;
-        // use a conservative 2-hour fallback to preserve WidgetKit's daily budget.
-        let nextRefresh = now.addingTimeInterval(2 * 3600)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        // HotWaterWidget renders only static persisted fields (balance, dorm, valve state, theme);
+        // main app and background arrears refresh trigger explicit reloads on state or appearance changes.
+        completion(Timeline(entries: [entry], policy: .never))
     }
 
     private func loadLiveEntry(now: Date) -> HotWaterWidgetEntry {

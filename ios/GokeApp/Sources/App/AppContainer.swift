@@ -534,6 +534,12 @@ public final class AppContainer {
                 })
             Task.detached(priority: .utility) {
                 await repo.flushLaunchCacheNow()
+                ExamAutoDeferralSync.sync(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
+                )
                 _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
                     snapshot: currentLiveSnapshot,
                     settings: currentSettings,
@@ -556,6 +562,12 @@ public final class AppContainer {
         #else
             Task.detached(priority: .utility) {
                 await repo.flushLaunchCacheNow()
+                ExamAutoDeferralSync.sync(
+                    snapshot: currentLiveSnapshot,
+                    settings: currentSettings,
+                    source: .background,
+                    container: group
+                )
                 _ = try? WidgetReloadCoordinator.shared.syncIfChanged(
                     snapshot: currentLiveSnapshot,
                     settings: currentSettings,
@@ -722,10 +734,16 @@ public final class AppContainer {
         }
     }
 
-    /// Refreshes reminders, widgets, and Live Activity immediately after the user changes `AppSettings`.
+    /// Refreshes reminders, widgets, Live Activity, and background refresh schedule after `AppSettings` changes.
     func notifySettingsChanged() {
         guard isHydrated else { return }
         actions.refreshSideEffects(snapshot: liveSnapshot, triggerSync: false, debounce: .zero)
+        let snapshotForSchedule = liveSnapshot
+        let currentSettings = settingsStore.settings
+        let orchestrator = backgroundOrchestrator
+        Task {
+            await orchestrator.scheduleNextRefresh(snapshot: snapshotForSchedule, settings: currentSettings)
+        }
     }
 
     /// Syncs persisted Hot Water binding/balance state into `AppGroupContainer` (`hotwater-widget.json`

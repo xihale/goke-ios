@@ -270,4 +270,102 @@ struct JxfwGradeCheckTests {
         #expect(!afterDefer.upcoming.contains { $0.key == "event:ev-1" })
         #expect(afterDefer.deferred.contains { $0.key == "event:ev-1" && $0.deferredManual })
     }
+
+    @Test("Failure backoff scales exponentially for retryable errors, caps at 6h, and allows force bypass")
+    func failureBackoffExponentialAndForceBypass() {
+        // Retryable kinds vs interactive/terminal kinds
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.network))
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.protocolError))
+        #expect(JxfwGradeCheck.isRetryableFailureKind(.other))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.captcha))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.sms))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.blocked))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.credentials))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.session))
+        #expect(!JxfwGradeCheck.isRetryableFailureKind(.unsupported))
+
+        let minute: Int64 = 60 * 1000
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 0) == 0)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 1) == 15 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 2) == 30 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 3) == 60 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 4) == 120 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 5) == 240 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 6) == 360 * minute)
+        #expect(JxfwGradeCheck.failureBackoffMillis(consecutiveFailures: 100) == 360 * minute)
+
+        let t0: Int64 = 1_797_350_400_000
+        let retryAfter = JxfwGradeCheck.nextFailureRetryAtMillis(nowMillis: t0, consecutiveFailures: 1)
+        #expect(retryAfter == t0 + 15 * minute)
+
+        // Throttled while before retryAfter
+        #expect(JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: retryAfter))
+        #expect(JxfwGradeCheck.isInFailureBackoff(nowMillis: retryAfter - 1, retryAfterMillis: retryAfter))
+
+        // Manual / forced checks bypass failure backoff
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: retryAfter, force: true))
+
+        // Unthrottled at/after expiry or when cleared (nil)
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: retryAfter, retryAfterMillis: retryAfter))
+        #expect(!JxfwGradeCheck.isInFailureBackoff(nowMillis: t0 + 1, retryAfterMillis: nil))
+    }
+
+    @Test("ExamSchedule excludes reference semesters from semestersWithExams and global exam collection")
+    func referenceSemesterExamsAreExcludedFromExamSchedule() {
+        let primarySem = Semester(
+            id: "sem-primary",
+            name: "2026-2027 第一学期",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: true,
+            isReference: false,
+            updatedAt: 1
+        )
+        let refSem = Semester(
+            id: "sem-ref",
+            name: "好友参考课表",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: false,
+            isReference: true,
+            updatedAt: 1
+        )
+        let primaryExam = Course(
+            id: "exam-primary",
+            semesterId: primarySem.id,
+            name: "期末考试：高等数学",
+            room: "教1-101",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let refExam = Course(
+            id: "exam-ref",
+            semesterId: refSem.id,
+            name: "期末考试：好友的考试",
+            room: "教2-202",
+            dayOfWeek: 2,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [18],
+            updatedAt: 1,
+            kind: .EXAM
+        )
+        let snap = AppSnapshot(
+            semesters: [primarySem, refSem],
+            courses: [primaryExam, refExam]
+        )
+
+        let examSemesters = ExamSchedule.semestersWithExams(snapshot: snap)
+        #expect(examSemesters.map(\.id) == [primarySem.id])
+
+        let now = LocalDateTime(date: LocalDate(year: 2026, month: 12, day: 20), time: LocalTime(hour: 10, minute: 0))
+        let schedule = ExamSchedule.build(snapshot: snap, now: now)
+        let allKeys = (schedule.upcoming + schedule.finished + schedule.deferred).map(\.key)
+        #expect(allKeys.contains("course:\(primaryExam.id):18"))
+        #expect(!allKeys.contains("course:\(refExam.id):18"))
+    }
 }

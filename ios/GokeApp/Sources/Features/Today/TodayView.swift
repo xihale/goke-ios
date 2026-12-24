@@ -1,3 +1,4 @@
+import Foundation
 import GokeCore
 import GokeShared
 import SwiftUI
@@ -45,7 +46,7 @@ struct GokeAgendaRow: View {
     let listColors: [String: Int]
     let onOpenCourse: (String) -> Void
     let onOpenEvent: (String) -> Void
-    var onEditEvent: ((String) -> Void)? = nil
+    var onEditEvent: ((String) -> Void)?
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
 
@@ -221,7 +222,7 @@ struct GokeAgendaRowShell: View {
     let time: String
     let endTime: String?
     let barColor: Color
-    var progressPair: CourseColorPair? = nil
+    var progressPair: CourseColorPair?
     let title: String
     let subtitle: String
     let phase: TimePhase
@@ -299,8 +300,8 @@ struct GokeAgendaRowShell: View {
 struct GokeTaskRow: View {
     let task: GokeTask
     let subtitle: String?
-    var subtitleColor: Color? = nil
-    var listColor: Color? = nil
+    var subtitleColor: Color?
+    var listColor: Color?
     let onToggle: () -> Void
     let onOpen: () -> Void
 
@@ -340,7 +341,7 @@ struct GokeTaskRow: View {
                         if let examDisplay {
                             Text(examDisplay.badgeFull)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(theme.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -369,7 +370,7 @@ struct GokeEventDetailSheet: View {
     let event: Event
     let snapshot: AppSnapshot
     let onDismiss: () -> Void
-    var onEdit: (() -> Void)? = nil
+    var onEdit: (() -> Void)?
     let onOpenConvertedTask: (String) -> Void
 
     @Environment(ActionDispatcher.self) private var actions
@@ -910,7 +911,7 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
 private struct TodayRecomputeBaseKey: Equatable {
     let snapshotRevision: UInt64
     let defaultBlockMinutes: Int
-    let minuteBucket: Int64
+    let today: LocalDate
     let pageAnchorDate: LocalDate
 }
 
@@ -921,6 +922,8 @@ private struct TodayRecomputeKey: Equatable {
 
 private struct TodayPagerReloadToken: Equatable {
     let base: TodayRecomputeBaseKey
+    let isLiveTodayVisible: Bool
+    let shouldTickLiveToday: Bool
     let expandedDoneDates: Set<LocalDate>
     let scrollToTopToken: Int
     let scrollToTopTargetOffset: Int
@@ -1005,7 +1008,7 @@ struct TodayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var minuteBucket: Int64 = Int64(Date().timeIntervalSince1970 / 60)
+    @State private var lastRefreshNow: LocalDateTime = GokeForegroundMinuteClock.minuteQuantizedNow()
     @State private var lastKnownToday: LocalDate = .today()
     @State private var pageAnchorDate: LocalDate = .today()
     @State private var pageOffset: Int = 0
@@ -1022,7 +1025,7 @@ struct TodayView: View {
         TodayRecomputeBaseKey(
             snapshotRevision: container.snapshotRevision,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            minuteBucket: minuteBucket,
+            today: lastKnownToday,
             pageAnchorDate: pageAnchorDate
         )
     }
@@ -1031,12 +1034,18 @@ struct TodayView: View {
         TodayRecomputeKey(base: baseKey, pageOffset: pageOffset)
     }
 
-    private var isMinuteTickerActive: Bool {
-        scenePhase == .active && router.selectedTab == .today
+    private var isLiveTodayVisible: Bool {
+        scenePhase == .active
+            && router.selectedTab == .today
+            && pageAnchorDate.addingDays(pageOffset) == lastKnownToday
+    }
+
+    private var shouldTickLiveToday: Bool {
+        !performance.shouldPauseCosmeticTimers
     }
 
     private func resolvedDisplay(for offset: Int, now: LocalDateTime) -> TodayDisplaySnapshot {
-        let actualDayOffset = now.date.daysUntil(pageAnchorDate) + offset
+        let actualDayOffset = lastKnownToday.daysUntil(pageAnchorDate) + offset
         return pageCache.display(
             for: offset,
             actualDayOffset: actualDayOffset,
@@ -1051,8 +1060,10 @@ struct TodayView: View {
     }
 
     var body: some View {
-        let now = LocalDateTime.now()
+        let now = lastRefreshNow
         let data = resolvedDisplay(for: pageOffset, now: now)
+        let liveVisible = isLiveTodayVisible
+        let liveShouldTick = shouldTickLiveToday
 
         GokeHorizontalPager(
             selection: $pageOffset,
@@ -1061,6 +1072,8 @@ struct TodayView: View {
             isScrollEnabled: true,
             reloadToken: TodayPagerReloadToken(
                 base: baseKey,
+                isLiveTodayVisible: liveVisible,
+                shouldTickLiveToday: liveShouldTick,
                 expandedDoneDates: expandedDoneDates,
                 scrollToTopToken: scrollToTopToken,
                 scrollToTopTargetOffset: scrollToTopTargetOffset,
@@ -1069,10 +1082,28 @@ struct TodayView: View {
                 dismissedAutoDeferredExamKeys: settingsStore.settings.dismissedAutoDeferredExamKeys
             )
         ) { offset in
-            todayPageView(
-                offset: offset,
-                data: resolvedDisplay(for: offset, now: now)
-            )
+            let pageDate = pageAnchorDate.addingDays(offset)
+            if pageDate == lastKnownToday {
+                TodayLivePageHost(
+                    isVisible: liveVisible,
+                    shouldTick: liveShouldTick,
+                    refreshNow: now,
+                    pageDate: pageDate,
+                    today: lastKnownToday,
+                    liveSnapshot: container.liveSnapshot,
+                    defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                    onDayChanged: { nextDay in
+                        handleDayRolloverIfNeeded(currentToday: nextDay)
+                    }
+                ) { liveData in
+                    todayPageView(offset: offset, data: liveData)
+                }
+            } else {
+                todayPageView(
+                    offset: offset,
+                    data: resolvedDisplay(for: offset, now: now)
+                )
+            }
         }
         .gokeRootScreen()
         .navigationTitle(data.headerTitle)
@@ -1083,15 +1114,21 @@ struct TodayView: View {
         .task(id: recomputeKey) {
             recomputeDisplayWindow()
         }
-        .task(id: isMinuteTickerActive) {
-            guard isMinuteTickerActive else { return }
-            let currentBucket = GokeMinuteTicker.currentMinuteBucket()
-            if minuteBucket != currentBucket {
-                minuteBucket = currentBucket
+        .onAppear {
+            refreshClockAndCheckRollover()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                refreshClockAndCheckRollover()
             }
-            await GokeMinuteTicker.run { bucket in
-                minuteBucket = bucket
+        }
+        .onChange(of: router.selectedTab) { _, newTab in
+            if newTab == .today {
+                refreshClockAndCheckRollover()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshClockAndCheckRollover()
         }
         .onChange(of: router.reselectCount(for: .today)) { _, _ in
             jumpToToday()
@@ -1128,7 +1165,7 @@ struct TodayView: View {
             snapshot: container.liveSnapshot,
             now: now,
             manualDeferredKeys: settings.deferredExamKeys,
-            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys
+            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
         ).nextExam
     }
 
@@ -1227,17 +1264,15 @@ struct TodayView: View {
                 Button("回今天") { jumpToToday() }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                router.presentQuickAdd(
-                    anchorDate: data.date,
-                    defaultStartDate: data.date,
-                    defaultBucket: data.isToday ? .TODAY : nil
-                )
-            } label: {
-                Label("快速添加", systemImage: "plus")
-            }
-            .accessibilityLabel("快速添加待办")
+        GokeAddToolbarItem(
+            label: "快速添加",
+            accessibilityLabel: "快速添加待办"
+        ) {
+            router.presentQuickAdd(
+                anchorDate: data.date,
+                defaultStartDate: data.date,
+                defaultBucket: data.isToday ? .TODAY : nil
+            )
         }
     }
 
@@ -1292,13 +1327,14 @@ struct TodayView: View {
         let progress: Double
         let simplifyMotion: Bool
 
+        @Environment(\.gokeTheme) private var theme
         @State private var isPulsing: Bool = false
 
         private var clamped: Double { min(max(progress, 0.0), 1.0) }
         private var complete: Bool { clamped >= 1.0 }
 
         var body: some View {
-            let strokeColor: Color = complete ? Color.green : Color.accentColor
+            let strokeColor: Color = complete ? theme.success : theme.accent
             ZStack {
                 Circle()
                     .stroke(Color.secondary.opacity(0.18), lineWidth: 3.5)
@@ -1314,7 +1350,7 @@ struct TodayView: View {
                 Text("\(done)/\(total)")
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(complete ? Color.green : Color.primary)
+                    .foregroundStyle(complete ? theme.success : Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .padding(.horizontal, 4)
@@ -1399,7 +1435,7 @@ struct TodayView: View {
                 .frame(width: 28, height: 28)
                 .background(
                     (isUrgent ? theme.errorContainer : theme.accentContainer).opacity(0.8),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1447,7 +1483,7 @@ struct TodayView: View {
             GokeTaskRow(
                 task: task,
                 subtitle: overdueSub,
-                subtitleColor: .red,
+                subtitleColor: theme.error,
                 listColor: task.listId.flatMap { data.listColors[$0] }.map { theme.courseColor(index: $0).barColor },
                 onToggle: {
                     GokeAgendaActions.toggleTask(
@@ -1468,7 +1504,7 @@ struct TodayView: View {
                 Spacer()
                 Text("1").monospacedDigit()
             }
-            .foregroundStyle(.red)
+            .foregroundStyle(theme.error)
         }
     }
 
@@ -1480,7 +1516,7 @@ struct TodayView: View {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                     Text("已逾期 · \(count)")
                         .font(.body)
                         .monospacedDigit()
@@ -1643,32 +1679,119 @@ struct TodayView: View {
         }
     }
 
-    private func recomputeDisplayWindow() {
-        let now = LocalDateTime.now()
-        let currentToday = now.date
-        if currentToday != lastKnownToday {
-            let wasOnOldToday = pageAnchorDate.addingDays(pageOffset) == lastKnownToday
-            lastKnownToday = currentToday
-            if wasOnOldToday {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    pageAnchorDate = currentToday
-                    pageOffset = 0
-                    pageCache.clear()
-                }
+    private func refreshClockAndCheckRollover() {
+        let freshNow = GokeForegroundMinuteClock.minuteQuantizedNow()
+        if lastRefreshNow != freshNow {
+            lastRefreshNow = freshNow
+        }
+        handleDayRolloverIfNeeded(currentToday: freshNow.date)
+    }
+
+    private func handleDayRolloverIfNeeded(currentToday: LocalDate) {
+        guard currentToday != lastKnownToday else { return }
+        let wasOnOldToday = pageAnchorDate.addingDays(pageOffset) == lastKnownToday
+        lastKnownToday = currentToday
+        let freshNow = GokeForegroundMinuteClock.minuteQuantizedNow()
+        if lastRefreshNow != freshNow {
+            lastRefreshNow = freshNow
+        }
+        if wasOnOldToday {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                pageAnchorDate = currentToday
+                pageOffset = 0
+                pageCache.clear()
             }
         }
+    }
+
+    private func recomputeDisplayWindow() {
+        let now = GokeForegroundMinuteClock.minuteQuantizedNow()
+        let currentToday = now.date
+        handleDayRolloverIfNeeded(currentToday: currentToday)
 
         let key = baseKey
         let targetOffsets = [pageOffset - 2, pageOffset - 1, pageOffset, pageOffset + 1, pageOffset + 2]
         pageCache.prewarm(
             offsets: targetOffsets,
-            anchorDeltaFromToday: currentToday.daysUntil(pageAnchorDate),
+            anchorDeltaFromToday: lastKnownToday.daysUntil(pageAnchorDate),
             key: key,
             liveSnapshot: container.liveSnapshot,
             now: now
         )
+    }
+}
+
+// MARK: - Scoped Today Live Clock Host
+
+/// Scopes the 60-second live `now` tick exclusively to today's page so `TodayView.body` and
+/// neighboring preloaded pages in `TodayPageCacheBox` never rebuild or evict on minute ticks,
+/// and pauses completely whenever the tab is inactive, another day is focused, or cosmetic timers
+/// are paused by `GokePerformancePolicy`.
+private struct TodayLivePageHost<Content: View>: View {
+    let isVisible: Bool
+    let shouldTick: Bool
+    let refreshNow: LocalDateTime
+    let pageDate: LocalDate
+    let today: LocalDate
+    let liveSnapshot: AppSnapshot
+    let defaultBlockMinutes: Int
+    let onDayChanged: (LocalDate) -> Void
+    @ViewBuilder let content: (TodayDisplaySnapshot) -> Content
+
+    @State private var currentNow: LocalDateTime
+
+    init(
+        isVisible: Bool,
+        shouldTick: Bool,
+        refreshNow: LocalDateTime,
+        pageDate: LocalDate,
+        today: LocalDate,
+        liveSnapshot: AppSnapshot,
+        defaultBlockMinutes: Int,
+        onDayChanged: @escaping (LocalDate) -> Void,
+        @ViewBuilder content: @escaping (TodayDisplaySnapshot) -> Content
+    ) {
+        self.isVisible = isVisible
+        self.shouldTick = shouldTick
+        self.refreshNow = refreshNow
+        self.pageDate = pageDate
+        self.today = today
+        self.liveSnapshot = liveSnapshot
+        self.defaultBlockMinutes = defaultBlockMinutes
+        self.onDayChanged = onDayChanged
+        self.content = content
+        self._currentNow = State(initialValue: refreshNow)
+    }
+
+    private var clockKey: GokeForegroundClockKey {
+        GokeForegroundClockKey(isVisible: isVisible, shouldTick: shouldTick)
+    }
+
+    var body: some View {
+        let liveData = TodayDisplaySnapshot.build(
+            liveSnapshot: liveSnapshot,
+            defaultBlockMinutes: defaultBlockMinutes,
+            now: currentNow,
+            dayOffset: currentNow.date.daysUntil(pageDate)
+        )
+        content(liveData)
+            .task(id: clockKey) {
+                await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
+                    if freshNow != currentNow {
+                        currentNow = freshNow
+                    }
+                    if freshNow.date != today {
+                        onDayChanged(freshNow.date)
+                    }
+                }
+            }
+            .onChange(of: refreshNow) { _, newNow in
+                if newNow != currentNow {
+                    currentNow = newNow
+                }
+            }
     }
 }
 

@@ -59,6 +59,8 @@ public struct TimetableStyleView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isImportingWallpaper = false
     @State private var importErrorMessage: String?
+    @State private var showResetAllConfirm = false
+    @State private var showRemoveWallpaperConfirm = false
 
     @State private var gestureBaseScale: Double?
     @State private var gestureBaseOffset: CGSize?
@@ -148,6 +150,34 @@ public struct TimetableStyleView: View {
         } message: {
             Text(importErrorMessage ?? "")
         }
+        .confirmationDialog(
+            "恢复默认课表样式？",
+            isPresented: $showResetAllConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("恢复默认", role: .destructive) {
+                resetAllStyles()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if draftStyle.hasWallpaper {
+                Text("将恢复所有课表样式为默认设置，并删除当前自定义壁纸，且无法撤销。")
+            } else {
+                Text("将恢复所有课表样式为默认设置，且无法撤销。")
+            }
+        }
+        .confirmationDialog(
+            "移除当前壁纸？",
+            isPresented: $showRemoveWallpaperConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("移除壁纸", role: .destructive) {
+                removeWallpaper()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除已保存的课表背景图并恢复默认系统背景，其他样式设置将保留。")
+        }
     }
 
     // MARK: - Toolbar
@@ -200,10 +230,11 @@ public struct TimetableStyleView: View {
 
                     if showResetButton {
                         Button {
-                            resetAllStyles()
+                            showResetAllConfirm = true
                         } label: {
                             Text("重置")
                         }
+                        .disabled(isImportingWallpaper)
                         .accessibilityLabel("恢复默认课表样式")
                     }
                 }
@@ -326,7 +357,7 @@ public struct TimetableStyleView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: tab.systemImage)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                .font(GokeTypography.caption.weight(isSelected ? .semibold : .medium))
                             Text(tab.title)
                                 .font(.caption.weight(isSelected ? .semibold : .medium))
                                 .lineLimit(1)
@@ -374,7 +405,6 @@ public struct TimetableStyleView: View {
         }
     }
 
-    @ViewBuilder
     private var panelBackgroundShape: some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: 24,
@@ -383,15 +413,9 @@ public struct TimetableStyleView: View {
             topTrailingRadius: 24,
             style: .continuous
         )
-        if disableBlur {
-            shape
-                .fill(theme.surfaceHigh)
-                .ignoresSafeArea(edges: .bottom)
-        } else {
-            shape
-                .fill(.regularMaterial)
-                .ignoresSafeArea(edges: .bottom)
-        }
+        return Color.clear
+            .gokeGlassSurface(in: shape)
+            .ignoresSafeArea(edges: .bottom)
     }
 
     // MARK: - Wallpaper Adjust Panel
@@ -489,7 +513,7 @@ public struct TimetableStyleView: View {
                             .controlSize(.small)
                     } else if draftStyle.hasWallpaper {
                         Button(role: .destructive) {
-                            removeWallpaper()
+                            showRemoveWallpaperConfirm = true
                         } label: {
                             Image(systemName: "trash")
                                 .font(.body)
@@ -568,7 +592,7 @@ public struct TimetableStyleView: View {
 
     @ViewBuilder
     private var wallpaperThumbnail: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         #if canImport(UIKit)
             if draftStyle.hasWallpaper,
                 let img = TimetableWallpaperStore.loadImageSync(

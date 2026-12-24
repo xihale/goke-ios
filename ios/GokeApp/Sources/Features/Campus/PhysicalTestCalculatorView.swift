@@ -35,11 +35,7 @@ public struct PhysicalTestHubView: View {
                 PhysicalTestCalculatorView()
             }
         }
-        .navigationTitle("体测成绩")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "体测成绩")
     }
 }
 
@@ -466,7 +462,7 @@ struct TzcsGraduationBannerSection: View {
         case .finalPass, .comfortable:
             theme.accent
         case .finalGradOnly, .moderate, .highRisk:
-            .orange
+            theme.secondary
         case .finalFail, .critical:
             theme.error
         case .noData:

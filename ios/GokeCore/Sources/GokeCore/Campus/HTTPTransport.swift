@@ -157,6 +157,8 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
     private let noRedirectSession: URLSession
     private let redirectDelegate: TransportSessionDelegate
     private let noRedirectDelegate: TransportSessionDelegate
+    private let lifecycleLock = NSLock()
+    private var invalidated = false
 
     #if canImport(Security)
         public init(
@@ -202,6 +204,34 @@ public final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
                 configuration: noRedirectConfig, delegate: noRedirectDel, delegateQueue: nil)
         }
     #endif
+
+    deinit {
+        invalidate()
+    }
+
+    /// Invalidates both internal `URLSession` instances, allowing in-flight tasks to finish
+    /// while breaking the session-to-delegate retention so resources are released deterministically.
+    public func invalidate() {
+        lifecycleLock.lock()
+        let shouldInvalidate = !invalidated
+        invalidated = true
+        lifecycleLock.unlock()
+
+        guard shouldInvalidate else { return }
+        redirectSession.finishTasksAndInvalidate()
+        noRedirectSession.finishTasksAndInvalidate()
+    }
+
+    internal var isInvalidated: Bool {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return invalidated
+    }
+
+    internal var debugRedirectSession: URLSession { redirectSession }
+    internal var debugNoRedirectSession: URLSession { noRedirectSession }
+    internal var debugRedirectDelegate: AnyObject { redirectDelegate }
+    internal var debugNoRedirectDelegate: AnyObject { noRedirectDelegate }
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         var urlRequest = URLRequest(url: request.url)

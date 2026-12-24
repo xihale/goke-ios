@@ -19,7 +19,9 @@ struct ExamsView: View {
     @State private var savedUsername: String = ""
     @State private var savedPassword: String = ""
     @State private var isSyncing: Bool = false
-    @State private var syncErrorMessage: String?
+    @State private var syncBannerError: MappedGokeError?
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var showCaptchaSheet: Bool = false
 
     @State private var selectedSemesterId: String?
     @State private var hasInitializedSemester: Bool = false
@@ -89,14 +91,14 @@ struct ExamsView: View {
         let semesters = examSemesters
 
         Group {
-            if currentSchedule.isEmpty && !isSyncing && syncErrorMessage == nil && semesters.count < 2 {
+            if currentSchedule.isEmpty && !isSyncing && syncBannerError == nil && semesters.count < 2 {
                 emptyStateView
             } else {
                 List {
                     summaryHeroSection(schedule: currentSchedule, now: currentNow)
 
-                    if let syncErrorMessage {
-                        errorBannerSection(syncErrorMessage)
+                    if let syncBannerError {
+                        errorBannerSection(syncBannerError)
                     }
 
                     if semesters.count >= 2 {
@@ -148,13 +150,16 @@ struct ExamsView: View {
             }
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("考试安排")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
-        #endif
+        .gokeDetailScreen(title: "考试安排")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    openManualAddExam()
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("手动添加考试")
+
                 Button {
                     router.push(.reminders)
                 } label: {
@@ -174,6 +179,11 @@ struct ExamsView: View {
                 }
                 .disabled(isSyncing)
                 .accessibilityLabel(isSyncing ? "正在同步考试" : "同步考试安排")
+            }
+        }
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
             }
         }
         .sheet(
@@ -373,72 +383,54 @@ struct ExamsView: View {
 
     // MARK: - Error Banner & Semester Filter
 
-    private func errorBannerSection(_ message: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
+    private func errorBannerSection(_ error: MappedGokeError) -> some View {
+        GokeErrorBannerSection(
+            message: error.message,
+            retryTitle: "重试",
+            onRetry: {
+                Task { await syncExamsFromPortal() }
+            },
+            retryDisabled: isSyncing,
+            secondaryTitle: "前往教务同步",
+            onSecondaryAction: {
+                router.push(.jxfw)
+            },
+            diagnosticSource: "Exams",
+            diagnosticDetail: error.diagnosticDetail
+        )
+    }
 
-                HStack(spacing: GokeSpacing.md) {
-                    Button("重试") {
-                        Task { await syncExamsFromPortal() }
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-
-                    Button("前往教务同步") {
-                        router.push(.jxfw)
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                }
-            }
-        }
-        .listRowBackground(theme.errorContainer)
+    private enum SemesterFilterID: Hashable {
+        case all
+        case semester(String)
     }
 
     private func semesterFilterSection(semesters: [Semester]) -> some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    semesterChip(title: "全部学期", isSelected: activeSemesterId == nil) {
-                        selectedSemesterId = nil
-                    }
-                    ForEach(semesters, id: \.id) { sem in
-                        semesterChip(title: sem.name, isSelected: activeSemesterId == sem.id) {
-                            selectedSemesterId = sem.id
-                        }
-                    }
+        var items: [GokeInlineFilterItem<SemesterFilterID>] = [
+            GokeInlineFilterItem(id: .all, title: "全部学期")
+        ]
+        items.append(
+            contentsOf: semesters.map {
+                GokeInlineFilterItem(id: .semester($0.id), title: $0.name)
+            }
+        )
+        let selectedFilterID: SemesterFilterID = activeSemesterId.map(SemesterFilterID.semester) ?? .all
+
+        return Section {
+            GokeInlineFilterStrip(
+                items: items,
+                selectedID: selectedFilterID
+            ) { selection in
+                switch selection {
+                case .all:
+                    selectedSemesterId = nil
+                case .semester(let id):
+                    selectedSemesterId = id
                 }
-                .padding(.vertical, 2)
             }
         }
-        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
         .listRowBackground(Color.clear)
-    }
-
-    private func semesterChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? theme.onAccent : theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isSelected ? theme.accent : theme.surface,
-                    in: Capsule()
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     // MARK: - Exam Rows & Finished Section
@@ -582,7 +574,11 @@ struct ExamsView: View {
         return ContentUnavailableView {
             Label("暂无考试安排", systemImage: "calendar.badge.clock")
         } description: {
-            Text(canSync ? "点击下方按钮从教务系统同步最新考场与座位号，或手动添加考试日程。" : "绑定教务系统即可自动同步考试时间、考场与座位号。")
+            Text(
+                canSync
+                    ? "点击下方按钮从教务系统同步最新考场与座位号，或手动添加考试日程。"
+                    : "绑定教务系统即可自动同步考试时间、考场与座位号，也可手动添加考试日程。"
+            )
         } actions: {
             if !isSyncing {
                 Button(canSync ? "同步考试" : "前往教务系统") {
@@ -594,6 +590,10 @@ struct ExamsView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            Button("手动添加考试") {
+                openManualAddExam()
+            }
+            .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -642,12 +642,23 @@ struct ExamsView: View {
         }
     }
 
+    private func openManualAddExam() {
+        router.push(.eventEdit(eventId: nil, initialDate: .today(), initialKind: .EXAM))
+    }
+
     private func loadCachedGrades() {
         let defaults = container.appGroup.userDefaults
         if let data = defaults.data(forKey: CampusStorageKeys.gradesCache),
             let decoded = try? MintJSON.makeDecoder().decode([JxfwGrade].self, from: data)
         {
             grades = decoded
+            ExamAutoDeferralSync.sync(
+                snapshot: container.liveSnapshot,
+                settings: settingsStore.settings,
+                grades: decoded,
+                source: .userMutation,
+                container: container.appGroup
+            )
         }
     }
 
@@ -673,13 +684,29 @@ struct ExamsView: View {
                 st.dismissedAutoDeferredExamKeys.remove(entry.key)
             }
         }
-        try? WidgetReloadCoordinator.shared.syncIfChanged(
+        let autoDeferredChanged = ExamAutoDeferralSync.sync(
             snapshot: container.liveSnapshot,
             settings: settingsStore.settings,
-            kinds: [.examCountdown],
+            grades: grades,
             source: .settingsChanged,
-            container: container.appGroup
+            container: container.appGroup,
+            reloadIfChanged: false
         )
+        let snapshotSynced =
+            (try? WidgetReloadCoordinator.shared.syncIfChanged(
+                snapshot: container.liveSnapshot,
+                settings: settingsStore.settings,
+                kinds: [.examCountdown],
+                source: .settingsChanged,
+                container: container.appGroup
+            )) ?? false
+        if autoDeferredChanged && !snapshotSynced {
+            WidgetReloadCoordinator.shared.reload(
+                .examCountdown,
+                source: .settingsChanged,
+                container: container.appGroup
+            )
+        }
         GokeFeedback.play(.success)
     }
 
@@ -694,7 +721,7 @@ struct ExamsView: View {
         }
     }
 
-    private func syncExamsFromPortal() async {
+    private func syncExamsFromPortal(retryLeft: Int = 1) async {
         guard container.jxfwClient.isSupported else {
             router.push(.jxfw)
             return
@@ -705,12 +732,12 @@ struct ExamsView: View {
             return
         }
         guard let semester = liveSnapshot.currentSemester else {
-            syncErrorMessage = "当前没有可用学期，请先在课表管理中创建学期。"
+            syncBannerError = GokeErrorMapper.mapMessage("当前没有可用学期，请先在课表管理中创建学期。")
             return
         }
 
         isSyncing = true
-        syncErrorMessage = nil
+        syncBannerError = nil
         defer { isSyncing = false }
 
         let defaults = container.appGroup.userDefaults
@@ -749,9 +776,52 @@ struct ExamsView: View {
                 _ = await actions.commit(cs, label: "已更新考试安排")
             }
             GokeFeedback.play(.success)
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            await presentCaptchaForRetry(retryLeft: retryLeft - 1)
         } catch {
-            syncErrorMessage = error.localizedDescription
+            syncBannerError = GokeErrorMapper.map(error, fallback: "同步考试安排失败，请稍后重试")
         }
+    }
+
+    private func presentCaptchaForRetry(retryLeft: Int) async {
+        let user = savedUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else { return }
+        do {
+            if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
+                captchaChallenge = challenge
+                showCaptchaSheet = true
+                return
+            }
+            await syncExamsFromPortal(retryLeft: retryLeft)
+        } catch {
+            syncBannerError = GokeErrorMapper.map(error, fallback: "准备登录验证失败，请稍后重试")
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jxfwClient
+        let loginUser = savedUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+                Task { await syncExamsFromPortal(retryLeft: 0) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+            }
+        )
     }
 }
 

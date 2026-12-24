@@ -100,22 +100,28 @@ public actor TelemetryClient {
     public static let pingURL = URL(string: "https://goke.xeed.ink/api/v1/ping")!
     public static let errorUploadURL = URL(string: "https://goke.xeed.ink/api/v1/error")!
     public static let maxUploadDetailChars = 40_000
+    public static let defaultFailureCooldownMillis: Int64 = 30 * 60 * 1000
 
     private static let requestTimeoutSeconds: TimeInterval = 8
     private static let cstTimeZone = TimeZone(secondsFromGMT: 8 * 3600)!
 
     private let environment: TelemetryEnvironment
     private let transport: any HTTPTransport
+    private let failureCooldownMillis: Int64
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var completedPingDay: String = ""
+    private var failedPingDay: String = ""
+    private var failureRetryAfterMillis: Int64 = 0
 
     public init(
         environment: TelemetryEnvironment,
-        transport: any HTTPTransport = URLSessionHTTPTransport()
+        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        failureCooldownMillis: Int64 = TelemetryClient.defaultFailureCooldownMillis
     ) {
         self.environment = environment
         self.transport = transport
+        self.failureCooldownMillis = max(0, failureCooldownMillis)
     }
 
     /// Attempts at most one anonymous daily ping per CST (`UTC+8`) calendar day.
@@ -131,6 +137,9 @@ public actor TelemetryClient {
         guard telemetryEnabled, telemetryNoticeSeen else { return nil }
         let today = Self.formatCstDay(epochMillis: nowMillis)
         guard lastPingDay != today, completedPingDay != today else { return nil }
+        if failedPingDay == today, nowMillis < failureRetryAfterMillis {
+            return nil
+        }
 
         let payload = TelemetryPingPayload(
             platform: environment.platform,
@@ -155,12 +164,23 @@ public actor TelemetryClient {
 
         do {
             let response = try await transport.send(request)
-            guard (200...299).contains(response.statusCode) else { return nil }
+            guard (200...299).contains(response.statusCode) else {
+                recordPingFailure(day: today, nowMillis: nowMillis)
+                return nil
+            }
             completedPingDay = today
+            failedPingDay = ""
+            failureRetryAfterMillis = 0
             return today
         } catch {
+            recordPingFailure(day: today, nowMillis: nowMillis)
             return nil
         }
+    }
+
+    private func recordPingFailure(day: String, nowMillis: Int64) {
+        failedPingDay = day
+        failureRetryAfterMillis = nowMillis + failureCooldownMillis
     }
 
     /// Uploads a sanitized diagnostic error report on explicit user action.

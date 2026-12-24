@@ -62,6 +62,13 @@ public actor LiveActivityManager {
         await reconciler.activeSessionDate()
     }
 
+    /// Returns whether Live Activities are user-enabled, system-authorized, and currently running.
+    public func hasActiveActivity() async -> Bool {
+        guard await reconciler.isUserEnabled(in: appGroup) else { return false }
+        guard await reconciler.areActivitiesEnabled() else { return false }
+        return await reconciler.activeSessionDate() != nil
+    }
+
     /// Reconciles the active Live Activity against the latest `AppSnapshot` via `LiveClassStateMachine`.
     /// Updates existing day-session activities in-place across `upcoming -> inProgress -> breakBetweenClasses -> ended`.
     /// Pass `allowStartNew: false` when called from background tasks so `Activity.request()` is not attempted.

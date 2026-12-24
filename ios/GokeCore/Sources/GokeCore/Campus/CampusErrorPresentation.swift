@@ -29,10 +29,14 @@ public enum CampusErrorPresentation {
             return isNetworkURLErrorCode(urlError.code)
         }
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain,
-            let code = URLError.Code(rawValue: nsError.code)
-        {
-            return isNetworkURLErrorCode(code)
+        if nsError.domain == NSURLErrorDomain {
+            #if canImport(FoundationNetworking)
+                if let code = URLError.Code(rawValue: nsError.code) {
+                    return isNetworkURLErrorCode(code)
+                }
+            #else
+                return isNetworkURLErrorCode(URLError.Code(rawValue: nsError.code))
+            #endif
         }
         return false
     }
@@ -107,7 +111,7 @@ public enum CampusErrorPresentation {
             "统一认证需要短信二次验证",
             "当前网络或 IP 触发了学校安全防护",
             "教务会话已过期",
-            "当前半开源构建",
+            "当前版本暂不支持",
             "需连接校园网",
             "连接校园网方可使用",
             "体测会话已过期",

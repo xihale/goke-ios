@@ -70,7 +70,7 @@ struct ShiftImportSheet: View {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                     }
                 }
             }

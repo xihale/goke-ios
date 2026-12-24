@@ -22,6 +22,16 @@ private struct TimelineBlockMoveSession: Equatable {
     var translation: CGSize
 }
 
+private struct TimelineAllDayOverflowTarget: Identifiable, Hashable {
+    let date: LocalDate
+    var id: LocalDate { date }
+}
+
+private enum TimelineAllDayOverflowAction {
+    case openEvent(Event)
+    case openTask(String)
+}
+
 private struct TimelineBlockResizeSession: Equatable {
     let task: GokeTask
     let startMinute: Int
@@ -52,6 +62,16 @@ private struct TimelineScrollOffsetKey: PreferenceKey {
     }
 }
 
+/// Plain non-observable reference holder for scroll and column bounds reported via
+/// `.onPreferenceChange`. None of these coordinates are read during `body` rendering,
+/// so mutating them on every scroll frame avoids SwiftUI body invalidation.
+@MainActor
+private final class TimelineGeometryBox {
+    var viewportBounds: CGRect = .zero
+    var columnsBounds: CGRect = .zero
+    var scrollContentTopY: CGFloat = 0
+}
+
 // MARK: - CalendarTimelineView (Day & 3-Day 24-Hour Timeline with Drag Time-Blocking)
 
 struct CalendarTimelineView: View {
@@ -75,15 +95,17 @@ struct CalendarTimelineView: View {
     @State private var filter: UnscheduledTaskFilter = .today
     @State private var tapToPlaceTask: GokeTask?
     @State private var activeBlockTask: GokeTask?
+    @State private var pendingRouteAfterBlockDismiss: GokeSheet?
+    @State private var overflowAllDayTarget: TimelineAllDayOverflowTarget?
+    @State private var pendingOverflowAction: TimelineAllDayOverflowAction?
 
     @State private var drawerDrag: TimelineDrawerDragSession?
     @State private var blockMove: TimelineBlockMoveSession?
     @State private var blockResize: TimelineBlockResizeSession?
     @State private var lastSnapKey: String?
 
-    @State private var viewportBounds: CGRect = .zero
-    @State private var columnsBounds: CGRect = .zero
-    @State private var scrollContentTopY: CGFloat = 0
+    @State private var cache = CalendarTimelineCacheBox()
+    @State private var geometry = TimelineGeometryBox()
     @State private var autoScrollAnchorHour: Int?
 
     private let hourHeight: CGFloat = 64
@@ -98,24 +120,29 @@ struct CalendarTimelineView: View {
     private var defaultBlockMinutes: Int { settingsStore.settings.defaultBlockMinutes }
 
     private var layouts: [TimelineDayLayout] {
-        guard let first = dates.first, let last = dates.last else { return [] }
-        let agendaMap = AgendaEngine.range(
-            snapshot: container.liveSnapshot,
-            from: first,
-            to: last,
-            defaultBlockMinutes: defaultBlockMinutes
+        cache.dayLayouts(
+            dates: dates,
+            defaultBlockMinutes: defaultBlockMinutes,
+            snapshotRevision: container.snapshotRevision,
+            snapshot: container.liveSnapshot
         )
-        return dates.map { date in
-            TimelineLayout.layoutDay(date: date, items: agendaMap[date] ?? [])
-        }
     }
 
     private var unscheduledTasks: [GokeTask] {
-        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: filter, now: now)
+        cache.unscheduledTasks(
+            tasks: container.liveSnapshot.tasks,
+            filter: filter,
+            snapshotRevision: container.snapshotRevision,
+            now: now
+        )
     }
 
     private var totalUnscheduledCount: Int {
-        TimelineLayout.unscheduledTasks(container.liveSnapshot.tasks, filter: .all, now: now).count
+        cache.totalUnscheduledCount(
+            tasks: container.liveSnapshot.tasks,
+            snapshotRevision: container.snapshotRevision,
+            now: now
+        )
     }
 
     var body: some View {
@@ -142,9 +169,9 @@ struct CalendarTimelineView: View {
                 unscheduledDrawer()
             }
             .coordinateSpace(name: coordinateSpaceName)
-            .onPreferenceChange(TimelineViewportBoundsKey.self) { viewportBounds = $0 }
-            .onPreferenceChange(TimelineColumnsBoundsKey.self) { columnsBounds = $0 }
-            .onPreferenceChange(TimelineScrollOffsetKey.self) { scrollContentTopY = $0 }
+            .onPreferenceChange(TimelineViewportBoundsKey.self) { geometry.viewportBounds = $0 }
+            .onPreferenceChange(TimelineColumnsBoundsKey.self) { geometry.columnsBounds = $0 }
+            .onPreferenceChange(TimelineScrollOffsetKey.self) { geometry.scrollContentTopY = $0 }
 
             if let session = drawerDrag {
                 floatingDragGhost(session: session)
@@ -157,9 +184,35 @@ struct CalendarTimelineView: View {
             }
             tapToPlaceTask = latest
         }
-        .sheet(item: $activeBlockTask) { task in
+        .sheet(
+            item: $activeBlockTask,
+            onDismiss: {
+                if let pending = pendingRouteAfterBlockDismiss {
+                    pendingRouteAfterBlockDismiss = nil
+                    router.present(pending)
+                }
+            }
+        ) { task in
             let latest = container.liveSnapshot.tasks.first { $0.id == task.id && $0.deletedAt == nil } ?? task
             blockQuickActionSheet(task: latest)
+                .gokeSheet(detents: [.medium])
+        }
+        .sheet(
+            item: $overflowAllDayTarget,
+            onDismiss: {
+                if let action = pendingOverflowAction {
+                    pendingOverflowAction = nil
+                    switch action {
+                    case .openEvent(let event):
+                        onOpenEvent(event)
+                    case .openTask(let taskId):
+                        router.present(.todoEdit(taskId: taskId))
+                    }
+                }
+            }
+        ) { target in
+            let items = layouts.first { $0.date == target.date }?.allDayItems ?? []
+            allDayOverflowSheet(date: target.date, items: items)
                 .gokeSheet(detents: [.medium])
         }
     }
@@ -206,7 +259,7 @@ struct CalendarTimelineView: View {
                                     .font(.subheadline.weight((isToday || isSelected) ? .bold : .medium))
                                     .monospacedDigit()
                                     .foregroundStyle(
-                                        isToday ? Color.white : (isSelected ? Color.accentColor : Color.primary))
+                                        isToday ? theme.onAccent : (isSelected ? theme.accent : theme.ink))
                             }
                             .frame(width: 28, height: 28)
                         }
@@ -267,9 +320,28 @@ struct CalendarTimelineView: View {
                 .padding(.top, 4)
 
             ForEach(dayLayouts) { layout in
+                let overflowCount = layout.allDayItems.count - 3
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(layout.allDayItems.prefix(3)) { item in
                         allDayChip(item)
+                    }
+                    if overflowCount > 0 {
+                        Button {
+                            overflowAllDayTarget = TimelineAllDayOverflowTarget(date: layout.date)
+                        } label: {
+                            Text("+\(overflowCount)")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -290,12 +362,15 @@ struct CalendarTimelineView: View {
             } label: {
                 Text(event.title)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(theme.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(
+                        theme.secondaryContainer,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
         case .task(let task, _, _):
@@ -305,17 +380,71 @@ struct CalendarTimelineView: View {
                 Text(task.title)
                     .font(.caption2.weight(.medium))
                     .strikethrough(task.done)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accent)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(
-                        Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        theme.accentContainer,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
             }
             .buttonStyle(.plain)
         default:
             EmptyView()
+        }
+    }
+
+    private func allDayOverflowSheet(date: LocalDate, items: [AgendaItem]) -> some View {
+        NavigationStack {
+            List {
+                ForEach(items) { item in
+                    switch item {
+                    case .event(let event, _, _, _):
+                        Button {
+                            pendingOverflowAction = .openEvent(event)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(theme.secondary)
+                                    .frame(width: 8, height: 8)
+                                Text(event.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    case .task(let task, _, _):
+                        Button {
+                            pendingOverflowAction = .openTask(task.id)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(theme.accent)
+                                    .frame(width: 8, height: 8)
+                                Text(task.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .strikethrough(task.done)
+                                    .foregroundStyle(task.done ? .secondary : .primary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    default:
+                        EmptyView()
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("\(date.month)月\(date.day)日 · 全天")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { overflowAllDayTarget = nil }
+                }
+            }
         }
     }
 
@@ -535,10 +664,10 @@ struct CalendarTimelineView: View {
                 let nowY = CGFloat(now.hour * 60 + now.minute) * minuteHeight
                 HStack(spacing: 0) {
                     Circle()
-                        .fill(Color.red)
+                        .fill(theme.error)
                         .frame(width: 7, height: 7)
                     Rectangle()
-                        .fill(Color.red)
+                        .fill(theme.error)
                         .frame(height: 1.5)
                 }
                 .offset(x: -3, y: nowY - 3.5)
@@ -609,12 +738,12 @@ struct CalendarTimelineView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.orange)
+                        .foregroundStyle(theme.secondary)
                         .lineLimit(durationMinutes >= 45 ? 2 : 1)
                     if !event.location.isEmpty && durationMinutes >= 35 {
                         Text(event.location)
                             .font(.caption2)
-                            .foregroundStyle(Color.orange.opacity(0.8))
+                            .foregroundStyle(theme.secondary.opacity(0.8))
                             .lineLimit(1)
                     }
                 }
@@ -622,12 +751,12 @@ struct CalendarTimelineView: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(
-                    Color.orange.opacity(0.16),
+                    theme.secondaryContainer,
                     in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
-                        .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1)
+                        .strokeBorder(theme.secondary.opacity(0.45), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
@@ -826,6 +955,7 @@ struct CalendarTimelineView: View {
             .buttonStyle(.plain)
 
             if drawerExpanded {
+                let tasks = unscheduledTasks
                 VStack(spacing: 8) {
                     Picker("筛选", selection: $filter) {
                         Text("今天").tag(UnscheduledTaskFilter.today)
@@ -835,15 +965,35 @@ struct CalendarTimelineView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
 
-                    if unscheduledTasks.isEmpty {
-                        Text("暂无未排期任务")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
+                    if tasks.isEmpty {
+                        if totalUnscheduledCount > 0 && filter != .all {
+                            let emptyText = filter == .today ? "今天暂无未排期任务" : "收集箱暂无未排期任务"
+                            HStack(spacing: 8) {
+                                Text(emptyText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button("查看全部 (\(totalUnscheduledCount))") {
+                                    withAnimation(GokeMotion.standard(reduceMotion: simplifyMotion)) {
+                                        filter = .all
+                                    }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                        } else {
+                            Text("暂无未排期任务")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 12)
+                        }
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(unscheduledTasks) { task in
+                                ForEach(tasks) { task in
                                     drawerTaskCard(task)
                                 }
                             }
@@ -963,8 +1113,7 @@ struct CalendarTimelineView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
-        .shadow(radius: 6)
+        .gokeGlassCard(cornerRadius: GokeRadius.card)
         .position(x: session.rootLocation.x, y: max(36, session.rootLocation.y - 28))
         .allowsHitTesting(false)
     }
@@ -1004,8 +1153,8 @@ struct CalendarTimelineView: View {
                     }
 
                     Button {
+                        pendingRouteAfterBlockDismiss = .todoEdit(taskId: task.id)
                         activeBlockTask = nil
-                        router.present(.todoEdit(taskId: task.id))
                     } label: {
                         Label("编辑任务", systemImage: "pencil")
                     }
@@ -1032,6 +1181,9 @@ struct CalendarTimelineView: View {
     // MARK: - Drop Math & Auto-Scroll
 
     private func computeDropSlot(rootLocation: CGPoint, durationMinutes: Int) -> (date: LocalDate, minute: Int)? {
+        let viewportBounds = geometry.viewportBounds
+        let columnsBounds = geometry.columnsBounds
+        let scrollContentTopY = geometry.scrollContentTopY
         guard viewportBounds != .zero, columnsBounds != .zero else { return nil }
         guard rootLocation.x >= columnsBounds.minX, rootLocation.x <= columnsBounds.maxX else { return nil }
         guard rootLocation.y >= viewportBounds.minY - 24, rootLocation.y <= viewportBounds.maxY + 24 else { return nil }
@@ -1045,6 +1197,8 @@ struct CalendarTimelineView: View {
     }
 
     private func maybeTriggerAutoScroll(rootY: CGFloat) {
+        let viewportBounds = geometry.viewportBounds
+        let scrollContentTopY = geometry.scrollContentTopY
         guard viewportBounds != .zero else { return }
         let edgeThreshold: CGFloat = 52
         let visibleTopMin = max(0, Int(((viewportBounds.minY - scrollContentTopY) / minuteHeight).rounded()))

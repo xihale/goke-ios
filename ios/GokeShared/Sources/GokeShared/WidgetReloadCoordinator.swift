@@ -4,56 +4,15 @@ import GokeCoreModel
     import WidgetKit
 #endif
 
-/// Registered WidgetKit widget kinds in `GokeWidgetExtension`.
-public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
-    case today = "app.goke.widget.today"
-    case nextClass = "app.goke.widget.nextClass"
-    case weeklyTimetable = "app.goke.widget.weeklyTimetable"
-    case todoChecklist = "app.goke.widget.todoChecklist"
-    case examCountdown = "app.goke.widget.examCountdown"
-    case hotWater = "app.goke.widget.hotWater"
-
-    /// All schedule/task widgets backed by `widget-snapshot.json`.
-    public static let allScheduleKinds: Set<GokeWidgetKind> = [
-        .today,
-        .nextClass,
-        .weeklyTimetable,
-        .todoChecklist,
-        .examCountdown,
-    ]
-
-    /// Widgets affected by non-course-linked task mutations.
-    public static let taskKinds: Set<GokeWidgetKind> = [
-        .today,
-        .todoChecklist,
-        .examCountdown,
-    ]
-
-    /// Widgets affected by course-linked task mutations.
-    public static let courseTaskKinds: Set<GokeWidgetKind> = [
-        .today,
-        .todoChecklist,
-        .nextClass,
-        .examCountdown,
-    ]
-}
-
-/// Origin of a WidgetKit reload request, used for background budget enforcement.
-public enum WidgetReloadSource: Sendable, Hashable {
-    /// Foreground edit or interactive AppIntent — always reloads affected kinds.
-    case userMutation
-    /// Theme / darkMode / display setting change — reloads all affected kinds.
-    case settingsChanged
-    /// Background refresh or background flush — subject to the 36/24h budget guard.
-    case background
-}
+public typealias GokeWidgetKind = GokeCoreModel.GokeWidgetKind
+public typealias WidgetReloadSource = GokeCoreModel.WidgetReloadSource
 
 /// Coordinates atomic widget snapshot persistence, FNV-1a content-hash deduplication,
 /// selective per-kind WidgetKit reloading, and a 24-hour background reload budget guard.
 public final class WidgetReloadCoordinator: Sendable {
     public static let shared = WidgetReloadCoordinator()
 
-    public static let maxBackgroundReloadsPer24Hours = 36
+    public static let maxBackgroundReloadsPer24Hours = WidgetReloadBudget.defaultMaxPer24Hours
     public static let snapshotHashKey = "goke.widget.lastSnapshotHash.v1"
     public static let hotWaterHashKey = "goke.widget.lastHotWaterHash.v1"
     public static let bgReloadTimestampsKey = "goke.widget.bgReloadTimestamps.v1"
@@ -216,8 +175,8 @@ public final class WidgetReloadCoordinator: Sendable {
         reload(kinds: [kind], source: source, container: container, now: now)
     }
 
-    /// Reloads the specified set of widget kinds, enforcing the 36/24h background budget guard
-    /// when `source == .background`.
+    /// Reloads the specified set of widget kinds, enforcing the per-kind 36/24h background budget guard
+    /// when `source == .background` and trimming partial-budget batches in deterministic priority order.
     @discardableResult
     public func reload(
         kinds: Set<GokeWidgetKind>,
@@ -227,53 +186,82 @@ public final class WidgetReloadCoordinator: Sendable {
     ) -> Bool {
         guard !kinds.isEmpty else { return false }
 
+        let allowedKinds: [GokeWidgetKind]
         if source == .background {
-            let allowed = consumeBackgroundBudgetIfAvailable(container: container, now: now)
-            guard allowed else {
-                return false
-            }
+            allowedKinds = consumeBackgroundBudget(for: kinds, container: container, now: now)
+        } else {
+            allowedKinds = GokeWidgetKind.prioritized(kinds)
+        }
+
+        guard !allowedKinds.isEmpty else {
+            return false
         }
 
         #if canImport(WidgetKit)
-            for kind in kinds {
+            for kind in allowedKinds {
                 WidgetCenter.shared.reloadTimelines(ofKind: kind.rawValue)
             }
         #endif
         return true
     }
 
-    /// Returns the number of background reloads recorded in the trailing 24 hours.
+    /// Returns whether the user currently has at least one schedule widget configured on Home/Lock Screen.
+    public func hasActiveScheduleWidgets() async -> Bool {
+        #if canImport(WidgetKit)
+            let scheduleKinds = Set(GokeWidgetKind.allScheduleKinds.map(\.rawValue))
+            return await withCheckedContinuation { continuation in
+                WidgetCenter.shared.getCurrentConfigurations { result in
+                    switch result {
+                    case .success(let infos):
+                        let hasScheduleWidget = infos.contains { scheduleKinds.contains($0.kind) }
+                        continuation.resume(returning: hasScheduleWidget)
+                    case .failure:
+                        continuation.resume(returning: false)
+                    }
+                }
+            }
+        #else
+            return false
+        #endif
+    }
+
+    /// Returns the number of individual background widget reloads recorded in the trailing 24 hours.
     public func backgroundReloadCountLast24Hours(
         container: AppGroupContainer = .shared,
         now: Date = Date()
     ) -> Int {
         lock.withLock {
-            let cutoff = Int64(now.timeIntervalSince1970) - 86_400
-            let raw = container.userDefaults.array(forKey: Self.bgReloadTimestampsKey) as? [Int64] ?? []
-            return raw.filter { $0 >= cutoff }.count
+            let existing = Self.readBackgroundTimestamps(from: container.userDefaults)
+            return WidgetReloadBudget.activeTimestamps(from: existing, now: now).count
         }
     }
 
-    private func consumeBackgroundBudgetIfAvailable(
+    private func consumeBackgroundBudget(
+        for kinds: Set<GokeWidgetKind>,
         container: AppGroupContainer,
         now: Date
-    ) -> Bool {
+    ) -> [GokeWidgetKind] {
         lock.withLock {
-            let nowSec = Int64(now.timeIntervalSince1970)
-            let cutoff = nowSec - 86_400
-            let existing = (container.userDefaults.array(forKey: Self.bgReloadTimestampsKey) as? [NSNumber] ?? [])
-                .map { $0.int64Value }
-                .filter { $0 >= cutoff }
+            let existing = Self.readBackgroundTimestamps(from: container.userDefaults)
+            let decision = WidgetReloadBudget.evaluate(
+                requestedKinds: kinds,
+                source: .background,
+                existingTimestamps: existing,
+                now: now,
+                maxPer24Hours: Self.maxBackgroundReloadsPer24Hours
+            )
+            container.userDefaults.set(decision.updatedTimestamps, forKey: Self.bgReloadTimestampsKey)
+            return decision.allowedKinds
+        }
+    }
 
-            guard existing.count < Self.maxBackgroundReloadsPer24Hours else {
-                container.userDefaults.set(existing, forKey: Self.bgReloadTimestampsKey)
-                return false
-            }
-
-            var updated = existing
-            updated.append(nowSec)
-            container.userDefaults.set(updated, forKey: Self.bgReloadTimestampsKey)
-            return true
+    private static func readBackgroundTimestamps(from defaults: UserDefaults) -> [Int64] {
+        let rawArray = defaults.array(forKey: Self.bgReloadTimestampsKey) ?? []
+        return rawArray.compactMap { element in
+            if let value = element as? Int64 { return value }
+            if let value = element as? Int { return Int64(value) }
+            if let number = element as? NSNumber { return number.int64Value }
+            return nil
         }
     }
 }

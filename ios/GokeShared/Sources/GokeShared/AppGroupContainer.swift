@@ -37,6 +37,7 @@ public final class AppGroupContainer: Sendable {
     public let rootURL: URL
 
     public static let settingsStorageKey = "app.goke.ios.settings.v1"
+    public static let autoDeferredExamKeysStorageKey = "app.goke.ios.exam.autoDeferredKeys.v1"
     public static let externalMutationFileName = "external-mutation.ts"
     public static let timetableWallpaperFileName = "timetable_wallpaper.jpg"
     public static let timetableWidgetWallpaperFileName = "timetable_wallpaper_widget.jpg"
@@ -328,6 +329,8 @@ public final class AppGroupContainer: Sendable {
     public func writeWidgetSnapshot(
         _ snapshot: AppSnapshot,
         settings: AppSettings,
+        kinds: Set<GokeWidgetKind> = GokeWidgetKind.allScheduleKinds,
+        source: WidgetReloadSource = .userMutation,
         reloadTimelines: Bool = true,
         now: Date = Date(),
         timeZone: TimeZone = .current
@@ -336,8 +339,8 @@ public final class AppGroupContainer: Sendable {
             _ = try WidgetReloadCoordinator.shared.syncIfChanged(
                 snapshot: snapshot,
                 settings: settings,
-                kinds: GokeWidgetKind.allScheduleKinds,
-                source: .userMutation,
+                kinds: kinds,
+                source: source,
                 container: self,
                 now: now,
                 timeZone: timeZone
@@ -394,6 +397,28 @@ public final class AppGroupContainer: Sendable {
             return fallback()
         }
         return decoded
+    }
+
+    /// Reads the persisted grade-auto-deferred exam keys written by `GokeApp` so `GokeWidgetExtension`
+    /// stays aligned with `ExamSchedule.build` without depending on `GokeCore`.
+    public func readAutoDeferredExamKeys() -> Set<String> {
+        let stored = cachedUserDefaults.stringArray(forKey: Self.autoDeferredExamKeysStorageKey) ?? []
+        return Set(stored)
+    }
+
+    /// Persists the effective grade-auto-deferred exam keys computed by `ExamSchedule.build`.
+    /// Returns `true` if the stored key set changed.
+    @discardableResult
+    public func writeAutoDeferredExamKeys(_ keys: Set<String>) -> Bool {
+        let sorted = keys.sorted()
+        let previous = cachedUserDefaults.stringArray(forKey: Self.autoDeferredExamKeysStorageKey) ?? []
+        guard sorted != previous else { return false }
+        if sorted.isEmpty {
+            cachedUserDefaults.removeObject(forKey: Self.autoDeferredExamKeysStorageKey)
+        } else {
+            cachedUserDefaults.set(sorted, forKey: Self.autoDeferredExamKeysStorageKey)
+        }
+        return true
     }
 
     /// Records an atomic cross-process mutation timestamp (e.g. from an interactive widget `AppIntent`)

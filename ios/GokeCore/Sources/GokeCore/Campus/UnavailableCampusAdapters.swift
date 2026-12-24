@@ -241,7 +241,8 @@ public struct UnavailableTzcsAdapterClient: TzcsAdapterClient, Sendable {
         throw unsupported()
     }
 
-    public func login(username: String, password: String, vercode: String) async throws {
+    public func login(username: String, password: String, vercode: String, allowCleartextLogin: Bool) async throws {
+        _ = allowCleartextLogin
         throw unsupported()
     }
 

@@ -821,20 +821,77 @@ struct GokeShrinkWrappingScrollView<Content: View>: View {
 // MARK: - GokeErrorBannerSection
 
 /// Reusable native `List`/`Form` error banner styled with `theme.errorContainer` and `theme.error`.
-/// Supports an inline retry button, optional secondary recovery action (e.g. re-login),
+/// Supports an optional section header, single- or multi-line messages with optional monospaced digits,
+/// an inline retry button, optional secondary recovery action (e.g. re-login),
 /// and an optional diagnostic copy action backed by `GokeErrorLog`.
 struct GokeErrorBannerSection: View {
-    let message: String
-    var retryTitle: String = "重试"
-    var onRetry: (() -> Void)? = nil
-    var retryDisabled: Bool = false
-    var secondaryTitle: String? = nil
-    var onSecondaryAction: (() -> Void)? = nil
-    var diagnosticSource: String? = nil
-    var diagnosticDetail: String? = nil
+    let messages: [String]
+    let sectionHeader: String?
+    let monospacedDigits: Bool
+    let retryTitle: String
+    let onRetry: (() -> Void)?
+    let retryDisabled: Bool
+    let secondaryTitle: String?
+    let onSecondaryAction: (() -> Void)?
+    let diagnosticSource: String?
+    let diagnosticDetail: String?
 
     @Environment(\.gokeTheme) private var theme
     @State private var copiedDiagnostics: Bool = false
+
+    init(
+        message: String,
+        sectionHeader: String? = nil,
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil
+    ) {
+        self.init(
+            messages: [message],
+            sectionHeader: sectionHeader,
+            monospacedDigits: monospacedDigits,
+            retryTitle: retryTitle,
+            onRetry: onRetry,
+            retryDisabled: retryDisabled,
+            secondaryTitle: secondaryTitle,
+            onSecondaryAction: onSecondaryAction,
+            diagnosticSource: diagnosticSource,
+            diagnosticDetail: diagnosticDetail
+        )
+    }
+
+    init(
+        messages: [String],
+        sectionHeader: String? = nil,
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil
+    ) {
+        self.messages = messages
+        self.sectionHeader = sectionHeader
+        self.monospacedDigits = monospacedDigits
+        self.retryTitle = retryTitle
+        self.onRetry = onRetry
+        self.retryDisabled = retryDisabled
+        self.secondaryTitle = secondaryTitle
+        self.onSecondaryAction = onSecondaryAction
+        self.diagnosticSource = diagnosticSource
+        self.diagnosticDetail = diagnosticDetail
+    }
+
+    private var primaryMessage: String {
+        messages.joined(separator: "\n")
+    }
 
     private var hasDiagnostics: Bool {
         guard let detail = diagnosticDetail?.trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -850,63 +907,98 @@ struct GokeErrorBannerSection: View {
     }
 
     var body: some View {
-        Section {
+        Group {
+            if let sectionHeader, !sectionHeader.isEmpty {
+                Section(sectionHeader) {
+                    sectionContent
+                }
+                .listRowBackground(theme.errorContainer)
+            } else {
+                Section {
+                    sectionContent
+                }
+                .listRowBackground(theme.errorContainer)
+            }
+        }
+        .onChange(of: messages) { _, _ in
+            copiedDiagnostics = false
+        }
+    }
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        if hasActions {
             VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
+                ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
+                    bannerLabel(line)
                 }
 
-                if hasActions {
-                    HStack(spacing: GokeSpacing.sm) {
-                        if let onRetry {
-                            Button(retryTitle, action: onRetry)
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .tint(theme.error)
-                                .disabled(retryDisabled)
-                        }
-
-                        if let secondaryTitle, let onSecondaryAction {
-                            Button(secondaryTitle, action: onSecondaryAction)
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .tint(theme.error)
-                        }
-
-                        if hasDiagnostics {
-                            Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
-                                copyDiagnostics()
-                            }
+                HStack(spacing: GokeSpacing.sm) {
+                    if let onRetry {
+                        Button(retryTitle, action: onRetry)
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
                             .tint(theme.error)
+                            .disabled(retryDisabled)
+                    }
+
+                    if let secondaryTitle, let onSecondaryAction {
+                        Button(secondaryTitle, action: onSecondaryAction)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .tint(theme.error)
+                    }
+
+                    if hasDiagnostics {
+                        Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
+                            copyDiagnostics()
                         }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(theme.error)
                     }
                 }
             }
             .padding(.vertical, 2)
+        } else {
+            ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
+                bannerLabel(line)
+            }
         }
-        .listRowBackground(theme.errorContainer)
-        .onChange(of: message) { _, _ in
-            copiedDiagnostics = false
+    }
+
+    @ViewBuilder
+    private func bannerLabel(_ text: String) -> some View {
+        Label {
+            if monospacedDigits {
+                Text(text)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.error)
+                    .textSelection(.enabled)
+            } else {
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.error)
+                    .textSelection(.enabled)
+            }
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(theme.error)
         }
     }
 
     private func copyDiagnostics() {
         let source = diagnosticSource ?? "GokeApp"
         let detail = diagnosticDetail ?? ""
+        let summary = primaryMessage
         Task {
             await GokeErrorLog.shared.record(
                 source: source,
-                summary: message,
+                summary: summary,
                 detail: detail
             )
             let report = await GokeErrorLog.shared.formattedDiagnosticReport(limit: 5)
