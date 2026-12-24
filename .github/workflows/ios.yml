@@ -17,17 +17,21 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Cancel superseded runs (including rapid main pushes) to save macOS runner minutes.
-  cancel-in-progress: true
+  # Queue main push runs instead of cancelling in-flight builds; cancel superseded pull_request runs to save macOS runner minutes.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run: ${{ steps.release_gate.outputs.run }}
       ios: ${{ steps.scope.outputs.ios }}
       repo_checks: ${{ steps.scope.outputs.repo_checks }}
+      adapters_sha: ${{ steps.adapters_ref.outputs.adapters_sha }}
     steps:
       - name: Check if iOS release tag already triggers iOS Release workflow
         id: release_gate
@@ -52,7 +56,7 @@ jobs:
 
       - name: Checkout repository for change detection
         if: steps.release_gate.outputs.run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -62,7 +66,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_RUN: ${{ steps.release_gate.outputs.run }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$RELEASE_RUN" != "true" ]; then
@@ -89,10 +93,38 @@ jobs:
               exit 0
             fi
           elif [ "$EVENT_NAME" = "push" ]; then
-            if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
-              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE_SHA" HEAD)
+            BASE_SHA=""
+            API_URL="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/workflows/ios.yml/runs"
+            if [ -n "${GH_TOKEN:-}" ] && RESPONSE=$(curl -fsSL --connect-timeout 10 --max-time 20 --get \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              --data-urlencode "branch=${GITHUB_REF_NAME}" \
+              --data-urlencode "event=push" \
+              --data-urlencode "status=completed" \
+              --data-urlencode "per_page=100" \
+              "$API_URL" 2>/dev/null); then
+              BASE_SHA=$(printf '%s' "$RESPONSE" | jq -r \
+                --arg run_id "${GITHUB_RUN_ID:-}" \
+                --arg head_sha "${GITHUB_SHA:-}" \
+                '.workflow_runs
+                 | map(select(
+                     (.id | tostring) != $run_id
+                     and (.conclusion == "success" or .conclusion == "failure")
+                     and (.head_sha != null)
+                     and (.head_sha != "")
+                     and (.head_sha != $head_sha)
+                   ))
+                 | .[0].head_sha // empty' 2>/dev/null || true)
+            fi
+
+            if [ -n "$BASE_SHA" ] \
+              && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null \
+              && git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null; then
+              echo "Resolved push diff base from last completed push run: $BASE_SHA"
+              CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$BASE_SHA" HEAD)
             else
-              echo "Base commit unavailable for push (first push or force push); enabling all iOS CI scopes."
+              echo "Prior completed push base commit unavailable for ${GITHUB_REF_NAME}; enabling all iOS CI scopes."
               echo "ios=true" >> "$GITHUB_OUTPUT"
               echo "repo_checks=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -109,12 +141,12 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             case "$file" in
-              ios/*|scripts/sync_ios_version.py|scripts/restore_git_mtime.py|.github/workflows/ios.yml)
+              ios/*|.adapters-ref|scripts/sync_ios_version.py|scripts/restore_git_mtime.py|.github/workflows/ios.yml)
                 IOS=true
                 ;;
             esac
             case "$file" in
-              ios/*|scripts/*|altstore.json|.github/workflows/ios*.yml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml)
                 REPO_CHECKS=true
                 ;;
             esac
@@ -124,6 +156,34 @@ jobs:
           echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
           echo "repo_checks=${REPO_CHECKS}" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve adapters ref
+        id: adapters_ref
+        if: steps.scope.outputs.ios == 'true'
+        run: |
+          set -euo pipefail
+          if [ ! -f .adapters-ref ]; then
+            echo "::error::Missing .adapters-ref at repository root. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref."
+            exit 1
+          fi
+          NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
+          if [ "$NON_EMPTY_LINES" -ne 1 ]; then
+            echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
+            exit 1
+          fi
+          RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid adapters commit SHA in .adapters-ref: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+            exit 1
+          fi
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved xihale/goke-adapters SHA from .adapters-ref: ${RAW_SHA}"
+          {
+            echo "### Resolved Adapters Ref"
+            echo "- Repository: \`xihale/goke-adapters\`"
+            echo "- Commit SHA: \`${RAW_SHA}\`"
+            echo "- Source: .adapters-ref"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   lint:
     needs: gate
     if: needs.gate.outputs.ios == 'true' || needs.gate.outputs.repo_checks == 'true'
@@ -131,6 +191,7 @@ jobs:
     timeout-minutes: 10
     env:
       SWIFTLINT_VERSION: "0.65.1"
+      SWIFTLINT_SHA256: "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -145,6 +206,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/swiftlint"
           curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" \
             -o "$RUNNER_TEMP/swiftlint.zip"
+          printf '%s  %s\n' "${SWIFTLINT_SHA256}" "$RUNNER_TEMP/swiftlint.zip" | sha256sum -c -
           unzip -q -o "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
           chmod +x "$RUNNER_TEMP/swiftlint/swiftlint"
           echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
@@ -160,14 +222,14 @@ jobs:
             swiftlint lint --strict --quiet ios
 
       - name: Lint Python scripts with Ruff
-        uses: astral-sh/ruff-action@v4.1.0
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.6"
           src: "scripts"
           args: "check"
 
       - name: Check Python script formatting with Ruff
-        uses: astral-sh/ruff-action@v4.1.0
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.6"
           src: "scripts"
@@ -179,7 +241,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -228,6 +290,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.gate.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
@@ -293,6 +356,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.gate.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
