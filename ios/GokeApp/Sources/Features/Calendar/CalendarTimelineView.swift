@@ -89,6 +89,7 @@ struct CalendarTimelineView: View {
     let onSelectDate: (LocalDate) -> Void
     let onStepPage: (Int) -> Void
     let onGotoToday: () -> Void
+    let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (Event) -> Void
 
     @State private var drawerExpanded: Bool = false
@@ -591,23 +592,35 @@ struct CalendarTimelineView: View {
         colWidth: CGFloat
     ) -> some View {
         ZStack(alignment: .topLeading) {
-            // Tap-to-place target surface
+            // Tap-to-place & empty-slot quick-add target surface
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { location in
-                    guard let pending = tapToPlaceTask else { return }
-                    let duration = TimelineLayout.defaultBlockDuration(
-                        task: pending, defaultBlockMinutes: defaultBlockMinutes)
+                    guard !isAnyDragging else { return }
+                    if let pending = tapToPlaceTask {
+                        let duration = TimelineLayout.defaultBlockDuration(
+                            task: pending, defaultBlockMinutes: defaultBlockMinutes)
+                        let rawMin = Int((location.y / minuteHeight).rounded())
+                        let snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes: duration)
+                        commitSchedule(
+                            task: pending,
+                            targetDate: layout.date,
+                            startMinute: snapped,
+                            durationMinutes: duration,
+                            isReschedule: false
+                        )
+                        tapToPlaceTask = nil
+                        return
+                    }
+                    let duration = defaultBlockMinutes
                     let rawMin = Int((location.y / minuteHeight).rounded())
                     let snapped = TimelineLayout.snapStartForDuration(rawMin, durationMinutes: duration)
-                    commitSchedule(
-                        task: pending,
-                        targetDate: layout.date,
-                        startMinute: snapped,
-                        durationMinutes: duration,
-                        isReschedule: false
+                    let blockStart = TimelineLayout.dateTimeAtMinute(date: layout.date, minuteOfDay: snapped)
+                    router.presentQuickAdd(
+                        anchorDate: layout.date,
+                        defaultBlockStart: blockStart,
+                        defaultBlockMinutes: duration
                     )
-                    tapToPlaceTask = nil
                 }
 
             // Positioned timed items
@@ -710,7 +723,7 @@ struct CalendarTimelineView: View {
         case .course(let occ):
             let pair = theme.courseColor(index: occ.course.colorIndex)
             Button {
-                router.pushCourseDetail(id: occ.course.id)
+                onOpenCourse(occ)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(occ.course.name)
