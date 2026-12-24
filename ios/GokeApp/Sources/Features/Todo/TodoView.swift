@@ -352,6 +352,7 @@ struct TodoView: View {
     @State private var collapsedBuckets: Set<TaskBucket> = [.LATER, .DONE]
     @State private var expandedSubtaskParents: Set<String> = []
     @State private var inlineSubtaskDrafts: [String: String] = [:]
+    @FocusState private var focusedInlineSubtaskParentId: String?
 
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
@@ -1008,12 +1009,15 @@ struct TodoView: View {
                     router.present(.todoEdit(taskId: task.id))
                 }
             },
-            onToggleExpandSubtasks: subtasks.isEmpty
+            onToggleExpandSubtasks: (subtasks.isEmpty && !isExpanded)
                 ? nil
                 : {
                     withAnimation(GokeMotion.snappy(policy: performance)) {
                         if isExpanded {
                             expandedSubtaskParents.remove(task.id)
+                            if focusedInlineSubtaskParentId == task.id {
+                                focusedInlineSubtaskParentId = nil
+                            }
                         } else {
                             expandedSubtaskParents.insert(task.id)
                         }
@@ -1062,6 +1066,11 @@ struct TodoView: View {
             }
             if !task.done {
                 Button {
+                    startInlineSubtaskAdd(for: task)
+                } label: {
+                    Label("添加子任务", systemImage: "plus.circle")
+                }
+                Button {
                     withAnimation(GokeMotion.snappy(policy: performance)) {
                         isSelecting = true
                         selectedIds = [task.id]
@@ -1083,12 +1092,17 @@ struct TodoView: View {
         .accessibilityAction(named: "改期") {
             router.present(.rescheduleTask(taskId: task.id))
         }
+        .accessibilityAction(named: "添加子任务") {
+            if !task.done {
+                startInlineSubtaskAdd(for: task)
+            }
+        }
         .accessibilityAction(named: "删除") {
             deleteTask(task)
         }
 
         // Inline expanded subtasks + quick add
-        if isExpanded && !subtasks.isEmpty {
+        if isExpanded && (!subtasks.isEmpty || !task.done) {
             ForEach(subtasks) { sub in
                 HStack(spacing: 12) {
                     Button {
@@ -1131,6 +1145,7 @@ struct TodoView: View {
                     )
                 )
                 .font(.subheadline)
+                .focused($focusedInlineSubtaskParentId, equals: task.id)
                 .submitLabel(.done)
                 .onSubmit {
                     commitInlineSubtask(parent: task, existingCount: subtasks.count)
@@ -1386,6 +1401,13 @@ struct TodoView: View {
         Task {
             await actions.commit(cs, label: label)
         }
+    }
+
+    private func startInlineSubtaskAdd(for task: GokeTask) {
+        withAnimation(GokeMotion.snappy(policy: performance)) {
+            expandedSubtaskParents.insert(task.id)
+        }
+        focusedInlineSubtaskParentId = task.id
     }
 
     private func commitInlineSubtask(parent: GokeTask, existingCount: Int) {
