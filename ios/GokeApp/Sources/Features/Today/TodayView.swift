@@ -49,6 +49,7 @@ struct GokeAgendaRow: View {
     var onEditEvent: ((String) -> Void)?
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
+    var onRescheduleTask: ((String) -> Void)?
 
     @Environment(\.gokeTheme) private var theme
 
@@ -154,7 +155,15 @@ struct GokeAgendaRow: View {
                 } label: {
                     Label(
                         task.done ? "取消完成" : "完成",
-                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                    )
+                }
+                if let onRescheduleTask {
+                    Button {
+                        onRescheduleTask(task.id)
+                    } label: {
+                        Label("改期", systemImage: "calendar.badge.clock")
+                    }
                 }
                 Button {
                     onOpenTask(task.id)
@@ -203,7 +212,15 @@ struct GokeAgendaRow: View {
                 } label: {
                     Label(
                         task.done ? "取消完成" : "完成",
-                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                    )
+                }
+                if let onRescheduleTask {
+                    Button {
+                        onRescheduleTask(task.id)
+                    } label: {
+                        Label("改期", systemImage: "calendar.badge.clock")
+                    }
                 }
                 Button {
                     onOpenTask(task.id)
@@ -1615,6 +1632,9 @@ struct TodayView: View {
                             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
                             actions: actions
                         )
+                    },
+                    onRescheduleTask: { taskId in
+                        router.present(.rescheduleTask(taskId: taskId))
                     }
                 )
                 .gokeAgendaItemSwipeActions(item: item, now: data.now)
