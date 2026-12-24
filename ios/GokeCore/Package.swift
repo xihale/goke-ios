@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "GokeCore",
     platforms: [
-        .iOS(.v15),
+        .iOS(.v17),
         .macOS(.v15),
     ],
     products: [
