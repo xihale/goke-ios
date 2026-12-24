@@ -132,9 +132,9 @@ enum EventKitSyncTag {
         let gokeId: String
     }
 
-    private static let tagRegex = try! NSRegularExpression(
-        pattern: "\\[goke:(event|task|course):([^\\]\\s]+)\\]"
-    )
+    private static var tagRegex: Regex<(Substring, Substring, Substring)> {
+        /\[goke:(event|task|course):([^\]\s]+)\]/
+    }
 
     static func encode(kind: EventKitSyncEntityKind, gokeId: String) -> String {
         "[goke:\(kind.rawValue):\(gokeId)]"
@@ -142,22 +142,18 @@ enum EventKitSyncTag {
 
     static func parse(from notes: String?) -> Parsed? {
         guard let notes, !notes.isEmpty else { return nil }
-        let range = NSRange(notes.startIndex..., in: notes)
-        guard let match = tagRegex.firstMatch(in: notes, range: range),
-            let kindRange = Range(match.range(at: 1), in: notes),
-            let idRange = Range(match.range(at: 2), in: notes),
-            let kind = EventKitSyncEntityKind(rawValue: String(notes[kindRange]))
+        guard let match = notes.firstMatch(of: tagRegex),
+            let kind = EventKitSyncEntityKind(rawValue: String(match.output.1))
         else {
             return nil
         }
-        return Parsed(kind: kind, gokeId: String(notes[idRange]))
+        return Parsed(kind: kind, gokeId: String(match.output.2))
     }
 
     /// Removes any existing `[goke:...]` tag lines from user notes.
     static func strip(from notes: String?) -> String {
         guard let notes, !notes.isEmpty else { return "" }
-        let range = NSRange(notes.startIndex..., in: notes)
-        let cleaned = tagRegex.stringByReplacingMatches(in: notes, range: range, withTemplate: "")
+        let cleaned = notes.replacing(tagRegex, with: "")
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

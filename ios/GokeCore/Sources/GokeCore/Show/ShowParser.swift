@@ -92,43 +92,40 @@ public enum ShowParser: Sendable {
         "系统通知",
     ]
 
-    private static let bracketTagRegex = try! NSRegularExpression(pattern: "【([^】]{1,24})】")
-    private static let bookTitleRegex = try! NSRegularExpression(pattern: "《([^》]{2,60})》")
-    private static let cornerTitleRegex = try! NSRegularExpression(pattern: "「([^」]{2,60})」")
-    private static let urlRegex = try! NSRegularExpression(pattern: "https?://[^\\s，,。！!；;）》」]+")
+    private static var bracketTagRegex: Regex<(Substring, Substring)> { /【([^】]{1,24})】/ }
+    private static var bookTitleRegex: Regex<(Substring, Substring)> { /《([^》]{2,60})》/ }
+    private static var cornerTitleRegex: Regex<(Substring, Substring)> { /「([^」]{2,60})」/ }
+    private static var urlRegex: Regex<Substring> { #/https?://[^\s，,。！!；;）》」]+/# }
 
     /// 明确的开演/演出提醒触发词。
-    private static let strongShowRegex = try! NSRegularExpression(
-        pattern: "开演|演出开始|演出将于|演唱会将于|音乐节将于|音乐会将于|话剧将于|脱口秀将于|现场将于|检票入场|准时上演|将于[^。！？\\n]{1,36}上演"
-    )
+    private static var strongShowRegex: Regex<Substring> {
+        /开演|演出开始|演出将于|演唱会将于|音乐节将于|音乐会将于|话剧将于|脱口秀将于|现场将于|检票入场|准时上演|将于[^。！？\n]{1,36}上演/
+    }
 
     /// 搭配已知票务平台签名时的演出上下文词。
-    private static let platformContextRegex = try! NSRegularExpression(
-        pattern: "演出|开演|门票|票夹|入场|检票|演唱会|音乐节|音乐会|话剧|脱口秀|Livehouse|livehouse|剧场|剧院|体育馆|体育场"
-    )
+    private static var platformContextRegex: Regex<Substring> {
+        /演出|开演|门票|票夹|入场|检票|演唱会|音乐节|音乐会|话剧|脱口秀|Livehouse|livehouse|剧场|剧院|体育馆|体育场/
+    }
 
     /// 匹配日期 + 时刻：
     /// - 2026-12-25 20:30 / 2026/12/25 20:30 / 2026.12.25 20:30
     /// - 2026年12月25日 20:30
     /// - 12-25 20:30 / 12/25 20:30 / 12月25日 20:30（可含「周五」「(周五)」「星期五」）
-    private static let dateTimeRegex = try! NSRegularExpression(
-        pattern: "(?:(20\\d{2})\\s*[-/.年]\\s*)?"
-            + "(1[0-2]|0?[1-9])\\s*(?:[-/.]|月)\\s*"
-            + "(3[01]|[12]\\d|0?[1-9])(?:日|号)?"
-            + "(?:\\s*[（(]?(?:周|星期)[一二三四五六日天][）)]?)?"
-            + "\\s*([01]?\\d|2[0-3])[:：]([0-5]\\d)"
-    )
+    private static var dateTimeRegex: Regex<(Substring, Substring?, Substring, Substring, Substring, Substring)> {
+        #/(?:(20\d{2})\s*[-/.年]\s*)?(1[0-2]|0?[1-9])\s*(?:[-/.]|月)\s*(3[01]|[12]\d|0?[1-9])(?:日|号)?(?:\s*[（(]?(?:周|星期)[一二三四五六日天][）)]?)?\s*([01]?\d|2[0-3])[:：]([0-5]\d)/#
+            .asciiOnlyDigits()
+    }
 
     /// 场馆/地点抽取：「在XXX开演/上演/举行」或「场馆/地点：XXX」。
-    private static let venueInRegex = try! NSRegularExpression(
-        pattern: "在([^\\s，,。！!；;（(]{2,40}?)(?:开演|上演|举行|准时|入场|检票|演出)"
-    )
-    private static let venueLabelRegex = try! NSRegularExpression(
-        pattern: "(?:演出地点|演出场馆|地点|场馆)[：:]\\s*([^\\n，,。！!；;]{2,40})"
-    )
+    private static var venueInRegex: Regex<(Substring, Substring)> {
+        /在([^\s，,。！!；;（(]{2,40}?)(?:开演|上演|举行|准时|入场|检票|演出)/
+    }
+    private static var venueLabelRegex: Regex<(Substring, Substring)> {
+        /(?:演出地点|演出场馆|地点|场馆)[：:]\s*([^\n，,。！!；;]{2,40})/
+    }
 
-    private static let phoneRegex = try! NSRegularExpression(pattern: "1[3-9]\\d{9}")
-    private static let longDigitsRegex = try! NSRegularExpression(pattern: "\\d{10,}")
+    private static var phoneRegex: Regex<Substring> { /1[3-9]\d{9}/.asciiOnlyDigits() }
+    private static var longDigitsRegex: Regex<Substring> { /\d{10,}/.asciiOnlyDigits() }
 
     public static func parse(
         _ text: String,
@@ -140,33 +137,29 @@ public enum ShowParser: Sendable {
             return nil
         }
 
-        let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-        let bracketMatches = bracketTagRegex.matches(in: raw, range: nsRange)
+        let bracketMatches = raw.matches(of: bracketTagRegex)
         let platform =
             bracketMatches.first
-            .flatMap { captureGroup(1, in: $0, text: raw) }?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            .map { String($0.output.1).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
         let isKnownPlatform =
             knownPlatforms.contains(platform)
             || knownPlatforms.contains(where: { platform.contains($0) })
 
-        let hasStrongTrigger = strongShowRegex.firstMatch(in: raw, range: nsRange) != nil
+        let hasStrongTrigger = raw.firstMatch(of: strongShowRegex) != nil
         let hasPlatformTrigger =
             isKnownPlatform
-            && platformContextRegex.firstMatch(in: raw, range: nsRange) != nil
+            && raw.firstMatch(of: platformContextRegex) != nil
         guard hasStrongTrigger || hasPlatformTrigger else { return nil }
 
-        guard let dtMatch = dateTimeRegex.firstMatch(in: raw, range: nsRange),
-            let start = parseDateTime(dtMatch, in: raw, now: now)
+        guard let dtMatch = raw.firstMatch(of: dateTimeRegex),
+            let start = parseDateTime(dtMatch, now: now)
         else {
             return nil
         }
 
         let title = extractTitle(raw: raw, brackets: bracketMatches, platform: platform)
-        let venue = extractVenue(raw: raw, range: nsRange)
-        let ticketUrl =
-            urlRegex.firstMatch(in: raw, range: nsRange)
-            .flatMap { captureGroup(0, in: $0, text: raw) } ?? ""
+        let venue = extractVenue(raw: raw)
+        let ticketUrl = raw.firstMatch(of: urlRegex).map { String($0.output) } ?? ""
 
         return ShowInfo(
             title: title,
@@ -180,16 +173,8 @@ public enum ShowParser: Sendable {
 
     /// 脱敏：手机号、10 位以上长数字串。
     public static func redact(_ text: String) -> String {
-        let step1 = phoneRegex.stringByReplacingMatches(
-            in: text,
-            range: NSRange(text.startIndex..<text.endIndex, in: text),
-            withTemplate: "[手机号]"
-        )
-        return longDigitsRegex.stringByReplacingMatches(
-            in: step1,
-            range: NSRange(step1.startIndex..<step1.endIndex, in: step1),
-            withTemplate: "[长数字]"
-        )
+        let step1 = text.replacing(phoneRegex, with: "[手机号]")
+        return step1.replacing(longDigitsRegex, with: "[长数字]")
     }
 
     /// 将解析出的演出信息构建为带默认重要提醒（1.5h / 3h / 1d）的 `GokeTask`。
@@ -233,25 +218,20 @@ public enum ShowParser: Sendable {
     }
 
     private static func parseDateTime(
-        _ match: NSTextCheckingResult,
-        in raw: String,
+        _ match: Regex<(Substring, Substring?, Substring, Substring, Substring, Substring)>.Match,
         now: LocalDateTime
     ) -> LocalDateTime? {
-        guard let monthStr = captureGroup(2, in: match, text: raw),
-            let dayStr = captureGroup(3, in: match, text: raw),
-            let hourStr = captureGroup(4, in: match, text: raw),
-            let minuteStr = captureGroup(5, in: match, text: raw),
-            let month = Int(monthStr),
-            let day = Int(dayStr),
-            let hour = Int(hourStr),
-            let minute = Int(minuteStr),
+        guard let month = Int(match.output.2),
+            let day = Int(match.output.3),
+            let hour = Int(match.output.4),
+            let minute = Int(match.output.5),
             let time = LocalTime(validatingHour: hour, minute: minute)
         else {
             return nil
         }
 
-        if let yearStr = captureGroup(1, in: match, text: raw), !yearStr.isEmpty {
-            guard let year = Int(yearStr),
+        if let yearSub = match.output.1, !yearSub.isEmpty {
+            guard let year = Int(yearSub),
                 let date = LocalDate(validatingYear: year, month: month, day: day)
             else {
                 return nil
@@ -273,28 +253,26 @@ public enum ShowParser: Sendable {
 
     private static func extractTitle(
         raw: String,
-        brackets: [NSTextCheckingResult],
+        brackets: [Regex<(Substring, Substring)>.Match],
         platform: String
     ) -> String {
-        let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-
-        if let m = bookTitleRegex.firstMatch(in: raw, range: nsRange),
-            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !s.isEmpty
-        {
-            return s
+        if let m = raw.firstMatch(of: bookTitleRegex) {
+            let s = String(m.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty {
+                return s
+            }
         }
 
-        if let m = cornerTitleRegex.firstMatch(in: raw, range: nsRange),
-            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !s.isEmpty
-        {
-            return s
+        if let m = raw.firstMatch(of: cornerTitleRegex) {
+            let s = String(m.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty {
+                return s
+            }
         }
 
         for m in brackets.dropFirst() {
-            if let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                s.count >= 2,
+            let s = String(m.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.count >= 2,
                 !genericBracketTitles.contains(s),
                 s != platform
             {
@@ -305,33 +283,21 @@ public enum ShowParser: Sendable {
         return platform.isEmpty ? "演出" : "\(platform)演出"
     }
 
-    private static func extractVenue(raw: String, range: NSRange) -> String {
-        if let m = venueLabelRegex.firstMatch(in: raw, range: range),
-            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !s.isEmpty
-        {
-            return s
+    private static func extractVenue(raw: String) -> String {
+        if let m = raw.firstMatch(of: venueLabelRegex) {
+            let s = String(m.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty {
+                return s
+            }
         }
 
-        if let m = venueInRegex.firstMatch(in: raw, range: range),
-            let s = captureGroup(1, in: m, text: raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !s.isEmpty,
-            !s.hasPrefix("票夹")
-        {
-            return s
+        if let m = raw.firstMatch(of: venueInRegex) {
+            let s = String(m.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !s.isEmpty, !s.hasPrefix("票夹") {
+                return s
+            }
         }
 
         return ""
-    }
-
-    private static func captureGroup(
-        _ index: Int,
-        in match: NSTextCheckingResult,
-        text: String
-    ) -> String? {
-        guard index < match.numberOfRanges else { return nil }
-        let r = match.range(at: index)
-        guard r.location != NSNotFound, let range = Range(r, in: text) else { return nil }
-        return String(text[range])
     }
 }
