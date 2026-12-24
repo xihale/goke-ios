@@ -375,11 +375,18 @@ struct TodoView: View {
         return true
     }
 
-    private var hasActiveFilter: Bool {
+    private var hasNonSearchFilter: Bool {
         selectedFilter != .timeline
             || selectedPriority != nil
             || (supportsShowCompletedToggle && !showCompleted)
-            || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasSearchQuery: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasActiveFilter: Bool {
+        hasNonSearchFilter || hasSearchQuery
     }
 
     private var activeListIdForQuickAdd: String? {
@@ -858,7 +865,8 @@ struct TodoView: View {
         derived: TodoDerivedViewData,
         now: LocalDateTime
     ) -> some View {
-        let isCollapsed = collapsedBuckets.contains(section.bucket)
+        let isSearchQueryActive = hasSearchQuery
+        let isCollapsed = !isSearchQueryActive && collapsedBuckets.contains(section.bucket)
         let orderedTasks = section.tasks
         let displayTasks =
             section.bucket == .DONE
@@ -875,7 +883,11 @@ struct TodoView: View {
                 title: bucketTitle(section.bucket),
                 count: orderedTasks.count,
                 isCollapsed: isCollapsed,
-                onToggleCollapse: { toggleBucket(section.bucket) }
+                onToggleCollapse: {
+                    if !isSearchQueryActive {
+                        toggleBucket(section.bucket)
+                    }
+                }
             )
         } footer: {
             if !isCollapsed && section.bucket == .DONE && orderedTasks.count > Self.maxDoneVisible {
@@ -1200,8 +1212,20 @@ struct TodoView: View {
         let hasFocusFilter =
             focus.hideNonAcademicTasks
             || (focus.focusTag?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView.search(text: searchText)
+        if hasSearchQuery {
+            if hasNonSearchFilter {
+                let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                ContentUnavailableView {
+                    Label("无“\(trimmedQuery)”的匹配结果", systemImage: "magnifyingglass")
+                } description: {
+                    Text("当前筛选条件缩小了搜索范围，清除筛选可查看全部匹配待办")
+                } actions: {
+                    Button("清除筛选") { clearAllFilters() }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView.search(text: searchText)
+            }
         } else if hasFocusFilter {
             ContentUnavailableView {
                 Label("专注模式已隐藏部分待办", systemImage: "moon.stars")

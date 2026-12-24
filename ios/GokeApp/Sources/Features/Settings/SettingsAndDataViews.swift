@@ -22,69 +22,6 @@ import SwiftUI
     import os
 #endif
 
-// MARK: - Shared native sub-screen primitives
-
-/// Wrapping flow layout so chip groups never clip mid-pill on 414pt screens.
-internal struct GokeMintFlowLayout: Layout, Sendable {
-    var horizontalSpacing: CGFloat = 8
-    var verticalSpacing: CGFloat = 8
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var maxRowWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
-                maxRowWidth = max(maxRowWidth, currentX - horizontalSpacing)
-                currentX = 0
-                currentY += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            currentX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        maxRowWidth = max(maxRowWidth, max(0, currentX - horizontalSpacing))
-        return CGSize(
-            width: maxWidth.isFinite ? maxWidth : maxRowWidth,
-            height: currentY + rowHeight
-        )
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
-                currentX = bounds.minX
-                currentY += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                proposal: ProposedViewSize(size)
-            )
-            currentX += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
-
 // MARK: - Shared Settings UI Helpers
 
 private enum NotificationPermissionState: Sendable, Equatable {
@@ -1131,10 +1068,6 @@ public struct DataManagementView: View {
 
     private var live: AppSnapshot { container.liveSnapshot }
 
-    private var trashCount: Int {
-        container.snapshot.allRecords().filter { $0.deletedAt != nil }.count
-    }
-
     public var body: some View {
         List {
             Group {
@@ -1314,28 +1247,13 @@ public struct DataManagementView: View {
     }
 
     private var importAndHistorySection: some View {
-        Section("导入与记录") {
+        Section("导入") {
             NavigationLink(value: GokeRoute.importFile()) {
                 Label("导入文件", systemImage: "square.and.arrow.down")
             }
 
             NavigationLink(value: GokeRoute.shareImport()) {
                 Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
-            }
-
-            NavigationLink(value: GokeRoute.trash) {
-                LabeledContent {
-                    if trashCount > 0 {
-                        Text("\(trashCount)")
-                            .monospacedDigit()
-                    }
-                } label: {
-                    Label("回收站", systemImage: "trash")
-                }
-            }
-
-            NavigationLink(value: GokeRoute.history) {
-                Label("操作历史", systemImage: "clock.arrow.circlepath")
             }
         }
     }
@@ -1636,6 +1554,7 @@ public struct ImportFileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showFileImporter: Bool = false
+    @State private var didAutoPresentFileImporter: Bool = false
     @State private var parsedPayload: ParsedPayload?
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
@@ -1774,6 +1693,9 @@ public struct ImportFileView: View {
         .task {
             if let initialURL {
                 loadFile(at: initialURL)
+            } else if !didAutoPresentFileImporter {
+                didAutoPresentFileImporter = true
+                showFileImporter = true
             }
         }
     }
@@ -2269,7 +2191,7 @@ public struct ImportFileView: View {
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.timetable.courses.count) 门）"
             : "已导入 \(imported.timetable.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 
@@ -2308,7 +2230,7 @@ public struct ImportFileView: View {
             return
         }
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 
@@ -2409,7 +2331,7 @@ public struct ImportFileView: View {
                 return
             }
             if await actions.commit(cs, label: label) {
-                dismiss()
+                router.finishTimetableImport()
             }
 
         case .eventsAndTasks:
@@ -2443,6 +2365,7 @@ public struct ShareImportView: View {
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -2803,7 +2726,7 @@ public struct ShareImportView: View {
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
             : "已导入 \(imported.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 }

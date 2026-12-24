@@ -44,11 +44,12 @@ struct GokeAgendaRow: View {
     let now: LocalDateTime
     let showTeacher: Bool
     let listColors: [String: Int]
-    let onOpenCourse: (String) -> Void
+    let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (String) -> Void
     var onEditEvent: ((String) -> Void)?
     let onOpenTask: (String) -> Void
     let onToggleTask: (GokeTask, Bool) -> Void
+    var onRescheduleTask: ((String) -> Void)?
 
     @Environment(\.gokeTheme) private var theme
 
@@ -93,7 +94,7 @@ struct GokeAgendaRow: View {
                 subtitle: subtitle,
                 phase: phase,
                 tag: tag,
-                onTap: { onOpenCourse(occ.course.id) }
+                onTap: { onOpenCourse(occ) }
             )
 
         case .event(let event, let start, let end, let allDay):
@@ -154,7 +155,15 @@ struct GokeAgendaRow: View {
                 } label: {
                     Label(
                         task.done ? "取消完成" : "完成",
-                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                    )
+                }
+                if let onRescheduleTask {
+                    Button {
+                        onRescheduleTask(task.id)
+                    } label: {
+                        Label("改期", systemImage: "calendar.badge.clock")
+                    }
                 }
                 Button {
                     onOpenTask(task.id)
@@ -203,7 +212,15 @@ struct GokeAgendaRow: View {
                 } label: {
                     Label(
                         task.done ? "取消完成" : "完成",
-                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                        systemImage: task.done ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                    )
+                }
+                if let onRescheduleTask {
+                    Button {
+                        onRescheduleTask(task.id)
+                    } label: {
+                        Label("改期", systemImage: "calendar.badge.clock")
+                    }
                 }
                 Button {
                     onOpenTask(task.id)
@@ -1014,8 +1031,20 @@ struct TodayView: View {
     @State private var pageOffset: Int = 0
     @State private var pageCache = TodayPageCacheBox()
     @State private var expandedDoneDates: Set<LocalDate> = []
-    @State private var selectedEvent: Event?
-    @State private var pendingSheetAfterEventDismiss: GokeSheet?
+    private enum TodayActiveSheet: Identifiable {
+        case eventDetail(Event)
+        case coursePreview(CourseOccurrence)
+
+        var id: String {
+            switch self {
+            case .eventDetail(let event): "eventDetail:\(event.id)"
+            case .coursePreview(let occ): "coursePreview:\(occ.id)"
+            }
+        }
+    }
+
+    @State private var activeSheet: TodayActiveSheet?
+    @State private var pendingSheetAfterDismiss: GokeSheet?
     @State private var scrollToTopToken: Int = 0
     @State private var scrollToTopTargetOffset: Int = 0
 
@@ -1136,26 +1165,63 @@ struct TodayView: View {
             scrollToTopToken += 1
         }
         .sheet(
-            item: $selectedEvent,
+            item: $activeSheet,
             onDismiss: {
-                if let pending = pendingSheetAfterEventDismiss {
-                    pendingSheetAfterEventDismiss = nil
+                if let pending = pendingSheetAfterDismiss {
+                    pendingSheetAfterDismiss = nil
                     router.present(pending)
                 }
             }
-        ) { event in
-            GokeEventDetailSheet(
-                event: event,
-                snapshot: container.liveSnapshot,
-                onDismiss: { selectedEvent = nil },
-                onEdit: {
-                    pendingSheetAfterEventDismiss = .eventEdit(eventId: event.id)
-                },
-                onOpenConvertedTask: { taskId in
-                    pendingSheetAfterEventDismiss = .todoEdit(taskId: taskId)
-                }
-            )
-            .gokeSheet(detents: [.medium, .large])
+        ) { sheet in
+            switch sheet {
+            case .eventDetail(let event):
+                GokeEventDetailSheet(
+                    event: event,
+                    snapshot: container.liveSnapshot,
+                    onDismiss: { activeSheet = nil },
+                    onEdit: {
+                        pendingSheetAfterDismiss = .eventEdit(eventId: event.id)
+                    },
+                    onOpenConvertedTask: { taskId in
+                        pendingSheetAfterDismiss = .todoEdit(taskId: taskId)
+                    }
+                )
+                .gokeSheet(detents: [.medium, .large])
+
+            case .coursePreview(let occ):
+                CourseQuickPreviewSheet(
+                    occurrence: occ,
+                    semester: CourseOccurrenceActions.semester(for: occ, in: container.liveSnapshot),
+                    onCancelWeek: { targetOcc in
+                        activeSheet = nil
+                        CourseOccurrenceActions.cancelSingleWeek(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onStartReschedule: { targetOcc in
+                        activeSheet = nil
+                        router.startTimetableReschedulePicking(
+                            courseId: targetOcc.course.id,
+                            preferredSourceWeek: targetOcc.originalWeek
+                        )
+                    },
+                    onRestoreOriginal: { targetOcc in
+                        activeSheet = nil
+                        CourseOccurrenceActions.restoreOriginalOccurrence(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onOpenTask: { taskId in
+                        pendingSheetAfterDismiss = .todoEdit(taskId: taskId)
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: [.medium, .large])
+            }
         }
     }
 
@@ -1543,11 +1609,13 @@ struct TodayView: View {
                     now: data.now,
                     showTeacher: settingsStore.settings.showTeacher,
                     listColors: data.listColors,
-                    onOpenCourse: { courseId in
-                        router.pushCourseDetail(id: courseId)
+                    onOpenCourse: { occ in
+                        activeSheet = .coursePreview(occ)
                     },
                     onOpenEvent: { eventId in
-                        selectedEvent = container.liveSnapshot.events.first { $0.id == eventId }
+                        if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
+                            activeSheet = .eventDetail(event)
+                        }
                     },
                     onEditEvent: { eventId in
                         router.present(.eventEdit(eventId: eventId))
@@ -1564,6 +1632,9 @@ struct TodayView: View {
                             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
                             actions: actions
                         )
+                    },
+                    onRescheduleTask: { taskId in
+                        router.present(.rescheduleTask(taskId: taskId))
                     }
                 )
                 .gokeAgendaItemSwipeActions(item: item, now: data.now)
@@ -1653,7 +1724,7 @@ struct TodayView: View {
             .buttonStyle(.bordered)
             if container.liveSnapshot.currentSemester == nil || container.liveSnapshot.courses.isEmpty {
                 Button("导入教务课表") {
-                    router.push(.jxfw)
+                    router.push(.jxfw())
                 }
                 .buttonStyle(.bordered)
             }

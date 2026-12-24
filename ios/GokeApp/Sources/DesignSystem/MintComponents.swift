@@ -10,26 +10,21 @@ import GokeShared
 
 // MARK: - Tactile Press Button Style (Zero Tap Haptics)
 
-/// Stratified tactile press scale for custom canvas interactive cards only.
+/// Tactile press scale for custom canvas interactive cards only.
 ///
-/// **iOS HIG Rule**: Use `.mintCompact` / `.mintRow` ONLY on custom non-List interactive
+/// **iOS HIG Rule**: Use `.mintCompact` ONLY on custom non-List interactive
 /// surfaces (such as Timetable course blocks and Calendar day cells). NEVER attach this
 /// style to `List` / `Form` rows, `NavigationLink`, `.toolbar` buttons, or standard
 /// `.bordered` / `.borderedProminent` buttons.
-/// - Custom full-width canvas cards scale to `0.98x`
 /// - Compact custom controls (course blocks, day cells) scale to `0.96x`
 /// - Uses fast spatial spring (damping 1.0), respects Reduce Motion, and emits ZERO tap haptics.
 struct MintPressableButtonStyle: ButtonStyle {
     enum Scale: Sendable, Equatable {
-        case row
         case compact
-        case custom(CGFloat)
 
         var value: CGFloat {
             switch self {
-            case .row: 0.98
             case .compact: 0.96
-            case .custom(let factor): factor
             }
         }
     }
@@ -43,10 +38,6 @@ struct MintPressableButtonStyle: ButtonStyle {
         self.scale = scale.value
     }
 
-    init(scale: CGFloat) {
-        self.scale = scale
-    }
-
     func makeBody(configuration: Configuration) -> some View {
         let simplifyMotion = reduceMotion || performance.shouldSimplifyMotion
         configuration.label
@@ -56,23 +47,10 @@ struct MintPressableButtonStyle: ButtonStyle {
     }
 }
 
-/// Alias matching design-system shorthand (`GokePressStyle`) for `MintPressableButtonStyle`.
-typealias GokePressStyle = MintPressableButtonStyle
-
 extension ButtonStyle where Self == MintPressableButtonStyle {
-    /// Full-width list row press feedback (`0.98x` spring, zero tap haptics).
-    static var mintRow: MintPressableButtonStyle {
-        MintPressableButtonStyle(scale: .row)
-    }
-
     /// Compact control press feedback (`0.96x` spring, zero tap haptics).
     static var mintCompact: MintPressableButtonStyle {
         MintPressableButtonStyle(scale: .compact)
-    }
-
-    /// Custom scale tactile press feedback (zero tap haptics).
-    static func mintPressable(scale: CGFloat) -> MintPressableButtonStyle {
-        MintPressableButtonStyle(scale: scale)
     }
 }
 
@@ -126,15 +104,6 @@ enum GokeHaptics {
         #if canImport(UIKit)
             impactMedium.prepare()
             selection.prepare()
-        #endif
-    }
-
-    /// Pre-warms the Taptic Engine before a swipe-to-commit or destructive swipe gesture.
-    static func prepareSwipeSession() {
-        guard isEnabled else { return }
-        #if canImport(UIKit)
-            impactLight.prepare()
-            notification.prepare()
         #endif
     }
 
@@ -398,13 +367,6 @@ extension View {
             GokeHaptics.isEnabled
         }
     }
-
-    /// Declarative warning sensory feedback for destructive swipe/drop confirmations.
-    func gokeDestructiveFeedback<T: Equatable>(trigger: T) -> some View {
-        sensoryFeedback(.warning, trigger: trigger) { _, _ in
-            GokeHaptics.isEnabled
-        }
-    }
 }
 
 // MARK: - UndoToastBanner
@@ -584,13 +546,6 @@ struct UndoToastBanner: View {
     }
 }
 
-extension View {
-    /// Applies Goke's "Gray-Out & Strikethrough Completion Rule" (`0.45` opacity when done).
-    func gokeCompletedOpacity(_ isCompleted: Bool) -> some View {
-        opacity(isCompleted ? 0.45 : 1.0)
-    }
-}
-
 // MARK: - Brand Mark, Version & Settings Icon Badge
 
 /// Displays the app's real bundled `AppIcon` clipped to Apple's continuous squircle,
@@ -749,72 +704,6 @@ extension View {
     /// iOS 17-safe spinning SF Symbol effect (`.rotate` on iOS 18+, `.pulse` on iOS 17, static when degraded).
     func gokeSpinningSymbol(isActive: Bool) -> some View {
         modifier(GokeSpinningSymbolModifier(isActive: isActive))
-    }
-}
-
-// MARK: - GokeShrinkWrappingScrollView
-
-/// Clamps vertical size proposals to `maxHeight` synchronously so `ViewThatFits(in: .vertical)`
-/// resolves fit-vs-scroll on Frame 0 even inside shrink-wrapping `VStack` containers (`height == nil`).
-private struct MaxHeightProposalLayout: Layout {
-    let maxHeight: CGFloat
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let cappedHeight = min(proposal.height ?? maxHeight, maxHeight)
-        let cappedProposal = ProposedViewSize(width: proposal.width, height: cappedHeight)
-        guard let subview = subviews.first else {
-            return CGSize(width: proposal.width ?? 0, height: 0)
-        }
-        let size = subview.sizeThatFits(cappedProposal)
-        return CGSize(width: size.width, height: min(size.height, cappedHeight))
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        guard let subview = subviews.first else { return }
-        let cappedProposal = ProposedViewSize(width: bounds.width, height: bounds.height)
-        subview.place(at: bounds.origin, anchor: .topLeading, proposal: cappedProposal)
-    }
-}
-
-/// Vertical container that shrink-wraps compact content directly (no `ScrollView` touch delay
-/// and zero Frame-0 height jump) and switches to a `ScrollView` only when content exceeds `maxHeight`.
-struct GokeShrinkWrappingScrollView<Content: View>: View {
-    private let maxHeight: CGFloat
-    private let showsIndicators: Bool
-    private let content: Content
-
-    init(
-        maxHeight: CGFloat,
-        showsIndicators: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.maxHeight = maxHeight
-        self.showsIndicators = showsIndicators
-        self.content = content()
-    }
-
-    var body: some View {
-        MaxHeightProposalLayout(maxHeight: maxHeight) {
-            ViewThatFits(in: .vertical) {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                ScrollView(.vertical, showsIndicators: showsIndicators) {
-                    content
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
     }
 }
 

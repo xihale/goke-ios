@@ -50,18 +50,18 @@ public enum JxfwSyncMapper {
     public static let paletteSize = 8
     private static let maxWeeks = 30
 
-    private static let weekRemarkLineRegex = try! NSRegularExpression(
-        pattern: #"^第([\d,\-]+)周：(.*)$"#
-    )
-    private static let examPrefixCaptureRegex = try! NSRegularExpression(
-        pattern: #"^((?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*(.*)$"#
-    )
-    private static let verticalParenRegex = try! NSRegularExpression(
-        pattern: #"^\([A-Za-z0-9+\-]{1,2}\)"#
-    )
-    private static let verticalAsciiRegex = try! NSRegularExpression(
-        pattern: #"^[A-Za-z0-9+\-]{1,3}"#
-    )
+    private static var weekRemarkLineRegex: Regex<(Substring, Substring, Substring)> {
+        /^第([\d,\-]+)周：(.*)$/
+    }
+    private static var examPrefixCaptureRegex: Regex<(Substring, Substring, Substring)> {
+        /^((?:期中|期末|随堂|结课|实验|上机)?(?:考试|测验|小测|考核)|(?:期中|期末|随堂|结课)测试|补考|重考|缓考|机考|机试)\s*[:：·\-—]\s*(.*)$/
+    }
+    private static var verticalParenRegex: Regex<Substring> {
+        /^\([A-Za-z0-9+\-]{1,2}\)/
+    }
+    private static var verticalAsciiRegex: Regex<Substring> {
+        /^[A-Za-z0-9+\-]{1,3}/
+    }
 
     public struct ExamDisplay: Sendable, Hashable {
         public let badgeFull: String
@@ -163,21 +163,13 @@ public enum JxfwSyncMapper {
         fallbackBadge: String = "考试"
     ) -> ExamDisplay {
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ns = trimmed as NSString
-        let range = NSRange(location: 0, length: ns.length)
         var prefix: String?
         var rest: String?
-        if let match = examPrefixCaptureRegex.firstMatch(in: trimmed, range: range), match.numberOfRanges >= 3 {
-            let pRange = match.range(at: 1)
-            if pRange.location != NSNotFound {
-                let p = ns.substring(with: pRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !p.isEmpty { prefix = p }
-            }
-            let rRange = match.range(at: 2)
-            if rRange.location != NSNotFound {
-                let r = ns.substring(with: rRange).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !r.isEmpty { rest = r }
-            }
+        if let match = trimmed.firstMatch(of: examPrefixCaptureRegex) {
+            let p = String(match.output.1).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty { prefix = p }
+            let r = String(match.output.2).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !r.isEmpty { rest = r }
         }
         let cleanTitle = (rest ?? trimmed)
             .replacingOccurrences(of: "（", with: "(")
@@ -202,19 +194,15 @@ public enum JxfwSyncMapper {
         var tokens: [String] = []
         var idx = norm.startIndex
         while idx < norm.endIndex {
-            let rest = String(norm[idx...])
-            let nsRest = rest as NSString
-            let fullRange = NSRange(location: 0, length: nsRest.length)
-            if let paren = verticalParenRegex.firstMatch(in: rest, range: fullRange) {
-                let token = nsRest.substring(with: paren.range)
-                tokens.append(token)
-                idx = norm.index(idx, offsetBy: token.count)
+            let slice = norm[idx...]
+            if let paren = slice.prefixMatch(of: verticalParenRegex) {
+                tokens.append(String(paren.output))
+                idx = paren.range.upperBound
                 continue
             }
-            if let ascii = verticalAsciiRegex.firstMatch(in: rest, range: fullRange) {
-                let token = nsRest.substring(with: ascii.range)
-                tokens.append(token)
-                idx = norm.index(idx, offsetBy: token.count)
+            if let ascii = slice.prefixMatch(of: verticalAsciiRegex) {
+                tokens.append(String(ascii.output))
+                idx = ascii.range.upperBound
                 continue
             }
             let ch = norm[idx]
@@ -1521,14 +1509,12 @@ public enum JxfwSyncMapper {
         while idx < lines.count {
             let line = lines[idx]
             if line == imp { return existingNote }
-            let ns = line as NSString
-            let range = NSRange(location: 0, length: ns.length)
-            guard let m = weekRemarkLineRegex.firstMatch(in: line, range: range), m.numberOfRanges >= 3 else {
+            guard let m = line.firstMatch(of: weekRemarkLineRegex) else {
                 idx += 1
                 continue
             }
-            let weekPart = ns.substring(with: m.range(at: 1))
-            let textPart = ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let weekPart = String(m.output.1)
+            let textPart = String(m.output.2).trimmingCharacters(in: .whitespacesAndNewlines)
             let ws = WeekSets.parse(weekPart, total: maxWeeks)
             if ws.contains(week) && textPart == imp { return existingNote }
             if ws == [week] {
@@ -1560,9 +1546,7 @@ public enum JxfwSyncMapper {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let userLines = curLines.filter { line in
-            let ns = line as NSString
-            let range = NSRange(location: 0, length: ns.length)
-            let isWeekRemark = weekRemarkLineRegex.firstMatch(in: line, range: range) != nil
+            let isWeekRemark = line.firstMatch(of: weekRemarkLineRegex) != nil
             return !imp.contains(line) && !isWeekRemark
         }
         return (userLines + [imp]).joined(separator: "\n")

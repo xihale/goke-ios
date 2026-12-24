@@ -77,18 +77,22 @@ public enum ShiftScheduleImporter {
     private static let minExcelSerial: Int64 = 36526  // 2000-01-01
     private static let maxExcelSerial: Int64 = 73050  // 2099-12-31
 
-    private static let excelSerialRegex = try! NSRegularExpression(pattern: #"^(\d{5})(?:\.\d+)?$"#)
-    private static let dateRegex = try! NSRegularExpression(
-        pattern: #"(?:(\d{4})[/\-.年])?(\d{1,2})[/\-.月](\d{1,2})[日号]?"#)
-    private static let nonPeriodDateHintRegex = try! NSRegularExpression(pattern: #"[/月.年]|\d{4}"#)
-    private static let periodRangeRegex = try! NSRegularExpression(
-        pattern: #"^\D*(\d{1,2})\s*[-~～—–至到]\s*(\d{1,2})(?!\s*[:：])"#)
-    private static let periodRegex = try! NSRegularExpression(pattern: #"^\D*(\d+)"#)
-    private static let personSplitRegex = try! NSRegularExpression(pattern: #"[/、,&，;；\r\n]+"#)
-    private static let clockRangeRegex = try! NSRegularExpression(pattern: #"\d{1,2}:\d{2}\s*[-–~]\s*\d{1,2}:\d{2}"#)
-    private static let weekSheetRegex = try! NSRegularExpression(pattern: #"^第\d+周$"#)
-    private static let roomHintRegex = try! NSRegularExpression(pattern: #"(\d|[教实楼室馆厅场区号]|\b[A-Za-z]-?\d)"#)
-    private static let weekdayRegex = try! NSRegularExpression(pattern: #"(?:星期|周)([一二三四五六日天])"#)
+    private static var excelSerialRegex: Regex<(Substring, Substring)> { /^(\d{5})(?:\.\d+)?$/.asciiOnlyDigits() }
+    private static var dateRegex: Regex<(Substring, Substring?, Substring, Substring)> {
+        #/(?:(\d{4})[/\-.年])?(\d{1,2})[/\-.月](\d{1,2})[日号]?/#.asciiOnlyDigits()
+    }
+    private static var nonPeriodDateHintRegex: Regex<Substring> { #/[/月.年]|\d{4}/#.asciiOnlyDigits() }
+    private static var periodRangeRegex: Regex<(Substring, Substring, Substring)> {
+        /^\D*(\d{1,2})\s*[-~～—–至到]\s*(\d{1,2})(?!\s*[:：])/.asciiOnlyDigits()
+    }
+    private static var periodRegex: Regex<(Substring, Substring)> { /^\D*(\d+)/.asciiOnlyDigits() }
+    private static var personSplitRegex: Regex<Substring> {
+        #/[/、,&，;；\r\n]+/#.matchingSemantics(.unicodeScalar)
+    }
+    private static var clockRangeRegex: Regex<Substring> { /\d{1,2}:\d{2}\s*[-–~]\s*\d{1,2}:\d{2}/.asciiOnlyDigits() }
+    private static var weekSheetRegex: Regex<Substring> { /^第\d+周$/.asciiOnlyDigits() }
+    private static var roomHintRegex: Regex<Substring> { /(?:\d|[教实楼室馆厅场区号]|\b[A-Za-z]-?\d)/.asciiOnlyDigits() }
+    private static var weekdayRegex: Regex<(Substring, Substring)> { /(?:星期|周)([一二三四五六日天])/ }
 
     private static let weekdayMap: [String: Int] = [
         "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7,
@@ -166,7 +170,7 @@ public enum ShiftScheduleImporter {
                 if dateCols.isEmpty { continue }
 
                 if let labelRaw = findLabelCellText(sheet: sheet, r: r, firstDateCol: firstDateCol),
-                    firstMatch(clockRangeRegex, in: labelRaw) != nil
+                    labelRaw.firstMatch(of: clockRangeRegex) != nil
                 {
                     hasClockPeriodLabels = true
                 }
@@ -185,7 +189,7 @@ public enum ShiftScheduleImporter {
         if dataCells.contains(where: { $0.contains("───") }) { return false }
         if sheets.count >= 8
             && sheets.allSatisfy({
-                fullMatch(weekSheetRegex, in: $0.name.trimmingCharacters(in: .whitespacesAndNewlines))
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: weekSheetRegex) != nil
             }) && hasClockPeriodLabels
         {
             return false
@@ -495,20 +499,17 @@ public enum ShiftScheduleImporter {
     }
 
     private static func splitPeople(_ cell: String) -> [String] {
-        let ns = cell as NSString
-        let matches = personSplitRegex.matches(in: cell, range: NSRange(location: 0, length: ns.length))
         var result: [String] = []
-        var last = 0
-        for m in matches {
-            if m.range.location > last {
-                let piece = ns.substring(with: NSRange(location: last, length: m.range.location - last))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+        var last = cell.startIndex
+        for m in cell.matches(of: personSplitRegex) {
+            if m.range.lowerBound > last {
+                let piece = cell[last..<m.range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !piece.isEmpty { result.append(piece) }
             }
-            last = m.range.location + m.range.length
+            last = m.range.upperBound
         }
-        if last < ns.length {
-            let piece = ns.substring(from: last).trimmingCharacters(in: .whitespacesAndNewlines)
+        if last < cell.endIndex {
+            let piece = cell[last...].trimmingCharacters(in: .whitespacesAndNewlines)
             if !piece.isEmpty { result.append(piece) }
         }
         return result
@@ -539,23 +540,19 @@ public enum ShiftScheduleImporter {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         if let serial = parseExcelSerialDate(s) { return serial }
-        guard let m = firstMatch(dateRegex, in: s) else { return nil }
-        let yearStr = group(m, at: 1, in: s) ?? ""
-        guard let month = group(m, at: 2, in: s).flatMap(Int.init),
-            let day = group(m, at: 3, in: s).flatMap(Int.init),
+        guard let m = s.firstMatch(of: dateRegex) else { return nil }
+        guard let month = Int(m.output.2),
+            let day = Int(m.output.3),
             (1...12).contains(month),
             (1...31).contains(day)
         else { return nil }
 
-        if !yearStr.isEmpty, let y = Int(yearStr) {
+        if let yearSub = m.output.1, !yearSub.isEmpty, let y = Int(yearSub) {
             return LocalDate(validatingYear: y, month: month, day: day)
         }
 
-        let dowMatch = firstMatch(weekdayRegex, in: s) ?? weekdayHint.flatMap { firstMatch(weekdayRegex, in: $0) }
-        let expectedDow: Int? = dowMatch.flatMap { m in
-            let target = firstMatch(weekdayRegex, in: s) != nil ? s : (weekdayHint ?? s)
-            return group(m, at: 1, in: target).flatMap { weekdayMap[$0] }
-        }
+        let dowMatch = s.firstMatch(of: weekdayRegex) ?? weekdayHint?.firstMatch(of: weekdayRegex)
+        let expectedDow: Int? = dowMatch.flatMap { weekdayMap[String($0.output.1)] }
 
         let candidates = [semStart.year - 1, semStart.year, semStart.year + 1]
             .compactMap { LocalDate(validatingYear: $0, month: month, day: day) }
@@ -574,9 +571,8 @@ public enum ShiftScheduleImporter {
 
     private static func parseExcelSerialDate(_ raw: String) -> LocalDate? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let m = firstMatch(excelSerialRegex, in: s),
-            let serialStr = group(m, at: 1, in: s),
-            let serial = Int64(serialStr),
+        guard let m = s.firstMatch(of: excelSerialRegex),
+            let serial = Int64(m.output.1),
             serial >= minExcelSerial,
             serial <= maxExcelSerial
         else { return nil }
@@ -587,13 +583,13 @@ public enum ShiftScheduleImporter {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         if parseExcelSerialDate(s) != nil { return true }
-        guard let m = firstMatch(dateRegex, in: s),
-            let month = group(m, at: 2, in: s).flatMap(Int.init),
-            let day = group(m, at: 3, in: s).flatMap(Int.init),
+        guard let m = s.firstMatch(of: dateRegex),
+            let month = Int(m.output.2),
+            let day = Int(m.output.3),
             (1...12).contains(month),
             (1...31).contains(day)
         else { return false }
-        let year = group(m, at: 1, in: s).flatMap(Int.init) ?? 2024
+        let year = m.output.1.flatMap { Int($0) } ?? 2024
         return LocalDate(validatingYear: year, month: month, day: day) != nil
     }
 
@@ -605,9 +601,9 @@ public enum ShiftScheduleImporter {
             .filter { !$0.isEmpty }
         guard lines.count >= 2 else { return false }
         if lines.count >= 3 {
-            return lines.contains { firstMatch(roomHintRegex, in: $0) != nil || $0.count >= 4 }
+            return lines.contains { $0.firstMatch(of: roomHintRegex) != nil || $0.count >= 4 }
         }
-        return lines.dropFirst().contains { firstMatch(roomHintRegex, in: $0) != nil }
+        return lines.dropFirst().contains { $0.firstMatch(of: roomHintRegex) != nil }
     }
 
     private static func candidateRowsAndCols(for sheet: XlsxSheet) -> (rows: [Int], colsByRow: [Int: [Int]]) {
@@ -699,21 +695,21 @@ public enum ShiftScheduleImporter {
         else { return nil }
 
         if parseExcelSerialDate(first) != nil
-            || firstMatch(nonPeriodDateHintRegex, in: first) != nil
-            || firstMatch(weekdayRegex, in: first) != nil
+            || first.firstMatch(of: nonPeriodDateHintRegex) != nil
+            || first.firstMatch(of: weekdayRegex) != nil
         {
             return nil
         }
-        if let m = firstMatch(periodRangeRegex, in: first),
-            let a = group(m, at: 1, in: first).flatMap(Int.init),
-            let b = group(m, at: 2, in: first).flatMap(Int.init),
+        if let m = first.firstMatch(of: periodRangeRegex),
+            let a = Int(m.output.1),
+            let b = Int(m.output.2),
             (1...20).contains(a),
             (a...20).contains(b)
         {
             return a...b
         }
-        if let m = firstMatch(periodRegex, in: first),
-            let single = group(m, at: 1, in: first).flatMap(Int.init),
+        if let m = first.firstMatch(of: periodRegex),
+            let single = Int(m.output.1),
             (1...20).contains(single)
         {
             return single...single
@@ -760,23 +756,5 @@ public enum ShiftScheduleImporter {
         }
         out.append(current)
         return out
-    }
-
-    private static func firstMatch(_ regex: NSRegularExpression, in text: String) -> NSTextCheckingResult? {
-        let ns = text as NSString
-        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))
-    }
-
-    private static func fullMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
-        let ns = text as NSString
-        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return false }
-        return m.range.location == 0 && m.range.length == ns.length
-    }
-
-    private static func group(_ match: NSTextCheckingResult, at index: Int, in text: String) -> String? {
-        guard index < match.numberOfRanges else { return nil }
-        let range = match.range(at: index)
-        guard range.location != NSNotFound else { return nil }
-        return (text as NSString).substring(with: range)
     }
 }

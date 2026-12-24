@@ -70,8 +70,8 @@ struct GokeRouteDestinationView: View {
     @ViewBuilder
     private var destination: some View {
         switch route {
-        case .editTimetable:
-            EditTimetableView()
+        case .editTimetable(let semesterId):
+            EditTimetableView(semesterId: semesterId)
         case .periods(let semesterId):
             PeriodsEditView(semesterId: semesterId)
         case .courseDetail(let courseId, _):
@@ -88,8 +88,8 @@ struct GokeRouteDestinationView: View {
             )
         case .eventEdit(let eventId, let initialDate, let initialKind):
             EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: false)
-        case .jxfw:
-            JxfwImportView()
+        case .jxfw(let returnToCaller):
+            JxfwImportView(returnToCaller: returnToCaller)
         case .jxfwNotices:
             JxfwNoticesView()
         case .courseSelection:

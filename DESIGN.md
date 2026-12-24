@@ -160,13 +160,13 @@ spacing:
   - 不搬运 Android 莫奈色盘或宣纸画布，亦**不再硬编码固定薄荷色作为全局品牌色**；外观设置仅暴露深浅模式（`SYSTEM / LIGHT / DARK`）。
   - 背景、容器与文字完全使用 UIKit 动态语义色（`systemGroupedBackground` / `secondarySystemGroupedBackground` / `tertiarySystemGroupedBackground` / `secondarySystemFill` / `label` / `secondaryLabel` / `separator`），原生适配浅色、深色与「增强对比度」。
   - 全局交互强调色遵循 iOS 原生动态强调色策略（系统 `.tintColor` / `.systemBlue` 或用户自选系统强调色，无固定薄荷品牌绑定）；语义状态直接使用 UIKit 系统色（`.systemGreen/Orange/Red/Blue/Purple`），便签采用系统黄（`.systemYellow` 透明分层）。
-  - 课表与固定时间块沿用 8 组 `CourseColorPair.botanical`（含高饱和左竖条 `barColor`、深底常亮色 `darkBarColor`/`darkForeground` 及 `CourseProgressBackground` 纵/横向进度擦除）。
+  - 课表与固定时间块沿用 8 组 `CourseColorPair.botanical`（含高饱和左竖条 `barColor`、深底常亮色 `darkBarColor`/`darkForeground` 及 `CourseProgressStyle` 渐进消饱和配色）。
 - **原生壳层（`NativeKit.swift`）**：
-  - 根壳使用原生 5-Tab `TabView`（`RootTabView`）+ 每 Tab 独立 `NavigationStack`；不使用 Material FAB，统一由 `.gokeAddToolbarItem`（顶栏 `+`）承接新建。
+  - 根壳使用原生 5-Tab `TabView`（`RootTabView`）+ 每 Tab 独立 `NavigationStack`；不使用 Material FAB，统一由 `GokeAddToolbarItem`（顶栏 `+`）承接新建。
   - 脚手架统一用 `.gokeRootScreen`、`.gokeDetailScreen`、`.gokeSheet`、`.gokeEditorToolbar`（取消/保存 + `interactiveDismissDisabled` 未保存放弃确认），辅以 `.gokeHidesTabBar()`、`.gokeKeyboardDoneToolbar()`、`.gokeMinTapTarget(44)`。
   - 列表与设置页直接使用原生 `List` / `Form` / `Section` / `NavigationLink` / `.borderedProminent`。
 - **克制自定义与材质**：
-  - `MintPressableButtonStyle`（`.mintRow` `0.98x` / `.mintCompact` `0.96x`，无点击振动）**仅限**非 `List` 的自绘网格画布（课表块、日历日格）。
+  - `MintPressableButtonStyle`（`.mintCompact` `0.96x`，无点击振动）**仅限**非 `List` 的自绘网格画布（课表块、日历日格）。
   - `GlassSurface.swift`（含 `GokeGlassContainer` 与 `GokeGlassStyle`：`.regular` / `.clear` / `.interactive`）按系统逐级降级：iOS 26 `glassEffect` / `GlassEffectContainer` → iOS 17–25 `.ultraThinMaterial` → 低性能或「降低透明度」下纯色底（`theme.surfaceHigh`）。
   - `GokeTypography` 全面跟随 Dynamic Type；`GokeRadius` 采用原生曲率（`xs 4 / control 8 / grouped 10 / sm·card 12 / md 16 / lg 24 / xl 28 / pill 999`）；`GokeHaptics` 仅手势触发。
 

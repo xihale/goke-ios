@@ -240,27 +240,23 @@ public actor TelemetryClient {
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    private static var bearerRedactRegex: Regex<(Substring, Substring)> {
+        #/(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}/#.ignoresCase()
+    }
+
+    private static var credentialRedactRegex: Regex<(Substring, Substring, Substring)> {
+        #/((?:Cookie|Set-Cookie|JSESSIONID|route|token|password|passwd|secret)\s*[:=]\s*)([^\s;,&"']+)/#.ignoresCase()
+    }
+
     /// Redacts common credential patterns (Bearer tokens, cookies, passwords, secrets) before upload.
     public static func sanitizeSensitiveText(_ raw: String) -> String {
         var result = raw
-        result = replaceMatches(
-            in: result,
-            pattern: #"(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}"#,
-            template: "$1<redacted>"
-        )
-        result = replaceMatches(
-            in: result,
-            pattern: #"((?:Cookie|Set-Cookie|JSESSIONID|route|token|password|passwd|secret)\s*[:=]\s*)([^\s;,&"']+)"#,
-            template: "$1<redacted>"
-        )
-        return result
-    }
-
-    private static func replaceMatches(in text: String, pattern: String, template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return text
+        result = result.replacing(bearerRedactRegex) { match in
+            "\(match.output.1)<redacted>"
         }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+        result = result.replacing(credentialRedactRegex) { match in
+            "\(match.output.1)<redacted>"
+        }
+        return result
     }
 }

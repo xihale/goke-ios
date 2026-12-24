@@ -30,7 +30,9 @@ public enum CourseNotes {
         }
     }
 
-    private static let weekLineRegex = try! NSRegularExpression(pattern: #"^第([\d,\-]+)周：(.*)$"#)
+    private static var weekLineRegex: Regex<(Substring, Substring, Substring)> {
+        /^第([\d,\-]+)周：(.*)$/
+    }
 
     public static func parse(
         _ note: String,
@@ -223,15 +225,11 @@ public enum CourseNotes {
     }
 
     private static func matchWeekLine(_ line: String) -> (weekSpec: String, text: String)? {
-        let ns = line as NSString
-        let range = NSRange(location: 0, length: ns.length)
-        guard let match = weekLineRegex.firstMatch(in: line, range: range),
-            match.numberOfRanges >= 3
-        else {
+        guard let match = line.firstMatch(of: weekLineRegex) else {
             return nil
         }
-        let weekSpec = ns.substring(with: match.range(at: 1))
-        let text = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let weekSpec = String(match.output.1)
+        let text = String(match.output.2).trimmingCharacters(in: .whitespacesAndNewlines)
         return (weekSpec, text)
     }
 

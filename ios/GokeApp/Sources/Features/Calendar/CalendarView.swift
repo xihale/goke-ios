@@ -273,7 +273,7 @@ private final class CalendarGridCacheBox {
 }
 
 private enum CalendarPendingDismissAction {
-    case pushCourse(String)
+    case openCourse(CourseOccurrence)
     case openEvent(Event)
     case presentSheet(GokeSheet)
 }
@@ -282,12 +282,14 @@ private enum CalendarActiveSheet: Identifiable {
     case datePicker
     case dayPreview(CalendarPreviewDate)
     case eventDetail(Event)
+    case coursePreview(CourseOccurrence)
 
     var id: String {
         switch self {
         case .datePicker: "datePicker"
         case .dayPreview(let wrapper): "dayPreview:\(wrapper.id)"
         case .eventDetail(let event): "eventDetail:\(event.id)"
+        case .coursePreview(let occ): "coursePreview:\(occ.id)"
         }
     }
 }
@@ -427,6 +429,7 @@ struct CalendarView: View {
                     onSelectDate: { goto($0) },
                     onStepPage: { stepPage(by: $0) },
                     onGotoToday: { goto(today) },
+                    onOpenCourse: { occ in activeSheet = .coursePreview(occ) },
                     onOpenEvent: { event in activeSheet = .eventDetail(event) }
                 )
             } else {
@@ -504,8 +507,8 @@ struct CalendarView: View {
                 guard let pending = pendingDismissAction else { return }
                 pendingDismissAction = nil
                 switch pending {
-                case .pushCourse(let courseId):
-                    router.pushCourseDetail(id: courseId)
+                case .openCourse(let occ):
+                    activeSheet = .coursePreview(occ)
                 case .openEvent(let event):
                     activeSheet = .eventDetail(event)
                 case .presentSheet(let sheet):
@@ -539,8 +542,8 @@ struct CalendarView: View {
                     now: now,
                     showTeacher: settingsStore.settings.showTeacher,
                     listColors: listColors,
-                    onOpenCourse: { courseId in
-                        pendingDismissAction = .pushCourse(courseId)
+                    onOpenCourse: { occ in
+                        pendingDismissAction = .openCourse(occ)
                         activeSheet = nil
                     },
                     onOpenEvent: { eventId in
@@ -595,6 +598,40 @@ struct CalendarView: View {
                     },
                     onOpenConvertedTask: { taskId in
                         pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
+                    }
+                )
+                .gokeSheet(detents: [.medium, .large])
+
+            case .coursePreview(let occ):
+                CourseQuickPreviewSheet(
+                    occurrence: occ,
+                    semester: CourseOccurrenceActions.semester(for: occ, in: container.liveSnapshot),
+                    onCancelWeek: { targetOcc in
+                        activeSheet = nil
+                        CourseOccurrenceActions.cancelSingleWeek(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onStartReschedule: { targetOcc in
+                        activeSheet = nil
+                        router.startTimetableReschedulePicking(
+                            courseId: targetOcc.course.id,
+                            preferredSourceWeek: targetOcc.originalWeek
+                        )
+                    },
+                    onRestoreOriginal: { targetOcc in
+                        activeSheet = nil
+                        CourseOccurrenceActions.restoreOriginalOccurrence(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onOpenTask: { taskId in
+                        pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
+                        activeSheet = nil
                     }
                 )
                 .gokeSheet(detents: [.medium, .large])
@@ -803,8 +840,8 @@ struct CalendarView: View {
                         now: now,
                         showTeacher: settingsStore.settings.showTeacher,
                         listColors: listColors,
-                        onOpenCourse: { courseId in
-                            router.pushCourseDetail(id: courseId)
+                        onOpenCourse: { occ in
+                            activeSheet = .coursePreview(occ)
                         },
                         onOpenEvent: { eventId in
                             if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
@@ -1004,6 +1041,7 @@ private struct CalendarTimelineClockHost: View {
     let onSelectDate: (LocalDate) -> Void
     let onStepPage: (Int) -> Void
     let onGotoToday: () -> Void
+    let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (Event) -> Void
 
     @State private var currentNow: LocalDateTime
@@ -1020,6 +1058,7 @@ private struct CalendarTimelineClockHost: View {
         onSelectDate: @escaping (LocalDate) -> Void,
         onStepPage: @escaping (Int) -> Void,
         onGotoToday: @escaping () -> Void,
+        onOpenCourse: @escaping (CourseOccurrence) -> Void,
         onOpenEvent: @escaping (Event) -> Void
     ) {
         self.isVisible = isVisible
@@ -1033,6 +1072,7 @@ private struct CalendarTimelineClockHost: View {
         self.onSelectDate = onSelectDate
         self.onStepPage = onStepPage
         self.onGotoToday = onGotoToday
+        self.onOpenCourse = onOpenCourse
         self.onOpenEvent = onOpenEvent
         self._currentNow = State(initialValue: refreshNow)
     }
@@ -1051,6 +1091,7 @@ private struct CalendarTimelineClockHost: View {
             onSelectDate: onSelectDate,
             onStepPage: onStepPage,
             onGotoToday: onGotoToday,
+            onOpenCourse: onOpenCourse,
             onOpenEvent: onOpenEvent
         )
         .task(id: clockKey) {
@@ -1250,7 +1291,7 @@ private struct CalendarDayPreviewSheet: View {
     let now: LocalDateTime
     let showTeacher: Bool
     let listColors: [String: Int]
-    let onOpenCourse: (String) -> Void
+    let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (String) -> Void
     let onEditEvent: (String) -> Void
     let onOpenTask: (String) -> Void
