@@ -308,6 +308,7 @@ public struct JxfwNoticesView: View {
     @State private var hasSavedCredentials: Bool = false
     @State private var selectedNotice: JxfwNotice?
     @State private var didEnableSourceInSheet: Bool = false
+    @State private var lastHandledJxfwAuthTick: Int?
 
     public init() {}
 
@@ -376,7 +377,8 @@ public struct JxfwNoticesView: View {
                             },
                             retryDisabled: store.isBusy,
                             secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
-                            onSecondaryAction: bannerError.suggestsRelogin ? { router.push(.jxfw) } : nil,
+                            onSecondaryAction: bannerError.suggestsRelogin
+                                ? { router.push(.jxfw(returnToCaller: true)) } : nil,
                             diagnosticSource: "Jxfw.notices",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )
@@ -445,7 +447,20 @@ public struct JxfwNoticesView: View {
                 .gokeSheet(detents: [.medium, .large])
         }
         .onAppear {
-            Task { await refreshCredentialState() }
+            let authReturned: Bool
+            if let lastTick = lastHandledJxfwAuthTick {
+                authReturned = router.jxfwAuthTick != lastTick
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
+            } else {
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
+                authReturned = false
+            }
+            Task {
+                await refreshCredentialState()
+                if authReturned {
+                    await store.refresh(force: true)
+                }
+            }
         }
         .task {
             await store.hydrateAsync()
@@ -501,7 +516,7 @@ public struct JxfwNoticesView: View {
 
                             if bannerError.suggestsRelogin {
                                 Button("重新登录") {
-                                    router.push(.jxfw)
+                                    router.push(.jxfw(returnToCaller: true))
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -526,7 +541,7 @@ public struct JxfwNoticesView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     } else if needsJxfwBindingForInternal {
-                        NavigationLink(value: GokeRoute.jxfw) {
+                        NavigationLink(value: GokeRoute.jxfw(returnToCaller: true)) {
                             Text("绑定教务账号")
                         }
                         .buttonStyle(.borderedProminent)

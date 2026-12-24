@@ -138,7 +138,11 @@ public struct JxfwImportView: View {
     @State private var showCaptchaSheet: Bool = false
     @State private var isPreparingCaptcha: Bool = false
 
-    public init() {}
+    public let returnToCaller: Bool
+
+    public init(returnToCaller: Bool = false) {
+        self.returnToCaller = returnToCaller
+    }
 
     private var currentSemester: Semester? { container.liveSnapshot.currentSemester }
     private var isFirstRun: Bool { currentSemester == nil && !hasSavedCredentials }
@@ -173,7 +177,7 @@ public struct JxfwImportView: View {
             }
             credentialsSection
 
-            if !isFirstRun {
+            if !returnToCaller && !isFirstRun {
                 syncConfigSection
             }
 
@@ -203,7 +207,9 @@ public struct JxfwImportView: View {
                 )
             }
 
-            if isFirstRun {
+            if returnToCaller {
+                fetchActionSection
+            } else if isFirstRun {
                 fetchActionSection
                 if let plan = pendingPlan {
                     planPreviewSection(plan)
@@ -216,15 +222,17 @@ public struct JxfwImportView: View {
                 fetchActionSection
             }
 
-            Section("更多") {
-                NavigationLink(value: GokeRoute.courseSelection) {
-                    Label("选课", systemImage: "books.vertical")
+            if !returnToCaller {
+                Section("更多") {
+                    NavigationLink(value: GokeRoute.courseSelection) {
+                        Label("选课", systemImage: "books.vertical")
+                    }
+                    NavigationLink(value: GokeRoute.jxfwNotices) {
+                        Label("教务通知", systemImage: "bell.badge")
+                    }
                 }
-                NavigationLink(value: GokeRoute.jxfwNotices) {
-                    Label("教务通知", systemImage: "bell.badge")
-                }
+                .listRowBackground(theme.surface)
             }
-            .listRowBackground(theme.surface)
 
             if hasSavedCredentials {
                 Section {
@@ -240,7 +248,7 @@ public struct JxfwImportView: View {
         .gokeRootScreen(background: .grouped)
         .scrollDismissesKeyboard(.interactively)
         .gokeKeyboardDoneToolbar()
-        .gokeDetailScreen(title: "教务系统")
+        .gokeDetailScreen(title: returnToCaller ? "登录教务" : "教务系统")
         .alert("自定义学期代码", isPresented: $showCustomTermAlert) {
             TextField("如 202601", text: $customTermInput)
                 .keyboardType(.numberPad)
@@ -487,6 +495,9 @@ public struct JxfwImportView: View {
     }
 
     private var fetchButtonTitle: String {
+        if returnToCaller {
+            return isBusy ? "登录中…" : "登录教务"
+        }
         if isBusy { return "获取中…" }
         if syncMode == .weekly { return "校准第 \(selectedWeek) 周" }
         return isFirstRun ? "登录并导入课表" : "获取课表"
@@ -594,7 +605,9 @@ public struct JxfwImportView: View {
         }
 
         do {
-            container.appGroup.userDefaults.set(term, forKey: CampusStorageKeys.lastJxfwTerm)
+            if !returnToCaller {
+                container.appGroup.userDefaults.set(term, forKey: CampusStorageKeys.lastJxfwTerm)
+            }
 
             progressMessage = "正在登录广工统一身份认证..."
             try await container.jxfwClient.login(username: user, password: pwd)
@@ -608,6 +621,14 @@ public struct JxfwImportView: View {
                 try? await container.keychain.delete(.jxfwPassword)
                 savedPassword = ""
                 hasSavedCredentials = false
+            }
+
+            if returnToCaller {
+                GokeFeedback.play(.success)
+                actions.showToast(message: "教务登录成功")
+                router.jxfwAuthTick += 1
+                router.pop()
+                return
             }
 
             let exams: [JxfwExam]?
@@ -689,7 +710,9 @@ public struct JxfwImportView: View {
             // 登录被滑块验证码拦截：重新准备一次挑战（有界重试）。
             await presentCaptchaForRetry(retryLeft: retryLeft - 1)
         } catch {
-            bannerError = GokeErrorMapper.map(error, fallback: "同步教务课表失败，请稍后重试")
+            let fallback =
+                returnToCaller ? "登录教务失败，请稍后重试" : "同步教务课表失败，请稍后重试"
+            bannerError = GokeErrorMapper.map(error, fallback: fallback)
             if CampusHelpers.isUnexpectedJxfwError(error) {
                 container.recordError(source: "Jxfw.import", error: error)
             }

@@ -83,6 +83,7 @@ struct WorkStudyView: View {
     @State private var remoteResult: WorkStudyTimesheetResult?
     @State private var cachedJobName: String = ""
     @State private var isLoadingRemote = false
+    @State private var lastHandledJxfwAuthTick: Int?
     @State private var isOffline = false
     @State private var hasSavedCasCredentials = true
     @State private var showPushSheet = false
@@ -219,6 +220,16 @@ struct WorkStudyView: View {
                 Text(
                     "将通过课表例外取消 \(formatShortDate(shift.date))（第 \(shift.startPeriod)–\(shift.endPeriod) 节）排班，之后可在撤销提示中恢复。"
                 )
+            }
+        }
+        .onAppear {
+            if let lastTick = lastHandledJxfwAuthTick {
+                if router.jxfwAuthTick != lastTick {
+                    lastHandledJxfwAuthTick = router.jxfwAuthTick
+                    Task { await refreshRemote(silent: false) }
+                }
+            } else {
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
             }
         }
         .task(id: selectedMonth) {
@@ -436,7 +447,7 @@ struct WorkStudyView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("去登录") {
-                    router.push(.jxfw)
+                    router.push(.jxfw(returnToCaller: true))
                 }
                 .font(.caption.weight(.semibold))
             } else if isOffline {

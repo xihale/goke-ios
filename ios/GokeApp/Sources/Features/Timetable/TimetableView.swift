@@ -1354,7 +1354,7 @@ struct TimetableView: View {
             HStack(spacing: GokeSpacing.sm) {
                 if !isViewingReference {
                     Button {
-                        router.push(.jxfw)
+                        router.push(.jxfw())
                     } label: {
                         Label("登录教务", systemImage: "arrow.down.doc")
                     }
@@ -1648,7 +1648,7 @@ struct TimetableView: View {
         } description: {
             Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics 文件及课表分享链接导入")
         } actions: {
-            Button("登录教务") { router.push(.jxfw) }
+            Button("登录教务") { router.push(.jxfw()) }
                 .buttonStyle(.borderedProminent)
             Button("新建学期") { activeSheet = .createSemester }
                 .buttonStyle(.bordered)
