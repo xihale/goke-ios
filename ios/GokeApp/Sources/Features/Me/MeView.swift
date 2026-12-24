@@ -351,7 +351,7 @@ struct MeView: View {
                 "课表与学期",
                 systemImage: "tablecells",
                 tint: academicTint,
-                route: .editTimetable
+                route: .editTimetable()
             )
             let upcomingExams = upcomingExamCount
             navRow(
@@ -1038,7 +1038,7 @@ private enum MeSettingsSearchCatalog {
             subtitle: "切换学期与节次",
             keywords: ["学期", "开学日期", "周数", "课表管理", "复制学期"],
             systemImage: "tablecells",
-            route: .editTimetable,
+            route: .editTimetable(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(
