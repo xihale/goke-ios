@@ -86,8 +86,7 @@ struct MeView: View {
 
     private var upcomingExamCount: Int {
         let settings = settingsStore.settings
-        return ExamSchedule.build(
-            snapshot: live,
+        return container.examSchedule(
             now: LocalDateTime.now(),
             manualDeferredKeys: settings.deferredExamKeys,
             dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys

@@ -107,22 +107,62 @@ public struct ExamScheduleState: Sendable, Hashable {
 // MARK: - ExamSchedule
 
 public enum ExamSchedule {
-    private struct RawExam {
-        let key: String
-        let sourceKind: ExamSourceKind
-        let sourceId: String
-        let semesterId: String?
-        let rawTitle: String
-        let title: String
-        let badge: String
-        let isScheduledDeferredSitting: Bool
-        let start: LocalDateTime
-        let end: LocalDateTime
-        let week: Int?
-        let room: String
-        let seat: String?
-        let note: String
-        let teacher: String
+    public struct RawExam: Sendable, Hashable {
+        public let key: String
+        public let sourceKind: ExamSourceKind
+        public let sourceId: String
+        public let semesterId: String?
+        public let rawTitle: String
+        public let normalizedCourseName: String
+        public let title: String
+        public let badge: String
+        public let isScheduledDeferredSitting: Bool
+        public let start: LocalDateTime
+        public let end: LocalDateTime
+        public let week: Int?
+        public let room: String
+        public let seat: String?
+        public let note: String
+        public let teacher: String
+        public internal(set) var hasLaterExam: Bool
+
+        public init(
+            key: String,
+            sourceKind: ExamSourceKind,
+            sourceId: String,
+            semesterId: String?,
+            rawTitle: String,
+            normalizedCourseName: String,
+            title: String,
+            badge: String,
+            isScheduledDeferredSitting: Bool,
+            start: LocalDateTime,
+            end: LocalDateTime,
+            week: Int?,
+            room: String,
+            seat: String?,
+            note: String,
+            teacher: String,
+            hasLaterExam: Bool = false
+        ) {
+            self.key = key
+            self.sourceKind = sourceKind
+            self.sourceId = sourceId
+            self.semesterId = semesterId
+            self.rawTitle = rawTitle
+            self.normalizedCourseName = normalizedCourseName
+            self.title = title
+            self.badge = badge
+            self.isScheduledDeferredSitting = isScheduledDeferredSitting
+            self.start = start
+            self.end = end
+            self.week = week
+            self.room = room
+            self.seat = seat
+            self.note = note
+            self.teacher = teacher
+            self.hasLaterExam = hasLaterExam
+        }
     }
 
     /// 收集并分组当前快照中的考试安排；`semesterId` 非空时仅包含该学期的考试课程（日程/待办按日期归属）。
@@ -136,36 +176,39 @@ public enum ExamSchedule {
         fallbackBadge: String = "考试"
     ) -> ExamScheduleState {
         let raw = collectRaw(snapshot: snapshot, semesterId: semesterId, fallbackBadge: fallbackBadge)
+        return classify(
+            raw: raw,
+            now: now,
+            grades: grades,
+            manualDeferredKeys: manualDeferredKeys,
+            dismissedAutoDeferredKeys: dismissedAutoDeferredKeys
+        )
+    }
+
+    /// Stage 2: 根据 `now`、成绩与缓考配置，对 Stage 1 抽取的原始考试列表做状态分类与排序。
+    public static func classify(
+        raw: [RawExam],
+        now: LocalDateTime,
+        grades: [JxfwGrade] = [],
+        manualDeferredKeys: Set<String> = [],
+        dismissedAutoDeferredKeys: Set<String> = []
+    ) -> ExamScheduleState {
         guard !raw.isEmpty else { return ExamScheduleState() }
 
         let activeDeferredGradeCourses = activeDeferredGradeCourseNames(grades)
-        var latestStartByCourse: [String: LocalDateTime] = [:]
-        for item in raw {
-            let norm = JxfwSyncMapper.normalizeCourseNameForExam(item.rawTitle)
-            if !norm.isEmpty {
-                if let prev = latestStartByCourse[norm] {
-                    if item.start > prev {
-                        latestStartByCourse[norm] = item.start
-                    }
-                } else {
-                    latestStartByCourse[norm] = item.start
-                }
-            }
-        }
 
         var upcoming: [ExamEntry] = []
         var deferred: [ExamEntry] = []
         var finished: [ExamEntry] = []
 
         for item in raw {
-            let norm = JxfwSyncMapper.normalizeCourseNameForExam(item.rawTitle)
-            let hasLaterExam = !norm.isEmpty && (latestStartByCourse[norm].map { $0 > item.start } ?? false)
+            let norm = item.normalizedCourseName
             let deferredManual = manualDeferredKeys.contains(item.key)
             let deferredByGrade =
                 !item.isScheduledDeferredSitting
                 && !norm.isEmpty
                 && activeDeferredGradeCourses.contains(norm)
-                && !hasLaterExam
+                && !item.hasLaterExam
                 && !dismissedAutoDeferredKeys.contains(item.key)
 
             let status: ExamStatus
@@ -226,6 +269,21 @@ public enum ExamSchedule {
         return ExamScheduleState(upcoming: upcoming, deferred: deferred, finished: finished)
     }
 
+    /// Compares exam-relevant records between two live snapshots so unrelated todo/event/course edits
+    /// do not invalidate cached exam schedules.
+    public static func hasExamRelevantChange(from prev: AppSnapshot, to next: AppSnapshot) -> Bool {
+        if prev.semesters != next.semesters || prev.exceptions != next.exceptions {
+            return true
+        }
+        if prev.courses.filter(\.isExam) != next.courses.filter(\.isExam) {
+            return true
+        }
+        if prev.events.filter(\.isExam) != next.events.filter(\.isExam) {
+            return true
+        }
+        return prev.tasks.filter(\.isExam) != next.tasks.filter(\.isExam)
+    }
+
     /// 返回包含未删除考试课程的学期列表（当前学期优先，其余按开学日期倒序）。
     public static func semestersWithExams(snapshot: AppSnapshot) -> [Semester] {
         let examSemesterIds = Set(
@@ -262,10 +320,11 @@ public enum ExamSchedule {
         return out
     }
 
-    private static func collectRaw(
+    /// Stage 1: 从快照中展开考试课程、扫描考试日程与考试待办，并预计算课程名称归一化与后续场次标记。
+    public static func collectRaw(
         snapshot: AppSnapshot,
-        semesterId: String?,
-        fallbackBadge: String
+        semesterId: String? = nil,
+        fallbackBadge: String = "考试"
     ) -> [RawExam] {
         var out: [RawExam] = []
         let semesters = snapshot.semesters.filter {
@@ -299,6 +358,7 @@ public enum ExamSchedule {
                         sourceId: c.id,
                         semesterId: sem.id,
                         rawTitle: c.name,
+                        normalizedCourseName: JxfwSyncMapper.normalizeCourseNameForExam(c.name),
                         title: display.title,
                         badge: display.badgeShort,
                         isScheduledDeferredSitting: scheduledDeferred,
@@ -334,6 +394,7 @@ public enum ExamSchedule {
                     sourceId: e.id,
                     semesterId: semesterId,
                     rawTitle: e.title,
+                    normalizedCourseName: JxfwSyncMapper.normalizeCourseNameForExam(e.title),
                     title: display.title,
                     badge: display.badgeShort,
                     isScheduledDeferredSitting: isDeferredSittingText(
@@ -378,6 +439,7 @@ public enum ExamSchedule {
                     sourceId: t.id,
                     semesterId: semesterId,
                     rawTitle: t.title,
+                    normalizedCourseName: JxfwSyncMapper.normalizeCourseNameForExam(t.title),
                     title: display.title,
                     badge: display.badgeShort,
                     isScheduledDeferredSitting: isDeferredSittingText(
@@ -391,6 +453,26 @@ public enum ExamSchedule {
                     teacher: ""
                 )
             )
+        }
+
+        guard !out.isEmpty else { return [] }
+
+        var latestStartByCourse: [String: LocalDateTime] = [:]
+        for item in out where !item.normalizedCourseName.isEmpty {
+            if let prev = latestStartByCourse[item.normalizedCourseName] {
+                if item.start > prev {
+                    latestStartByCourse[item.normalizedCourseName] = item.start
+                }
+            } else {
+                latestStartByCourse[item.normalizedCourseName] = item.start
+            }
+        }
+
+        for index in out.indices {
+            let norm = out[index].normalizedCourseName
+            if !norm.isEmpty, let latest = latestStartByCourse[norm] {
+                out[index].hasLaterExam = latest > out[index].start
+            }
         }
 
         return out
@@ -499,7 +581,24 @@ public enum JxfwGradeCheck: Sendable {
             manualDeferredKeys: manualDeferredKeys,
             dismissedAutoDeferredKeys: dismissedAutoDeferredKeys
         ).finished
-        guard !finished.isEmpty else { return [] }
+        return pendingExamsForGradeCheck(
+            finishedExams: finished,
+            now: now,
+            grades: grades,
+            delayDays: delayDays,
+            maxAgeDays: maxAgeDays
+        )
+    }
+
+    /// 复用已构建的 `finishedExams` 列表筛选待出分考试科目，避免重复调用 `ExamSchedule.build`。
+    public static func pendingExamsForGradeCheck(
+        finishedExams: [ExamEntry],
+        now: LocalDateTime,
+        grades: [JxfwGrade],
+        delayDays: Int = defaultDelayDays,
+        maxAgeDays: Int = defaultMaxAgeDays
+    ) -> [ExamEntry] {
+        guard !finishedExams.isEmpty else { return [] }
 
         let latestAllowedEnd = now.addingDays(-delayDays)
         let earliestAllowedEnd = now.addingDays(-maxAgeDays)
@@ -510,7 +609,7 @@ public enum JxfwGradeCheck: Sendable {
 
         var seenKeys: Set<TermCourseKey> = []
         var pending: [ExamEntry] = []
-        for exam in finished {
+        for exam in finishedExams {
             if exam.end > latestAllowedEnd || exam.end < earliestAllowedEnd { continue }
             let term = extractExamTerm(exam)
             let rawNorm = JxfwSyncMapper.normalizeCourseNameForExam(exam.rawTitle)

@@ -51,10 +51,9 @@ struct ExamsView: View {
         return examSemesters.contains(where: { $0.id == selectedSemesterId }) ? selectedSemesterId : nil
     }
 
-    private var schedule: ExamScheduleState {
+    private func resolvedSchedule(now: LocalDateTime) -> ExamScheduleState {
         let settings = settingsStore.settings
-        return ExamSchedule.build(
-            snapshot: liveSnapshot,
+        return container.examSchedule(
             now: now,
             grades: grades,
             manualDeferredKeys: settings.deferredExamKeys,
@@ -63,23 +62,21 @@ struct ExamsView: View {
         )
     }
 
-    private var pendingGradeExamKeys: Set<String> {
+    private func pendingGradeExamKeys(finishedExams: [ExamEntry], now: LocalDateTime) -> Set<String> {
         let settings = settingsStore.settings
         guard hasSavedCredentials, settings.autoGradeCheckEnabled else {
             return []
         }
         return Set(
             JxfwGradeCheck.pendingExamsForGradeCheck(
-                snapshot: liveSnapshot,
+                finishedExams: finishedExams,
                 now: now,
-                grades: grades,
-                manualDeferredKeys: settings.deferredExamKeys,
-                dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
+                grades: grades
             ).map(\.key)
         )
     }
 
-    private var inspectedExam: ExamEntry? {
+    private func inspectedExam(in schedule: ExamScheduleState) -> ExamEntry? {
         guard let key = inspectedExamKey else { return nil }
         return schedule.upcoming.first(where: { $0.key == key })
             ?? schedule.deferred.first(where: { $0.key == key })
@@ -87,8 +84,8 @@ struct ExamsView: View {
     }
 
     var body: some View {
-        let currentSchedule = schedule
         let currentNow = now
+        let currentSchedule = resolvedSchedule(now: currentNow)
         let semesters = examSemesters
 
         Group {
@@ -189,7 +186,7 @@ struct ExamsView: View {
         }
         .sheet(
             item: Binding(
-                get: { inspectedExam },
+                get: { inspectedExam(in: currentSchedule) },
                 set: { next in
                     inspectedExamKey = next?.key
                 }
@@ -450,7 +447,7 @@ struct ExamsView: View {
     // MARK: - Exam Rows & Finished Section
 
     private func finishedSection(entries: [ExamEntry], now: LocalDateTime) -> some View {
-        let checkingKeys = pendingGradeExamKeys
+        let checkingKeys = pendingGradeExamKeys(finishedExams: entries, now: now)
         return Section {
             DisclosureGroup(isExpanded: $finishedExpanded) {
                 ForEach(entries) { entry in
