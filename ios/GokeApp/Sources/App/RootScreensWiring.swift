@@ -70,8 +70,8 @@ struct GokeRouteDestinationView: View {
     @ViewBuilder
     private var destination: some View {
         switch route {
-        case .editTimetable:
-            EditTimetableView()
+        case .editTimetable(let semesterId):
+            EditTimetableView(semesterId: semesterId)
         case .periods(let semesterId):
             PeriodsEditView(semesterId: semesterId)
         case .courseDetail(let courseId, _):
