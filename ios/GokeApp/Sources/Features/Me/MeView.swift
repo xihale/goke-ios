@@ -315,7 +315,7 @@ struct MeView: View {
 
     private var campusHubSection: some View {
         Section {
-            NavigationLink(value: GokeRoute.jxfw) {
+            NavigationLink(value: GokeRoute.jxfw()) {
                 MeProfileRow(title: campusHubTitle, subtitle: campusHubSubtitle)
             }
             .id("me.top")
@@ -841,7 +841,7 @@ private enum MeSettingsSearchCatalog {
             subtitle: "同步课表、考试与成绩",
             keywords: ["教务", "课表", "导入", "考试", "gdut", "jxfw", "学号", "统一身份认证"],
             systemImage: "graduationcap",
-            route: .jxfw,
+            route: .jxfw(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(
