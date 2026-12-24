@@ -52,7 +52,7 @@ jobs:
 
       - name: Checkout repository for change detection
         if: steps.release_gate.outputs.run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -131,6 +131,7 @@ jobs:
     timeout-minutes: 10
     env:
       SWIFTLINT_VERSION: "0.65.1"
+      SWIFTLINT_SHA256: "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -145,6 +146,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/swiftlint"
           curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip" \
             -o "$RUNNER_TEMP/swiftlint.zip"
+          printf '%s  %s\n' "${SWIFTLINT_SHA256}" "$RUNNER_TEMP/swiftlint.zip" | sha256sum -c -
           unzip -q -o "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
           chmod +x "$RUNNER_TEMP/swiftlint/swiftlint"
           echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
@@ -160,14 +162,14 @@ jobs:
             swiftlint lint --strict --quiet ios
 
       - name: Lint Python scripts with Ruff
-        uses: astral-sh/ruff-action@v4.1.0
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.6"
           src: "scripts"
           args: "check"
 
       - name: Check Python script formatting with Ruff
-        uses: astral-sh/ruff-action@v4.1.0
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.6"
           src: "scripts"
@@ -179,7 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
