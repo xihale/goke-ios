@@ -213,6 +213,9 @@ struct ExamsView: View {
                 onOpenReminders: {
                     pendingRouteAfterDismiss = .reminders
                     inspectedExamKey = nil
+                },
+                onDelete: {
+                    deleteExam(entry)
                 }
             )
             .gokeSheet(detents: [.medium, .large])
@@ -721,6 +724,44 @@ struct ExamsView: View {
         }
     }
 
+    private func deleteExam(_ entry: ExamEntry) {
+        let snapshot = container.liveSnapshot
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let desc = "删除「\(entry.title)」"
+        let label = "已删除「\(entry.title)」"
+        let changes: [Change]
+
+        switch entry.sourceKind {
+        case .event:
+            guard let event = snapshot.events.first(where: { $0.id == entry.sourceId }) else { return }
+            changes = [.remove(before: .event(event))]
+        case .course:
+            guard let course = snapshot.courses.first(where: { $0.id == entry.sourceId }) else { return }
+            var list: [Change] = [.remove(before: .course(course))]
+            for ex in snapshot.exceptions where ex.courseId == course.id {
+                list.append(.remove(before: .courseException(ex)))
+            }
+            changes = list
+        case .task:
+            guard let task = snapshot.tasks.first(where: { $0.id == entry.sourceId }) else { return }
+            var list: [Change] = [.remove(before: .task(task))]
+            for sub in TaskLogic.subtasks(snapshot.tasks, parentId: task.id) {
+                list.append(.remove(before: .task(sub)))
+            }
+            changes = list
+        }
+
+        let cs = ChangeSet(
+            description: desc,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: changes
+        )
+        Task {
+            _ = await actions.commit(cs, label: label)
+        }
+    }
+
     private func syncExamsFromPortal(retryLeft: Int = 1) async {
         guard container.jxfwClient.isSupported else {
             router.push(.jxfw)
@@ -833,6 +874,7 @@ private struct ExamDetailSheet: View {
     let onToggleDeferred: () -> Void
     let onEdit: () -> Void
     let onOpenReminders: () -> Void
+    let onDelete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.gokeTheme) private var theme
@@ -972,6 +1014,16 @@ private struct ExamDetailSheet: View {
                         onOpenReminders()
                     } label: {
                         Label("考试提醒设置", systemImage: "bell.badge")
+                    }
+                }
+                .listRowBackground(theme.surface)
+
+                Section {
+                    Button(role: .destructive) {
+                        onDelete()
+                        dismiss()
+                    } label: {
+                        Label("删除考试", systemImage: "trash")
                     }
                 }
                 .listRowBackground(theme.surface)
