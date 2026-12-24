@@ -1178,7 +1178,7 @@ struct TimetableView: View {
         layout: TimetableWeekLayout,
         otherWeekCourses: [Course],
         cancelledItems: [CancelledCourseOccurrence],
-        onTapCancelled: (CancelledCourseOccurrence) -> Void,
+        onTapCancelled: @escaping (CancelledCourseOccurrence) -> Void,
         cardStyle: TimetableCardStyle,
         actualCurrentWeek: Int,
         now: LocalDateTime?,
