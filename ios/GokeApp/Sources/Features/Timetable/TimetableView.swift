@@ -111,6 +111,7 @@ private enum TimetableActiveSheet: Identifiable {
 
 private enum PendingTimetableSheetAction {
     case openTask(String)
+    case openTimetableStyle
     case openPeriods(semesterId: String)
     case openEditTimetable
     case openCourseDraft(QuickSlotCourseHandoff)
@@ -555,6 +556,10 @@ struct TimetableView: View {
                 TimetableQuickSettingsSheet(
                     showWeekend: $showWeekend,
                     currentSemester: viewedSemester,
+                    onOpenTimetableStyle: {
+                        pendingSheetAction = .openTimetableStyle
+                        activeSheet = nil
+                    },
                     onOpenPeriods: { semesterId in
                         pendingSheetAction = .openPeriods(semesterId: semesterId)
                         activeSheet = nil
@@ -883,48 +888,29 @@ struct TimetableView: View {
                     Label("课表设置", systemImage: "slider.horizontal.3")
                 }
             }
-        }
-        if viewedSemester != nil || container.isHydrated {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if viewedSemester != nil {
+                    Button {
+                        router.push(.importFile())
+                    } label: {
+                        Label("导入课表文件", systemImage: "doc.badge.plus")
+                    }
+                    Button {
+                        router.push(.shareImport())
+                    } label: {
+                        Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
+                    }
+                    if isViewingPrimary {
                         Button {
-                            activeSheet = .quickSettings
+                            activeSheet = .importShift
                         } label: {
-                            Label("课表显示与设置", systemImage: "slider.horizontal.3")
-                        }
-                        Button {
-                            router.push(.importFile())
-                        } label: {
-                            Label("导入课表文件", systemImage: "doc.badge.plus")
-                        }
-                        Button {
-                            router.push(.shareImport())
-                        } label: {
-                            Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
-                        }
-                        if isViewingPrimary {
-                            Button {
-                                activeSheet = .importShift
-                            } label: {
-                                Label("导入排班表", systemImage: "person.badge.clock")
-                            }
-                        }
-                        Button {
-                            activeSheet = .export
-                        } label: {
-                            Label("导出与分享课表", systemImage: "square.and.arrow.up")
+                            Label("导入排班表", systemImage: "person.badge.clock")
                         }
                     }
                     Button {
-                        router.push(.timetableStyle)
+                        activeSheet = .export
                     } label: {
-                        Label("课表样式", systemImage: "paintbrush")
-                    }
-                    Button {
-                        router.push(.editTimetable)
-                    } label: {
-                        Label("编辑课表与学期管理", systemImage: "pencil")
+                        Label("导出与分享课表", systemImage: "square.and.arrow.up")
                     }
                 } label: {
                     Label("更多", systemImage: "ellipsis")
@@ -939,6 +925,8 @@ struct TimetableView: View {
         switch action {
         case .openTask(let taskId):
             router.present(.todoEdit(taskId: taskId))
+        case .openTimetableStyle:
+            router.push(.timetableStyle)
         case .openPeriods(let semesterId):
             router.push(.periods(semesterId: semesterId))
         case .openEditTimetable:
@@ -4759,6 +4747,7 @@ private struct TimetableWeekPickerSheet: View {
                             withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
                                 selectedWeek = week
                             }
+                            dismiss()
                         },
                         onJumpToCurrent: {
                             withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
@@ -4776,10 +4765,6 @@ private struct TimetableWeekPickerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                        .fontWeight(.semibold)
                 }
             }
         }
@@ -5298,6 +5283,7 @@ private struct TimetableQuickSettingsSheet: View {
 
     @Binding var showWeekend: Bool
     let currentSemester: Semester?
+    let onOpenTimetableStyle: () -> Void
     let onOpenPeriods: (String) -> Void
     let onOpenEditTimetable: () -> Void
 
@@ -5325,6 +5311,12 @@ private struct TimetableQuickSettingsSheet: View {
                 }
 
                 Section("课表与作息") {
+                    Button {
+                        onOpenTimetableStyle()
+                    } label: {
+                        Label("课表样式", systemImage: "paintbrush")
+                    }
+
                     if let current = currentSemester {
                         Button {
                             onOpenPeriods(current.id)

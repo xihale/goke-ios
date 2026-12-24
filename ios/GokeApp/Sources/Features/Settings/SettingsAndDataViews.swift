@@ -1131,10 +1131,6 @@ public struct DataManagementView: View {
 
     private var live: AppSnapshot { container.liveSnapshot }
 
-    private var trashCount: Int {
-        container.snapshot.allRecords().filter { $0.deletedAt != nil }.count
-    }
-
     public var body: some View {
         List {
             Group {
@@ -1314,28 +1310,13 @@ public struct DataManagementView: View {
     }
 
     private var importAndHistorySection: some View {
-        Section("导入与记录") {
+        Section("导入") {
             NavigationLink(value: GokeRoute.importFile()) {
                 Label("导入文件", systemImage: "square.and.arrow.down")
             }
 
             NavigationLink(value: GokeRoute.shareImport()) {
                 Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
-            }
-
-            NavigationLink(value: GokeRoute.trash) {
-                LabeledContent {
-                    if trashCount > 0 {
-                        Text("\(trashCount)")
-                            .monospacedDigit()
-                    }
-                } label: {
-                    Label("回收站", systemImage: "trash")
-                }
-            }
-
-            NavigationLink(value: GokeRoute.history) {
-                Label("操作历史", systemImage: "clock.arrow.circlepath")
             }
         }
     }
