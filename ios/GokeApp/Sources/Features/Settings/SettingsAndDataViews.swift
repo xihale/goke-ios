@@ -1636,6 +1636,7 @@ public struct ImportFileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showFileImporter: Bool = false
+    @State private var didAutoPresentFileImporter: Bool = false
     @State private var parsedPayload: ParsedPayload?
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
@@ -1774,6 +1775,9 @@ public struct ImportFileView: View {
         .task {
             if let initialURL {
                 loadFile(at: initialURL)
+            } else if !didAutoPresentFileImporter {
+                didAutoPresentFileImporter = true
+                showFileImporter = true
             }
         }
     }
@@ -2269,7 +2273,7 @@ public struct ImportFileView: View {
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.timetable.courses.count) 门）"
             : "已导入 \(imported.timetable.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 
@@ -2308,7 +2312,7 @@ public struct ImportFileView: View {
             return
         }
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 
@@ -2409,7 +2413,7 @@ public struct ImportFileView: View {
                 return
             }
             if await actions.commit(cs, label: label) {
-                dismiss()
+                router.finishTimetableImport()
             }
 
         case .eventsAndTasks:
@@ -2443,6 +2447,7 @@ public struct ShareImportView: View {
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
@@ -2803,7 +2808,7 @@ public struct ShareImportView: View {
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
             : "已导入 \(imported.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
-            dismiss()
+            router.finishTimetableImport()
         }
     }
 }

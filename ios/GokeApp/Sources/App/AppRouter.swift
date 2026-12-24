@@ -331,6 +331,16 @@ public final class AppRouter {
         quickAddContext = nil
     }
 
+    /// Dismisses any active import sheet, clears the source navigation stack, and lands on the Timetable tab root.
+    func finishTimetableImport() {
+        let sourceTab = selectedTab
+        dismissSheet()
+        if sourceTab != .timetable {
+            popToRoot(in: sourceTab)
+        }
+        selectTab(.timetable, popToRoot: true)
+    }
+
     var sheetBinding: Binding<GokeSheet?> {
         Binding(
             get: { self.activeSheet },
