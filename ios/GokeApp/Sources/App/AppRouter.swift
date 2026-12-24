@@ -127,17 +127,23 @@ struct QuickAddContext: Equatable, Hashable, Sendable {
     var defaultDueDate: LocalDate?
     var defaultBucket: TaskBucket?
     var defaultListId: String?
+    var defaultBlockStart: LocalDateTime?
+    var defaultBlockMinutes: Int?
 
     init(
         defaultStartDate: LocalDate? = nil,
         defaultDueDate: LocalDate? = nil,
         defaultBucket: TaskBucket? = nil,
-        defaultListId: String? = nil
+        defaultListId: String? = nil,
+        defaultBlockStart: LocalDateTime? = nil,
+        defaultBlockMinutes: Int? = nil
     ) {
         self.defaultStartDate = defaultStartDate
         self.defaultDueDate = defaultDueDate
         self.defaultBucket = defaultBucket
         self.defaultListId = defaultListId
+        self.defaultBlockStart = defaultBlockStart
+        self.defaultBlockMinutes = defaultBlockMinutes
     }
 }
 
@@ -164,8 +170,9 @@ public final class AppRouter {
     var requestedTimetableWeek: Int?
     var requestedCalendarDate: LocalDate?
 
-    /// Course ID handed off to `TimetableView` to enter cross-week grid reschedule-picking mode.
+    /// Course ID and optional source week handed off to `TimetableView` to enter cross-week grid reschedule-picking mode.
     var pendingRescheduleCourseId: String?
+    var pendingRescheduleSourceWeek: Int?
 
     @ObservationIgnored private nonisolated(unsafe) var intentObserverTask: Task<Void, Never>?
 
@@ -283,19 +290,31 @@ public final class AppRouter {
     }
 
     /// Switches to the Timetable tab (popping to root so the grid is visible) and queues `courseId`
-    /// for interactive cross-week reschedule slot picking.
-    func startTimetableReschedulePicking(courseId: String) {
+    /// (with optional `preferredSourceWeek`) for interactive cross-week reschedule slot picking.
+    func startTimetableReschedulePicking(courseId: String, preferredSourceWeek: Int? = nil) {
         pendingRescheduleCourseId = courseId
+        pendingRescheduleSourceWeek = preferredSourceWeek
+        if let preferredSourceWeek {
+            requestedTimetableWeek = preferredSourceWeek
+        }
         activeSheet = nil
         selectTab(.timetable, popToRoot: true)
+    }
+
+    /// Consumes and clears pending reschedule picking parameters once `TimetableView` enters picking mode.
+    @discardableResult
+    func consumePendingRescheduleRequest() -> (courseId: String, preferredSourceWeek: Int?)? {
+        guard let id = pendingRescheduleCourseId else { return nil }
+        let week = pendingRescheduleSourceWeek
+        pendingRescheduleCourseId = nil
+        pendingRescheduleSourceWeek = nil
+        return (id, week)
     }
 
     /// Consumes and clears `pendingRescheduleCourseId` once `TimetableView` enters picking mode.
     @discardableResult
     func consumePendingRescheduleCourseId() -> String? {
-        let id = pendingRescheduleCourseId
-        pendingRescheduleCourseId = nil
-        return id
+        consumePendingRescheduleRequest()?.courseId
     }
 
     // MARK: - Sheet Presentation
@@ -312,17 +331,21 @@ public final class AppRouter {
         defaultStartDate: LocalDate? = nil,
         defaultDueDate: LocalDate? = nil,
         defaultBucket: TaskBucket? = nil,
-        defaultListId: String? = nil
+        defaultListId: String? = nil,
+        defaultBlockStart: LocalDateTime? = nil,
+        defaultBlockMinutes: Int? = nil
     ) {
         quickAddContext = QuickAddContext(
             defaultStartDate: defaultStartDate,
             defaultDueDate: defaultDueDate,
             defaultBucket: defaultBucket,
-            defaultListId: defaultListId
+            defaultListId: defaultListId,
+            defaultBlockStart: defaultBlockStart,
+            defaultBlockMinutes: defaultBlockMinutes
         )
         activeSheet = .quickAdd(
             initialText: initialText,
-            initialDate: defaultDueDate ?? anchorDate ?? defaultStartDate
+            initialDate: defaultDueDate ?? defaultBlockStart?.date ?? anchorDate ?? defaultStartDate
         )
     }
 
