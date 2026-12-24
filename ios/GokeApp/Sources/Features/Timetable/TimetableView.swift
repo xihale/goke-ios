@@ -112,7 +112,7 @@ private enum TimetableActiveSheet: Identifiable {
 private enum PendingTimetableSheetAction {
     case openTask(String)
     case openPeriods(semesterId: String)
-    case openEditTimetable
+    case openEditTimetable(semesterId: String?)
     case openCourseDraft(QuickSlotCourseHandoff)
     case openTodoDraft(TodoEditDraft)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
@@ -502,7 +502,7 @@ struct TimetableView: View {
                     },
                     onManageAll: {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            router.push(.editTimetable)
+                            router.push(.editTimetable(semesterId: viewedSemester?.id))
                         }
                     }
                 )
@@ -559,8 +559,8 @@ struct TimetableView: View {
                         pendingSheetAction = .openPeriods(semesterId: semesterId)
                         activeSheet = nil
                     },
-                    onOpenEditTimetable: {
-                        pendingSheetAction = .openEditTimetable
+                    onOpenEditTimetable: { semesterId in
+                        pendingSheetAction = .openEditTimetable(semesterId: semesterId)
                         activeSheet = nil
                     }
                 )
@@ -922,7 +922,7 @@ struct TimetableView: View {
                         Label("课表样式", systemImage: "paintbrush")
                     }
                     Button {
-                        router.push(.editTimetable)
+                        router.push(.editTimetable(semesterId: viewedSemester?.id))
                     } label: {
                         Label("编辑课表与学期管理", systemImage: "pencil")
                     }
@@ -941,8 +941,8 @@ struct TimetableView: View {
             router.present(.todoEdit(taskId: taskId))
         case .openPeriods(let semesterId):
             router.push(.periods(semesterId: semesterId))
-        case .openEditTimetable:
-            router.push(.editTimetable)
+        case .openEditTimetable(let semesterId):
+            router.push(.editTimetable(semesterId: semesterId))
         case .openCourseDraft(let handoff):
             activeSheet = .emptySlot(handoff)
         case .openTodoDraft(let draft):
@@ -4696,7 +4696,7 @@ private struct TimetableQuickSettingsSheet: View {
     @Binding var showWeekend: Bool
     let currentSemester: Semester?
     let onOpenPeriods: (String) -> Void
-    let onOpenEditTimetable: () -> Void
+    let onOpenEditTimetable: (String?) -> Void
 
     var body: some View {
         NavigationStack {
@@ -4736,7 +4736,7 @@ private struct TimetableQuickSettingsSheet: View {
                     }
 
                     Button {
-                        onOpenEditTimetable()
+                        onOpenEditTimetable(currentSemester?.id)
                     } label: {
                         Label("编辑课表与学期管理", systemImage: "pencil")
                     }
