@@ -1,7 +1,7 @@
 name: iOS Release
 
 # 正式发版时通过 ADAPTERS_SSH_KEY（Deploy Key）从私有仓库拉取 adapters/ 后打包未签名 IPA 并发布到 GitHub Release。
-# swift-tests 与 archive 并行执行，publish 在 ubuntu-latest 上汇总发布并更新 AltStore 源。
+# resolve-adapters 先解析并校验 .adapters-ref（或手动传入的 adapters_ref），随后 swift-tests 与 archive 并行检出同一提交，publish 在 ubuntu-latest 上汇总发布并更新 AltStore 源。
 on:
   push:
     tags: ['ios-v*']
@@ -10,6 +10,10 @@ on:
       tag:
         description: 'Tag or ref to build (e.g. ios-v0.0.1-beta.1)'
         required: true
+        type: string
+      adapters_ref:
+        description: 'Optional 40-char xihale/goke-adapters commit SHA override (defaults to .adapters-ref at tag)'
+        required: false
         type: string
 
 permissions:
@@ -20,6 +24,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      adapters_sha: ${{ steps.resolve.outputs.adapters_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - name: Resolve and validate adapters ref
+        id: resolve
+        env:
+          INPUT_ADAPTERS_REF: ${{ inputs.adapters_ref }}
+        run: |
+          set -euo pipefail
+          TRIMMED_INPUT="$(printf '%s' "$INPUT_ADAPTERS_REF" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -n "$TRIMMED_INPUT" ]; then
+            SOURCE="workflow_dispatch input (adapters_ref)"
+            RAW_SHA="$TRIMMED_INPUT"
+          else
+            SOURCE=".adapters-ref"
+            if [ ! -f .adapters-ref ]; then
+              echo "::error::Missing .adapters-ref at checked-out ref. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref or supply the adapters_ref workflow_dispatch input."
+              exit 1
+            fi
+            NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
+            if [ "$NON_EMPTY_LINES" -ne 1 ]; then
+              echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
+              exit 1
+            fi
+            RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          fi
+
+          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid adapters commit SHA from ${SOURCE}: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+            exit 1
+          fi
+
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Resolved xihale/goke-adapters SHA from ${SOURCE}: ${RAW_SHA}"
+          {
+            echo "### Resolved Adapters Ref"
+            echo "- Repository: \`xihale/goke-adapters\`"
+            echo "- Commit SHA: \`${RAW_SHA}\`"
+            echo "- Source: ${SOURCE}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -72,6 +124,7 @@ jobs:
           args: "format --check"
 
   swift-tests:
+    needs: resolve-adapters
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -102,6 +155,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
@@ -137,6 +191,7 @@ jobs:
           (cd ios/GokeAdapterLoader && swift test --parallel)
 
   archive:
+    needs: resolve-adapters
     runs-on: macos-26
     timeout-minutes: 25
     environment: release
@@ -163,6 +218,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: xihale/goke-adapters
+          ref: ${{ needs.resolve-adapters.outputs.adapters_sha }}
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
@@ -257,7 +313,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [lint, swift-tests, archive]
+    needs: [resolve-adapters, lint, swift-tests, archive]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -278,9 +334,13 @@ jobs:
           path: .
 
       - name: Prepare release payload
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           set -euo pipefail
           ASSET_NAME="app.goke.ios.ipa"
+          HOST_SHA="$(git rev-parse HEAD)"
           mkdir -p release-payload
           if [ ! -f "Goke-unsigned.ipa" ]; then
             echo "::error::缺少构建产物: Goke-unsigned.ipa"
@@ -288,13 +348,40 @@ jobs:
           fi
           cp "Goke-unsigned.ipa" "release-payload/${ASSET_NAME}"
           (cd release-payload && sha256sum "${ASSET_NAME}" > SHA256SUMS.txt)
+          HOST_SHA="$HOST_SHA" python3 -c '
+          import json, os
+          metadata = {
+              "tag": os.environ["TAG_NAME"],
+              "host_repo": os.environ["GITHUB_REPOSITORY"],
+              "host_sha": os.environ["HOST_SHA"],
+              "adapters_repo": "xihale/goke-adapters",
+              "adapters_sha": os.environ["ADAPTERS_SHA"],
+          }
+          with open("release-payload/release-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, indent=2)
+              f.write("\n")
+          '
           cat release-payload/SHA256SUMS.txt
+          cat release-payload/release-metadata.json
           ls -lh "release-payload/${ASSET_NAME}"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-payload/app.goke.ios.ipa
+
+      - name: Record release metadata summary
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Release Build Provenance & Metadata"
+            echo "- Tag: \`${TAG_NAME}\`"
+            echo "- Adapters Repository: \`xihale/goke-adapters\`"
+            echo "- Adapters Commit SHA: \`${ADAPTERS_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub Release & update AltStore source
         env:
@@ -314,10 +401,10 @@ jobs:
               ;;
           esac
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt --clobber
+            gh release upload "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt release-payload/release-metadata.json --clobber
             gh release edit "$TAG_NAME" --title "$TAG_NAME"
           else
-            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt "${FLAGS[@]}"
+            gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt release-payload/release-metadata.json "${FLAGS[@]}"
           fi
 
           IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
