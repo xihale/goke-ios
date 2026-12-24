@@ -975,6 +975,20 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: true
         ),
         MeSettingsSearchItem(
+            id: "timetableStyle",
+            title: "课表样式",
+            section: "设置",
+            subtitle: "壁纸、透明度、圆角与卡片样式",
+            keywords: [
+                "课表样式", "课表", "样式", "卡片", "壁纸", "背景", "背景图",
+                "透明度", "半透明", "圆角", "边框", "字号", "行高", "网格线",
+                "timetable", "style", "wallpaper", "opacity", "corner", "radius",
+            ],
+            systemImage: "paintbrush",
+            route: .timetableStyle,
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
             id: "appearance",
             title: "外观",
             section: "显示与交互",
