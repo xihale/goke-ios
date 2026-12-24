@@ -146,7 +146,7 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
         progressWipeGradient(progress: progress, startPoint: .top, endPoint: .bottom)
     }
 
-    /// Subtle left-to-right botanical tonal progress wipe for horizontal agenda rows (matches Android `CourseProgressAxis.HORIZONTAL`).
+    /// Subtle left-to-right botanical tonal progress wipe for horizontal agenda rows (matches Android horizontal progress wipe).
     public func horizontalProgressWipeGradient(progress: Double) -> LinearGradient {
         progressWipeGradient(progress: progress, startPoint: .leading, endPoint: .trailing)
     }
@@ -640,13 +640,6 @@ public extension View {
 
 // MARK: - CourseProgressStyle (Android CourseProgressStyle.kt Parity)
 
-/// Direction of progressive course/block desaturation wipe.
-/// Horizontal for timeline rows (Today / Calendar), vertical for timetable grid blocks.
-public enum CourseProgressAxis: Sendable, Hashable {
-    case horizontal
-    case vertical
-}
-
 /// Desaturated paper-tonal progress styling matching Android `CourseProgressStyle.kt`.
 public enum CourseProgressStyle {
     /// Linearly interpolates two dynamic SwiftUI colors in sRGB space per trait collection.
@@ -739,74 +732,5 @@ public enum CourseProgressStyle {
             return lerp(activeFg, theme.muted, lightFraction: 0.76, darkFraction: 0.64)
         }
         return activeFg
-    }
-}
-
-/// Progressive desaturation background view matching Android `Modifier.courseProgressBackground`.
-/// - `.upcoming`: full botanical `activeBg`.
-/// - `.finished`: `CourseProgressStyle.finishedBackground(activeBg:theme:)`.
-/// - `.ongoing`:
-///   - `.vertical`: crisp split at `splitY` (`mutedBg` above, `activeBg` below) aligning pixel-exact with now-bar.
-///   - `.horizontal`: `mutedBg` on `[0, splitX]` with a subtle `8pt` horizontal feather into `activeBg`.
-public struct CourseProgressBackground: View {
-    private let activeBg: Color
-    private let phase: TimePhase
-    private let axis: CourseProgressAxis
-
-    @Environment(\.gokeTheme) private var theme
-
-    public init(
-        activeBg: Color,
-        phase: TimePhase,
-        axis: CourseProgressAxis
-    ) {
-        self.activeBg = activeBg
-        self.phase = phase
-        self.axis = axis
-    }
-
-    public var body: some View {
-        let mutedBg = CourseProgressStyle.mutedBackground(activeBg: activeBg, theme: theme)
-        switch phase {
-        case .upcoming:
-            activeBg
-        case .finished:
-            CourseProgressStyle.finishedBackground(activeBg: activeBg, theme: theme)
-        case .ongoing(let rawProgress):
-            let p = min(max(rawProgress, 0.0), 1.0)
-            Canvas { context, size in
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(activeBg))
-                switch axis {
-                case .vertical:
-                    let splitY = size.height * p
-                    if splitY > 0 {
-                        context.fill(
-                            Path(CGRect(x: 0, y: 0, width: size.width, height: splitY)),
-                            with: .color(mutedBg)
-                        )
-                    }
-                case .horizontal:
-                    let splitX = size.width * p
-                    if splitX > 0 {
-                        context.fill(
-                            Path(CGRect(x: 0, y: 0, width: splitX, height: size.height)),
-                            with: .color(mutedBg)
-                        )
-                        let blendW = min(8.0, max(0.0, size.width - splitX))
-                        if blendW > 0.5 {
-                            let gradRect = CGRect(x: splitX, y: 0, width: blendW, height: size.height)
-                            context.fill(
-                                Path(gradRect),
-                                with: .linearGradient(
-                                    Gradient(colors: [mutedBg, mutedBg.opacity(0.0)]),
-                                    startPoint: CGPoint(x: splitX, y: 0),
-                                    endPoint: CGPoint(x: splitX + blendW, y: 0)
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
