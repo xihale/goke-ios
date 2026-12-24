@@ -1653,7 +1653,7 @@ struct TodayView: View {
             .buttonStyle(.bordered)
             if container.liveSnapshot.currentSemester == nil || container.liveSnapshot.courses.isEmpty {
                 Button("导入教务课表") {
-                    router.push(.jxfw)
+                    router.push(.jxfw())
                 }
                 .buttonStyle(.bordered)
             }

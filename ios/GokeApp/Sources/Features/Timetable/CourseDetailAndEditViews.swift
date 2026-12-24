@@ -1755,7 +1755,7 @@ struct EditTimetableView: View {
                 } actions: {
                     Button("新建学期") { activeSheet = .createSemester }
                         .buttonStyle(.borderedProminent)
-                    Button("广工教务导入") { router.push(.jxfw) }
+                    Button("广工教务导入") { router.push(.jxfw()) }
                         .buttonStyle(.bordered)
                 }
             } else if !trimmedQuery.isEmpty && filteredSemesters.isEmpty && groupedCurrentSemesterCourses.isEmpty {
@@ -1867,7 +1867,7 @@ struct EditTimetableView: View {
 
     private var jxfwSyncCard: some View {
         Button {
-            router.push(.jxfw)
+            router.push(.jxfw())
         } label: {
             HStack(spacing: GokeSpacing.md) {
                 Image(systemName: "graduationcap.circle.fill")

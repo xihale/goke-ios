@@ -28,6 +28,7 @@ struct ExamsView: View {
     @State private var finishedExpanded: Bool = false
     @State private var inspectedExamKey: String?
     @State private var pendingRouteAfterDismiss: GokeRoute?
+    @State private var lastHandledJxfwAuthTick: Int?
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
@@ -171,7 +172,7 @@ struct ExamsView: View {
                     if hasSavedCredentials && container.jxfwClient.isSupported {
                         Task { await syncExamsFromPortal() }
                     } else {
-                        router.push(.jxfw)
+                        router.push(.jxfw(returnToCaller: true))
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -216,6 +217,16 @@ struct ExamsView: View {
                 }
             )
             .gokeSheet(detents: [.medium, .large])
+        }
+        .onAppear {
+            if let lastTick = lastHandledJxfwAuthTick {
+                if router.jxfwAuthTick != lastTick {
+                    lastHandledJxfwAuthTick = router.jxfwAuthTick
+                    Task { await syncExamsFromPortal() }
+                }
+            } else {
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
+            }
         }
         .task {
             loadCachedGrades()
@@ -357,7 +368,7 @@ struct ExamsView: View {
             if canSyncDirectly {
                 Task { await syncExamsFromPortal() }
             } else {
-                router.push(.jxfw)
+                router.push(.jxfw(returnToCaller: true))
             }
         } label: {
             if isSyncing {
@@ -393,7 +404,7 @@ struct ExamsView: View {
             retryDisabled: isSyncing,
             secondaryTitle: "前往教务同步",
             onSecondaryAction: {
-                router.push(.jxfw)
+                router.push(.jxfw(returnToCaller: true))
             },
             diagnosticSource: "Exams",
             diagnosticDetail: error.diagnosticDetail
@@ -585,7 +596,7 @@ struct ExamsView: View {
                     if canSync {
                         Task { await syncExamsFromPortal() }
                     } else {
-                        router.push(.jxfw)
+                        router.push(.jxfw(returnToCaller: true))
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -723,12 +734,12 @@ struct ExamsView: View {
 
     private func syncExamsFromPortal(retryLeft: Int = 1) async {
         guard container.jxfwClient.isSupported else {
-            router.push(.jxfw)
+            router.push(.jxfw(returnToCaller: true))
             return
         }
         await loadSavedCredentials()
         guard hasSavedCredentials else {
-            router.push(.jxfw)
+            router.push(.jxfw(returnToCaller: true))
             return
         }
         guard let semester = liveSnapshot.currentSemester else {

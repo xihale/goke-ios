@@ -47,7 +47,8 @@ enum GokeRoute: Hashable, Sendable {
         courseId: String? = nil
     )
     case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
-    case jxfw
+    /// `returnToCaller` 为 true 时仅登录教务并返回调用页，不拉取课表或切换到课表 Tab。
+    case jxfw(returnToCaller: Bool = false)
     case jxfwNotices
     case courseSelection
     case exams
@@ -147,6 +148,9 @@ struct QuickAddContext: Equatable, Hashable, Sendable {
 @Observable
 public final class AppRouter {
     var selectedTab: GokeTab
+
+    /// 仅登录模式教务认证成功返回后自增，供原校园工具页重新获得焦点时自动刷新。
+    var jxfwAuthTick: Int = 0
 
     var todayPath = NavigationPath()
     var timetablePath = NavigationPath()
@@ -470,7 +474,7 @@ public final class AppRouter {
             return true
 
         case "jxfw":
-            setRoutes([.jxfw], in: .me)
+            setRoutes([.jxfw()], in: .me)
             return true
 
         case "notices", "jxfwnotices":
