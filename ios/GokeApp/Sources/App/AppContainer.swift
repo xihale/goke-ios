@@ -51,6 +51,7 @@ public final class AppContainer {
     @ObservationIgnored let telemetryClient: TelemetryClient
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher
+    @ObservationIgnored let examScheduleCache = ExamScheduleCacheBox()
 
     private(set) var snapshot: AppSnapshot = AppSnapshot()
     private(set) var snapshotRevision: UInt64 = 0
@@ -58,6 +59,9 @@ public final class AppContainer {
     /// (`LaunchTimetableCache.contentEquals` diff), preventing Frame-1 Timetable re-renders
     /// when background SQLite hydration matches the seeded launch cache.
     private(set) var timetableRevision: UInt64 = 0
+    /// Monotonic revision that increments ONLY when exam-relevant records change
+    /// (semesters, exam courses, course exceptions, exam events, or exam tasks).
+    private(set) var examRevision: UInt64 = 0
     private(set) var liveSnapshot: AppSnapshot = AppSnapshot()
     private(set) var deletedRecordCount: Int = 0
     /// `false` until full SQLite `loadWithDerived()` finishes during `bootstrap()`.
@@ -237,9 +241,33 @@ public final class AppContainer {
         AppContainer(inMemory: true)
     }
 
+    /// Returns the cached `ExamScheduleState` for the current `liveSnapshot`, reusing Stage 1 raw
+    /// extraction and Stage 2 status classification across `TodayView`, `MeView`, and `ExamsView`.
+    func examSchedule(
+        now: LocalDateTime,
+        grades: [JxfwGrade] = [],
+        manualDeferredKeys: Set<String>? = nil,
+        dismissedAutoDeferredKeys: Set<String>? = nil,
+        semesterId: String? = nil,
+        fallbackBadge: String = "考试"
+    ) -> ExamScheduleState {
+        let settings = settingsStore.settings
+        return examScheduleCache.schedule(
+            snapshot: liveSnapshot,
+            examRevision: examRevision,
+            now: now,
+            grades: grades,
+            manualDeferredKeys: manualDeferredKeys ?? settings.deferredExamKeys,
+            dismissedAutoDeferredKeys: dismissedAutoDeferredKeys ?? settings.dismissedAutoDeferredExamKeys,
+            semesterId: semesterId,
+            fallbackBadge: fallbackBadge
+        )
+    }
+
     /// Single-entry snapshot publisher updating `snapshot`, cached `liveSnapshot`, `deletedRecordCount`,
-    /// monotonic `snapshotRevision`, and Timetable-scoped `timetableRevision` while deduplicating
-    /// identical assignments and keeping Frame-1 Timetable stable when initial hydration matches the launch cache.
+    /// monotonic `snapshotRevision`, Timetable-scoped `timetableRevision`, and exam-scoped `examRevision`
+    /// while deduplicating identical assignments and keeping Frame-1 Timetable stable when initial hydration
+    /// matches the launch cache.
     @discardableResult
     private func applySnapshot(
         _ next: AppSnapshot,
@@ -263,6 +291,8 @@ public final class AppContainer {
             lastTimetablePayload = nil
         }
 
+        let examChanged = ExamSchedule.hasExamRelevantChange(from: liveSnapshot, to: nextLive)
+
         hasAppliedSnapshot = true
         snapshot = next
         if liveSnapshot != nextLive {
@@ -274,6 +304,9 @@ public final class AppContainer {
         snapshotRevision &+= 1
         if timetableChanged {
             timetableRevision &+= 1
+        }
+        if examChanged {
+            examRevision &+= 1
         }
         return true
     }

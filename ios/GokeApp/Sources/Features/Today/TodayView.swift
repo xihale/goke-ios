@@ -1227,8 +1227,7 @@ struct TodayView: View {
 
     private func nextUpcomingExam(now: LocalDateTime) -> ExamEntry? {
         let settings = settingsStore.settings
-        return ExamSchedule.build(
-            snapshot: container.liveSnapshot,
+        return container.examSchedule(
             now: now,
             manualDeferredKeys: settings.deferredExamKeys,
             dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
