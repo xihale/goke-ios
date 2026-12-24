@@ -191,6 +191,8 @@ struct QuickAddSheet: View {
     @State private var clearedDefaultDate: Bool = false
     @State private var dueDate: Date = Date()
     @State private var dueTime: Date = QuickAddSheet.defaultTime()
+    @State private var blockStart: LocalDateTime?
+    @State private var blockMinutes: Int?
     @State private var showCustomDatePicker: Bool = false
     @State private var repeatFreq: Freq?
     @State private var appliedRepeatRule: Recurrence?
@@ -235,6 +237,8 @@ struct QuickAddSheet: View {
         var due: LocalDateTime?
         var dueHasTime: Bool
         var startDate: LocalDate?
+        var blockStart: LocalDateTime?
+        var blockMinutes: Int?
         var priority: Int
         var listId: String?
         var pendingListName: String?
@@ -250,6 +254,8 @@ struct QuickAddSheet: View {
         var listId: String?
         var dueDate: LocalDate?
         var startDate: LocalDate?
+        var blockStart: LocalDateTime?
+        var blockMinutes: Int?
     }
 
     // MARK: Derived state
@@ -271,8 +277,11 @@ struct QuickAddSheet: View {
         let bucket = defaultBucket ?? ctx?.defaultBucket
         let listId = defaultListId ?? ctx?.defaultListId
         let start = ctx?.defaultStartDate ?? (bucket == .TODAY ? today : nil)
+        let blockStart = ctx?.defaultBlockStart
+        let blockMinutes = ctx?.defaultBlockMinutes
         let due: LocalDate? = {
             if let d = ctx?.defaultDueDate { return d }
+            if blockStart != nil { return nil }
             if start != nil || bucket == .TODAY { return nil }
             if let d = initialDate { return d }
             switch bucket {
@@ -282,7 +291,13 @@ struct QuickAddSheet: View {
             default: return nil
             }
         }()
-        return ContextDefaults(listId: listId, dueDate: due, startDate: start)
+        return ContextDefaults(
+            listId: listId,
+            dueDate: due,
+            startDate: start,
+            blockStart: blockStart,
+            blockMinutes: blockMinutes
+        )
     }
 
     private func resolve(
@@ -318,11 +333,19 @@ struct QuickAddSheet: View {
                 )?.id
         }
 
-        // Date: manual toggle wins, otherwise typed date, otherwise "Today" context start date.
+        // Date: manual toggle / pre-filled time block wins, otherwise typed date, otherwise "Today" context start date.
         var due: LocalDateTime?
         var dueHasTime = false
         var start: LocalDate?
-        if hasDate {
+        var resolvedBlockStart: LocalDateTime?
+        var resolvedBlockMinutes: Int?
+        if let bs = blockStart, let bm = blockMinutes, bm > 0, hasDate, hasTime {
+            let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+            due = pick.resolvedDue
+            dueHasTime = true
+            resolvedBlockStart = pick.resolvedBlockStart
+            resolvedBlockMinutes = pick.resolvedBlockMinutes
+        } else if hasDate {
             let d = Self.localDate(dueDate)
             if hasTime {
                 due = d.atTime(Self.localTime(dueTime))
@@ -365,6 +388,8 @@ struct QuickAddSheet: View {
             due: due,
             dueHasTime: dueHasTime,
             startDate: start,
+            blockStart: resolvedBlockStart,
+            blockMinutes: resolvedBlockMinutes,
             priority: manualPriorityOverride
                 ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0)),
             listId: resolvedListId,
@@ -438,10 +463,33 @@ struct QuickAddSheet: View {
         .onChange(of: hasDate) { _, on in
             if !on {
                 hasTime = false
+                blockStart = nil
+                blockMinutes = nil
                 repeatFreq = nil
                 appliedRepeatRule = nil
                 remindList = []
                 remindPersistent = false
+            }
+        }
+        .onChange(of: hasTime) { _, on in
+            if !on {
+                blockStart = nil
+                blockMinutes = nil
+            }
+        }
+        .onChange(of: dueDate) { _, newValue in
+            guard didInit, let bs = blockStart else { return }
+            if Self.localDate(newValue) != bs.date {
+                blockStart = nil
+                blockMinutes = nil
+            }
+        }
+        .onChange(of: dueTime) { _, newValue in
+            guard didInit, let bs = blockStart else { return }
+            let picked = Self.localTime(newValue)
+            if picked.hour != bs.time.hour || picked.minute != bs.time.minute {
+                blockStart = nil
+                blockMinutes = nil
             }
         }
     }
@@ -635,6 +683,8 @@ struct QuickAddSheet: View {
                         let hadParsedDate = !hasDate && parsed.due != nil
                         hasDate = false
                         hasTime = false
+                        blockStart = nil
+                        blockMinutes = nil
                         clearedDefaultDate = true
                         showCustomDatePicker = false
                         selectedDetent?.wrappedValue = .height(210)
@@ -666,6 +716,10 @@ struct QuickAddSheet: View {
     }
 
     private func dateChipTitle(resolved: Resolved, today: LocalDate) -> String {
+        if let bs = resolved.blockStart, let bm = resolved.blockMinutes, bm > 0 {
+            let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+            return GokeWhenFormatter.formatWhenPick(pick, today: today)
+        }
         if let due = resolved.due {
             let pick = WhenPick(date: due.date, start: resolved.dueHasTime ? due.time : nil)
             return GokeWhenFormatter.formatWhenPick(pick, today: today)
@@ -682,6 +736,9 @@ struct QuickAddSheet: View {
     private func selectPresetDate(_ date: LocalDate) {
         withAnimation(.snappy) {
             dueDate = Self.date(from: date)
+            blockStart = nil
+            blockMinutes = nil
+            hasTime = false
             clearedDefaultDate = false
             hasDate = true
             showCustomDatePicker = false
@@ -946,7 +1003,9 @@ struct QuickAddSheet: View {
             tags: resolved.tags,
             remindMinutesList: resolved.remindList,
             remindPersistent: resolved.persistent,
-            repeatRule: resolved.repeatRule
+            repeatRule: resolved.repeatRule,
+            blockStart: resolved.blockStart,
+            blockMinutes: resolved.blockMinutes
         )
         titleFocused = false
         if let onOpenDetail {
@@ -1009,6 +1068,10 @@ struct QuickAddSheet: View {
             dueDate = Self.date(from: due.date)
             hasTime = r.dueHasTime
             if r.dueHasTime { dueTime = Self.date(from: due.time) }
+            if r.blockStart == nil {
+                blockStart = nil
+                blockMinutes = nil
+            }
         }
         priority = r.priority
         listId = r.listId
@@ -1027,7 +1090,14 @@ struct QuickAddSheet: View {
         guard !didInit else { return }
         didInit = true
         listId = defaults.listId
-        if let d = defaults.dueDate {
+        if let bs = defaults.blockStart, let bm = defaults.blockMinutes, bm > 0 {
+            blockStart = bs
+            blockMinutes = bm
+            dueDate = Self.date(from: bs.date)
+            dueTime = Self.date(from: bs.time)
+            hasDate = true
+            hasTime = true
+        } else if let d = defaults.dueDate {
             dueDate = Self.date(from: d)
             hasDate = true
         }
@@ -1118,6 +1188,8 @@ struct QuickAddSheet: View {
             remindPersistent: r.persistent,
             courseId: r.courseId,
             dueBeforeNextClass: r.dueBeforeNextClass,
+            blockStart: r.blockStart,
+            blockMinutes: r.blockMinutes,
             sortOrder: maxSort + 1,
             source: .MANUAL,
             updatedAt: nowMillis,
@@ -1138,6 +1210,10 @@ struct QuickAddSheet: View {
         )
 
         let toastSuffix: String = {
+            if let bs = r.blockStart, let bm = r.blockMinutes, bm > 0 {
+                let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+                return " · \(GokeWhenFormatter.formatWhenPick(pick, today: today))"
+            }
             if let due = r.due {
                 let pick = WhenPick(date: due.date, start: r.dueHasTime ? due.time : nil)
                 return " · \(GokeWhenFormatter.formatWhenPick(pick, today: today))"
