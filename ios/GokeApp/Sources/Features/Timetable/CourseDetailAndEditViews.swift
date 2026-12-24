@@ -743,12 +743,6 @@ struct CourseEditView: View {
         var endTime: String?
     }
 
-    private struct CourseClashItem: Identifiable, Hashable {
-        let id: String
-        let title: String
-        let detail: String
-    }
-
     @State private var didLoad: Bool = false
     @State private var name: String = ""
     @State private var teacher: String = ""
@@ -856,14 +850,14 @@ struct CourseEditView: View {
             && slots.allSatisfy { !$0.weeks.isEmpty }
     }
 
-    private var conflicts: [CourseClashItem] {
+    private var conflicts: [CourseConflictItem] {
         guard let sem = targetSemester, !slots.isEmpty else { return [] }
         let excludedIds = Set(originalSiblings.map(\.id))
         let otherCourses = container.liveSnapshot.courses.filter {
             $0.semesterId == sem.id && !excludedIds.contains($0.id)
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var results: [CourseClashItem] = []
+        var results: [CourseConflictItem] = []
 
         for (idx, slot) in slots.enumerated() {
             let slotEnd = max(slot.startPeriod, slot.endPeriod)
@@ -886,7 +880,7 @@ struct CourseEditView: View {
                     : "第\(other.startPeriod)–\(other.endPeriod)节"
                 let weekText = WeekSets.format(overlapWeeks)
                 results.append(
-                    CourseClashItem(
+                    CourseConflictItem(
                         id: "ext-\(idx)-\(other.id)",
                         title: other.name,
                         detail: "\(TodayFormatters.weekdayLabel(other.dayOfWeek)) \(spanText) · 第 \(weekText) 周"
@@ -906,7 +900,7 @@ struct CourseEditView: View {
                     guard !overlapWeeks.isEmpty else { continue }
                     let weekText = WeekSets.format(overlapWeeks)
                     results.append(
-                        CourseClashItem(
+                        CourseConflictItem(
                             id: "self-\(idx)-\(otherIdx)",
                             title: "本课程时段 \(idx + 1) 与时段 \(otherIdx + 1) 重叠",
                             detail: "\(TodayFormatters.weekdayLabel(slot.dayOfWeek)) · 第 \(weekText) 周"
@@ -960,62 +954,19 @@ struct CourseEditView: View {
                 }
             }
 
-            if !conflicts.isEmpty {
-                Section {
-                    ForEach(conflicts.prefix(4)) { item in
-                        Text("\(item.title)（\(item.detail)）")
-                            .font(.subheadline)
-                            .monospacedDigit()
-                    }
-                    if conflicts.count > 4 {
-                        Text("另有 \(conflicts.count - 4) 处冲突")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Label("与已有课程时间冲突（\(conflicts.count) 处）", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                        .textCase(nil)
-                }
-            }
+            CourseConflictWarningSection(conflicts: conflicts)
 
-            Section {
-                TextField("课程名称", text: $name)
-                    .font(.title3)
-                    .focused($isNameFocused)
-
-                TextField("教师（选填）", text: $teacher)
-
-                Toggle(
-                    "标记为考试",
-                    isOn: Binding(
-                        get: { kind == .EXAM },
-                        set: { isExam in
-                            kind = isExam ? .EXAM : .NORMAL
-                            if isExam {
-                                remindPersistent = true
-                            }
-                        }
-                    )
-                )
-                .tint(theme.accent)
-
-                if kind == .EXAM {
-                    Toggle("考试持续提醒", isOn: $remindPersistent)
-                        .tint(theme.accent)
-                }
-            } header: {
-                Text("基本信息")
-            } footer: {
-                if slots.count > 1 {
-                    Text("名称、教师与备注对全部时段生效")
-                }
-            }
+            CourseBasicInfoSection(
+                name: $name,
+                teacher: $teacher,
+                kind: $kind,
+                remindPersistent: $remindPersistent,
+                isNameFocused: $isNameFocused,
+                footer: slots.count > 1 ? "名称、教师与备注对全部时段生效" : nil
+            )
 
             if !slots.isEmpty {
                 let idx = safeActiveSlotIndex
-                let currentSlot = slots[idx]
 
                 if slots.count > 1 {
                     Section("上课时段（共 \(slots.count) 个）") {
@@ -1064,95 +1015,16 @@ struct CourseEditView: View {
                     }
                 }
 
-                Section(slots.count > 1 ? "编辑时段 \(idx + 1)" : "上课时间") {
-                    TextField("教室（选填）", text: slotRoomBinding(at: idx))
-
-                    Picker("星期", selection: slotDayBinding(at: idx)) {
-                        ForEach(1...7, id: \.self) { dow in
-                            Text(TodayFormatters.weekdayLabel(dow)).tag(dow)
-                        }
-                    }
-                    .tint(theme.accent)
-
-                    Picker("开始节次", selection: slotStartPeriodBinding(at: idx)) {
-                        ForEach(periods) { p in
-                            Text("第 \(p.index) 节 · \(p.start.description)").tag(p.index)
-                        }
-                    }
-                    .monospacedDigit()
-                    .tint(theme.accent)
-
-                    Picker("结束节次", selection: slotEndPeriodBinding(at: idx)) {
-                        ForEach(periods.filter { $0.index >= currentSlot.startPeriod }) { p in
-                            Text("第 \(p.index) 节 · \(p.end.description)").tag(p.index)
-                        }
-                    }
-                    .monospacedDigit()
-                    .tint(theme.accent)
-
-                    let currentReminders = slotReminderBinding(at: idx).wrappedValue
-                    let isSuppressed = slots[idx].suppressReminder
-                    let reminderSummary: String =
-                        if isSuppressed {
-                            "不提醒"
-                        } else if currentReminders.isEmpty {
-                            "跟随全局"
-                        } else {
-                            currentReminders.sorted().map { "课前 \($0) 分钟" }.joined(separator: "、")
-                        }
-                    LabeledContent("课前提醒") {
-                        Menu {
-                            Button {
-                                guard slots.indices.contains(idx) else { return }
-                                slots[idx].suppressReminder = false
-                                slotReminderBinding(at: idx).wrappedValue = []
-                            } label: {
-                                if !isSuppressed && currentReminders.isEmpty {
-                                    Label("跟随全局", systemImage: "checkmark")
-                                } else {
-                                    Text("跟随全局")
-                                }
-                            }
-                            Button {
-                                guard slots.indices.contains(idx) else { return }
-                                slots[idx].suppressReminder = true
-                                slotReminderBinding(at: idx).wrappedValue = []
-                            } label: {
-                                if isSuppressed {
-                                    Label("不提醒", systemImage: "checkmark")
-                                } else {
-                                    Text("不提醒")
-                                }
-                            }
-                            Divider()
-                            ForEach([5, 10, 15, 30, 60], id: \.self) { mins in
-                                let isOn = !isSuppressed && currentReminders.contains(mins)
-                                Button {
-                                    guard slots.indices.contains(idx) else { return }
-                                    slots[idx].suppressReminder = false
-                                    var next = currentReminders
-                                    if isOn {
-                                        next.removeAll { $0 == mins }
-                                    } else {
-                                        next.append(mins)
-                                        next.sort()
-                                    }
-                                    slotReminderBinding(at: idx).wrappedValue = next
-                                } label: {
-                                    if isOn {
-                                        Label("课前 \(mins) 分钟", systemImage: "checkmark")
-                                    } else {
-                                        Text("课前 \(mins) 分钟")
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text(reminderSummary)
-                                .foregroundStyle(theme.accent)
-                                .monospacedDigit()
-                        }
-                    }
-
+                CourseScheduleSection(
+                    header: slots.count > 1 ? "编辑时段 \(idx + 1)" : "上课时间",
+                    room: slotRoomBinding(at: idx),
+                    dayOfWeek: slotDayBinding(at: idx),
+                    startPeriod: slotStartPeriodBinding(at: idx),
+                    endPeriod: slotEndPeriodBinding(at: idx),
+                    periods: periods,
+                    remindMinutesList: slotReminderBinding(at: idx),
+                    suppressReminder: slotSuppressReminderBinding(at: idx)
+                ) {
                     Button {
                         appendSlot()
                     } label: {
@@ -1160,69 +1032,15 @@ struct CourseEditView: View {
                     }
                 }
 
-                Section {
-                    WeekPresetStrip(
-                        options: [
-                            WeekPresetOption(title: "全选", weeks: WeekSets.all(totalWeeks)),
-                            WeekPresetOption(title: "1–16周", weeks: WeekSets.range(1, min(16, totalWeeks))),
-                            WeekPresetOption(title: "单周", weeks: WeekSets.odd(totalWeeks)),
-                            WeekPresetOption(title: "双周", weeks: WeekSets.even(totalWeeks)),
-                        ],
-                        selectedWeeks: currentSlot.weeks,
-                        onSelect: { next in
-                            guard slots.indices.contains(idx) else { return }
-                            slots[idx].weeks = next
-                        }
-                    )
-
-                    WeekRangeTrack(
-                        selectedWeeks: currentSlot.weeks,
-                        totalWeeks: totalWeeks,
-                        currentWeek: targetSemester.map { SemesterCalendar(semester: $0).currentWeek(today: .today()) },
-                        onChange: { next in
-                            guard slots.indices.contains(idx) else { return }
-                            slots[idx].weeks = next
-                        }
-                    )
-
-                    if !currentSlot.weeks.isEmpty {
-                        Button("清空", role: .destructive) {
-                            guard slots.indices.contains(idx) else { return }
-                            slots[idx].weeks = []
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                } header: {
-                    Text(slots.count > 1 ? "时段 \(idx + 1) 上课周次" : "上课周次")
-                } footer: {
-                    Text(
-                        currentSlot.weeks.isEmpty
-                            ? "请至少选 1 周"
-                            : "第 \(WeekSets.format(currentSlot.weeks)) 周 · 共 \(currentSlot.weeks.count) 周"
-                    )
-                    .monospacedDigit()
-                    .foregroundStyle(currentSlot.weeks.isEmpty ? theme.error : .secondary)
-                }
+                CourseWeeksSection(
+                    header: slots.count > 1 ? "时段 \(idx + 1) 上课周次" : "上课周次",
+                    selectedWeeks: slotWeeksBinding(at: idx),
+                    totalWeeks: totalWeeks,
+                    currentWeek: targetSemester.map { SemesterCalendar(semester: $0).currentWeek(today: .today()) }
+                )
             }
 
-            Section("课程配色") {
-                HStack(spacing: 0) {
-                    ForEach(theme.courseColors, id: \.index) { pair in
-                        let selected = colorIndex == pair.index
-                        Button {
-                            colorIndex = pair.index
-                        } label: {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(pair.foreground)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("配色 \(pair.name)")
-                    }
-                }
-            }
+            CourseColorPaletteSection(colorIndex: $colorIndex)
 
             Section("备注") {
                 TextField("备注（选填）", text: $note, axis: .vertical)
@@ -1329,6 +1147,20 @@ struct CourseEditView: View {
         Binding(
             get: { index < slots.count ? slots[index].remindMinutesList : [] },
             set: { if index < slots.count { slots[index].remindMinutesList = $0 } }
+        )
+    }
+
+    private func slotSuppressReminderBinding(at index: Int) -> Binding<Bool> {
+        Binding(
+            get: { index < slots.count ? slots[index].suppressReminder : false },
+            set: { if index < slots.count { slots[index].suppressReminder = $0 } }
+        )
+    }
+
+    private func slotWeeksBinding(at index: Int) -> Binding<Set<Int>> {
+        Binding(
+            get: { index < slots.count ? slots[index].weeks : [] },
+            set: { if index < slots.count { slots[index].weeks = $0 } }
         )
     }
 
