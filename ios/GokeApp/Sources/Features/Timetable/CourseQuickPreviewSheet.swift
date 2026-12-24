@@ -473,7 +473,7 @@ struct CourseQuickPreviewSheet: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("可在课程详情中随时恢复。")
+            Text("可在已停课节次或本周停课条中随时恢复。")
         }
         .confirmationDialog(
             "删除「\(currentCourse.name)」？",

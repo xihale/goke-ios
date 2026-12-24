@@ -86,6 +86,8 @@ private enum TimetableActiveSheet: Identifiable {
     case courseDragConfirm(CourseDragPending)
     case rescheduleConfirm(ReschedulePickDraft)
     case syncDiffDetail
+    case cancelledWeek(week: Int)
+    case cancelledGhost(CancelledCourseOccurrence)
 
     var id: String {
         switch self {
@@ -105,6 +107,8 @@ private enum TimetableActiveSheet: Identifiable {
         case .courseDragConfirm(let pending): "courseDrag:\(pending.id)"
         case .rescheduleConfirm(let draft): "reschedule:\(draft.id)"
         case .syncDiffDetail: "syncDiffDetail"
+        case .cancelledWeek(let week): "cancelledWeek:\(week)"
+        case .cancelledGhost(let item): "cancelledGhost:\(item.id)"
         }
     }
 }
@@ -115,6 +119,8 @@ private enum PendingTimetableSheetAction {
     case openPeriods(semesterId: String)
     case openEditTimetable(semesterId: String?)
     case openCourseDraft(QuickSlotCourseHandoff)
+    case openQuickSlot(QuickSlotDraft)
+    case openCourseDetail(courseId: String)
     case openTodoDraft(TodoEditDraft)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
@@ -706,6 +712,53 @@ struct TimetableView: View {
                     )
                     .gokeSheet(detents: Set([.large]))
                 }
+
+            case .cancelledWeek(let week):
+                let weekItems = cancelledOccurrences(in: week)
+                CancelledWeekSheet(
+                    week: week,
+                    items: weekItems,
+                    onRestore: { item in
+                        restoreCancelledOccurrence(item)
+                        if weekItems.count <= 1 {
+                            activeSheet = nil
+                        }
+                    },
+                    onOpenCourseDetail: { item in
+                        pendingSheetAction = .openCourseDetail(courseId: item.course.id)
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: Set([.medium, .large]))
+
+            case .cancelledGhost(let item):
+                CancelledGhostSheet(
+                    item: item,
+                    onRestore: {
+                        activeSheet = nil
+                        restoreCancelledOccurrence(item)
+                    },
+                    onOpenCourseDetail: {
+                        pendingSheetAction = .openCourseDetail(courseId: item.course.id)
+                        activeSheet = nil
+                    },
+                    onAddNewAtSlot: {
+                        let periods = viewedSemester.map { SemesterCalendar(semester: $0).periods } ?? []
+                        pendingSheetAction = .openQuickSlot(
+                            QuickSlotDraft(
+                                week: item.week,
+                                days: [item.course.dayOfWeek],
+                                dates: [item.date],
+                                startPeriod: item.startPeriod,
+                                endPeriod: item.endPeriod,
+                                periods: periods,
+                                fromDrag: false
+                            )
+                        )
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: Set([.medium]))
             }
         }
         .task(id: cacheKey) {
@@ -933,6 +986,10 @@ struct TimetableView: View {
             router.push(.editTimetable(semesterId: semesterId))
         case .openCourseDraft(let handoff):
             activeSheet = .emptySlot(handoff)
+        case .openQuickSlot(let draft):
+            activeSheet = .quickSlot(draft)
+        case .openCourseDetail(let courseId):
+            router.push(.courseDetail(courseId: courseId))
         case .openTodoDraft(let draft):
             activeSheet = .todoDraft(draft)
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
@@ -1025,6 +1082,21 @@ struct TimetableView: View {
                     .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
+            let cancelledInSelectedWeek = CourseExpander.cancelledInWeek(
+                semester: semester,
+                courses: effectiveLiveSnapshot.courses,
+                exceptions: effectiveLiveSnapshot.exceptions,
+                week: selectedWeek
+            )
+            if !cancelledInSelectedWeek.isEmpty && reschedulePickingCourse == nil && quickShiftBrush == nil
+                && effectiveShiftPreview == nil && effectiveSyncDiffPreview == nil
+            {
+                cancelledWeekStrip(count: cancelledInSelectedWeek.count)
+                    .padding(.horizontal, GokeSpacing.md)
+                    .padding(.vertical, GokeSpacing.xs)
+                    .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+
             let activeCardStyle = settingsStore.settings.timetableCardStyle.normalized()
             let reloadToken = TimetablePagerReloadToken(
                 base: cacheBaseKey,
@@ -1048,9 +1120,10 @@ struct TimetableView: View {
                 reloadToken: reloadToken
             ) { week in
                 let layout = layoutForWeek(week, semester: semester)
+                let cancelledGhost = cancelledGhostOccurrences(for: week, semester: semester, layout: layout)
                 let otherWeek =
                     activeCardStyle.showOtherWeekCourses
-                    ? otherWeekCourses(for: week, semester: semester, layout: layout)
+                    ? otherWeekCourses(for: week, semester: semester, layout: layout, cancelledGhosts: cancelledGhost)
                     : []
                 if week == currentWeek {
                     TimetableCurrentWeekHost(
@@ -1069,6 +1142,10 @@ struct TimetableView: View {
                             week: week,
                             layout: layout,
                             otherWeekCourses: otherWeek,
+                            cancelledItems: cancelledGhost,
+                            onTapCancelled: { item in
+                                activeSheet = .cancelledGhost(item)
+                            },
                             cardStyle: activeCardStyle,
                             actualCurrentWeek: currentWeek,
                             now: liveNow,
@@ -1081,6 +1158,10 @@ struct TimetableView: View {
                         week: week,
                         layout: layout,
                         otherWeekCourses: otherWeek,
+                        cancelledItems: cancelledGhost,
+                        onTapCancelled: { item in
+                            activeSheet = .cancelledGhost(item)
+                        },
                         cardStyle: activeCardStyle,
                         actualCurrentWeek: currentWeek,
                         now: nil,
@@ -1096,6 +1177,8 @@ struct TimetableView: View {
         week: Int,
         layout: TimetableWeekLayout,
         otherWeekCourses: [Course],
+        cancelledItems: [CancelledCourseOccurrence],
+        onTapCancelled: (CancelledCourseOccurrence) -> Void,
         cardStyle: TimetableCardStyle,
         actualCurrentWeek: Int,
         now: LocalDateTime?,
@@ -1110,6 +1193,8 @@ struct TimetableView: View {
             showTeacher: settingsStore.settings.showTeacher,
             cardStyle: cardStyle,
             otherWeekCourses: otherWeekCourses,
+            cancelledItems: cancelledItems,
+            onTapCancelled: onTapCancelled,
             sessionTodoCounts: effectiveSessionTodoCounts,
             reschedulePickingCourse: reschedulePickingCourse,
             syncDiffPreview: effectiveSyncDiffPreview,
@@ -1670,7 +1755,84 @@ struct TimetableView: View {
         )
     }
 
-    private func otherWeekCourses(for week: Int, semester: Semester, layout: TimetableWeekLayout) -> [Course] {
+    private func cancelledWeekStrip(count: Int) -> some View {
+        HStack(spacing: GokeSpacing.sm) {
+            Image(systemName: "calendar.badge.minus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.muted)
+            Text("本周已停课 \(count) 节")
+                .font(GokeTypography.labelMedium.weight(.medium))
+                .foregroundStyle(theme.ink)
+                .monospacedDigit()
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("查看恢复") {
+                activeSheet = .cancelledWeek(week: selectedWeek)
+            }
+            .font(GokeTypography.labelMedium.weight(.semibold))
+            .tint(theme.accent)
+        }
+        .padding(.horizontal, GokeSpacing.md)
+        .padding(.vertical, 8)
+        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            activeSheet = .cancelledWeek(week: selectedWeek)
+        }
+    }
+
+    private func cancelledOccurrences(in week: Int) -> [CancelledCourseOccurrence] {
+        guard let semester = viewedSemester else { return [] }
+        return CourseExpander.cancelledInWeek(
+            semester: semester,
+            courses: effectiveLiveSnapshot.courses,
+            exceptions: effectiveLiveSnapshot.exceptions,
+            week: week
+        )
+    }
+
+    private func cancelledGhostOccurrences(
+        for week: Int,
+        semester: Semester,
+        layout: TimetableWeekLayout
+    ) -> [CancelledCourseOccurrence] {
+        let all = CourseExpander.cancelledInWeek(
+            semester: semester,
+            courses: effectiveLiveSnapshot.courses,
+            exceptions: effectiveLiveSnapshot.exceptions,
+            week: week
+        )
+        guard !all.isEmpty else { return [] }
+        let slotsByDow: [Int: [TimetableSlotFrame]] = Dictionary(
+            uniqueKeysWithValues: layout.columns.map { ($0.dayOfWeek, $0.slots) }
+        )
+        return all.filter { item in
+            let daySlots = slotsByDow[item.course.dayOfWeek] ?? []
+            return !daySlots.contains { slot in
+                slot.startPeriod <= item.endPeriod && slot.endPeriod >= item.startPeriod
+            }
+        }
+    }
+
+    private func restoreCancelledOccurrence(_ item: CancelledCourseOccurrence) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let cs = ChangeSet(
+            description: "恢复第 \(item.week) 周「\(item.course.name)」上课",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.remove(before: .courseException(item.exception))]
+        )
+        Task {
+            _ = await actions.commit(cs, label: "已恢复「\(item.course.name)」上课")
+        }
+    }
+
+    private func otherWeekCourses(
+        for week: Int,
+        semester: Semester,
+        layout: TimetableWeekLayout,
+        cancelledGhosts: [CancelledCourseOccurrence]
+    ) -> [Course] {
         let slotsByDow: [Int: [TimetableSlotFrame]] = Dictionary(
             uniqueKeysWithValues: layout.columns.map { ($0.dayOfWeek, $0.slots) }
         )
@@ -1680,8 +1842,14 @@ struct TimetableView: View {
                 !course.weeks.contains(week)
             else { return false }
             let daySlots = slotsByDow[course.dayOfWeek] ?? []
-            return !daySlots.contains { slot in
+            let overlapsActive = daySlots.contains { slot in
                 slot.startPeriod <= course.endPeriod && slot.endPeriod >= course.startPeriod
+            }
+            if overlapsActive { return false }
+            return !cancelledGhosts.contains { cancelled in
+                cancelled.course.dayOfWeek == course.dayOfWeek
+                    && cancelled.startPeriod <= course.endPeriod
+                    && cancelled.endPeriod >= course.startPeriod
             }
         }
     }
@@ -2091,6 +2259,8 @@ private struct TimetableWeekPageView: View {
     let showTeacher: Bool
     let cardStyle: TimetableCardStyle
     let otherWeekCourses: [Course]
+    let cancelledItems: [CancelledCourseOccurrence]
+    let onTapCancelled: (CancelledCourseOccurrence) -> Void
     let sessionTodoCounts: [CourseOccurrenceKey: Int]
     let reschedulePickingCourse: Course?
     let syncDiffPreview: TimetableSyncDiffSession?
@@ -2345,6 +2515,10 @@ private struct TimetableWeekPageView: View {
                                 otherWeekGhostLayer(columns: cols, colWidth: colWidth)
                             }
 
+                            if !cancelledItems.isEmpty {
+                                cancelledGhostLayer(columns: cols, colWidth: colWidth)
+                            }
+
                             ForEach(Array(cols.enumerated()), id: \.element.id) { colIndex, column in
                                 ForEach(column.slots) { slot in
                                     slotView(
@@ -2580,6 +2754,62 @@ private struct TimetableWeekPageView: View {
                 }
                 .offset(x: x, y: y)
                 .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cancelledGhostLayer(columns: [TimetableColumn], colWidth: CGFloat) -> some View {
+        let dayIndexByDow = Dictionary(
+            uniqueKeysWithValues: columns.enumerated().map { ($0.element.dayOfWeek, $0.offset) })
+        let ghostAlpha = min(max(cardStyle.cardOpacity * 0.72, 0.24), 0.78)
+        ForEach(cancelledItems) { item in
+            let course = item.course
+            if let colIndex = dayIndexByDow[course.dayOfWeek] {
+                let bounds = slotVerticalBounds(startPeriod: item.startPeriod, endPeriod: item.endPeriod)
+                let width = max(16, colWidth - cardOuterInset * 2)
+                let height = max(16, bounds.height - cardVerticalInset * 2)
+                let x = CGFloat(colIndex) * colWidth + cardOuterInset
+                let y = bounds.top + cardVerticalInset
+                let corner = effectiveBlockCornerRadius(width: width, height: height)
+                let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已停课")
+                        .font(.system(size: 8.5 * cardFontScale, weight: .semibold))
+                        .foregroundStyle(theme.muted)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    Text(course.name)
+                        .font(.system(size: 10.5 * cardFontScale, weight: .medium))
+                        .strikethrough(true, color: theme.muted.opacity(0.8))
+                        .foregroundStyle(theme.muted.opacity(0.9))
+                        .lineLimit(item.endPeriod > item.startPeriod ? 2 : 1)
+                        .multilineTextAlignment(.leading)
+                    if cardStyle.showRoom && !item.room.isEmpty && item.endPeriod > item.startPeriod {
+                        Text(item.room)
+                            .font(.system(size: 9.5 * cardFontScale, weight: .regular))
+                            .foregroundStyle(theme.muted.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, width >= 62 ? 6 : 4.5)
+                .padding(.vertical, 4)
+                .frame(width: width, height: height, alignment: .topLeading)
+                .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        Color(.separator).opacity(0.75),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    )
+                }
+                .contentShape(shape)
+                .onTapGesture {
+                    onTapCancelled(item)
+                }
+                .offset(x: x, y: y)
+                .allowsHitTesting(reschedulePickingCourse == nil)
             }
         }
     }
@@ -4915,5 +5145,132 @@ private struct TimetableSwitcherSheet: View {
             changes: [.modify(before: .semester(target), after: .semester(updated))]
         )
         Task { _ = await actions.commit(cs, label: label) }
+    }
+}
+
+// MARK: - Cancelled Week & Ghost Recovery Sheets
+
+private func cancelledSlotMetaText(_ item: CancelledCourseOccurrence) -> String {
+    let dayNames = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+    let dayText = (1...7).contains(item.course.dayOfWeek) ? dayNames[item.course.dayOfWeek] : ""
+    let periodText =
+        item.startPeriod == item.endPeriod
+        ? "第 \(item.startPeriod) 节"
+        : "第 \(item.startPeriod)-\(item.endPeriod) 节"
+    let base = dayText.isEmpty ? periodText : "\(dayText) \(periodText)"
+    return item.room.isEmpty ? base : "\(base) · \(item.room)"
+}
+
+private struct CancelledWeekSheet: View {
+    let week: Int
+    let items: [CancelledCourseOccurrence]
+    let onRestore: (CancelledCourseOccurrence) -> Void
+    let onOpenCourseDetail: (CancelledCourseOccurrence) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.gokeTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(items) { item in
+                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.course.name)
+                                    .font(.headline)
+                                    .foregroundStyle(theme.ink)
+                                Text(cancelledSlotMetaText(item))
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.muted)
+                                    .monospacedDigit()
+                            }
+                            HStack(spacing: 10) {
+                                Button("恢复上课") {
+                                    onRestore(item)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                Button("课程详情") {
+                                    onOpenCourseDetail(item)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } footer: {
+                    Text("点击即可一键恢复原排课，恢复后仍可撤销。")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("第 \(week) 周已停课")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct CancelledGhostSheet: View {
+    let item: CancelledCourseOccurrence
+    let onRestore: () -> Void
+    let onOpenCourseDetail: () -> Void
+    let onAddNewAtSlot: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.gokeTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.course.name)
+                            .font(.headline)
+                            .foregroundStyle(theme.ink)
+                        Text("第 \(item.week) 周已停课 · \(cancelledSlotMetaText(item))")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.muted)
+                            .monospacedDigit()
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section {
+                    Button {
+                        onRestore()
+                    } label: {
+                        Label("恢复第 \(item.week) 周上课", systemImage: "arrow.uturn.backward")
+                            .monospacedDigit()
+                    }
+                    .tint(theme.accent)
+
+                    Button {
+                        onOpenCourseDetail()
+                    } label: {
+                        Label("课程详情", systemImage: "info.circle")
+                    }
+
+                    Button {
+                        onAddNewAtSlot()
+                    } label: {
+                        Label("在此节次新建", systemImage: "plus.circle")
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("已停课节次")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }

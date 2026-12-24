@@ -764,4 +764,103 @@ struct RecurrenceAgendaTests {
             }
         }
     }
+
+    @Test("CourseExpander.cancelledInWeek returns active cancel exceptions without affecting active expansion")
+    func cancelledInWeekIsolation() {
+        let sem = Semester(id: "s1", name: "Fall", week1Monday: LocalDate(year: 2026, month: 8, day: 31))
+        let regular = Course(
+            id: "c-reg",
+            semesterId: sem.id,
+            name: "高等数学",
+            room: "教3-201",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1, 2, 3]
+        )
+        let exam = Course(
+            id: "c-exam",
+            semesterId: sem.id,
+            name: "离散数学期中",
+            room: "教2-105",
+            dayOfWeek: 3,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [2],
+            kind: .EXAM
+        )
+        let shift = Course(
+            id: "c-shift",
+            semesterId: sem.id,
+            name: "图书馆值班",
+            room: "图书馆二楼",
+            dayOfWeek: 2,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: [2],
+            kind: .SHIFT
+        )
+        let otherSem = Course(
+            id: "c-other",
+            semesterId: "s-other",
+            name: "其他学期课程",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [2]
+        )
+        let exceptions: [CourseException] = [
+            CourseException(id: "ex-exam", courseId: exam.id, week: 2, type: .CANCEL),
+            CourseException(id: "ex-shift", courseId: shift.id, week: 2, type: .CANCEL),
+            CourseException(
+                id: "ex-resched",
+                courseId: regular.id,
+                week: 2,
+                type: .RESCHEDULE,
+                newWeek: 2,
+                newDayOfWeek: 5,
+                newStartPeriod: 7,
+                newEndPeriod: 8
+            ),
+            CourseException(
+                id: "ex-deleted",
+                courseId: regular.id,
+                week: 1,
+                type: .CANCEL,
+                deletedAt: 1234
+            ),
+            CourseException(id: "ex-other", courseId: otherSem.id, week: 2, type: .CANCEL),
+        ]
+        let courses = [regular, exam, shift, otherSem]
+
+        let cancelledWeek2 = CourseExpander.cancelledInWeek(
+            semester: sem,
+            courses: courses,
+            exceptions: exceptions,
+            week: 2
+        )
+        #expect(cancelledWeek2.map(\.course.id) == ["c-shift", "c-exam"])
+        #expect(cancelledWeek2.map(\.exception.id) == ["ex-shift", "ex-exam"])
+        #expect(cancelledWeek2[0].room == "图书馆二楼")
+        #expect(cancelledWeek2[0].startPeriod == 3)
+        #expect(cancelledWeek2[0].endPeriod == 4)
+
+        let cancelledWeek1 = CourseExpander.cancelledInWeek(
+            semester: sem,
+            courses: courses,
+            exceptions: exceptions,
+            week: 1
+        )
+        #expect(cancelledWeek1.isEmpty)
+
+        // Active occurrence expansion must still exclude cancelled exam & shift
+        let activeWeek2 = CourseExpander.occurrencesInWeek(
+            semester: sem,
+            courses: courses,
+            exceptions: exceptions,
+            week: 2
+        )
+        #expect(activeWeek2.map(\.course.id) == ["c-reg"])
+        #expect(activeWeek2.first?.rescheduled == true)
+    }
 }
