@@ -1208,6 +1208,60 @@ struct WidgetMintCheckButton: View {
     }
 }
 
+/// Shared interactive task row with `WidgetMintCheckButton`, deep-linked title, and relative due label
+/// used across `TodayOverviewWidget` and `TodoChecklistWidget`.
+struct WidgetInteractiveTaskRow: View {
+    let task: GokeTask
+    let entry: GokeWidgetEntry
+    let isAccented: Bool
+
+    var body: some View {
+        let theme = entry.theme
+        let overdue = entry.isOverdue(task)
+        let resolvedDue = entry.effectiveDue(for: task)
+
+        HStack(spacing: 4) {
+            WidgetMintCheckButton(
+                task: task,
+                overdue: overdue,
+                theme: theme,
+                isAccented: isAccented
+            )
+            .padding(.leading, WidgetMetrics.checkOpticalLeading)
+
+            Link(destination: WidgetDeepLink.todoItem(task.id)) {
+                HStack(spacing: 6) {
+                    Text(task.title)
+                        .font(.system(size: WidgetMetrics.taskTitleSize, weight: .medium))
+                        .foregroundStyle(isAccented ? Color.primary : theme.ink)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    if let due = resolvedDue {
+                        let hasTime = task.dueHasTime || task.dueBeforeNextClass
+                        let label =
+                            hasTime && due.date == entry.localNow.date
+                            ? WidgetFormat.hhmm(due.time)
+                            : WidgetFormat.relativeDayLabel(from: entry.localNow.date, to: due.date)
+                        Text(label)
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                isAccented
+                                    ? (overdue ? Color.primary : Color.secondary)
+                                    : (overdue ? theme.error : theme.muted)
+                            )
+                            .lineLimit(1)
+                            .widgetAccentable(overdue)
+                    }
+                }
+                .frame(minHeight: WidgetMetrics.checkButtonHitSize)
+                .contentShape(Rectangle())
+            }
+        }
+    }
+}
+
 /// Split exam display metadata (badge + clean title without redundant prefix).
 struct WidgetExamDisplay: Sendable, Equatable, Hashable {
     let badgeFull: String
