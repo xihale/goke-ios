@@ -232,9 +232,10 @@ private struct CalendarSubscriptionEditorSheet: View {
     @Environment(\.gokeTheme) private var theme
 
     let initial: CalendarSubscription?
-    let onSave: (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
-        CalendarSubscription, SubscriptionError
-    >
+    let onSave:
+        (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
+            CalendarSubscription, SubscriptionError
+        >
     let onDelete: (() -> Void)?
     let onRefreshNow: (() async -> Void)?
 
@@ -249,9 +250,10 @@ private struct CalendarSubscriptionEditorSheet: View {
 
     init(
         initial: CalendarSubscription?,
-        onSave: @escaping (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
-            CalendarSubscription, SubscriptionError
-        >,
+        onSave:
+            @escaping (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
+                CalendarSubscription, SubscriptionError
+            >,
         onDelete: (() -> Void)?,
         onRefreshNow: (() async -> Void)?
     ) {
@@ -280,7 +282,9 @@ private struct CalendarSubscriptionEditorSheet: View {
                         .autocorrectionDisabled()
                         .onChange(of: url) { _, newValue in
                             validationError = nil
-                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(
+                                "http://")
+                            {
                                 allowInsecureHttp = false
                             }
                         }

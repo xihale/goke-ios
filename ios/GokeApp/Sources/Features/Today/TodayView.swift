@@ -413,7 +413,7 @@ struct GokeEventDetailSheet: View {
     var onEdit: (() -> Void)?
     let onOpenConvertedTask: (String) -> Void
     var readOnly: Bool = false
-    var subscriptionTitle: String? = nil
+    var subscriptionTitle: String?
 
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme

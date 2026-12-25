@@ -162,7 +162,8 @@ public enum SubscriptionUrlValidator {
             } else {
                 stripped = decoded
             }
-            let cleaned = stripped
+            let cleaned =
+                stripped
                 .replacingOccurrences(of: "-", with: " ")
                 .replacingOccurrences(of: "_", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)

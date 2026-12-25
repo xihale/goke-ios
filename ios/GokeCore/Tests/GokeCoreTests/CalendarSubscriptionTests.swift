@@ -38,26 +38,26 @@ struct CalendarSubscriptionTests {
     @Test("IcsSubscriptionParser parses VEVENTs, X-WR-CALNAME, and merges read-only overlay into AgendaEngine")
     func parseAndMergeIntoAgenda() {
         let ics = """
-        BEGIN:VCALENDAR
-        VERSION:2.0
-        PRODID:-//Goke Test//EN
-        X-WR-CALNAME:School Holidays
-        BEGIN:VEVENT
-        UID:holiday-1@test
-        SUMMARY:National Day
-        DTSTART;VALUE=DATE:20261001
-        DTEND;VALUE=DATE:20261002
-        END:VEVENT
-        BEGIN:VEVENT
-        UID:seminar-1@test
-        SUMMARY:Weekly Seminar
-        DTSTART:20261005T090000
-        DTEND:20261005T103000
-        LOCATION:Room 301
-        RRULE:FREQ=WEEKLY;COUNT=3
-        END:VEVENT
-        END:VCALENDAR
-        """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//Goke Test//EN
+            X-WR-CALNAME:School Holidays
+            BEGIN:VEVENT
+            UID:holiday-1@test
+            SUMMARY:National Day
+            DTSTART;VALUE=DATE:20261001
+            DTEND;VALUE=DATE:20261002
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:seminar-1@test
+            SUMMARY:Weekly Seminar
+            DTSTART:20261005T090000
+            DTEND:20261005T103000
+            LOCATION:Room 301
+            RRULE:FREQ=WEEKLY;COUNT=3
+            END:VEVENT
+            END:VCALENDAR
+            """
 
         let parsed = IcsSubscriptionParser.parse(
             icsText: ics,

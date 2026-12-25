@@ -888,7 +888,8 @@ struct CalendarView: View {
                             } else if let sub = container.calendarSubscriptions.enabledOverlayEvents.first(where: {
                                 $0.event.id == eventId
                             }) {
-                                activeSheet = .subscribedEventDetail(sub.event, subscriptionTitle: sub.subscriptionTitle)
+                                activeSheet = .subscribedEventDetail(
+                                    sub.event, subscriptionTitle: sub.subscriptionTitle)
                             }
                         },
                         onEditEvent: { eventId in

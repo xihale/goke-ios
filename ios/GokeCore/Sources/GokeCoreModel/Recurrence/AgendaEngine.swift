@@ -776,7 +776,8 @@ public enum AgendaEngine {
         }
 
         if !subscribedEvents.isEmpty {
-            let metaById = Dictionary(subscribedEvents.map { ($0.event.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let metaById = Dictionary(
+                subscribedEvents.map { ($0.event.id, $0) }, uniquingKeysWith: { first, _ in first })
             for occ in EventExpander.occurrences(events: subscribedEvents.map(\.event), from: from, to: to) {
                 guard let meta = metaById[occ.event.id] else { continue }
                 let allDay = occ.event.allDay

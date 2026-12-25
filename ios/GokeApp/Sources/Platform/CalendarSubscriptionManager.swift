@@ -132,8 +132,9 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
             if http.expectedContentLength > Int64(maxBytes) || data.count > maxBytes {
                 return .failed(message: "订阅文件超过 5 MB 上限")
             }
-            guard let body = String(data: data, encoding: .utf8)
-                ?? String(data: data, encoding: .isoLatin1)
+            guard
+                let body = String(data: data, encoding: .utf8)
+                    ?? String(data: data, encoding: .isoLatin1)
             else {
                 return .failed(message: "无法解码 ICS 文本内容")
             }
