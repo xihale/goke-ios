@@ -227,7 +227,7 @@ public struct CourseSelectionView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "选课")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

@@ -399,7 +399,7 @@ public struct JxfwNoticesView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "教务通知")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

@@ -147,7 +147,7 @@ struct ExamsView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "考试安排")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1038,7 +1038,7 @@ private struct ExamDetailSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .background(theme.groupedBackground.ignoresSafeArea())
             .navigationTitle("考试详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

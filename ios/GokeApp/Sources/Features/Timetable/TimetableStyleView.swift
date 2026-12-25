@@ -619,7 +619,7 @@ public struct TimetableStyleView: View {
                         .frame(width: 40, height: 40)
                         .clipShape(shape)
                         .overlay {
-                            shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
+                            shape.strokeBorder(theme.separator.opacity(0.5), lineWidth: 0.5)
                         }
                 } else {
                     placeholderThumbnail(shape: shape)
@@ -1160,8 +1160,8 @@ private struct TimetableStylePreviewGrid: View {
     private func gridCanvas(colCount: Int, colWidth: CGFloat) -> some View {
         Canvas { context, size in
             if style.showGridLines {
-                let hColor = Color(.separator).opacity(0.45)
-                let vColor = Color(.separator).opacity(0.36)
+                let hColor = theme.separator.opacity(0.45)
+                let vColor = theme.separator.opacity(0.36)
                 for p in 1...periodCount {
                     let y = periodTopY(p)
                     var path = Path()
@@ -1191,7 +1191,7 @@ private struct TimetableStylePreviewGrid: View {
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(path, with: .color(Color(.separator).opacity(0.5)), lineWidth: 0.5)
+                context.stroke(path, with: .color(theme.separator.opacity(0.5)), lineWidth: 0.5)
             }
         }
         .allowsHitTesting(false)
@@ -1228,7 +1228,7 @@ private struct TimetableStylePreviewGrid: View {
                 .frame(width: width, height: height, alignment: .topLeading)
                 .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
                 .overlay {
-                    shape.strokeBorder(Color(.separator).opacity(0.55), lineWidth: 0.75)
+                    shape.strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.75)
                 }
                 .offset(x: CGFloat(colIndex) * colWidth + outerInset, y: bounds.top + verticalInset)
                 .allowsHitTesting(false)

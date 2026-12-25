@@ -4559,7 +4559,7 @@ public struct AboutView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(GokeSpacing.lg)
             }
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(theme.systemBackground.ignoresSafeArea())
             .navigationTitle("Goke-NC-SA-2.0")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

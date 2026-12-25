@@ -275,7 +275,7 @@ struct CalendarTimelineView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(headerSwipeGesture)
         }
-        .background(Color(.systemBackground))
+        .background(theme.systemBackground)
     }
 
     private var headerSwipeGesture: some Gesture {
@@ -338,7 +338,7 @@ struct CalendarTimelineView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                                 .background(
-                                    Color(.tertiarySystemFill),
+                                    theme.tertiaryFill,
                                     in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                                 )
                         }
@@ -351,7 +351,7 @@ struct CalendarTimelineView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground).opacity(0.45))
+        .background(theme.secondarySystemBackground.opacity(0.45))
     }
 
     @ViewBuilder
@@ -559,8 +559,8 @@ struct CalendarTimelineView: View {
                     with: .color(Color.accentColor.opacity(0.06))
                 )
             }
-            let lineColor = Color(.separator).opacity(0.45)
-            let halfLineColor = Color(.separator).opacity(0.22)
+            let lineColor = theme.separator.opacity(0.45)
+            let halfLineColor = theme.separator.opacity(0.22)
             for h in 0..<24 {
                 let y = CGFloat(h) * hourHeight
                 var p = Path()
@@ -1018,7 +1018,7 @@ struct CalendarTimelineView: View {
                 .transition(simplifyMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(theme.groupedSurface)
         .overlay(alignment: .top) {
             Divider()
         }
@@ -1090,13 +1090,13 @@ struct CalendarTimelineView: View {
         .padding(.vertical, 8)
         .frame(minWidth: 124, maxWidth: 184, alignment: .leading)
         .background(
-            isSelected ? Color.accentColor.opacity(0.14) : Color(.systemBackground),
+            isSelected ? Color.accentColor.opacity(0.14) : theme.systemBackground,
             in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
+                    isSelected ? Color.accentColor : theme.separator.opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
         )
         .contentShape(Rectangle())
         .onTapGesture {
