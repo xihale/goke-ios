@@ -252,19 +252,6 @@ public struct LaunchTimetableCache: Codable, Sendable, Equatable {
         try savePayloadSync(payload, to: url)
     }
 
-    /// Builds and atomically writes the launch cache off the main thread at `.utility` priority.
-    @discardableResult
-    public static func saveAsync(
-        from snapshot: AppSnapshot,
-        to url: URL = LaunchTimetableCache.defaultURL(),
-        now: Date = Date(),
-        timeZone: TimeZone = .current
-    ) -> Task<Void, Never> {
-        Task.detached(priority: .utility) {
-            try? saveSync(from: snapshot, to: url, now: now, timeZone: timeZone)
-        }
-    }
-
     /// Removes the on-disk launch cache file if present.
     public static func invalidate(at url: URL = LaunchTimetableCache.defaultURL()) {
         try? FileManager.default.removeItem(at: url)

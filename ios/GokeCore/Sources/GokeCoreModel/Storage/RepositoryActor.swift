@@ -17,7 +17,7 @@ public actor RepositoryActor {
     private static let trimOpsInterval = 32
     private static let launchCacheDebounceNanoseconds: UInt64 = 150_000_000
 
-    private var launchCacheURL: URL?
+    private let launchCacheURL: URL?
     private var launchCacheTask: Task<Void, Never>?
     private var lastWrittenCachePayload: LaunchTimetableCache?
 
@@ -39,12 +39,6 @@ public actor RepositoryActor {
 
     public func setTrackPurges(_ enabled: Bool) {
         self.trackPurges = enabled
-    }
-
-    /// Configures (or disables when `nil`) automatic off-main-thread `LaunchTimetableCache` refreshes.
-    public func setLaunchCacheURL(_ url: URL?) {
-        self.launchCacheURL = url
-        self.lastWrittenCachePayload = nil
     }
 
     /// Immediately flushes the current snapshot to `launchCacheURL` (if configured), cancelling any pending debounced write.
