@@ -246,12 +246,6 @@ public final class AppGroupContainer: Sendable {
         return cachedWidgetSnapshotURL
     }
 
-    /// Compact binary-plist cache (`launch_timetable_cache.plist`) used for instant Frame-1 cold launch.
-    public var launchTimetableCacheURL: URL {
-        ensureDirectoryOnce(rootURL)
-        return cachedLaunchTimetableCacheURL
-    }
-
     /// Direct URL to `launch_timetable_cache.plist` without performing any directory-creation I/O.
     public var launchTimetableCacheFileURL: URL {
         cachedLaunchTimetableCacheURL
@@ -271,17 +265,6 @@ public final class AppGroupContainer: Sendable {
     public func writeLaunchTimetableCache(from snapshot: AppSnapshot, now: Date = Date()) throws {
         ensureDirectoryOnce(rootURL)
         try LaunchTimetableCache.saveSync(from: snapshot, to: cachedLaunchTimetableCacheURL, now: now)
-    }
-
-    /// Builds and atomically writes `launch_timetable_cache.plist` off-main-thread at `.utility` priority.
-    @discardableResult
-    public func writeLaunchTimetableCacheAsync(from snapshot: AppSnapshot, now: Date = Date()) -> Task<Void, Never> {
-        LaunchTimetableCache.saveAsync(from: snapshot, to: cachedLaunchTimetableCacheURL, now: now)
-    }
-
-    /// Removes `launch_timetable_cache.plist` if present.
-    public func invalidateLaunchTimetableCache() {
-        LaunchTimetableCache.invalidate(at: cachedLaunchTimetableCacheURL)
     }
 
     /// Local attachment storage directory (excluded from cloud sync).
