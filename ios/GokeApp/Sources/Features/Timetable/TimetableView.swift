@@ -4689,7 +4689,6 @@ private struct TimetableStackedClusterSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: Set([.medium, .large]))
     }
 }
 

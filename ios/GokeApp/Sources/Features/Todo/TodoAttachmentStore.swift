@@ -907,7 +907,7 @@ struct TodoImageViewerSheet: View {
                 .animation(GokeMotion.snappy(policy: performance), value: showChrome)
         }
         .preferredColorScheme(.dark)
-        .gokeToastHost()
+        .gokeToastHost(role: .modal)
         .sensoryFeedback(.success, trigger: saveCount) { _, _ in
             GokeHaptics.isEnabled
         }
