@@ -39,16 +39,19 @@ enum CampusHelpers {
         }
     }
 
-    private static let timestampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
+    private static let timestampFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 
     static func formatTimestamp(_ millis: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-        return timestampFormatter.string(from: date)
+        return timestampFormat.format(date)
     }
 
     static func compactTermLabel(_ termCode: String) -> String {

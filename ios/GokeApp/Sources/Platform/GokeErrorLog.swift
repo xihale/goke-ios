@@ -76,15 +76,18 @@ public struct GokeErrorEntry: Sendable, Codable, Hashable, Identifiable {
 
     public var formattedDateTime: String {
         let date = Date(timeIntervalSince1970: TimeInterval(timestampMillis) / 1000.0)
-        return Self.dateFormatter.string(from: date)
+        return Self.dateTimeFormat.format(date)
     }
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter
-    }()
+    fileprivate static let dateTimeFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 }
 
 /// Persistent ring-buffer error & diagnostic log stored in Application Support (`error-log.json`).
@@ -101,12 +104,6 @@ public actor GokeErrorLog {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         return enc
-    }()
-    private let detailDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter
     }()
 
     public init(
@@ -313,7 +310,7 @@ public actor GokeErrorLog {
             "=== Goke Error Entry ===",
             "Version: v\(version) (\(build))",
             "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
-            "Time: \(detailDateFormatter.string(from: date))",
+            "Time: \(GokeErrorEntry.dateTimeFormat.format(date))",
             "Source: \(source) (\(isFatal ? "fatal" : "non-fatal"))",
             "Summary: \(summary)",
         ]

@@ -28,16 +28,19 @@ private enum SyncUIHelpers {
         #endif
     }
 
-    private static let dateTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f
-    }()
+    private static let dateTimeFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 
     static func formatDateTime(millis: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-        return dateTimeFormatter.string(from: date)
+        return dateTimeFormat.format(date)
     }
 }
 

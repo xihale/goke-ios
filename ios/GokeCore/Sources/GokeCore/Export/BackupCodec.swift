@@ -125,21 +125,10 @@ public enum BackupCodec {
         )
     }
 
-    private static let isoLock = NSLock()
-    private nonisolated(unsafe) static let isoWithFraction: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-    private nonisolated(unsafe) static let isoStandard: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
+    private static let isoWithFractionFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoStandardFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
 
     private static func parseISO8601(_ text: String) -> Date? {
-        isoLock.withLock {
-            isoWithFraction.date(from: text) ?? isoStandard.date(from: text)
-        }
+        (try? isoWithFractionFormat.parse(text)) ?? (try? isoStandardFormat.parse(text))
     }
 }

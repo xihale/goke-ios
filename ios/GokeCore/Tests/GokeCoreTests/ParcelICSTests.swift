@@ -106,10 +106,53 @@ struct ParcelICSTests {
             """
         let legacy = try BackupCodec.decode(legacyJson)
         #expect(legacy.app == "mintcal-web")
-        #expect(legacy.exportedAt > 0)
+        #expect(legacy.exportedAt == 1_790_841_600_000)
         #expect(legacy.snapshot.lists.count == 1)
         #expect(legacy.snapshot.tasks.count == 1)
         #expect(legacy.snapshot.tasks[0].title == "旧版导入任务")
+
+        // Fractional seconds ISO-8601 timestamp
+        let fractionalJson = """
+            {
+              "app": "mintcal-web",
+              "exportedAt": "2026-10-01T08:00:00.123Z",
+              "records": []
+            }
+            """
+        let fractional = try BackupCodec.decode(fractionalJson)
+        #expect(fractional.exportedAt == 1_790_841_600_123)
+
+        // Timezone offset ISO-8601 timestamps (whole seconds and fractional seconds)
+        let offsetWholeJson = """
+            {
+              "app": "mintcal-web",
+              "exportedAt": "2026-10-01T16:00:00+08:00",
+              "records": []
+            }
+            """
+        let offsetWhole = try BackupCodec.decode(offsetWholeJson)
+        #expect(offsetWhole.exportedAt == 1_790_841_600_000)
+
+        let offsetFractionalJson = """
+            {
+              "app": "mintcal-web",
+              "exportedAt": "2026-10-01T16:00:00.500+08:00",
+              "records": []
+            }
+            """
+        let offsetFractional = try BackupCodec.decode(offsetFractionalJson)
+        #expect(offsetFractional.exportedAt == 1_790_841_600_500)
+
+        // Invalid ISO-8601 timestamp falls back to 0
+        let invalidJson = """
+            {
+              "app": "mintcal-web",
+              "exportedAt": "not-a-timestamp",
+              "records": []
+            }
+            """
+        let invalid = try BackupCodec.decode(invalidJson)
+        #expect(invalid.exportedAt == 0)
     }
 
     @Test("ICSCodec.writeTimetable exports courses and semester metadata only (no events/todos)")
