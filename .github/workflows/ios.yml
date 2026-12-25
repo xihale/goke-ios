@@ -259,12 +259,12 @@ jobs:
     if: needs.gate.outputs.ios == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # ADAPTERS_SSH_KEY 存放在 release 环境
-    environment: release
+    # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
@@ -294,6 +294,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
@@ -329,8 +330,7 @@ jobs:
     if: needs.gate.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 25
-    # ADAPTERS_SSH_KEY 存放在 release 环境
-    environment: release
+    # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -339,6 +339,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check private adapters secret
         id: adapters_secret
@@ -360,6 +361,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Restore git mtime for incremental DerivedData cache
         run: |
