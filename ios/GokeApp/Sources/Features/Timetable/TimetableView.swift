@@ -522,18 +522,7 @@ struct TimetableView: View {
             case .importShift:
                 if let sem = viewedSemester {
                     ShiftImportSheet(semester: sem) { session in
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            shiftPreview = session
-                            if let firstConflict = session.conflicts.first {
-                                selectedWeekOverride = firstConflict.week
-                            } else if let range = session.plan.dateRange,
-                                let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
-                                (1...totalWeeks).contains(week)
-                            {
-                                selectedWeekOverride = week
-                            }
-                        }
-                        refreshShiftJobNameIfNeeded(semester: sem, fallbackTitle: "勤工俭学")
+                        activateShiftPreview(session, semester: sem)
                     }
                     .gokeSheet(detents: Set([.medium, .large]))
                 }
@@ -775,12 +764,16 @@ struct TimetableView: View {
             }
             consumeRequestedWeekIfNeeded()
             consumePendingRescheduleIfNeeded()
+            consumePendingShiftPreviewIfNeeded()
         }
         .onChange(of: router.requestedTimetableWeek) { _, _ in
             consumeRequestedWeekIfNeeded()
         }
         .onChange(of: router.pendingRescheduleCourseId) { _, _ in
             consumePendingRescheduleIfNeeded()
+        }
+        .onChange(of: router.pendingShiftPreview) { _, _ in
+            consumePendingShiftPreviewIfNeeded()
         }
         .onChange(of: router.reselectCount(for: .timetable)) { _, _ in
             withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
@@ -1560,6 +1553,31 @@ struct TimetableView: View {
                 selectedWeekOverride = max(1, min(totalWeeks, firstConflict.week))
             }
         }
+    }
+
+    private func consumePendingShiftPreviewIfNeeded() {
+        guard let session = router.consumePendingShiftPreview(),
+            let sem = primarySemester ?? viewedSemester
+        else { return }
+        activateShiftPreview(session, semester: sem)
+    }
+
+    private func activateShiftPreview(_ session: ShiftPreviewSession, semester: Semester) {
+        if let primary = primarySemester, semester.id == primary.id, viewedSemesterId != nil {
+            viewedSemesterId = nil
+        }
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            shiftPreview = session
+            if let firstConflict = session.conflicts.first {
+                selectedWeekOverride = max(1, min(totalWeeks, firstConflict.week))
+            } else if let range = session.plan.dateRange,
+                let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
+                (1...totalWeeks).contains(week)
+            {
+                selectedWeekOverride = week
+            }
+        }
+        refreshShiftJobNameIfNeeded(semester: semester, fallbackTitle: "勤工俭学")
     }
 
     private func applyShiftPreview(_ session: ShiftPreviewSession) {
