@@ -722,10 +722,14 @@ struct GokeErrorBannerSection: View {
     let retryDisabled: Bool
     let secondaryTitle: String?
     let onSecondaryAction: (() -> Void)?
+    let suggestsPortalSelfCheck: Bool
+    let onOpenPortalSelfCheck: (() -> Void)?
     let diagnosticSource: String?
     let diagnosticDetail: String?
 
     @Environment(\.gokeTheme) private var theme
+    @Environment(AppRouter.self) private var router: AppRouter?
+    @Environment(AppContainer.self) private var container: AppContainer?
     @State private var copiedDiagnostics: Bool = false
 
     init(
@@ -737,6 +741,8 @@ struct GokeErrorBannerSection: View {
         retryDisabled: Bool = false,
         secondaryTitle: String? = nil,
         onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
         diagnosticSource: String? = nil,
         diagnosticDetail: String? = nil
     ) {
@@ -749,6 +755,8 @@ struct GokeErrorBannerSection: View {
             retryDisabled: retryDisabled,
             secondaryTitle: secondaryTitle,
             onSecondaryAction: onSecondaryAction,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck,
+            onOpenPortalSelfCheck: onOpenPortalSelfCheck,
             diagnosticSource: diagnosticSource,
             diagnosticDetail: diagnosticDetail
         )
@@ -763,6 +771,8 @@ struct GokeErrorBannerSection: View {
         retryDisabled: Bool = false,
         secondaryTitle: String? = nil,
         onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
         diagnosticSource: String? = nil,
         diagnosticDetail: String? = nil
     ) {
@@ -774,6 +784,8 @@ struct GokeErrorBannerSection: View {
         self.retryDisabled = retryDisabled
         self.secondaryTitle = secondaryTitle
         self.onSecondaryAction = onSecondaryAction
+        self.suggestsPortalSelfCheck = suggestsPortalSelfCheck
+        self.onOpenPortalSelfCheck = onOpenPortalSelfCheck
         self.diagnosticSource = diagnosticSource
         self.diagnosticDetail = diagnosticDetail
     }
@@ -789,9 +801,14 @@ struct GokeErrorBannerSection: View {
         return !detail.isEmpty
     }
 
+    private var canOpenPortalSelfCheck: Bool {
+        onOpenPortalSelfCheck != nil || (suggestsPortalSelfCheck && router != nil)
+    }
+
     private var hasActions: Bool {
         onRetry != nil
             || (secondaryTitle != nil && onSecondaryAction != nil)
+            || canOpenPortalSelfCheck
             || hasDiagnostics
     }
 
@@ -840,6 +857,21 @@ struct GokeErrorBannerSection: View {
                             .tint(theme.error)
                     }
 
+                    if canOpenPortalSelfCheck {
+                        Button("校园网自检") {
+                            if let onOpenPortalSelfCheck {
+                                onOpenPortalSelfCheck()
+                            } else {
+                                container?.portalReachability.requestAutoCheckOnNextOpen()
+                                router?.push(.reliability)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(theme.error)
+                    }
+
                     if hasDiagnostics {
                         Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
                             copyDiagnostics()
@@ -884,13 +916,17 @@ struct GokeErrorBannerSection: View {
         let source = diagnosticSource ?? "GokeApp"
         let detail = diagnosticDetail ?? ""
         let summary = primaryMessage
+        let portalSummary = container?.portalReachability.latestCompactSummary
         Task {
             await GokeErrorLog.shared.record(
                 source: source,
                 summary: summary,
                 detail: detail
             )
-            let report = await GokeErrorLog.shared.formattedDiagnosticReport(limit: 5)
+            let report = await GokeErrorLog.shared.formattedDiagnosticReport(
+                limit: 5,
+                portalSummary: portalSummary
+            )
             #if canImport(UIKit)
                 UIPasteboard.general.string = report
             #endif

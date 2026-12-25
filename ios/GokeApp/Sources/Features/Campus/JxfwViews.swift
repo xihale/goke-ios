@@ -203,6 +203,7 @@ public struct JxfwImportView: View {
                         startFetchAndPreview()
                     },
                     retryDisabled: isBusy || isPreparingCaptcha,
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Jxfw.import",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -1068,6 +1069,7 @@ public struct GradesView: View {
                             onSecondaryAction: {
                                 showLoginSheet = true
                             },
+                            suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                             diagnosticSource: lastFailedAction == .transcript ? "Jxfw.transcript" : "Jxfw.grades",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )
@@ -2157,6 +2159,7 @@ public struct PhysicalTestView: View {
                         Task { await refreshUsingSessionOrPrompt() }
                     },
                     retryDisabled: isLoading,
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Tzcs",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -2826,6 +2829,7 @@ public struct EmptyClassroomsView: View {
                     onSecondaryAction: {
                         showLoginSheet = true
                     },
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Jwcwx",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -2910,6 +2914,7 @@ public struct EmptyClassroomsView: View {
                 if let bannerError {
                     GokeErrorBannerSection(
                         message: bannerError.message,
+                        suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                         diagnosticSource: "Jwcwx",
                         diagnosticDetail: bannerError.diagnosticDetail
                     )

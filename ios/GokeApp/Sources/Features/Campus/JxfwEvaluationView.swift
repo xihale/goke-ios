@@ -270,6 +270,7 @@ public struct JxfwEvaluationView: View {
             retryDisabled: isLoading || isBatchRunning || isPreparingCaptcha,
             secondaryTitle: error.suggestsRelogin ? "教务账号" : nil,
             onSecondaryAction: error.suggestsRelogin ? { router.push(.jxfw(returnToCaller: true)) } : nil,
+            suggestsPortalSelfCheck: error.suggestsPortalSelfCheck,
             diagnosticSource: "Jxfw.evaluation",
             diagnosticDetail: error.diagnosticDetail
         )
@@ -839,6 +840,7 @@ private struct JxfwEvaluationFormSheet: View {
     private func errorSection(_ error: MappedGokeError) -> some View {
         GokeErrorBannerSection(
             message: error.message,
+            suggestsPortalSelfCheck: error.suggestsPortalSelfCheck,
             diagnosticSource: "Jxfw.evaluationForm",
             diagnosticDetail: error.diagnosticDetail
         )

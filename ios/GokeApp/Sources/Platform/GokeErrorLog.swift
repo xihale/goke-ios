@@ -1,4 +1,5 @@
 import Foundation
+import GokeCore
 import GokeShared
 
 /// Persisted diagnostic error entry captured at runtime in `GokeErrorLog`.
@@ -220,26 +221,35 @@ public actor GokeErrorLog {
         try? FileManager.default.removeItem(at: fileURL)
     }
 
-    /// Builds a copy-ready multi-entry diagnostic report string.
-    public func formattedDiagnosticReport(limit: Int = 10) -> String {
+    /// Builds a sanitized, copy-ready multi-entry diagnostic report string.
+    public func formattedDiagnosticReport(limit: Int = 10, portalSummary: String? = nil) -> String {
         let items = Array(entries().prefix(max(1, limit)))
         let version = GokeAppVersion.displayVersion
         let build = GokeAppVersion.buildNumber
-        let header = [
+        var headerLines = [
             "=== Goke iOS Diagnostic Report ===",
             "Version: v\(version) (\(build))",
             "OS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Entries: \(items.count)",
-        ].joined(separator: "\n")
+        ]
+        if let portalSummary {
+            let trimmed = portalSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                headerLines.append("Portal: \(PortalDiagnosticsFormatter.sanitizeForSupport(trimmed))")
+            }
+        }
+        let header = headerLines.joined(separator: "\n")
 
         guard !items.isEmpty else {
             return "\(header)\n\n(No errors recorded)"
         }
 
         let body = items.map { entry in
-            entry.detail.isEmpty
+            let rawText =
+                entry.detail.isEmpty
                 ? "[\(entry.formattedDateTime)] [\(entry.source)] \(entry.summary)"
                 : entry.detail
+            return PortalDiagnosticsFormatter.sanitizeForSupport(rawText)
         }.joined(separator: "\n\n---\n\n")
         return "\(header)\n\n\(body)"
     }

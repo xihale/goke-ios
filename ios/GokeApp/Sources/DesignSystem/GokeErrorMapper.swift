@@ -6,15 +6,18 @@ struct MappedGokeError: Sendable, Equatable {
     let message: String
     let diagnosticDetail: String?
     let suggestsRelogin: Bool
+    let suggestsPortalSelfCheck: Bool
 
     init(
         message: String,
         diagnosticDetail: String? = nil,
-        suggestsRelogin: Bool = false
+        suggestsRelogin: Bool = false,
+        suggestsPortalSelfCheck: Bool = false
     ) {
         self.message = message
         self.diagnosticDetail = diagnosticDetail
         self.suggestsRelogin = suggestsRelogin
+        self.suggestsPortalSelfCheck = suggestsPortalSelfCheck
     }
 }
 
@@ -311,8 +314,10 @@ enum GokeErrorMapper: Sendable {
         }
 
         let plainMessage: String
+        var suggestsPortalSelfCheck = false
         if timeoutTokens.contains(where: { lower.contains($0) }) {
             plainMessage = "请求超时，服务响应较慢，请稍后重试"
+            suggestsPortalSelfCheck = true
         } else if credentialTokens.contains(where: { lower.contains($0) }) {
             plainMessage = "账号或密码校验失败，请重新登录后重试"
         } else if sessionTokens.contains(where: { lower.contains($0) }) {
@@ -323,6 +328,7 @@ enum GokeErrorMapper: Sendable {
             plainMessage = "校园服务暂时不可用，请稍后重试"
         } else if networkTokens.contains(where: { lower.contains($0) }) {
             plainMessage = "网络连接失败，请检查网络或校园网后重试"
+            suggestsPortalSelfCheck = true
         } else {
             plainMessage = fallback
         }
@@ -330,7 +336,8 @@ enum GokeErrorMapper: Sendable {
         return MappedGokeError(
             message: plainMessage,
             diagnosticDetail: detail,
-            suggestsRelogin: suggestsRelogin
+            suggestsRelogin: suggestsRelogin,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck
         )
     }
 
@@ -410,7 +417,8 @@ enum GokeErrorMapper: Sendable {
                     ? "请求超时，\(config.serviceLabel)服务响应较慢，请稍后重试"
                     : config.plainNetworkMessage,
                 diagnosticDetail: rawDetail,
-                suggestsRelogin: false
+                suggestsRelogin: false,
+                suggestsPortalSelfCheck: true
             )
         case .unsupported:
             let resolvedMessage =
@@ -442,6 +450,11 @@ enum GokeErrorMapper: Sendable {
         default:
             message = "网络请求失败，请稍后重试"
         }
-        return MappedGokeError(message: message, diagnosticDetail: rawDetail, suggestsRelogin: false)
+        return MappedGokeError(
+            message: message,
+            diagnosticDetail: rawDetail,
+            suggestsRelogin: false,
+            suggestsPortalSelfCheck: true
+        )
     }
 }

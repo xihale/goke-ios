@@ -175,6 +175,7 @@ public struct CourseSelectionView: View {
                             onSecondaryAction: {
                                 router.push(.jxfw(returnToCaller: true))
                             },
+                            suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                             diagnosticSource: "CourseSelection",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )

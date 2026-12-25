@@ -406,6 +406,7 @@ struct ExamsView: View {
             onSecondaryAction: {
                 router.push(.jxfw(returnToCaller: true))
             },
+            suggestsPortalSelfCheck: error.suggestsPortalSelfCheck,
             diagnosticSource: "Exams",
             diagnosticDetail: error.diagnosticDetail
         )

@@ -44,6 +44,7 @@ public final class AppContainer {
     @ObservationIgnored let backgroundOrchestrator: BackgroundRefreshOrchestrator
     @ObservationIgnored let intentBridge: GokeIntentBridge
     @ObservationIgnored let errorLog: GokeErrorLog
+    @ObservationIgnored let portalReachability = PortalReachabilityService()
     @ObservationIgnored let telemetryClient: TelemetryClient
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher

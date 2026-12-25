@@ -780,6 +780,7 @@ private struct WorkStudyPushSheet: View {
                             }
                         },
                         retryDisabled: isCheckingRemote || isSubmitting,
+                        suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                         diagnosticSource: "WorkStudy",
                         diagnosticDetail: bannerError.diagnosticDetail
                     )
