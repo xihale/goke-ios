@@ -113,6 +113,7 @@ struct CalendarSubscriptionSection: View {
                 onDelete: nil,
                 onRefreshNow: nil
             )
+            .gokeSheet(detents: [.medium, .large])
         }
         .sheet(item: $editingSubscription) { sub in
             CalendarSubscriptionEditorSheet(
@@ -135,6 +136,7 @@ struct CalendarSubscriptionSection: View {
                     _ = await manager.refreshOne(id: sub.id)
                 }
             )
+            .gokeSheet(detents: [.medium, .large])
         }
     }
 
