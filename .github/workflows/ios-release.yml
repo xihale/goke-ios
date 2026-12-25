@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag or ref to build (e.g. ios-v0.0.1-beta.1)'
+        description: 'Existing iOS release tag to build (e.g. ios-v0.0.1-beta.1)'
         required: true
         type: string
       adapters_ref:
@@ -28,11 +28,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      tag: ${{ steps.validate_tag.outputs.tag }}
       adapters_sha: ${{ steps.resolve.outputs.adapters_sha }}
     steps:
+      - name: Validate release tag
+        id: validate_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SOURCE="workflow_dispatch input (tag)"
+            RAW_TAG="$INPUT_TAG"
+          else
+            SOURCE="git tag ref (github.ref_name)"
+            RAW_TAG="$REF_NAME"
+          fi
+
+          TAG="$(printf '%s' "$RAW_TAG" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ "$TAG" == *$'\n'* ]] || [[ ! "$TAG" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid iOS release tag from ${SOURCE}: '${TAG}'. Expected strict SemVer tag matching ^ios-v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$ (e.g. ios-v0.0.1-beta.1)."
+            exit 1
+          fi
+
+          if ! git ls-remote --exit-code --tags \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Release tag 'refs/tags/${TAG}' from ${SOURCE} does not exist in ${GITHUB_REPOSITORY}. Supply an existing Git tag (branch names and commit SHAs are not allowed)."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Validated iOS release tag from ${SOURCE}: ${TAG}"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ steps.validate_tag.outputs.tag }}
 
       - name: Resolve and validate adapters ref
         id: resolve
@@ -73,6 +107,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
+    needs: resolve-adapters
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -81,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
@@ -131,7 +166,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
 
       - name: Setup Swift
@@ -202,7 +237,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
 
       - name: Check private adapters secret
@@ -246,7 +281,7 @@ jobs:
 
       - name: Sync iOS version & generate Xcode project
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
         run: |
           python3 scripts/sync_ios_version.py --write --tag "$TAG_NAME"
           (cd ios && xcodegen generate)
@@ -324,7 +359,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || '' }}
+          ref: refs/tags/${{ needs.resolve-adapters.outputs.tag }}
           fetch-depth: 0
 
       - name: Download unsigned .ipa
@@ -335,7 +370,7 @@ jobs:
 
       - name: Prepare release payload
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           set -euo pipefail
@@ -372,7 +407,7 @@ jobs:
 
       - name: Record release metadata summary
         env:
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
           ADAPTERS_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
         run: |
           set -euo pipefail
@@ -387,12 +422,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
         run: |
           set -euo pipefail
           VER="${TAG_NAME#ios-}"
           ASSET_NAME="app.goke.ios.ipa"
           IPA_SIZE="$(wc -c < "release-payload/${ASSET_NAME}" | tr -d '[:space:]')"
+          IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
+
+          git fetch origin main
+          git worktree add -B main "$RUNNER_TEMP/main-wt" origin/main
+          cleanup_worktree() {
+            git worktree remove --force "$RUNNER_TEMP/main-wt" 2>/dev/null || true
+          }
+          trap cleanup_worktree EXIT
+
+          # Pre-validate tag parsing and AltStore version entry generation before publishing the GitHub Release.
+          (
+            cd "$RUNNER_TEMP/main-wt"
+            python3 scripts/generate_altstore_source.py \
+              --add-release \
+              --repo "$GH_REPO" \
+              --tag "$TAG_NAME" \
+              --ipa-url "$IPA_URL" \
+              --ipa-size "$IPA_SIZE" \
+              --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --output "$RUNNER_TEMP/altstore-preflight.json"
+            python3 -m json.tool "$RUNNER_TEMP/altstore-preflight.json" >/dev/null
+            rm -f "$RUNNER_TEMP/altstore-preflight.json"
+          )
 
           FLAGS=(--title "$TAG_NAME" --generate-notes)
           case "$VER" in
@@ -407,15 +465,12 @@ jobs:
             gh release create "$TAG_NAME" "release-payload/${ASSET_NAME}" release-payload/SHA256SUMS.txt release-payload/release-metadata.json "${FLAGS[@]}"
           fi
 
-          IPA_URL="https://github.com/${GH_REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
           gh release view "$TAG_NAME" --json body -q .body > "$RUNNER_TEMP/ios-release-notes.txt" || true
           RELEASE_DATE="$(gh release view "$TAG_NAME" --json publishedAt -q .publishedAt 2>/dev/null || true)"
           if [ -z "$RELEASE_DATE" ]; then
             RELEASE_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           fi
 
-          git fetch origin main
-          git worktree add -B main "$RUNNER_TEMP/main-wt" origin/main
           (
             cd "$RUNNER_TEMP/main-wt"
             python3 scripts/generate_altstore_source.py \
@@ -444,13 +499,12 @@ jobs:
               fi
             fi
           )
-          git worktree remove --force "$RUNNER_TEMP/main-wt" || true
 
       - name: Trigger landing AltStore sync in xihale/goke
         env:
           DISPATCH_TOKEN: ${{ secrets.GOKE_LANDING_DISPATCH_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.resolve-adapters.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "$DISPATCH_TOKEN" ]; then
