@@ -3309,11 +3309,13 @@ public struct ReliabilityView: View {
     }
 
     @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
     @Environment(AppSettingsStore.self) private var settingsStore
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     @State private var reminderAuth: ReminderAuthorizationSnapshot = .denied
     @State private var notificationPermState: NotificationPermissionState = .notDetermined
@@ -3378,6 +3380,13 @@ public struct ReliabilityView: View {
     @State private var showSheetClearErrorsConfirm: Bool = false
     @State private var showAdvancedDiagnostics: Bool = false
     @State private var copiedDiagnosticReport: Bool = false
+    @State private var faqBundle: OfflineFaqBundle = OfflineFaqCatalog.load()
+    @State private var faqSearchQuery: String = ""
+    @State private var expandedFaqIds: Set<String> = []
+    @State private var showQqGroupSheet: Bool = false
+
+    private static let qqGroupNumber = "1137453860"
+    private static let qqGroupURLString = "https://qm.qq.com/q/VWUh0uEhKY"
 
     public init() {}
 
@@ -3385,23 +3394,48 @@ public struct ReliabilityView: View {
         List {
             Group {
                 summarySection
+                portalReachabilitySection
+                offlineFaqSection
                 permissionsSection
                 platformHealthSection
                 errorHistorySection
+                qqFallbackSection
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "权限与自检")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task {
+                        await runDiagnostics()
+                        _ = await container.portalReachability.runCheck()
+                        await refreshDiagnosticReportText()
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .gokeSpinningSymbol(isActive: container.portalReachability.snapshot.isChecking)
+                }
+                .disabled(container.portalReachability.snapshot.isChecking)
+                .accessibilityLabel("重新检测校园网与权限")
+            }
+        }
         .refreshable {
             await runDiagnostics()
+            _ = await container.portalReachability.runCheck()
+            await refreshDiagnosticReportText()
         }
         .task {
             if container.bootstrapError != nil {
                 showAdvancedDiagnostics = true
             }
             await runDiagnostics()
+            if container.portalReachability.consumePendingAutoCheck() {
+                _ = await container.portalReachability.runCheck()
+                await refreshDiagnosticReportText()
+            }
         }
         .onChange(of: container.bootstrapError) { _, newError in
             if newError != nil {
@@ -3417,11 +3451,15 @@ public struct ReliabilityView: View {
             diagnosticReportSheet
                 .gokeSheet(detents: [.medium, .large])
         }
+        .sheet(isPresented: $showQqGroupSheet) {
+            reliabilityQqGroupSheet
+                .gokeSheet(detents: [.medium])
+        }
         .confirmationDialog("清空异常日志", isPresented: $showClearErrorsConfirm, titleVisibility: .visible) {
             Button("清空全部日志", role: .destructive) {
                 Task {
                     await container.clearErrorLog()
-                    diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+                    await refreshDiagnosticReportText()
                     actions.showToast(message: "已清空诊断日志")
                 }
             }
@@ -3479,7 +3517,284 @@ public struct ReliabilityView: View {
                 }
             }
             .padding(.vertical, 4)
+
+            if container.portalReachability.snapshot.hasAnyFailure {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.modified)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("校园网 / 教务入口当前不可达")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("请先确认已连接校园 Wi-Fi 或开启学校 VPN，再点击下方重新检测。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
+    }
+
+    private var portalReachabilitySection: some View {
+        let snapshot = container.portalReachability.snapshot
+        return Section {
+            ForEach(snapshot.results) { item in
+                portalProbeRow(item)
+            }
+
+            Button {
+                copySanitizedPortalSummary()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.accent)
+                    Text("复制诊断摘要")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.accent)
+                    Spacer()
+                    if let checkedMillis = snapshot.checkedAtMillis {
+                        Text(SettingsUIHelpers.formatDateTime(millis: checkedMillis))
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .tint(theme.accent)
+        } header: {
+            HStack {
+                Text("校园网与教务连通性")
+                Spacer()
+                Button(snapshot.isChecking ? "检测中..." : (snapshot.hasChecked ? "重新检测" : "开始检测")) {
+                    Task {
+                        _ = await container.portalReachability.runCheck()
+                        await refreshDiagnosticReportText()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .textCase(nil)
+                .disabled(snapshot.isChecking)
+            }
+        } footer: {
+            Text("仅在你主动点击或下拉刷新时执行轻量 HEAD 探测（单主机上限 5 秒），不发送账号密码或 Cookie，也不跟踪登录跳转。")
+        }
+    }
+
+    @ViewBuilder
+    private func portalProbeRow(_ item: PortalProbeResult) -> some View {
+        let diagStatus: DiagnosticStatus = {
+            switch item.status {
+            case .reachable:
+                return .ok
+            case .dnsFailure, .connectionOrTlsFailure:
+                return .warning
+            case .offline:
+                return .error
+            case .idle, .checking:
+                return .neutral
+            }
+        }()
+        let statusColor = diagStatus.color(in: theme)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Image(systemName: diagStatus.systemImage)
+                            .font(.subheadline)
+                            .foregroundStyle(statusColor)
+                        Text(item.target.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text(item.status.displayLabel)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(statusColor)
+                    }
+                    Text(item.target.host)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                if let articleId = item.status.recommendedFaqArticleId,
+                    let guideTitle = item.status.guideButtonTitle
+                {
+                    Button(guideTitle) {
+                        router.push(.faq(initialArticleId: articleId))
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .tint(theme.accent)
+                }
+            }
+
+            if let hint = portalFailureHint(for: item.status) {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func portalFailureHint(for status: PortalProbeStatus) -> String? {
+        switch status {
+        case .dnsFailure:
+            return "域名解析失败：校外访问通常需连接校园 Wi-Fi 或开启广工 VPN。"
+        case .connectionOrTlsFailure(let isTimeout):
+            return isTimeout
+                ? "连接超时：教务服务响应缓慢或正值选课/查分高峰，可关闭代理后重试。"
+                : "连接或证书握手异常：请确认未开启抓包/代理工具，或稍后重试。"
+        case .offline:
+            return "当前设备处于离线状态，请检查蜂窝网络或 Wi-Fi 连接。"
+        case .idle, .checking, .reachable:
+            return nil
+        }
+    }
+
+    private var offlineFaqSection: some View {
+        let filtered = OfflineFaqCatalog.filter(bundle: faqBundle, query: faqSearchQuery)
+        let previewItems = Array(filtered.prefix(4))
+        return Section("离线常见问题") {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("搜索校园网、导入、小组件或提醒...", text: $faqSearchQuery)
+                    .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !faqSearchQuery.isEmpty {
+                    Button {
+                        faqSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if previewItems.isEmpty {
+                Text("未找到匹配的常见问题")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(previewItems) { article in
+                    OfflineFaqAccordionRow(
+                        article: article,
+                        isExpanded: Binding(
+                            get: { expandedFaqIds.contains(article.id) },
+                            set: { isOpen in
+                                if isOpen {
+                                    expandedFaqIds.insert(article.id)
+                                } else {
+                                    expandedFaqIds.remove(article.id)
+                                }
+                            }
+                        ),
+                        onOpenPortalCheck: article.showPortalCheckShortcut
+                            ? {
+                                Task {
+                                    _ = await container.portalReachability.runCheck()
+                                    await refreshDiagnosticReportText()
+                                }
+                            }
+                            : nil
+                    )
+                }
+            }
+
+            NavigationLink(value: GokeRoute.faq()) {
+                LabeledContent("查看全部常见问题") {
+                    Text("\(faqBundle.articles.count) 条")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var qqFallbackSection: some View {
+        Section {
+            Button {
+                showQqGroupSheet = true
+            } label: {
+                LabeledContent {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Text("仍未解决？前往 QQ 交流群反馈")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(.primary)
+        }
+    }
+
+    private var reliabilityQqGroupSheet: some View {
+        NavigationStack {
+            List {
+                Section("QQ 交流群") {
+                    LabeledContent("群号") {
+                        Text(Self.qqGroupNumber)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        #if canImport(UIKit)
+                            UIPasteboard.general.string = Self.qqGroupNumber
+                        #endif
+                        actions.showToast(message: "已复制 QQ 群号")
+                    } label: {
+                        Label("复制群号", systemImage: "doc.on.doc")
+                    }
+                    if let url = URL(string: Self.qqGroupURLString) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label("一键加群", systemImage: "arrow.up.right.square")
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("QQ 交流群")
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showQqGroupSheet = false }
+                }
+            }
+        }
+    }
+
+    private func copySanitizedPortalSummary() {
+        let latestError = container.recentErrors.first.map { "[\($0.source)] \($0.summary)" }
+        let summary = PortalDiagnosticsFormatter.formatSummary(
+            snapshot: container.portalReachability.snapshot,
+            appVersion: GokeAppVersion.fullLabel,
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            recentErrorSummary: latestError
+        )
+        #if canImport(UIKit)
+            UIPasteboard.general.string = summary
+        #endif
+        actions.showToast(message: "已复制脱敏诊断摘要")
     }
 
     private var permissionsSection: some View {
@@ -3800,7 +4115,7 @@ public struct ReliabilityView: View {
                 Button("清空全部日志", role: .destructive) {
                     Task {
                         await container.clearErrorLog()
-                        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+                        await refreshDiagnosticReportText()
                         actions.showToast(message: "已清空诊断日志")
                     }
                 }
@@ -3891,13 +4206,20 @@ public struct ReliabilityView: View {
             ).count
         widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
         await container.refreshErrorLog()
-        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+        await refreshDiagnosticReportText()
     }
 
     private func openDiagnosticSheet() async {
         await container.refreshErrorLog()
-        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+        await refreshDiagnosticReportText()
         showDiagnosticSheet = true
+    }
+
+    private func refreshDiagnosticReportText() async {
+        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(
+            limit: 20,
+            portalSummary: container.portalReachability.latestCompactSummary
+        )
     }
 }
 
@@ -4139,6 +4461,10 @@ public struct AboutView: View {
                     }
                 }
                 .tint(.primary)
+            }
+
+            NavigationLink(value: GokeRoute.faq()) {
+                aboutRowLabel("帮助与常见问题", systemImage: "questionmark.circle")
             }
 
             Button {

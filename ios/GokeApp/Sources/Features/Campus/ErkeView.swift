@@ -106,6 +106,7 @@ public struct ErkeView: View {
                         retryDisabled: state.phase == .loading,
                         secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
                         onSecondaryAction: bannerError.suggestsRelogin ? { showLoginSheet = true } : nil,
+                        suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                         diagnosticSource: "Erke",
                         diagnosticDetail: bannerError.diagnosticDetail
                     )

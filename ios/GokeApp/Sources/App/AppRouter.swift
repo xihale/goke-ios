@@ -74,6 +74,7 @@ enum GokeRoute: Hashable, Sendable {
     case timetableStyle
     case preferences
     case reminders
+    case faq(initialArticleId: String? = nil, initialCategory: String? = nil)
     case about
 }
 

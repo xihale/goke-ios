@@ -1264,6 +1264,16 @@ private enum MeSettingsSearchCatalog {
             isTopLevel: false
         ),
         MeSettingsSearchItem(
+            id: "sub.faq",
+            title: "帮助与常见问题",
+            section: "关于",
+            subtitle: "校园网、导入、小组件与提醒排查",
+            keywords: ["帮助", "常见问题", "faq", "vpn", "校园网", "教务", "小组件", "sidestore", "提醒", "备份", "排查"],
+            systemImage: "questionmark.circle",
+            route: .faq(),
+            isTopLevel: false
+        ),
+        MeSettingsSearchItem(
             id: "sub.qqGroup",
             title: "QQ 交流群",
             section: "关于",

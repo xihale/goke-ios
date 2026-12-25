@@ -379,6 +379,7 @@ public struct JxfwNoticesView: View {
                             secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
                             onSecondaryAction: bannerError.suggestsRelogin
                                 ? { router.push(.jxfw(returnToCaller: true)) } : nil,
+                            suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                             diagnosticSource: "Jxfw.notices",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )

@@ -136,6 +136,8 @@ struct GokeRouteDestinationView: View {
             TimetableStyleView()
         case .reminders:
             ReminderSettingsView()
+        case .faq(let initialArticleId, let initialCategory):
+            FaqView(initialArticleId: initialArticleId, initialCategory: initialCategory)
         case .about:
             AboutView()
         }
