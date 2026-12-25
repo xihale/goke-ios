@@ -1494,7 +1494,6 @@ struct BatchAddSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     private func batchPreviewRow(

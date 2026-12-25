@@ -2517,7 +2517,6 @@ struct MorningTidySheet: View {
                 Text("这些待办将被标记为已放弃，可在历史记录中撤销。")
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     private func tidyTaskRow(_ task: GokeTask, effDue: LocalDateTime?, now: LocalDateTime) -> some View {
