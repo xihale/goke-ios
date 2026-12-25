@@ -11,13 +11,6 @@ import GokeShared
 
 // MARK: - Local Helpers
 
-private enum SyncCalendarStorageKeys {
-    static let sourceCalendarIds = "app.goke.ios.calendarSync.sourceIds.v1"
-    static let targetCalendarId = "app.goke.ios.calendarSync.targetId.v1"
-    static let syncEnabled = "app.goke.ios.calendarSync.enabled.v1"
-    static let exportCourses = "app.goke.ios.calendarSync.exportCourses.v1"
-}
-
 @MainActor
 private enum SyncUIHelpers {
     static func openAppSettings() {
@@ -237,6 +230,9 @@ public struct CalendarSyncView: View {
                         persistSelection()
                         if newValue {
                             actions.showToast(message: "请先确认写入日历（或创建专属 Goke 日历），再点击「立即同步」")
+                            Task { await container.refreshEventKitObserverLifecycle() }
+                        } else {
+                            container.stopEventKitObserver()
                         }
                     }
                 )
@@ -460,29 +456,25 @@ public struct CalendarSyncView: View {
 
     private func loadPersistedSelection() {
         let defaults = container.appGroup.userDefaults
-        if let savedSources = defaults.stringArray(forKey: SyncCalendarStorageKeys.sourceCalendarIds) {
+        if let savedSources = defaults.stringArray(forKey: EventKitSyncStorageKeys.sourceCalendarIds) {
             selectedSourceIds = Set(savedSources)
         }
-        targetCalendarId = defaults.string(forKey: SyncCalendarStorageKeys.targetCalendarId)
-        if defaults.object(forKey: SyncCalendarStorageKeys.syncEnabled) != nil {
-            syncEnabled = defaults.bool(forKey: SyncCalendarStorageKeys.syncEnabled)
-        } else {
-            // Backward compatibility: auto-enable if user already selected calendars before this toggle existed.
-            syncEnabled = !selectedSourceIds.isEmpty || targetCalendarId != nil
-        }
-        exportCoursesEnabled = defaults.bool(forKey: SyncCalendarStorageKeys.exportCourses)
+        targetCalendarId = defaults.string(forKey: EventKitSyncStorageKeys.targetCalendarId)
+        syncEnabled = EventKitSyncEligibility.isSyncEnabled(in: defaults)
+        exportCoursesEnabled = defaults.bool(forKey: EventKitSyncStorageKeys.exportCourses)
     }
 
     private func persistSelection() {
         let defaults = container.appGroup.userDefaults
-        defaults.set(Array(selectedSourceIds).sorted(), forKey: SyncCalendarStorageKeys.sourceCalendarIds)
-        defaults.set(targetCalendarId, forKey: SyncCalendarStorageKeys.targetCalendarId)
-        defaults.set(syncEnabled, forKey: SyncCalendarStorageKeys.syncEnabled)
-        defaults.set(exportCoursesEnabled, forKey: SyncCalendarStorageKeys.exportCourses)
+        defaults.set(Array(selectedSourceIds).sorted(), forKey: EventKitSyncStorageKeys.sourceCalendarIds)
+        defaults.set(targetCalendarId, forKey: EventKitSyncStorageKeys.targetCalendarId)
+        defaults.set(syncEnabled, forKey: EventKitSyncStorageKeys.syncEnabled)
+        defaults.set(exportCoursesEnabled, forKey: EventKitSyncStorageKeys.exportCourses)
     }
 
     private func reloadEventKitState() async {
         authState = await container.eventKitBridge.authorizationStatus()
+        await container.refreshEventKitObserverLifecycle()
         linkedCount = await container.eventKitBridge.loadLinks().count
         if authState == .fullAccess {
             calendars = await container.eventKitBridge.listCalendars()

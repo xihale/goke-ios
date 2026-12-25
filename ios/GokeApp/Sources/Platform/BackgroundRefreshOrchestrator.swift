@@ -48,11 +48,6 @@ actor BackgroundRefreshOrchestrator {
     private static let lastMaintenanceAtMillisKey = "goke.bg.lastMaintenanceAtMillis.v1"
     private static let maintenanceMinIntervalSeconds: TimeInterval = 20 * 3600
 
-    private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
-    private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
-    private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
-    private static let calendarExportCoursesKey = "app.goke.ios.calendarSync.exportCourses.v1"
-
     private let repository: RepositoryActor
     private let appGroup: AppGroupContainer
     private let reminderScheduler: ReminderScheduler
@@ -572,19 +567,14 @@ actor BackgroundRefreshOrchestrator {
 
     private func reconcileEventKitCoursesIfEnabled(snapshot: AppSnapshot, live: AppSnapshot) async {
         let defaults = appGroup.userDefaults
-        let syncEnabled: Bool =
-            if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
-                defaults.bool(forKey: Self.calendarSyncEnabledKey)
-            } else {
-                !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
-                    || defaults.string(forKey: Self.calendarTargetIdKey) != nil
-            }
-        guard syncEnabled else { return }
+        guard EventKitSyncEligibility.isSyncEnabled(in: defaults) else { return }
 
         let auth = await eventKitBridge.authorizationStatus()
-        guard auth == .fullAccess else { return }
+        guard EventKitSyncEligibility.isEligible(isSyncEnabled: true, hasFullAccess: auth == .fullAccess) else {
+            return
+        }
 
-        let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
+        let exportCoursesEnabled = defaults.bool(forKey: EventKitSyncStorageKeys.exportCourses)
         let shouldSync: Bool
         if exportCoursesEnabled {
             shouldSync = true
@@ -596,7 +586,7 @@ actor BackgroundRefreshOrchestrator {
         }
         guard shouldSync else { return }
 
-        let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
+        let targetId = defaults.string(forKey: EventKitSyncStorageKeys.targetCalendarId)
         _ = try? await eventKitBridge.exportCourses(
             snapshot: snapshot,
             semester: live.currentSemester,

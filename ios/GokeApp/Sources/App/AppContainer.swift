@@ -20,10 +20,6 @@ import GokeShared
 @Observable
 public final class AppContainer {
     private static let examSelfHealVersionKey = "goke_exam_self_heal_v1"
-    private static let calendarSourceIdsKey = "app.goke.ios.calendarSync.sourceIds.v1"
-    private static let calendarTargetIdKey = "app.goke.ios.calendarSync.targetId.v1"
-    private static let calendarSyncEnabledKey = "app.goke.ios.calendarSync.enabled.v1"
-    private static let calendarExportCoursesKey = "app.goke.ios.calendarSync.exportCourses.v1"
     private static let erkeAccountKey: KeychainKey = .custom("campus.erke.account")
     private static let erkePasswordKey: KeychainKey = .custom("campus.erke.password")
     private static let erkeTokenKey: KeychainKey = .custom("campus.erke.token")
@@ -92,7 +88,7 @@ public final class AppContainer {
     @ObservationIgnored private var isRootViewMounted: Bool = false
     @ObservationIgnored private var pendingQuickSnoozePayload: QuickSnoozePayload?
     @ObservationIgnored private nonisolated(unsafe) var snapshotStreamTask: Task<Void, Never>?
-    @ObservationIgnored private nonisolated(unsafe) var eventKitObserverTask: Task<Void, Never>?
+    @ObservationIgnored private let eventKitObserverController = EventKitObserverController()
     @ObservationIgnored private nonisolated(unsafe) var calendarCourseSyncTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var deferredStartupTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var deferredForegroundTask: Task<Void, Never>?
@@ -230,7 +226,6 @@ public final class AppContainer {
 
     deinit {
         snapshotStreamTask?.cancel()
-        eventKitObserverTask?.cancel()
         calendarCourseSyncTask?.cancel()
         deferredStartupTask?.cancel()
         deferredForegroundTask?.cancel()
@@ -397,8 +392,8 @@ public final class AppContainer {
 
     /// Performs one-time launch hydration: opens SQLite & decodes full state off `@MainActor` without
     /// blocking Frame-1 Timetable rendering, then defers all non-essential startup services (notifications,
-    /// EventKit observer, one-time exam self-heal, widgets, cloud sync, debug bridge, hot-water arrears)
-    /// past first frame (~350ms at `.utility` priority).
+    /// opt-in EventKit observer lifecycle check, one-time exam self-heal, widgets, cloud sync, debug bridge,
+    /// hot-water arrears) past first frame (~350ms at `.utility` priority).
     func bootstrap() async {
         guard !isBootstrapped, !isBootstrapping else { return }
         isBootstrapping = true
@@ -452,7 +447,8 @@ public final class AppContainer {
             guard !Task.isCancelled else { return }
 
             self.router.startObservingIntentBridge(self.intentBridge)
-            self.startEventKitObserver()
+            await self.refreshEventKitObserverLifecycle()
+            guard !Task.isCancelled else { return }
 
             if let initialSnapshot {
                 await self.runStartupExamSelfHealIfNeeded(loaded: initialSnapshot)
@@ -501,6 +497,7 @@ public final class AppContainer {
         settingsStore.reloadFromDisk()
         router.consumePendingIntentTab(from: intentBridge)
         consumePendingControlDeepLink()
+        await refreshEventKitObserverLifecycle()
 
         let repo = self.repository
         do {
@@ -918,27 +915,32 @@ public final class AppContainer {
         }
     }
 
+    /// Returns `true` when Calendar Sync is enabled in persisted preferences (with legacy fallback
+    /// for configured source or target calendar IDs).
+    func isCalendarSyncEnabledInPreferences() -> Bool {
+        guard !isInMemory else { return false }
+        return EventKitSyncEligibility.isSyncEnabled(in: appGroup.userDefaults)
+    }
+
+    /// Returns `true` when Calendar Sync is both enabled in preferences and authorized with `.fullAccess`.
+    func isCalendarSyncEligible() async -> Bool {
+        guard isCalendarSyncEnabledInPreferences() else { return false }
+        let auth = await eventKitBridge.authorizationStatus()
+        return EventKitSyncEligibility.isEligible(isSyncEnabled: true, hasFullAccess: auth == .fullAccess)
+    }
+
     /// Auto-syncs course/shift changes (including `CourseException(.CANCEL)`) to Apple Calendar when enabled, debounced.
     private func scheduleCourseCalendarSync() {
-        guard !isInMemory else { return }
+        guard isCalendarSyncEnabledInPreferences() else { return }
         let defaults = appGroup.userDefaults
-        let syncEnabled: Bool =
-            if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
-                defaults.bool(forKey: Self.calendarSyncEnabledKey)
-            } else {
-                !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
-                    || defaults.string(forKey: Self.calendarTargetIdKey) != nil
-            }
-        guard syncEnabled else { return }
-        let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
-        let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
+        let exportCoursesEnabled = defaults.bool(forKey: EventKitSyncStorageKeys.exportCourses)
+        let targetId = defaults.string(forKey: EventKitSyncStorageKeys.targetCalendarId)
 
         calendarCourseSyncTask?.cancel()
         calendarCourseSyncTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled, let self else { return }
-            let auth = await self.eventKitBridge.authorizationStatus()
-            guard auth == .fullAccess else { return }
+            guard await self.isCalendarSyncEligible() else { return }
             let shouldSync: Bool
             if exportCoursesEnabled {
                 shouldSync = true
@@ -958,21 +960,27 @@ public final class AppContainer {
         }
     }
 
-    private func startEventKitObserver() {
-        eventKitObserverTask?.cancel()
+    /// Immediately cancels any active `.EKEventStoreChanged` observer task.
+    func stopEventKitObserver() {
+        eventKitObserverController.stop()
+    }
+
+    /// Reconciles `.EKEventStoreChanged` observation against current Calendar Sync eligibility.
+    ///
+    /// Does not subscribe when Calendar Sync is disabled or EventKit authorization is below `.fullAccess`,
+    /// cancels any active observer immediately if eligibility is lost, and never triggers
+    /// `actions.refreshSideEffects` on an unchanged `liveSnapshot`.
+    func refreshEventKitObserverLifecycle() async {
         let bridge = self.eventKitBridge
-        eventKitObserverTask = Task { @MainActor [weak self] in
-            let stream = bridge.storeChangedStream()
-            for await _ in stream {
-                guard !Task.isCancelled else { break }
-                guard let self else { break }
-                self.actions.refreshSideEffects(
-                    snapshot: self.liveSnapshot,
-                    triggerSync: false,
-                    debounce: .seconds(1)
-                )
+        await eventKitObserverController.syncLifecycle(
+            isEligible: { [weak self] in
+                guard let self else { return false }
+                return await self.isCalendarSyncEligible()
+            },
+            makeStream: {
+                bridge.storeChangedStream()
             }
-        }
+        )
     }
 
     func installNotificationDelegate() {
