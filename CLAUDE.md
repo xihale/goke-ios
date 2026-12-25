@@ -30,7 +30,8 @@ git -C adapters rev-parse HEAD > .adapters-ref
 (cd ios/GokeCore && swift test)
 (cd ios/GokeAdapterLoader && swift test)
 python3 scripts/sync_ios_version.py --check
-python3 -m json.tool altstore.json >/dev/null
+python3 scripts/validate_altstore.py altstore.json
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 python3 -m py_compile scripts/*.py
 (cd ios && xtool dev build)
 

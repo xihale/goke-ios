@@ -205,4 +205,189 @@ struct HotWaterTests {
         #expect(recreated.due == expectedDue)
         #expect(recreated.dueHasTime == false)
     }
+
+    @Test("HotWaterArrearsBackoff scales exponentially, caps in normal/Low Power Mode, and checks window boundaries")
+    func arrearsBackoffScheduleAndBoundaries() {
+        let minute: Int64 = 60 * 1000
+        let hour: Int64 = 60 * minute
+
+        // 1. Retryable error classification
+        #expect(HotWaterArrearsBackoff.isRetryableFailure(.networkError))
+        #expect(!HotWaterArrearsBackoff.isRetryableFailure(.authFailed))
+        #expect(!HotWaterArrearsBackoff.isRetryableFailure(.notBound))
+        #expect(!HotWaterArrearsBackoff.isRetryableFailure(.unsupported))
+        #expect(!HotWaterArrearsBackoff.isRetryableFailure(.busy))
+
+        // 2. Normal-mode exponential backoff: 15m -> 30m -> 1h -> 2h -> 4h -> 6h cap
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: -1) == 0)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 0) == 0)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 1) == 15 * minute)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 2) == 30 * minute)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 3) == 1 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 4) == 2 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 5) == 4 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 6) == 6 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 100) == 6 * hour)
+
+        // 3. Low Power Mode exponential backoff: 15m -> 30m -> 1h -> 2h -> 4h -> 8h -> 12h cap
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 0, isLowPowerMode: true) == 0)
+        #expect(
+            HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 1, isLowPowerMode: true) == 15 * minute)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 5, isLowPowerMode: true) == 4 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 6, isLowPowerMode: true) == 8 * hour)
+        #expect(HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 7, isLowPowerMode: true) == 12 * hour)
+        #expect(
+            HotWaterArrearsBackoff.failureBackoffMillis(consecutiveFailures: 100, isLowPowerMode: true) == 12 * hour)
+
+        // 4. isInFailureBackoff boundary conditions & manual bypass
+        let t0: Int64 = 1_796_351_400_000
+        let retryAfter = HotWaterArrearsBackoff.nextFailureRetryAtMillis(nowMillis: t0, consecutiveFailures: 1)
+        #expect(retryAfter == t0 + 15 * minute)
+        #expect(HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: retryAfter))
+        #expect(HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: retryAfter - 1, retryAfterMillis: retryAfter))
+        #expect(!HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: retryAfter, retryAfterMillis: retryAfter))
+        #expect(!HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: retryAfter + 1, retryAfterMillis: retryAfter))
+        #expect(!HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: nil))
+        #expect(!HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: 0))
+        #expect(!HotWaterArrearsBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: retryAfter, bypass: true))
+
+        // 5. Non-retryable error suppresses automatic retries for the full polling interval
+        let nonRetryableNormal = HotWaterArrearsBackoff.nextNonRetryableRetryAtMillis(
+            nowMillis: t0,
+            isLowPowerMode: false
+        )
+        #expect(nonRetryableNormal == t0 + 6 * hour)
+        let nonRetryableLowPower = HotWaterArrearsBackoff.nextNonRetryableRetryAtMillis(
+            nowMillis: t0,
+            isLowPowerMode: true
+        )
+        #expect(nonRetryableLowPower == t0 + 12 * hour)
+    }
+
+    @Test("HotWaterArrearsBackoff foreground gate and background refresh delay respect backoff and reset")
+    func arrearsBackoffForegroundGateAndBackgroundDelay() {
+        let minute: Int64 = 60 * 1000
+        let hour: Int64 = 60 * minute
+        let t0: Int64 = 1_796_351_400_000
+        let staleLastCheck = t0 - 8 * hour
+
+        // Due when stale and no backoff
+        #expect(
+            HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0,
+                lastCheckAtMillis: staleLastCheck,
+                retryAfterMillis: 0
+            )
+        )
+
+        // Suppressed during active backoff even when lastCheckAt is stale (or 0)
+        let retryAfter = HotWaterArrearsBackoff.nextFailureRetryAtMillis(nowMillis: t0, consecutiveFailures: 1)
+        #expect(
+            !HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 5 * minute,
+                lastCheckAtMillis: staleLastCheck,
+                retryAfterMillis: retryAfter
+            )
+        )
+        #expect(
+            !HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 5 * minute,
+                lastCheckAtMillis: 0,
+                retryAfterMillis: retryAfter
+            )
+        )
+
+        // Resumes once backoff expires
+        #expect(
+            HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: retryAfter,
+                lastCheckAtMillis: staleLastCheck,
+                retryAfterMillis: retryAfter
+            )
+        )
+
+        // Still gated by normal 6h / 12h Low Power Mode interval after a recent success
+        #expect(
+            !HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 5 * hour,
+                lastCheckAtMillis: t0,
+                retryAfterMillis: 0,
+                isLowPowerMode: false
+            )
+        )
+        #expect(
+            HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 6 * hour,
+                lastCheckAtMillis: t0,
+                retryAfterMillis: 0,
+                isLowPowerMode: false
+            )
+        )
+        #expect(
+            !HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 6 * hour,
+                lastCheckAtMillis: t0,
+                retryAfterMillis: 0,
+                isLowPowerMode: true
+            )
+        )
+        #expect(
+            HotWaterArrearsBackoff.shouldRunAutomaticCheck(
+                nowMillis: t0 + 12 * hour,
+                lastCheckAtMillis: t0,
+                retryAfterMillis: 0,
+                isLowPowerMode: true
+            )
+        )
+
+        // Background refresh delay: healthy 6h / 12h LPM, extended on consecutive failures, bounded at cap
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 0,
+                retryAfterMillis: 0,
+                isLowPowerMode: false
+            ) == 6 * 3600
+        )
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 0,
+                retryAfterMillis: 0,
+                isLowPowerMode: true
+            ) == 12 * 3600
+        )
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 1,
+                retryAfterMillis: t0 + 15 * minute,
+                isLowPowerMode: false
+            ) == 6 * 3600 + 15 * 60
+        )
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 4,
+                retryAfterMillis: t0 + 2 * hour,
+                isLowPowerMode: false
+            ) == 8 * 3600
+        )
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 6,
+                retryAfterMillis: t0 + 6 * hour,
+                isLowPowerMode: false
+            ) == 12 * 3600
+        )
+        #expect(
+            HotWaterArrearsBackoff.nextBackgroundRefreshDelaySeconds(
+                nowMillis: t0,
+                consecutiveFailures: 7,
+                retryAfterMillis: t0 + 12 * hour,
+                isLowPowerMode: true
+            ) == 24 * 3600
+        )
+    }
 }

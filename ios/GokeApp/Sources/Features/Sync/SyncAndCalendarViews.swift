@@ -479,6 +479,11 @@ public struct CalendarSyncView: View {
         defaults.set(targetCalendarId, forKey: SyncCalendarStorageKeys.targetCalendarId)
         defaults.set(syncEnabled, forKey: SyncCalendarStorageKeys.syncEnabled)
         defaults.set(exportCoursesEnabled, forKey: SyncCalendarStorageKeys.exportCourses)
+        let orchestrator = container.backgroundOrchestrator
+        let currentSettings = settingsStore.settings
+        Task {
+            await orchestrator.scheduleMaintenanceIfNeeded(settings: currentSettings)
+        }
     }
 
     private func reloadEventKitState() async {

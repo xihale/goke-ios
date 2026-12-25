@@ -176,6 +176,7 @@ struct QuickAddSheet: View {
     let defaultListId: String?
     let selectedDetent: Binding<PresentationDetent>?
     let onOpenDetail: ((TodoEditDraft) -> Void)?
+    let onSwitchToEventEdit: ((EventEditDraft) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
@@ -212,6 +213,11 @@ struct QuickAddSheet: View {
     @State private var manualCourseOverride: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var didInit: Bool = false
+    @State private var seededDueDate: LocalDate?
+    @State private var seededBlockStart: LocalDateTime?
+    @State private var hasManualDateOverride: Bool = false
+    @State private var bypassDismissGuard: Bool = false
+    @State private var showDiscardConfirm: Bool = false
     @FocusState private var titleFocused: Bool
 
     init(
@@ -220,7 +226,8 @@ struct QuickAddSheet: View {
         defaultBucket: TaskBucket? = nil,
         defaultListId: String? = nil,
         selectedDetent: Binding<PresentationDetent>? = nil,
-        onOpenDetail: ((TodoEditDraft) -> Void)? = nil
+        onOpenDetail: ((TodoEditDraft) -> Void)? = nil,
+        onSwitchToEventEdit: ((EventEditDraft) -> Void)? = nil
     ) {
         self.initialText = initialText
         self.initialDate = initialDate
@@ -228,6 +235,7 @@ struct QuickAddSheet: View {
         self.defaultListId = defaultListId
         self.selectedDetent = selectedDetent
         self.onOpenDetail = onOpenDetail
+        self.onSwitchToEventEdit = onSwitchToEventEdit
     }
 
     // MARK: Resolved model
@@ -262,6 +270,18 @@ struct QuickAddSheet: View {
 
     private var trimmedTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasDraft: Bool {
+        QuickAddDraftGuard.hasDraft(
+            title: title,
+            note: note,
+            hasManualDateTimeOverride: hasManualDateOverride,
+            tags: tags,
+            remindMinutesList: remindList,
+            hasRecurrence: repeatFreq != nil || appliedRepeatRule != nil,
+            bypassGuard: bypassDismissGuard
+        )
     }
 
     private var nowMinute: LocalDateTime {
@@ -429,6 +449,7 @@ struct QuickAddSheet: View {
                 courses: courses,
                 defaults: defaults,
                 today: today,
+                nowTime: nowMin.time,
                 canSubmit: canSubmit
             )
             if showCustomDatePicker {
@@ -437,6 +458,15 @@ struct QuickAddSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
+        .interactiveDismissDisabled(hasDraft)
+        .confirmationDialog("放弃未添加的内容？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+            Button("放弃草稿", role: .destructive) {
+                bypassDismissGuard = true
+                titleFocused = false
+                dismiss()
+            }
+            Button("继续编辑", role: .cancel) {}
+        }
         .tint(theme.accent)
         .gokeKeyboardDoneToolbar()
         .onAppear {
@@ -478,15 +508,23 @@ struct QuickAddSheet: View {
             }
         }
         .onChange(of: dueDate) { _, newValue in
-            guard didInit, let bs = blockStart else { return }
+            guard didInit else { return }
+            if hasDate, Self.localDate(newValue) != seededDueDate {
+                hasManualDateOverride = true
+            }
+            guard let bs = blockStart else { return }
             if Self.localDate(newValue) != bs.date {
                 blockStart = nil
                 blockMinutes = nil
             }
         }
         .onChange(of: dueTime) { _, newValue in
-            guard didInit, let bs = blockStart else { return }
+            guard didInit else { return }
             let picked = Self.localTime(newValue)
+            if hasTime, seededBlockStart?.time != picked {
+                hasManualDateOverride = true
+            }
+            guard let bs = blockStart else { return }
             if picked.hour != bs.time.hour || picked.minute != bs.time.minute {
                 blockStart = nil
                 blockMinutes = nil
@@ -505,21 +543,36 @@ struct QuickAddSheet: View {
         courses: [Course],
         defaults: ContextDefaults,
         today: LocalDate,
+        nowTime: LocalTime,
         canSubmit: Bool
     ) -> some View {
         let activeAnchorDate: LocalDate? =
             hasDate ? Self.localDate(dueDate) : (defaults.dueDate ?? defaults.startDate ?? initialDate)
 
         VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-            TextField("新待办", text: $title)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(theme.ink)
-                .focused($titleFocused)
-                .submitLabel(.done)
-                .onSubmit {
-                    if canSubmit { submit(resolved, today: today) }
+            HStack(alignment: .center, spacing: GokeSpacing.sm) {
+                TextField("新待办", text: $title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .focused($titleFocused)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if canSubmit { submit(resolved, today: today) }
+                    }
+                    .accessibilityLabel("待办标题")
+
+                Button {
+                    requestDismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("待办标题")
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭快速添加")
+            }
 
             TextField("备注（可选）", text: $note, axis: .vertical)
                 .font(.subheadline)
@@ -582,7 +635,12 @@ struct QuickAddSheet: View {
                         .accessibilityLabel("打开详细编辑器")
 
                         Button {
-                            switchToEventEdit(kind: .NORMAL, anchorDate: activeAnchorDate)
+                            switchToEventEdit(
+                                kind: .NORMAL,
+                                resolved: resolved,
+                                anchorDate: activeAnchorDate,
+                                nowTime: nowTime
+                            )
                         } label: {
                             Label("新建日程", systemImage: "calendar.badge.plus")
                                 .lineLimit(1)
@@ -594,7 +652,12 @@ struct QuickAddSheet: View {
                         .accessibilityLabel("切换到新建日程")
 
                         Button {
-                            switchToEventEdit(kind: .EXAM, anchorDate: activeAnchorDate)
+                            switchToEventEdit(
+                                kind: .EXAM,
+                                resolved: resolved,
+                                anchorDate: activeAnchorDate,
+                                nowTime: nowTime
+                            )
                         } label: {
                             Label("手动添加考试", systemImage: "graduationcap")
                                 .lineLimit(1)
@@ -668,6 +731,9 @@ struct QuickAddSheet: View {
                     ensureDateSeed(defaults: defaults)
                     clearedDefaultDate = false
                     hasDate = true
+                    if seededDueDate == nil {
+                        hasManualDateOverride = true
+                    }
                     showCustomDatePicker = true
                     titleFocused = false
                     selectedDetent?.wrappedValue = .large
@@ -683,6 +749,7 @@ struct QuickAddSheet: View {
                         let hadParsedDate = !hasDate && parsed.due != nil
                         hasDate = false
                         hasTime = false
+                        hasManualDateOverride = false
                         blockStart = nil
                         blockMinutes = nil
                         clearedDefaultDate = true
@@ -741,6 +808,7 @@ struct QuickAddSheet: View {
             hasTime = false
             clearedDefaultDate = false
             hasDate = true
+            hasManualDateOverride = true
             showCustomDatePicker = false
             selectedDetent?.wrappedValue = .height(210)
         }
@@ -950,6 +1018,7 @@ struct QuickAddSheet: View {
                     withAnimation(.snappy) {
                         dueTime = Self.defaultTime()
                         hasTime = true
+                        hasManualDateOverride = true
                     }
                 } label: {
                     HStack {
@@ -1007,6 +1076,7 @@ struct QuickAddSheet: View {
             blockStart: resolved.blockStart,
             blockMinutes: resolved.blockMinutes
         )
+        bypassDismissGuard = true
         titleFocused = false
         if let onOpenDetail {
             onOpenDetail(draft)
@@ -1014,13 +1084,7 @@ struct QuickAddSheet: View {
             dismiss()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
-                router.present(
-                    .todoEdit(
-                        initialTitle: draft.title.isEmpty ? nil : draft.title,
-                        initialDate: draft.due?.date,
-                        courseId: draft.courseId
-                    )
-                )
+                router.present(.todoEdit(draft: draft))
             }
         }
     }
@@ -1090,6 +1154,9 @@ struct QuickAddSheet: View {
         guard !didInit else { return }
         didInit = true
         listId = defaults.listId
+        seededDueDate = defaults.blockStart?.date ?? defaults.dueDate
+        seededBlockStart = defaults.blockStart
+        hasManualDateOverride = false
         if let bs = defaults.blockStart, let bm = defaults.blockMinutes, bm > 0 {
             blockStart = bs
             blockMinutes = bm
@@ -1129,8 +1196,19 @@ struct QuickAddSheet: View {
         if lines.count > 1 { batchLines = lines }
     }
 
+    private func requestDismiss() {
+        if hasDraft {
+            titleFocused = false
+            showDiscardConfirm = true
+        } else {
+            titleFocused = false
+            dismiss()
+        }
+    }
+
     private func handOffToBatch() {
         let lines = batchLines
+        bypassDismissGuard = true
         titleFocused = false
         dismiss()
         Task { @MainActor in
@@ -1139,12 +1217,42 @@ struct QuickAddSheet: View {
         }
     }
 
-    private func switchToEventEdit(kind: EventKind, anchorDate: LocalDate?) {
+    private func switchToEventEdit(
+        kind: EventKind,
+        resolved: Resolved,
+        anchorDate: LocalDate?,
+        nowTime: LocalTime
+    ) {
+        let draft = QuickAddEventHandoffMapper.makeEventDraft(
+            title: resolved.title.isEmpty ? trimmedTitle : resolved.title,
+            note: note,
+            kind: kind,
+            due: resolved.due,
+            dueHasTime: resolved.dueHasTime,
+            startDate: resolved.startDate,
+            blockStart: resolved.blockStart,
+            blockMinutes: resolved.blockMinutes,
+            anchorDate: anchorDate,
+            remindMinutesList: resolved.remindList,
+            recurrence: resolved.repeatRule,
+            nowTime: nowTime
+        )
+        bypassDismissGuard = true
         titleFocused = false
-        dismiss()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
-            router.present(.eventEdit(initialDate: anchorDate, initialKind: kind))
+        if let onSwitchToEventEdit {
+            onSwitchToEventEdit(draft)
+        } else {
+            dismiss()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                router.present(
+                    .eventEdit(
+                        initialDate: draft.start?.date ?? anchorDate,
+                        initialKind: kind,
+                        draft: draft
+                    )
+                )
+            }
         }
     }
 
@@ -1229,6 +1337,7 @@ struct QuickAddSheet: View {
             let ok = await actions.commit(cs, label: "已添加「\(title)」\(toastSuffix)")
             isSubmitting = false
             if ok {
+                bypassDismissGuard = true
                 titleFocused = false
                 dismiss()
             }

@@ -1028,14 +1028,7 @@ public struct ReminderSettingsView: View {
 // MARK: - 3. DataManagementView
 
 public struct DataManagementView: View {
-    private struct BackupFileItem: Identifiable, Hashable {
-        let url: URL
-        let name: String
-        let sizeBytes: Int64
-        let modifiedAt: Date
-
-        var id: String { url.path }
-    }
+    private typealias BackupFileItem = BackupFileMetadata
 
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
@@ -1052,6 +1045,7 @@ public struct DataManagementView: View {
     @State private var exportXLSXError: String?
     @State private var exportRetryToken: Int = 0
     @State private var isPreparingExports: Bool = false
+    @State private var isCreatingBackup: Bool = false
     @State private var showResetPrefsConfirm: Bool = false
     @State private var pendingDeleteBackup: BackupFileItem?
 
@@ -1109,14 +1103,19 @@ public struct DataManagementView: View {
                 Button("删除「\(file.name)」", role: .destructive) {
                     GokeHaptics.destructiveConfirm()
                     pendingDeleteBackup = nil
-                    do {
-                        try DataExportFileService.deleteBackupFile(at: file.url)
-                        reloadBackupFiles()
-                        actions.showToast(message: "已删除本地备份")
-                    } catch {
-                        container.recordError(source: "DataManagement.DeleteBackup", error: error)
-                        reloadBackupFiles()
-                        actions.showToast(message: "删除本地备份失败：\(error.localizedDescription)")
+                    let fileURL = file.url
+                    Task {
+                        do {
+                            try await Task.detached(priority: .userInitiated) {
+                                try DataExportFileService.deleteBackupFile(at: fileURL)
+                            }.value
+                            await reloadBackupFiles()
+                            actions.showToast(message: "已删除本地备份")
+                        } catch {
+                            container.recordError(source: "DataManagement.DeleteBackup", error: error)
+                            await reloadBackupFiles()
+                            actions.showToast(message: "删除本地备份失败：\(error.localizedDescription)")
+                        }
                     }
                 }
             }
@@ -1127,7 +1126,7 @@ public struct DataManagementView: View {
             Text("删除后将无法通过该本地备份恢复数据。")
         }
         .task(id: "\(container.snapshotRevision)-\(exportRetryToken)") {
-            reloadBackupFiles()
+            await reloadBackupFiles()
             await prepareExportFiles()
         }
     }
@@ -1298,11 +1297,12 @@ public struct DataManagementView: View {
             }
 
             Button {
-                createLocalBackupNow()
+                Task { await createLocalBackupNow() }
             } label: {
                 Label("立即备份", systemImage: "plus.circle")
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isCreatingBackup ? .secondary : .primary)
             }
+            .disabled(isCreatingBackup)
         }
     }
 
@@ -1421,47 +1421,39 @@ public struct DataManagementView: View {
         }
     }
 
-    private func createLocalBackupNow() {
+    private func createLocalBackupNow() async {
+        guard !isCreatingBackup else { return }
+        isCreatingBackup = true
+        defer { isCreatingBackup = false }
+
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let stamp = SettingsUIHelpers.formatBackupStamp()
-        let url = container.appGroup.backupsDirectoryURL
-            .appendingPathComponent("goke-backup-\(stamp).json", isDirectory: false)
-        let bundle = ExportBundle(exportedAt: nowMillis, snapshot: container.snapshot)
+        let appGroup = container.appGroup
+        let snapshot = container.snapshot
         do {
-            let text = try BackupCodec.encode(bundle, pretty: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
-            reloadBackupFiles()
+            let url = try await Task.detached(priority: .userInitiated) {
+                try DataExportFileService.createLocalBackup(
+                    snapshot: snapshot,
+                    nowMillis: nowMillis,
+                    stamp: stamp,
+                    directory: appGroup.backupsDirectoryURL
+                )
+            }.value
+            await reloadBackupFiles()
             actions.showToast(message: "已保存本地备份：\(url.lastPathComponent)")
         } catch {
             actions.showToast(message: "创建备份失败：\(error.localizedDescription)")
         }
     }
 
-    private func reloadBackupFiles() {
-        let dir = container.appGroup.backupsDirectoryURL
-        guard
-            let urls = try? FileManager.default.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
-                options: [.skipsHiddenFiles]
-            )
-        else {
-            backupFiles = []
-            return
-        }
-        backupFiles =
-            urls
-            .filter { $0.pathExtension.lowercased() == "json" }
-            .map { url in
-                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                return BackupFileItem(
-                    url: url,
-                    name: url.lastPathComponent,
-                    sizeBytes: Int64(vals?.fileSize ?? 0),
-                    modifiedAt: vals?.contentModificationDate ?? .distantPast
-                )
-            }
-            .sorted { $0.modifiedAt > $1.modifiedAt }
+    private func reloadBackupFiles() async {
+        guard !Task.isCancelled else { return }
+        let appGroup = container.appGroup
+        let items = await Task.detached(priority: .userInitiated) {
+            DataExportFileService.listBackupFiles(in: appGroup.backupsDirectoryURL)
+        }.value
+        guard !Task.isCancelled else { return }
+        backupFiles = items
     }
 }
 

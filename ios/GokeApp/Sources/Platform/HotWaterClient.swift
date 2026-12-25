@@ -23,6 +23,8 @@ public final class HotWaterStore: Sendable {
     private static let keyValveOpenedAt = "app.goke.ios.hotwater.valveOpenedAt.v1"
     private static let keyLastActionAt = "app.goke.ios.hotwater.lastActionAt.v1"
     private static let keyShowerRecords = "app.goke.ios.hotwater.showerRecords.v1"
+    private static let keyConsecutiveFailures = "app.goke.ios.hotwater.consecutiveFailures.v1"
+    private static let keyFailureRetryAfterMillis = "app.goke.ios.hotwater.failureRetryAfterMillis.v1"
     public static let staleValveOpenTimeoutMs: Int64 = 2 * 60 * 60 * 1000
     private static let maxShowerRecords = 100
     private static let coderLock = NSLock()
@@ -105,6 +107,26 @@ public final class HotWaterStore: Sendable {
 
     public func readLastCheckAt() -> Int64 {
         (appGroup.userDefaults.object(forKey: Self.keyLastCheckAt) as? NSNumber)?.int64Value ?? 0
+    }
+
+    public func readConsecutiveFailures() -> Int {
+        max(0, appGroup.userDefaults.integer(forKey: Self.keyConsecutiveFailures))
+    }
+
+    public func readFailureRetryAfterMillis() -> Int64 {
+        (appGroup.userDefaults.object(forKey: Self.keyFailureRetryAfterMillis) as? NSNumber)?.int64Value ?? 0
+    }
+
+    public func writeFailureBackoff(consecutiveFailures: Int, retryAfterMillis: Int64) {
+        let ud = appGroup.userDefaults
+        ud.set(max(0, consecutiveFailures), forKey: Self.keyConsecutiveFailures)
+        ud.set(max(0, retryAfterMillis), forKey: Self.keyFailureRetryAfterMillis)
+    }
+
+    public func clearFailureBackoff() {
+        let ud = appGroup.userDefaults
+        ud.removeObject(forKey: Self.keyConsecutiveFailures)
+        ud.removeObject(forKey: Self.keyFailureRetryAfterMillis)
     }
 
     public func writeArrearsSnapshot(
@@ -230,6 +252,8 @@ public final class HotWaterStore: Sendable {
             Self.keyValveOpenedAt,
             Self.keyLastActionAt,
             Self.keyShowerRecords,
+            Self.keyConsecutiveFailures,
+            Self.keyFailureRetryAfterMillis,
         ] {
             ud.removeObject(forKey: key)
         }
@@ -478,6 +502,7 @@ public final class HotWaterClient {
         state.errorCode = .none
         state.errorDetail = ""
         hydrated = true
+        store.clearFailureBackoff()
         store.syncWidgetSnapshot(from: state)
 
         return await refreshStatusAndCheckArrears(probeBle: false, repository: repository)
@@ -500,7 +525,7 @@ public final class HotWaterClient {
         nextCfg.arrearsThresholdYuan = clamped
         store.writeConfig(nextCfg)
         state.config = nextCfg
-        HotWaterArrearsScheduler.scheduleNextRefresh(enabled: state.isBound && enabled)
+        HotWaterArrearsScheduler.scheduleNextRefresh(enabled: state.isBound && enabled, store: store)
     }
 
     public func updateShowerNotifyEnabled(_ enabled: Bool) {
@@ -539,12 +564,18 @@ public final class HotWaterClient {
         case .ok(let data):
             statusData = data
         case .err(let code, let detail):
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            recordFailureBackoffIfNeeded(for: code, nowMillis: nowMs)
             state.busy = false
             state.errorCode = code
             state.errorDetail = detail
             store.syncWidgetSnapshot(from: state)
             return HotWaterOpResult(ok: false, phase: state.phase, errorCode: code, detail: detail)
         }
+
+        let hadBackoff =
+            store.readConsecutiveFailures() > 0 || store.readFailureRetryAfterMillis() > 0
+        store.clearFailureBackoff()
 
         let snChanged = !statusData.machineSn.isEmpty && statusData.machineSn != state.config.machineSn
         var cfg = state.config
@@ -616,6 +647,10 @@ public final class HotWaterClient {
             )
         }
 
+        if hadBackoff, cfg.arrearsTodoEnabled {
+            HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: store)
+        }
+
         store.syncWidgetSnapshot(from: state)
         return HotWaterOpResult(ok: true, phase: state.phase)
     }
@@ -680,6 +715,7 @@ public final class HotWaterClient {
                 return err
             case .ok(let statusData):
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                store.clearFailureBackoff()
                 store.writeArrearsSnapshot(
                     isArrearage: statusData.isArrearage,
                     arrearsYuan: 0.0,
@@ -782,6 +818,32 @@ public final class HotWaterClient {
     }
 
     // MARK: - Helpers
+
+    private func recordFailureBackoffIfNeeded(for code: HotWaterErrorCode, nowMillis: Int64) {
+        guard code != .busy else { return }
+        let isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        if HotWaterArrearsBackoff.isRetryableFailure(code) {
+            let nextFailures = store.readConsecutiveFailures() + 1
+            let retryAfterMs = HotWaterArrearsBackoff.nextFailureRetryAtMillis(
+                nowMillis: nowMillis,
+                consecutiveFailures: nextFailures,
+                isLowPowerMode: isLowPowerMode
+            )
+            store.writeFailureBackoff(
+                consecutiveFailures: nextFailures,
+                retryAfterMillis: retryAfterMs
+            )
+        } else {
+            let retryAfterMs = HotWaterArrearsBackoff.nextNonRetryableRetryAtMillis(
+                nowMillis: nowMillis,
+                isLowPowerMode: isLowPowerMode
+            )
+            store.writeFailureBackoff(
+                consecutiveFailures: 0,
+                retryAfterMillis: retryAfterMs
+            )
+        }
+    }
 
     private func postShowerSummaryNotification(_ summary: HotWaterShowerRecord) async {
         #if canImport(UserNotifications)

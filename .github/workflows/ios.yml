@@ -94,8 +94,12 @@ jobs:
             fi
           elif [ "$EVENT_NAME" = "push" ]; then
             BASE_SHA=""
+            CANDIDATE_SHAS=""
+            FALLBACK_REASON=""
             API_URL="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/workflows/ios.yml/runs"
-            if [ -n "${GH_TOKEN:-}" ] && RESPONSE=$(curl -fsSL --connect-timeout 10 --max-time 20 --get \
+            if [ -z "${GH_TOKEN:-}" ]; then
+              FALLBACK_REASON="GH_TOKEN is unavailable"
+            elif ! RESPONSE=$(curl -fsSL --connect-timeout 10 --max-time 20 --get \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
@@ -104,27 +108,45 @@ jobs:
               --data-urlencode "status=completed" \
               --data-urlencode "per_page=100" \
               "$API_URL" 2>/dev/null); then
-              BASE_SHA=$(printf '%s' "$RESPONSE" | jq -r \
-                --arg run_id "${GITHUB_RUN_ID:-}" \
-                --arg head_sha "${GITHUB_SHA:-}" \
-                '.workflow_runs
-                 | map(select(
-                     (.id | tostring) != $run_id
-                     and (.conclusion == "success" or .conclusion == "failure")
-                     and (.head_sha != null)
-                     and (.head_sha != "")
-                     and (.head_sha != $head_sha)
-                   ))
-                 | .[0].head_sha // empty' 2>/dev/null || true)
+              FALLBACK_REASON="failed to query GitHub Actions workflow runs API"
+            elif ! CANDIDATE_SHAS=$(printf '%s' "$RESPONSE" | jq -r \
+              --arg run_id "${GITHUB_RUN_ID:-}" \
+              --arg head_sha "${GITHUB_SHA:-}" \
+              '(if (.workflow_runs | type) == "array" then .workflow_runs else error("missing workflow_runs") end)
+               | map(select(
+                   (.id | tostring) != $run_id
+                   and (.conclusion == "success")
+                   and (.head_sha != null)
+                   and (.head_sha != "")
+                   and (.head_sha != $head_sha)
+                 ) | .head_sha)
+               | .[]' 2>/dev/null); then
+              FALLBACK_REASON="failed to parse GitHub Actions workflow runs API response"
+            else
+              while IFS= read -r CANDIDATE_SHA; do
+                [ -z "$CANDIDATE_SHA" ] && continue
+                if ! git cat-file -e "${CANDIDATE_SHA}^{commit}" 2>/dev/null; then
+                  continue
+                fi
+                if ! git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD 2>/dev/null; then
+                  continue
+                fi
+                if [ -n "$(git tag --points-at "$CANDIDATE_SHA" 'ios-v*' 2>/dev/null || true)" ]; then
+                  continue
+                fi
+                BASE_SHA="$CANDIDATE_SHA"
+                break
+              done <<< "$CANDIDATE_SHAS"
+              if [ -z "$BASE_SHA" ]; then
+                FALLBACK_REASON="no qualifying verified green non-release ancestor commit found in recent push runs"
+              fi
             fi
 
-            if [ -n "$BASE_SHA" ] \
-              && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null \
-              && git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null; then
-              echo "Resolved push diff base from last completed push run: $BASE_SHA"
+            if [ -n "$BASE_SHA" ]; then
+              echo "Resolved push diff base from last verified green push run: $BASE_SHA"
               CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$BASE_SHA" HEAD)
             else
-              echo "Prior completed push base commit unavailable for ${GITHUB_REF_NAME}; enabling all iOS CI scopes."
+              echo "Verified green push base commit unavailable for ${GITHUB_REF_NAME} (${FALLBACK_REASON}); enabling all iOS CI scopes."
               echo "ios=true" >> "$GITHUB_OUTPUT"
               echo "repo_checks=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -146,7 +168,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
                 REPO_CHECKS=true
                 ;;
             esac
@@ -249,7 +271,10 @@ jobs:
         run: python3 scripts/sync_ios_version.py --check
 
       - name: Validate altstore.json
-        run: python3 -m json.tool altstore.json >/dev/null
+        run: python3 scripts/validate_altstore.py altstore.json
+
+      - name: Run Python script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Check Python script syntax
         run: python3 -m py_compile scripts/*.py
@@ -259,12 +284,12 @@ jobs:
     if: needs.gate.outputs.ios == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # ADAPTERS_SSH_KEY 存放在 release 环境
-    environment: release
+    # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
@@ -294,6 +319,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
@@ -329,8 +355,7 @@ jobs:
     if: needs.gate.outputs.ios == 'true'
     runs-on: macos-26
     timeout-minutes: 25
-    # ADAPTERS_SSH_KEY 存放在 release 环境
-    environment: release
+    # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -339,6 +364,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check private adapters secret
         id: adapters_secret
@@ -360,6 +386,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Restore git mtime for incremental DerivedData cache
         run: |

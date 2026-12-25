@@ -258,30 +258,47 @@ actor BackgroundRefreshOrchestrator {
     }
 
     /// Schedules the daily charging/idle `BGProcessingTask` (`app.goke.ios.maintenance`)
-    /// if more than 20 hours have elapsed since the last run (or when `force == true`).
+    /// when auto-backup or EventKit course sync is active and at least 20 hours have elapsed
+    /// since the last run (or when `force == true`). Cancels pending requests when neither is active.
     func scheduleMaintenanceIfNeeded(
+        settings: AppSettings? = nil,
         now: Date = Date(),
         timeZone: TimeZone = .current,
         force: Bool = false
     ) async {
-        let lastMillis = appGroup.userDefaults.object(forKey: Self.lastMaintenanceAtMillisKey) as? Int64 ?? 0
-        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
-        let elapsedSeconds = TimeInterval(max(0, nowMillis - lastMillis)) / 1000.0
-        if !force, lastMillis > 0, elapsedSeconds < Self.maintenanceMinIntervalSeconds {
+        let resolvedSettings = settings ?? appGroup.readAppSettings(fallback: .default)
+        let capabilities = await resolveMaintenanceCapabilities(settings: resolvedSettings)
+
+        guard capabilities.hasAnyActive else {
+            #if canImport(BackgroundTasks) && os(iOS)
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.maintenanceTaskIdentifier)
+            #endif
+            lastSubmitDenied = false
             return
         }
 
         #if canImport(BackgroundTasks) && os(iOS)
-            let localNow = LocalDateTime.fromDate(now, in: timeZone)
-            let tomorrowThreeAM = localNow.date
-                .addingDays(1)
-                .atTime(LocalTime(hour: 3, minute: 0))
-                .toDate(in: timeZone)
+            let lastMillis = appGroup.userDefaults.object(forKey: Self.lastMaintenanceAtMillisKey) as? Int64 ?? 0
+            let lastMaintenanceAt: Date? =
+                lastMillis > 0 ? Date(timeIntervalSince1970: TimeInterval(lastMillis) / 1000.0) : nil
+
+            guard
+                let earliestBeginDate = BackgroundRefreshPlanner.nextMaintenanceDate(
+                    now: now,
+                    lastMaintenanceAt: lastMaintenanceAt,
+                    capabilities: capabilities,
+                    timeZone: timeZone,
+                    minIntervalSeconds: Self.maintenanceMinIntervalSeconds,
+                    force: force
+                )
+            else {
+                return
+            }
 
             let request = BGProcessingTaskRequest(identifier: Self.maintenanceTaskIdentifier)
             request.requiresExternalPower = true
             request.requiresNetworkConnectivity = false
-            request.earliestBeginDate = tomorrowThreeAM
+            request.earliestBeginDate = earliestBeginDate
             do {
                 try BGTaskScheduler.shared.submit(request)
                 lastSubmitDenied = false
@@ -402,16 +419,24 @@ actor BackgroundRefreshOrchestrator {
 
     /// Executes heavy maintenance while charging/idle: daily auto-backup, launch cache flush,
     /// and optional EventKit course calendar reconciliation.
+    /// Exits early and cancels pending requests before loading SQLite when no capability is active.
     func handleMaintenance() async -> Bool {
         do {
             if Task.isCancelled { return false }
 
-            let loaded = try await repository.load()
-            let live = loaded.live()
             let settings = appGroup.readAppSettings(fallback: .default)
+            let capabilities = await resolveMaintenanceCapabilities(settings: settings)
+            guard capabilities.hasAnyActive else {
+                await scheduleMaintenanceIfNeeded(settings: settings)
+                return true
+            }
 
             if Task.isCancelled { return false }
-            if settings.autoBackup {
+            let loaded = try await repository.load()
+            let live = loaded.live()
+
+            if Task.isCancelled { return false }
+            if capabilities.autoBackupEnabled {
                 Self.writeDailyAutoBackupIfNeeded(
                     snapshot: loaded,
                     keepCount: settings.backupKeep,
@@ -423,10 +448,12 @@ actor BackgroundRefreshOrchestrator {
             await repository.flushLaunchCacheNow()
 
             if Task.isCancelled { return false }
-            await reconcileEventKitCoursesIfEnabled(snapshot: loaded, live: live)
+            if capabilities.eventKitCourseSyncEnabled {
+                await exportEventKitCourses(snapshot: loaded, live: live)
+            }
 
             recordLastMaintenance()
-            await scheduleMaintenanceIfNeeded(force: true)
+            await scheduleMaintenanceIfNeeded(settings: settings, force: true)
             return true
         } catch {
             await errorLog.record(
@@ -467,21 +494,34 @@ actor BackgroundRefreshOrchestrator {
             }
             let completion = AtomicBGTaskCompletion(task: refreshTask)
             let repo = self.repository
+            let group = self.appGroup
             let work = Task { @MainActor () -> Bool in
-                if Task.isCancelled { return false }
                 let client = HotWaterClient.shared
+                if Task.isCancelled {
+                    if client.store.readConfig().arrearsTodoEnabled {
+                        HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: client.store)
+                    }
+                    return false
+                }
                 await client.ensureHydrated()
                 let snap = client.state
                 guard snap.isBound, snap.config.arrearsTodoEnabled else {
-                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false, store: client.store)
                     return true
                 }
-                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
-                if Task.isCancelled { return false }
+                if Task.isCancelled {
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: client.store)
+                    return false
+                }
                 let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
+                let latest = client.state
+                HotWaterArrearsScheduler.scheduleNextRefresh(
+                    enabled: latest.isBound && latest.config.arrearsTodoEnabled,
+                    store: client.store
+                )
                 if res.ok {
                     _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
-                        HotWaterWidgetSnapshot(from: client.state),
+                        HotWaterWidgetSnapshot(from: latest),
                         source: .background
                     )
                 }
@@ -489,6 +529,10 @@ actor BackgroundRefreshOrchestrator {
             }
             refreshTask.expirationHandler = {
                 work.cancel()
+                let store = HotWaterStore(appGroup: group)
+                if store.readConfig().arrearsTodoEnabled {
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: store)
+                }
                 completion.complete(success: false)
             }
             Task {
@@ -534,7 +578,7 @@ actor BackgroundRefreshOrchestrator {
             needsGradeCheck = await gradeCheckScheduler.hasEligiblePendingExams(
                 snapshot: snapshot,
                 settings: settings,
-                jxfwClient: jxfwClientProvider(),
+                jxfwClient: resolvedJxfwClient(),
                 now: now,
                 timeZone: timeZone
             )
@@ -570,7 +614,17 @@ actor BackgroundRefreshOrchestrator {
         appGroup.userDefaults.set(Int64(now.timeIntervalSince1970 * 1000), forKey: Self.lastMaintenanceAtMillisKey)
     }
 
-    private func reconcileEventKitCoursesIfEnabled(snapshot: AppSnapshot, live: AppSnapshot) async {
+    private func resolveMaintenanceCapabilities(
+        settings: AppSettings
+    ) async -> BackgroundMaintenanceCapabilities {
+        let eventKitCourseSyncEnabled = await isEventKitCourseSyncActive()
+        return BackgroundMaintenanceCapabilities(
+            autoBackupEnabled: settings.autoBackup,
+            eventKitCourseSyncEnabled: eventKitCourseSyncEnabled
+        )
+    }
+
+    private func isEventKitCourseSyncActive() async -> Bool {
         let defaults = appGroup.userDefaults
         let syncEnabled: Bool =
             if defaults.object(forKey: Self.calendarSyncEnabledKey) != nil {
@@ -579,24 +633,22 @@ actor BackgroundRefreshOrchestrator {
                 !(defaults.stringArray(forKey: Self.calendarSourceIdsKey) ?? []).isEmpty
                     || defaults.string(forKey: Self.calendarTargetIdKey) != nil
             }
-        guard syncEnabled else { return }
+        guard syncEnabled else { return false }
 
         let auth = await eventKitBridge.authorizationStatus()
-        guard auth == .fullAccess else { return }
+        guard auth == .fullAccess else { return false }
 
-        let exportCoursesEnabled = defaults.bool(forKey: Self.calendarExportCoursesKey)
-        let shouldSync: Bool
-        if exportCoursesEnabled {
-            shouldSync = true
-        } else {
-            let links = await eventKitBridge.loadLinks()
-            shouldSync = links.contains { key, link in
-                link.kind == .course || key.hasPrefix("course:")
-            }
+        if defaults.bool(forKey: Self.calendarExportCoursesKey) {
+            return true
         }
-        guard shouldSync else { return }
+        let links = await eventKitBridge.loadLinks()
+        return links.contains { key, link in
+            link.kind == .course || key.hasPrefix("course:")
+        }
+    }
 
-        let targetId = defaults.string(forKey: Self.calendarTargetIdKey)
+    private func exportEventKitCourses(snapshot: AppSnapshot, live: AppSnapshot) async {
+        let targetId = appGroup.userDefaults.string(forKey: Self.calendarTargetIdKey)
         _ = try? await eventKitBridge.exportCourses(
             snapshot: snapshot,
             semester: live.currentSemester,
