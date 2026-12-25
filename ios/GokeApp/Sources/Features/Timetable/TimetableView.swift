@@ -516,7 +516,7 @@ struct TimetableView: View {
                 .gokeSheet(detents: Set([.medium, .large]))
 
             case .export:
-                TimetableExportSheet(initialWeek: selectedWeek)
+                TimetableExportSheet(initialWeek: selectedWeek, semesterId: viewedSemester?.id)
                     .gokeSheet(detents: Set([.large]))
 
             case .importShift:

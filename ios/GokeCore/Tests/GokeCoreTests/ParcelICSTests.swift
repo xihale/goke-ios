@@ -263,4 +263,122 @@ struct ParcelICSTests {
             #expect(p.date >= today.addingDays(1))
         }
     }
+
+    @Test("Exporters serialize explicit non-primary semester and exclude deleted courses and exceptions")
+    func nonPrimarySemesterExport() throws {
+        let primarySem = Semester(
+            id: "sem-primary",
+            name: "2026秋主课表",
+            week1Monday: LocalDate(year: 2026, month: 8, day: 31),
+            totalWeeks: 18,
+            isCurrent: true,
+            isReference: false
+        )
+        let refSem = Semester(
+            id: "sem-ref",
+            name: "同学参考课表",
+            week1Monday: LocalDate(year: 2026, month: 9, day: 7),
+            totalWeeks: 12,
+            isCurrent: false,
+            isReference: true
+        )
+        let primaryCourse = Course(
+            id: "c-primary",
+            semesterId: primarySem.id,
+            name: "主学期高等数学",
+            teacher: "主老师",
+            room: "主楼101",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1, 2]
+        )
+        let refCourse = Course(
+            id: "c-ref",
+            semesterId: refSem.id,
+            name: "参考课表计算机网络",
+            teacher: "参考老师",
+            room: "实验楼305",
+            dayOfWeek: 3,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [1, 2]
+        )
+        let deletedRefCourse = Course(
+            id: "c-ref-del",
+            semesterId: refSem.id,
+            name: "已删除参考课",
+            teacher: "删老师",
+            room: "删楼404",
+            dayOfWeek: 4,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            deletedAt: 999
+        )
+        let activeRefEx = CourseException(
+            id: "ex-ref-active",
+            courseId: refCourse.id,
+            week: 2,
+            type: .RESCHEDULE,
+            newRoom: "新教室502"
+        )
+        let deletedRefEx = CourseException(
+            id: "ex-ref-del",
+            courseId: refCourse.id,
+            week: 1,
+            type: .CANCEL,
+            deletedAt: 999
+        )
+        let snap = AppSnapshot(
+            semesters: [primarySem, refSem],
+            courses: [primaryCourse, refCourse, deletedRefCourse],
+            exceptions: [activeRefEx, deletedRefEx]
+        )
+
+        // 1. XLSX
+        let xlsx = try TimetableXlsxExporter.write(snapshot: snap, includeTeacher: true, semesterId: refSem.id)
+        let xlsxText = String(decoding: xlsx, as: UTF8.self)
+        #expect(xlsxText.contains("参考课表计算机网络"))
+        #expect(xlsxText.contains("新教室502"))
+        #expect(!xlsxText.contains("主学期高等数学"))
+        #expect(!xlsxText.contains("已删除参考课"))
+
+        // 2. ICS
+        let ics = try #require(
+            ICSCodec.writeTimetable(
+                snapshot: snap,
+                semesterId: refSem.id,
+                zone: ICSCodec.shanghaiTimeZone,
+                nowMillis: 1_700_000_000_000
+            )
+        )
+        #expect(ics.contains("X-GOKE-SEMESTER:同学参考课表"))
+        #expect(ics.contains("X-GOKE-TOTAL-WEEKS:12"))
+        #expect(ics.contains("参考课表计算机网络"))
+        #expect(!ics.contains("主学期高等数学"))
+        #expect(!ics.contains("已删除参考课"))
+
+        // 3. SharedTimetable (JSON / Quick Share)
+        let payload = try SharedTimetable.fromSnapshot(
+            snap,
+            displayName: "同学分享",
+            updatedAt: 1_700_000_000_000,
+            semesterId: refSem.id
+        )
+        #expect(payload.schema == SharedTimetablePayload.schemaV1)
+        #expect(payload.semester.name == "同学参考课表")
+        #expect(payload.semester.totalWeeks == 12)
+        #expect(payload.courses.map(\.name) == ["参考课表计算机网络"])
+        #expect(payload.exceptions.count == 1)
+        #expect(payload.exceptions[0].newRoom == "新教室502")
+
+        // Omitting semesterId falls back to currentSemester
+        let defaultPayload = try SharedTimetable.fromSnapshot(snap, displayName: "默认", updatedAt: 1_700_000_000_000)
+        #expect(defaultPayload.semester.name == "2026秋主课表")
+        #expect(defaultPayload.courses.map(\.name) == ["主学期高等数学"])
+
+        // Explicit missing semesterId returns nil instead of silently exporting currentSemester
+        #expect(ICSCodec.writeTimetable(snapshot: snap, semesterId: "missing-id") == nil)
+    }
 }

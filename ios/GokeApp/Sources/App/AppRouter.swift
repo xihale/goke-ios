@@ -99,7 +99,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
     case shareImport(initialInput: String? = nil)
-    case timetableExport
+    case timetableExport(semesterId: String? = nil)
 
     var id: String {
         switch self {
@@ -121,8 +121,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "importFile:\(url.absoluteString)"
         case .shareImport(let initialInput):
             "shareImport:\(initialInput ?? "")"
-        case .timetableExport:
-            "timetableExport"
+        case .timetableExport(let semesterId):
+            "timetableExport:\(semesterId ?? "")"
         }
     }
 }
