@@ -54,6 +54,7 @@ private struct TodoSnapshotIndices {
     let coursesById: [String: Course]
     let subtasksByParent: [String: [GokeTask]]
     let subtaskProgressByParent: [String: (done: Int, total: Int)]
+    let workspaceTags: [String]
 }
 
 private struct TodoDerivedViewData {
@@ -73,6 +74,7 @@ private final class TodoDerivedCacheBox {
         let snapshotRevision: UInt64
         let focus: GokeFocusFilterConfiguration
         let selectedFilter: TodoFilter
+        let selectedTag: String?
         let selectedPriority: Int?
         let searchQuery: String
         let showCompleted: Bool
@@ -90,6 +92,7 @@ private final class TodoDerivedCacheBox {
         live: AppSnapshot,
         focus: GokeFocusFilterConfiguration,
         selectedFilter: TodoFilter,
+        selectedTag: String?,
         selectedPriority: Int?,
         searchQuery: String,
         showCompleted: Bool,
@@ -100,6 +103,7 @@ private final class TodoDerivedCacheBox {
             snapshotRevision: snapshotRevision,
             focus: focus,
             selectedFilter: selectedFilter,
+            selectedTag: selectedTag,
             selectedPriority: selectedPriority,
             searchQuery: searchQuery,
             showCompleted: showCompleted,
@@ -133,12 +137,14 @@ private final class TodoDerivedCacheBox {
                     subtaskProgressByParent[key] = (done: doneCount, total: subs.count)
                 }
             }
+            let workspaceTags = TodoSearch.workspaceTags(from: live.tasks)
             indices = TodoSnapshotIndices(
                 sortedLists: sortedLists,
                 listsById: listsById,
                 coursesById: coursesById,
                 subtasksByParent: subtasksByParent,
-                subtaskProgressByParent: subtaskProgressByParent
+                subtaskProgressByParent: subtaskProgressByParent,
+                workspaceTags: workspaceTags
             )
             cachedIndicesRevision = snapshotRevision
             cachedIndices = indices
@@ -147,6 +153,7 @@ private final class TodoDerivedCacheBox {
         let filteredTasks = Self.filteredBaseTasks(
             from: live,
             focus: focus,
+            selectedTag: selectedTag,
             selectedPriority: selectedPriority,
             searchText: searchQuery,
             listsById: indices.listsById,
@@ -257,6 +264,7 @@ private final class TodoDerivedCacheBox {
     private static func filteredBaseTasks(
         from live: AppSnapshot,
         focus: GokeFocusFilterConfiguration,
+        selectedTag: String?,
         selectedPriority: Int?,
         searchText: String,
         listsById: [String: TaskList],
@@ -268,6 +276,9 @@ private final class TodoDerivedCacheBox {
         }
         if let tag = focus.focusTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
             result = result.filter { $0.tags.contains(tag) }
+        }
+        if let tag = selectedTag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+            result = result.filter { $0.parentId != nil || TodoSearch.matchesTag(task: $0, tag: tag) }
         }
         if let p = selectedPriority {
             result = result.filter { $0.parentId != nil || $0.priority == p }
@@ -343,6 +354,7 @@ struct TodoView: View {
     @State private var clockTick: Int = 0
 
     @State private var selectedFilter: TodoFilter = .timeline
+    @State private var selectedTag: String?
     @State private var selectedPriority: Int?
     @State private var sortMode: TodoSortMode = .standard
     @State private var showCompleted: Bool = true
@@ -377,6 +389,7 @@ struct TodoView: View {
 
     private var hasNonSearchFilter: Bool {
         selectedFilter != .timeline
+            || selectedTag != nil
             || selectedPriority != nil
             || (supportsShowCompletedToggle && !showCompleted)
     }
@@ -409,6 +422,7 @@ struct TodoView: View {
             live: live,
             focus: focus,
             selectedFilter: selectedFilter,
+            selectedTag: selectedTag,
             selectedPriority: selectedPriority,
             searchQuery: searchText,
             showCompleted: showCompleted,
@@ -455,7 +469,7 @@ struct TodoView: View {
             text: $searchText,
             isPresented: $isSearching,
             placement: .navigationBarDrawer(displayMode: .automatic),
-            prompt: "搜索待办"
+            prompt: "搜索待办、#清单、@标签"
         )
         .submitLabel(.search)
         .toolbar {
@@ -511,7 +525,11 @@ struct TodoView: View {
                     router.presentQuickAdd(defaultListId: activeListIdForQuickAdd)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    moreMenu(listCount: live.lists.count, listsById: listsById)
+                    moreMenu(
+                        listCount: live.lists.count,
+                        listsById: listsById,
+                        workspaceTags: derived.indices.workspaceTags
+                    )
                 }
             }
         }
@@ -579,9 +597,19 @@ struct TodoView: View {
                 clockTick &+= 1
             }
         }
+        .onChange(of: derived.indices.workspaceTags) { _, tags in
+            if let current = selectedTag {
+                let normalized = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let matched = tags.first { $0.lowercased() == normalized }
+                if matched != current {
+                    selectedTag = matched
+                }
+            }
+        }
         .onChange(of: router.reselectCount(for: .todo)) { _, _ in
             withAnimation(GokeMotion.standard(reduceMotion: reduceMotion)) {
                 selectedFilter = .timeline
+                selectedTag = nil
                 selectedPriority = nil
                 isSearching = false
                 searchText = ""
@@ -593,10 +621,17 @@ struct TodoView: View {
     // MARK: - Toolbar
 
     private var filterIsActive: Bool {
-        selectedPriority != nil || sortMode != .standard || (supportsShowCompletedToggle && !showCompleted)
+        selectedTag != nil
+            || selectedPriority != nil
+            || sortMode != .standard
+            || (supportsShowCompletedToggle && !showCompleted)
     }
 
-    private func moreMenu(listCount: Int, listsById: [String: TaskList]) -> some View {
+    private func moreMenu(
+        listCount: Int,
+        listsById: [String: TaskList],
+        workspaceTags: [String]
+    ) -> some View {
         Menu {
             Section("筛选与排序") {
                 Picker(
@@ -614,6 +649,25 @@ struct TodoView: View {
                     Label("排序", systemImage: "arrow.up.arrow.down")
                 }
                 .pickerStyle(.menu)
+
+                if !workspaceTags.isEmpty {
+                    Picker(
+                        selection: Binding(
+                            get: { selectedTag },
+                            set: { next in
+                                withAnimation(GokeMotion.snappy(policy: performance)) { selectedTag = next }
+                            }
+                        )
+                    ) {
+                        Text("全部标签").tag(String?.none)
+                        ForEach(workspaceTags, id: \.self) { tag in
+                            Text(tag).tag(String?.some(tag))
+                        }
+                    } label: {
+                        Label("标签", systemImage: "tag")
+                    }
+                    .pickerStyle(.menu)
+                }
 
                 Picker(
                     selection: Binding(
@@ -648,6 +702,7 @@ struct TodoView: View {
                 if filterIsActive {
                     Button(role: .destructive) {
                         withAnimation(GokeMotion.snappy(policy: performance)) {
+                            selectedTag = nil
                             selectedPriority = nil
                             sortMode = .standard
                             showCompleted = true
@@ -1269,6 +1324,7 @@ struct TodoView: View {
     private func clearAllFilters() {
         withAnimation(GokeMotion.snappy(policy: performance)) {
             selectedFilter = .timeline
+            selectedTag = nil
             selectedPriority = nil
             sortMode = .standard
             showCompleted = true

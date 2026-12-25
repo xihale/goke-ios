@@ -472,6 +472,46 @@ struct RecurrenceAgendaTests {
         #expect(TodoSearch.matches(query: q, task: parent, subtasks: [sub], listName: "生活") == false)
     }
 
+    @Test("TodoSearch.workspaceTags collects unique non-empty tags sorted by usage count desc then alphabetically")
+    func todoSearchWorkspaceTagsSortingAndDedup() {
+        let tasks = [
+            GokeTask(id: "t1", title: "A", tags: [" 高数 ", "期末", "高数"]),
+            GokeTask(id: "t2", title: "B", tags: ["Math", "高数", "   ", ""]),
+            GokeTask(id: "t3", title: "C", tags: ["math", "Alpha"]),
+            GokeTask(id: "t4", title: "D", tags: ["Beta"]),
+            GokeTask(id: "t5", title: "Deleted", tags: ["高数", "已删"], deletedAt: 100),
+        ]
+        #expect(TodoSearch.workspaceTags(from: tasks) == ["Math", "高数", "Alpha", "Beta", "期末"])
+    }
+
+    @Test("TodoSearch.matchesTag trims/folds case and intersects with list, priority, Focus Mode, and TodoSearch")
+    func todoSearchTagFilterIntersections() {
+        let t1 = GokeTask(id: "t1", title: "复习微积分", listId: "l-study", tags: [" Math ", "专注"], priority: 3)
+        let t2 = GokeTask(id: "t2", title: "复习线代", listId: "l-study", tags: ["math"], priority: 3)
+        let t3 = GokeTask(id: "t3", title: "复习物理", listId: "l-study", tags: ["Math", "专注"], priority: 1)
+        let t4 = GokeTask(id: "t4", title: "买书", listId: "l-life", tags: ["MATH", "专注"], priority: 3)
+
+        #expect(TodoSearch.matchesTag(task: t1, tag: "math") == true)
+        #expect(TodoSearch.matchesTag(task: t1, tag: "  MATH ") == true)
+        #expect(TodoSearch.matchesTag(task: t1, tag: "   ") == true)
+        #expect(TodoSearch.matchesTag(task: t2, tag: "专注") == false)
+
+        let focusTag = "专注"
+        let selectedTag = "math"
+        let selectedPriority = 3
+        let selectedListId = "l-study"
+        let query = TodoSearch.parse("复习")
+
+        let filtered = [t1, t2, t3, t4].filter { task in
+            task.tags.contains(focusTag)
+                && TodoSearch.matchesTag(task: task, tag: selectedTag)
+                && task.priority == selectedPriority
+                && task.listId == selectedListId
+                && TodoSearch.matches(query: query, task: task, subtasks: [], listName: "学习")
+        }
+        #expect(filtered.map(\.id) == ["t1"])
+    }
+
     @Test(
         "CourseExpander.promoteExamOccurrences merges in-class exam over regular course and preserves custom clock times"
     )
