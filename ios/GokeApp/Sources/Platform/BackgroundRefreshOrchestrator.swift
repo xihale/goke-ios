@@ -534,7 +534,7 @@ actor BackgroundRefreshOrchestrator {
             needsGradeCheck = await gradeCheckScheduler.hasEligiblePendingExams(
                 snapshot: snapshot,
                 settings: settings,
-                jxfwClient: jxfwClientProvider(),
+                jxfwClient: resolvedJxfwClient(),
                 now: now,
                 timeZone: timeZone
             )
