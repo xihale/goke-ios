@@ -409,6 +409,7 @@ jobs:
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.archive }}" = "true" ]; then
             python3 scripts/sync_ios_version.py --write
           fi
+          python3 scripts/sync_private_adapters_project.py
           (cd ios && xcodegen generate)
 
       - name: Cache Xcode DerivedData (Debug arm64)
