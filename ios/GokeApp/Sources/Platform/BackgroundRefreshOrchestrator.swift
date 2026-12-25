@@ -494,21 +494,34 @@ actor BackgroundRefreshOrchestrator {
             }
             let completion = AtomicBGTaskCompletion(task: refreshTask)
             let repo = self.repository
+            let group = self.appGroup
             let work = Task { @MainActor () -> Bool in
-                if Task.isCancelled { return false }
                 let client = HotWaterClient.shared
+                if Task.isCancelled {
+                    if client.store.readConfig().arrearsTodoEnabled {
+                        HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: client.store)
+                    }
+                    return false
+                }
                 await client.ensureHydrated()
                 let snap = client.state
                 guard snap.isBound, snap.config.arrearsTodoEnabled else {
-                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false)
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: false, store: client.store)
                     return true
                 }
-                HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true)
-                if Task.isCancelled { return false }
+                if Task.isCancelled {
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: client.store)
+                    return false
+                }
                 let res = await client.refreshStatusAndCheckArrears(probeBle: false, repository: repo)
+                let latest = client.state
+                HotWaterArrearsScheduler.scheduleNextRefresh(
+                    enabled: latest.isBound && latest.config.arrearsTodoEnabled,
+                    store: client.store
+                )
                 if res.ok {
                     _ = WidgetReloadCoordinator.shared.syncHotWaterIfChanged(
-                        HotWaterWidgetSnapshot(from: client.state),
+                        HotWaterWidgetSnapshot(from: latest),
                         source: .background
                     )
                 }
@@ -516,6 +529,10 @@ actor BackgroundRefreshOrchestrator {
             }
             refreshTask.expirationHandler = {
                 work.cancel()
+                let store = HotWaterStore(appGroup: group)
+                if store.readConfig().arrearsTodoEnabled {
+                    HotWaterArrearsScheduler.scheduleNextRefresh(enabled: true, store: store)
+                }
                 completion.complete(success: false)
             }
             Task {
