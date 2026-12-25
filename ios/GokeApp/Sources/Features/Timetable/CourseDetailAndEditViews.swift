@@ -3105,11 +3105,10 @@ struct TimetableExportSheet: View {
                 }
             } footer: {
                 if let rec = activeShare,
-                    let activeSemName = rec.semesterName,
-                    !activeSemName.isEmpty,
-                    activeSemName != semester.name
+                    !rec.semesterName.isEmpty,
+                    rec.semesterName != semester.name
                 {
-                    Text("当前云端链接正在分享「\(activeSemName)」，更新后将替换为「\(semester.name)」")
+                    Text("当前云端链接正在分享「\(rec.semesterName)」，更新后将替换为「\(semester.name)」")
                         .foregroundStyle(theme.error)
                 }
             }
