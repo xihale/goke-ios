@@ -3,7 +3,6 @@ import GokeCore
 import GokeShared
 import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 #if canImport(UIKit)
     import UIKit
 #endif
@@ -678,84 +677,16 @@ struct TodoEditView: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .failure:
-                actions.showToast(message: "无法打开所选文件，请检查权限")
-            case .success(let urls):
-                guard !urls.isEmpty, !isImportingAttachments else { return }
-                isImportingAttachments = true
-                Task {
-                    defer { isImportingAttachments = false }
-                    var imported: [Attachment] = []
-                    var failedCount = 0
-                    for url in urls {
-                        if let att = await TodoAttachmentStore.importFileURLAsync(url) {
-                            imported.append(att)
-                        } else {
-                            failedCount += 1
-                        }
-                    }
-                    if !imported.isEmpty {
-                        for att in imported where !att.isImage {
-                            existingFiles.insert(att.file)
-                        }
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
-                        }
-                    }
-                    if failedCount > 0 {
-                        actions.showToast(
-                            message: imported.isEmpty
-                                ? "附件导入失败，请检查文件权限或格式"
-                                : "已导入 \(imported.count) 个附件，\(failedCount) 个失败"
-                        )
-                    }
-                }
-            }
-        }
-        .onChange(of: photoPickerItems) { _, newItems in
-            guard !newItems.isEmpty else { return }
-            let itemsToLoad = newItems
-            photoPickerItems = []
-            guard !isImportingAttachments else { return }
-            isImportingAttachments = true
-            Task {
-                defer { isImportingAttachments = false }
-                var imported: [Attachment] = []
-                var failedCount = 0
-                for item in itemsToLoad {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
-                        if let attachment = await TodoAttachmentStore.importImageDataAsync(
-                            data, contentType: contentType)
-                        {
-                            imported.append(attachment)
-                        } else {
-                            failedCount += 1
-                        }
-                    } else {
-                        failedCount += 1
-                    }
-                }
-                if !imported.isEmpty {
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        attachments.append(contentsOf: imported)
-                    }
-                }
-                if failedCount > 0 {
-                    actions.showToast(
-                        message: imported.isEmpty
-                            ? "图片导入失败，请重试"
-                            : "已导入 \(imported.count) 张图片，\(failedCount) 张失败"
-                    )
-                }
-            }
-        }
+        .todoAttachmentImporters(
+            showFileImporter: $showFileImporter,
+            photoPickerItems: $photoPickerItems,
+            isImporting: $isImportingAttachments,
+            attachments: $attachments,
+            existingFiles: $existingFiles,
+            fileUnitLabel: "个附件",
+            photoUnitLabel: "张图片",
+            onFeedback: { actions.showToast(message: $0) }
+        )
         .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) {
                 didCommitOrDiscard = true
