@@ -525,6 +525,14 @@ struct TodoView: View {
                     router.presentQuickAdd(defaultListId: activeListIdForQuickAdd)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        router.push(.focusStats, in: .todo)
+                    } label: {
+                        Image(systemName: "chart.bar.xaxis")
+                    }
+                    .accessibilityLabel("专注统计")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     moreMenu(
                         listCount: live.lists.count,
                         listsById: listsById,
@@ -1038,6 +1046,7 @@ struct TodoView: View {
         let swapSwipe = container.settingsStore.settings.swapSwipe
         let isExpanded = expandedSubtaskParents.contains(task.id)
         let isSelected = selectedIds.contains(task.id)
+        let focusedMinutes = FocusAnalytics.focusedMinutesByTask(in: container.liveSnapshot)[task.id] ?? 0
 
         TodoTaskRow(
             task: task,
@@ -1047,6 +1056,7 @@ struct TodoView: View {
             course: task.courseId.flatMap { coursesById[$0] },
             list: task.listId.flatMap { listsById[$0] },
             subtaskProgress: subtaskProgress,
+            focusedMinutes: focusedMinutes,
             isSubtasksExpanded: isExpanded,
             isSelecting: isSelecting,
             isSelected: isSelected,
@@ -1064,6 +1074,11 @@ struct TodoView: View {
                     router.present(.todoEdit(taskId: task.id))
                 }
             },
+            onStartFocus: (!task.done && !task.dropped && task.source != .PARCEL)
+                ? {
+                    router.push(.focusTimer(taskId: task.id), in: .todo)
+                }
+                : nil,
             onToggleExpandSubtasks: (subtasks.isEmpty && !isExpanded)
                 ? nil
                 : {
@@ -1778,11 +1793,13 @@ private struct TodoTaskRow: View {
     let course: Course?
     let list: TaskList?
     let subtaskProgress: (done: Int, total: Int)?
+    let focusedMinutes: Int
     let isSubtasksExpanded: Bool
     let isSelecting: Bool
     let isSelected: Bool
     let onToggleComplete: () -> Void
     let onOpenDetail: () -> Void
+    let onStartFocus: (() -> Void)?
     let onToggleExpandSubtasks: (() -> Void)?
 
     @Environment(\.gokeTheme) private var theme
@@ -1842,7 +1859,7 @@ private struct TodoTaskRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if caption != nil || categoryBadge != nil || subtaskProgress != nil {
+                    if caption != nil || categoryBadge != nil || subtaskProgress != nil || focusedMinutes > 0 {
                         HStack(alignment: .center, spacing: 6) {
                             if let caption {
                                 caption
@@ -1876,6 +1893,17 @@ private struct TodoTaskRow: View {
                                 .padding(.vertical, 2)
                                 .background(theme.tertiaryFill, in: Capsule())
                             }
+                            if focusedMinutes > 0 {
+                                let label = task.estimateMinutes.flatMap { $0 > 0 ? "专注 \(focusedMinutes)/\($0)m" : nil }
+                                    ?? "专注 \(focusedMinutes)m"
+                                Text(label)
+                                    .font(.caption2.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.tint)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.tint.opacity(0.12), in: Capsule())
+                            }
                         }
                     }
                 }
@@ -1883,6 +1911,18 @@ private struct TodoTaskRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if let onStartFocus, !isSelecting {
+                Button(action: onStartFocus) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.tint)
+                        .frame(minWidth: 36, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("开始专注「\(task.title)」")
+            }
 
             if let onToggleExpandSubtasks, !isSelecting {
                 Button(action: onToggleExpandSubtasks) {

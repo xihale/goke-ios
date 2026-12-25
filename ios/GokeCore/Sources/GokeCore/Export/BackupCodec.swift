@@ -131,6 +131,7 @@ public enum BackupCodec {
         var events: [Event] = []
         var tasks: [GokeTask] = []
         var lists: [TaskList] = []
+        var focusSessions: [FocusSession] = []
 
         for el in recordsArray {
             guard let elData = try? encoder.encode(el),
@@ -143,6 +144,7 @@ public enum BackupCodec {
             case .event(let v): events.append(v)
             case .task(let v): tasks.append(v)
             case .taskList(let v): lists.append(v)
+            case .focusSession(let v): focusSessions.append(v)
             }
         }
 
@@ -156,7 +158,8 @@ public enum BackupCodec {
                 exceptions: exceptions,
                 events: events,
                 tasks: tasks,
-                lists: lists
+                lists: lists,
+                focusSessions: focusSessions
             )
         )
     }

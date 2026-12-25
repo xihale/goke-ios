@@ -8,6 +8,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
     public var events: [Event]
     public var tasks: [GokeTask]
     public var lists: [TaskList]
+    public var focusSessions: [FocusSession]
 
     public init(
         semesters: [Semester] = [],
@@ -15,7 +16,8 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         exceptions: [CourseException] = [],
         events: [Event] = [],
         tasks: [GokeTask] = [],
-        lists: [TaskList] = []
+        lists: [TaskList] = [],
+        focusSessions: [FocusSession] = []
     ) {
         self.semesters = semesters
         self.courses = courses
@@ -23,6 +25,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         self.events = events
         self.tasks = tasks
         self.lists = lists
+        self.focusSessions = focusSessions
     }
 
     public var currentSemester: Semester? {
@@ -44,9 +47,10 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
             || events.contains { $0.deletedAt != nil }
             || tasks.contains { $0.deletedAt != nil }
             || lists.contains { $0.deletedAt != nil }
+            || focusSessions.contains { $0.deletedAt != nil }
     }
 
-    /// Counts soft-deleted records across all 6 collections without allocating `[Record]`.
+    /// Counts soft-deleted records across all 7 collections without allocating `[Record]`.
     public var deletedRecordCount: Int {
         var count = 0
         for v in semesters where v.deletedAt != nil { count += 1 }
@@ -55,6 +59,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         for v in events where v.deletedAt != nil { count += 1 }
         for v in tasks where v.deletedAt != nil { count += 1 }
         for v in lists where v.deletedAt != nil { count += 1 }
+        for v in focusSessions where v.deletedAt != nil { count += 1 }
         return count
     }
 
@@ -68,7 +73,8 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
             exceptions: exceptions.filter { $0.deletedAt == nil },
             events: events.filter { $0.deletedAt == nil },
             tasks: tasks.filter { $0.deletedAt == nil },
-            lists: lists.filter { $0.deletedAt == nil }
+            lists: lists.filter { $0.deletedAt == nil },
+            focusSessions: focusSessions.filter { $0.deletedAt == nil }
         )
     }
 
@@ -156,13 +162,15 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
     public func allRecords() -> [Record] {
         var out: [Record] = []
         out.reserveCapacity(
-            semesters.count + courses.count + exceptions.count + events.count + tasks.count + lists.count)
+            semesters.count + courses.count + exceptions.count + events.count + tasks.count + lists.count
+                + focusSessions.count)
         out.append(contentsOf: semesters.map(Record.semester))
         out.append(contentsOf: courses.map(Record.course))
         out.append(contentsOf: exceptions.map(Record.courseException))
         out.append(contentsOf: events.map(Record.event))
         out.append(contentsOf: tasks.map(Record.task))
         out.append(contentsOf: lists.map(Record.taskList))
+        out.append(contentsOf: focusSessions.map(Record.focusSession))
         return out
     }
 
@@ -173,6 +181,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         if let v = events.first(where: { $0.id == id }) { return .event(v) }
         if let v = tasks.first(where: { $0.id == id }) { return .task(v) }
         if let v = lists.first(where: { $0.id == id }) { return .taskList(v) }
+        if let v = focusSessions.first(where: { $0.id == id }) { return .focusSession(v) }
         return nil
     }
 
@@ -186,6 +195,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         case .event(let v): copy.events = upsert(copy.events, item: v)
         case .task(let v): copy.tasks = upsert(copy.tasks, item: v)
         case .taskList(let v): copy.lists = upsert(copy.lists, item: v)
+        case .focusSession(let v): copy.focusSessions = upsert(copy.focusSessions, item: v)
         }
         return copy
     }
@@ -200,6 +210,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         case .event(let v): copy.events.removeAll { $0.id == v.id }
         case .task(let v): copy.tasks.removeAll { $0.id == v.id }
         case .taskList(let v): copy.lists.removeAll { $0.id == v.id }
+        case .focusSession(let v): copy.focusSessions.removeAll { $0.id == v.id }
         }
         return copy
     }
@@ -217,6 +228,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         var eventUpdates: [Event] = []
         var taskUpdates: [GokeTask] = []
         var listUpdates: [TaskList] = []
+        var focusUpdates: [FocusSession] = []
 
         for r in records {
             switch r {
@@ -226,6 +238,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
             case .event(let v): eventUpdates.append(v)
             case .task(let v): taskUpdates.append(v)
             case .taskList(let v): listUpdates.append(v)
+            case .focusSession(let v): focusUpdates.append(v)
             }
         }
 
@@ -235,6 +248,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         if !eventUpdates.isEmpty { copy.events = upsertBatch(copy.events, items: eventUpdates) }
         if !taskUpdates.isEmpty { copy.tasks = upsertBatch(copy.tasks, items: taskUpdates) }
         if !listUpdates.isEmpty { copy.lists = upsertBatch(copy.lists, items: listUpdates) }
+        if !focusUpdates.isEmpty { copy.focusSessions = upsertBatch(copy.focusSessions, items: focusUpdates) }
         return copy
     }
 
@@ -248,6 +262,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         copy.events.removeAll { ids.contains($0.id) }
         copy.tasks.removeAll { ids.contains($0.id) }
         copy.lists.removeAll { ids.contains($0.id) }
+        copy.focusSessions.removeAll { ids.contains($0.id) }
         return copy
     }
 
@@ -388,7 +403,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case semesters, courses, exceptions, events, tasks, lists
+        case semesters, courses, exceptions, events, tasks, lists, focusSessions
     }
 
     public init(from decoder: Decoder) throws {
@@ -399,6 +414,7 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         self.events = try c.decodeIfPresent([Event].self, forKey: .events) ?? []
         self.tasks = try c.decodeIfPresent([GokeTask].self, forKey: .tasks) ?? []
         self.lists = try c.decodeIfPresent([TaskList].self, forKey: .lists) ?? []
+        self.focusSessions = try c.decodeIfPresent([FocusSession].self, forKey: .focusSessions) ?? []
     }
 }
 

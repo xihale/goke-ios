@@ -105,6 +105,7 @@ private enum SettingsUIHelpers {
         case .EVENT: "日程"
         case .TASK: "待办"
         case .LIST: "清单"
+        case .FOCUS_SESSION: "专注"
         }
     }
 
