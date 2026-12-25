@@ -146,7 +146,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
                 REPO_CHECKS=true
                 ;;
             esac
