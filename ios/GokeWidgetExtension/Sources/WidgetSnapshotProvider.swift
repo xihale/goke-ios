@@ -5,30 +5,6 @@ import SwiftUI
 import WidgetKit
 import GokeShared
 
-// MARK: - Per-Kind Timeline Scope
-
-/// Bitmask controlling which slices `WidgetTimelineBuilder` computes for a given widget kind,
-/// avoiding wasted CPU/memory under iOS's 30 MB WidgetExtension Jetsam cap.
-struct WidgetTimelineScope: OptionSet, Sendable {
-    let rawValue: Int
-
-    static let nextUp = WidgetTimelineScope(rawValue: 1 << 0)
-    static let todayAgenda = WidgetTimelineScope(rawValue: 1 << 1)
-    static let checklistTasks = WidgetTimelineScope(rawValue: 1 << 2)
-    static let weekLayout = WidgetTimelineScope(rawValue: 1 << 3)
-    static let intraDayTicks = WidgetTimelineScope(rawValue: 1 << 4)
-    static let examCountdown = WidgetTimelineScope(rawValue: 1 << 5)
-
-    static let all: WidgetTimelineScope = [
-        .nextUp,
-        .todayAgenda,
-        .checklistTasks,
-        .weekLayout,
-        .intraDayTicks,
-        .examCountdown,
-    ]
-}
-
 // MARK: - Shared Timeline Entry
 
 /// Shared immutable widget context built once per timeline refresh so multiple `GokeWidgetEntry`
@@ -706,140 +682,15 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
         timeZone: TimeZone = .current,
         courseIndex: CourseOccurrenceIndex? = nil
     ) -> [Date] {
-        let localNow = LocalDateTime.fromDate(now, in: timeZone)
-        let tomorrowStart = localNow.date.addingDays(1).atStartOfDay().toDate(in: timeZone)
-
-        // WeeklyTimetableWidget only changes on midnight rollover (2 total entries: now + tomorrowStart).
-        if !scope.contains(.intraDayTicks) && !scope.contains(.checklistTasks) && !scope.contains(.examCountdown) {
-            return tomorrowStart > now ? [tomorrowStart] : []
-        }
-
-        var boundaryCandidates: [Date] = []
-        var tickCandidates: [Date] = []
-
-        func appendOngoingTicks(start: Date, end: Date) {
-            guard start <= now && end > now else { return }
-            let tickInterval: TimeInterval = 15 * 60
-            var tick = now.addingTimeInterval(tickInterval)
-            var count = 0
-            while tick < end.addingTimeInterval(-60) && count < 4 {
-                tickCandidates.append(tick)
-                tick = tick.addingTimeInterval(tickInterval)
-                count += 1
-            }
-        }
-
-        if scope.contains(.intraDayTicks) {
-            // Expand today's courses, timed blocks, and timed events in a single pass.
-            let dayItems = AgendaEngine.forDay(
-                snapshot: snapshot,
-                date: localNow.date,
-                defaultBlockMinutes: settings.defaultBlockMinutes,
-                includeDoneTasks: false
-            )
-            for item in dayItems {
-                switch item {
-                case .course(let occ):
-                    let startDate = occ.start.toDate(in: timeZone)
-                    let endDate = occ.end.toDate(in: timeZone)
-                    if startDate > now && startDate < tomorrowStart {
-                        boundaryCandidates.append(startDate)
-                    }
-                    if endDate > now && endDate < tomorrowStart {
-                        boundaryCandidates.append(endDate)
-                    }
-                    appendOngoingTicks(start: startDate, end: endDate)
-                case .block(let task, let start, let end):
-                    guard !task.done && task.source != .PARCEL else { continue }
-                    let startDate = start.toDate(in: timeZone)
-                    let endDate = end.toDate(in: timeZone)
-                    if startDate > now && startDate < tomorrowStart {
-                        boundaryCandidates.append(startDate)
-                    }
-                    if endDate > now && endDate < tomorrowStart {
-                        boundaryCandidates.append(endDate)
-                    }
-                    appendOngoingTicks(start: startDate, end: endDate)
-                case .event(_, let start, let end, let allDay):
-                    guard !allDay else { continue }
-                    let startDate = start.toDate(in: timeZone)
-                    let endDate = end.toDate(in: timeZone)
-                    if startDate > now && startDate < tomorrowStart {
-                        boundaryCandidates.append(startDate)
-                    }
-                    if endDate > now && endDate < tomorrowStart {
-                        boundaryCandidates.append(endDate)
-                    }
-                    appendOngoingTicks(start: startDate, end: endDate)
-                case .task:
-                    break
-                }
-            }
-        }
-
-        // Timed task deadlines today so tasks flip to overdue immediately when due passes.
-        if scope.contains(.checklistTasks) || scope.contains(.todayAgenda) {
-            let resolvedCourseIndex: CourseOccurrenceIndex? =
-                courseIndex
-                ?? snapshot.currentSemester.map {
-                    CourseOccurrenceIndex(semester: $0, courses: snapshot.courses, exceptions: snapshot.exceptions)
-                }
-            for task in snapshot.tasks
-            where task.deletedAt == nil && task.parentId == nil && !task.done && task.source != .PARCEL {
-                guard task.dueHasTime || task.dueBeforeNextClass,
-                    let resolvedDue = TaskLogic.effectiveDue(
-                        task: task,
-                        index: resolvedCourseIndex,
-                        now: localNow
-                    ),
-                    resolvedDue.date == localNow.date
-                else { continue }
-                let dueDate = resolvedDue.toDate(in: timeZone)
-                if dueDate > now && dueDate < tomorrowStart {
-                    boundaryCandidates.append(dueDate)
-                }
-            }
-        }
-
-        // Today's exam start/end boundaries so exams flip to in-progress / finished cleanly before midnight rollover.
-        if scope.contains(.examCountdown) {
-            let effectiveDeferredKeys = WidgetTimelineBuilder.effectiveDeferredExamKeys(
-                settings: settings,
-                autoDeferredKeys: autoDeferredExamKeys
-            )
-            let exams = WidgetTimelineBuilder.collectExams(
-                snapshot: snapshot,
-                deferredKeys: effectiveDeferredKeys
-            )
-            for exam in exams where exam.start.date == localNow.date || exam.end.date == localNow.date {
-                let startDate = exam.start.toDate(in: timeZone)
-                let endDate = exam.end.toDate(in: timeZone)
-                if startDate > now && startDate < tomorrowStart {
-                    boundaryCandidates.append(startDate)
-                }
-                if endDate > now && endDate < tomorrowStart {
-                    boundaryCandidates.append(endDate)
-                }
-            }
-        }
-
-        // Prioritize exact boundary transitions over 15-min ongoing progress ticks so evening classes
-        // and overdue transitions are never truncated by earlier progress ticks.
-        let maxIntraDay = 24
-        let sortedBoundaries = Array(Set(boundaryCandidates).sorted().prefix(maxIntraDay))
-        let remainingBudget = max(0, maxIntraDay - sortedBoundaries.count)
-        let boundarySet = Set(sortedBoundaries)
-        let selectedTicks = Array(
-            Set(tickCandidates)
-                .filter { !boundarySet.contains($0) }
-                .sorted()
-                .prefix(remainingBudget)
+        WidgetTimelineTransitions.compute(
+            now: now,
+            liveSnapshot: snapshot,
+            settings: settings,
+            autoDeferredExamKeys: autoDeferredExamKeys,
+            scope: scope,
+            timeZone: timeZone,
+            courseIndex: courseIndex
         )
-        var result = (sortedBoundaries + selectedTicks).sorted()
-        if tomorrowStart > now {
-            result.append(tomorrowStart)
-        }
-        return result
     }
 
     /// Builds a realistic sample placeholder entry for the iOS Widget Gallery preview.
