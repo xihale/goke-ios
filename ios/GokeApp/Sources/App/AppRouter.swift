@@ -86,9 +86,15 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
         taskId: String? = nil,
         initialTitle: String? = nil,
         initialDate: LocalDate? = nil,
-        courseId: String? = nil
+        courseId: String? = nil,
+        draft: TodoEditDraft? = nil
     )
-    case eventEdit(eventId: String? = nil, initialDate: LocalDate? = nil, initialKind: EventKind = .NORMAL)
+    case eventEdit(
+        eventId: String? = nil,
+        initialDate: LocalDate? = nil,
+        initialKind: EventKind = .NORMAL,
+        draft: EventEditDraft? = nil
+    )
     case morningTidy
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
@@ -103,10 +109,10 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "batchAdd:\(lines.count):\(lines.first ?? "")"
         case .courseEdit(let courseId, let semesterId):
             "courseEdit:\(courseId ?? "new"):\(semesterId ?? "")"
-        case .todoEdit(let taskId, let title, let date, let courseId):
-            "todoEdit:\(taskId ?? "new"):\(title ?? ""):\(date?.description ?? ""):\(courseId ?? "")"
-        case .eventEdit(let eventId, let date, let initialKind):
-            "eventEdit:\(eventId ?? "new"):\(date?.description ?? ""):\(initialKind.rawValue)"
+        case .todoEdit(let taskId, let title, let date, let courseId, let draft):
+            "todoEdit:\(taskId ?? "new"):\(title ?? ""):\(date?.description ?? ""):\(courseId ?? ""):\(draft?.id.uuidString ?? "")"
+        case .eventEdit(let eventId, let date, let initialKind, let draft):
+            "eventEdit:\(eventId ?? "new"):\(date?.description ?? ""):\(initialKind.rawValue):\(draft?.id.uuidString ?? "")"
         case .morningTidy:
             "morningTidy"
         case .rescheduleTask(let taskId):
