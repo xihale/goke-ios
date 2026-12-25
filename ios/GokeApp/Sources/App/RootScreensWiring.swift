@@ -145,29 +145,53 @@ struct GokeRouteDestinationView: View {
 struct GokeSheetContentView: View {
     let sheet: GokeSheet
 
+    @Environment(AppRouter.self) private var router
+
     var body: some View {
         switch sheet {
         case .quickAdd(let initialText, let initialDate):
             // Detents are owned by QuickAddSheet itself (hosted in the keyboard-docked overlay until Phase 2).
-            QuickAddSheet(initialText: initialText, initialDate: initialDate)
+            QuickAddSheet(
+                initialText: initialText,
+                initialDate: initialDate,
+                onOpenDetail: { draft in
+                    router.present(.todoEdit(draft: draft))
+                },
+                onSwitchToEventEdit: { draft in
+                    router.present(
+                        .eventEdit(
+                            initialDate: draft.start?.date,
+                            initialKind: draft.kind,
+                            draft: draft
+                        )
+                    )
+                }
+            )
         case .batchAdd(let lines):
             BatchAddSheet(lines: lines)
                 .gokeSheet(detents: [.large])
         case .courseEdit(let courseId, let semesterId):
             CourseEditView(courseId: courseId, semesterId: semesterId, isSheet: true)
                 .gokeSheet(detents: [.large])
-        case .todoEdit(let taskId, let initialTitle, let initialDate, let courseId):
+        case .todoEdit(let taskId, let initialTitle, let initialDate, let courseId, let draft):
             TodoEditView(
                 taskId: taskId,
                 initialTitle: initialTitle,
                 initialDate: initialDate,
                 courseId: courseId,
+                draft: draft,
                 isSheet: true
             )
             .gokeSheet(detents: [.large])
-        case .eventEdit(let eventId, let initialDate, let initialKind):
-            EventEditView(eventId: eventId, initialDate: initialDate, initialKind: initialKind, isSheet: true)
-                .gokeSheet(detents: [.large])
+        case .eventEdit(let eventId, let initialDate, let initialKind, let draft):
+            EventEditView(
+                eventId: eventId,
+                initialDate: initialDate,
+                initialKind: initialKind,
+                draft: draft,
+                isSheet: true
+            )
+            .gokeSheet(detents: [.large])
         case .morningTidy:
             MorningTidySheet()
                 .gokeSheet(detents: [.medium, .large])

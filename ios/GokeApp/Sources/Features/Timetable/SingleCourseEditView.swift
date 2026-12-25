@@ -39,13 +39,13 @@ struct SingleCourseEditView: View {
     @State private var startTime: String?
     @State private var endTime: String?
     @State private var note: String = ""
+    @State private var dayOfWeekEdited: Bool = false
+    @State private var startPeriodEdited: Bool = false
+    @State private var endPeriodEdited: Bool = false
+    @State private var roomEdited: Bool = false
     @State private var noteEdited: Bool = false
     @State private var syncOtherSlots: Bool = false
 
-    @State private var initDayOfWeek: Int = 1
-    @State private var initStartPeriod: Int = 1
-    @State private var initEndPeriod: Int = 2
-    @State private var initRoom: String = ""
     @State private var initWeeks: Set<Int> = []
     @State private var didInit: Bool = false
     @State private var isUpdatingNoteFromScope: Bool = false
@@ -100,6 +100,23 @@ struct SingleCourseEditView: View {
         )
     }
 
+    private var periodCount: Int {
+        max(1, periods.last?.index ?? periods.count)
+    }
+
+    private var expectedScopeSlot: ScopeInitialSlot {
+        guard let target else {
+            return ScopeInitialSlot(dayOfWeek: 1, startPeriod: 1, endPeriod: 2, room: "")
+        }
+        return CourseEditPlanner.initialSlotForScope(
+            snapshot: live,
+            target: target,
+            focusWeek: focusWeek,
+            scope: scope,
+            periodCount: periodCount
+        )
+    }
+
     private var expectedScopeNote: String {
         guard let target else { return "" }
         return CourseEditPlanner.initialNoteForScope(
@@ -120,14 +137,15 @@ struct SingleCourseEditView: View {
     private var isDirty: Bool {
         guard let target else { return false }
         let targetSuppress = target.effectiveRemindMinutes.isEmpty && target.remindMinutes == 0
+        let expectedSlot = expectedScopeSlot
         return name.trimmingCharacters(in: .whitespacesAndNewlines) != target.name
             || teacher.trimmingCharacters(in: .whitespacesAndNewlines)
                 != target.teacher.trimmingCharacters(in: .whitespacesAndNewlines)
             || room.trimmingCharacters(in: .whitespacesAndNewlines)
-                != initRoom.trimmingCharacters(in: .whitespacesAndNewlines)
-            || dayOfWeek != initDayOfWeek
-            || startPeriod != initStartPeriod
-            || endPeriod != initEndPeriod
+                != expectedSlot.room.trimmingCharacters(in: .whitespacesAndNewlines)
+            || dayOfWeek != expectedSlot.dayOfWeek
+            || startPeriod != expectedSlot.startPeriod
+            || endPeriod != expectedSlot.endPeriod
             || colorIndex != target.colorIndex
             || kind != target.kind
             || Reminders.normalize(remindMinutesList) != target.effectiveRemindMinutes
@@ -289,16 +307,41 @@ struct SingleCourseEditView: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: scope) { _, next in
-                        guard !noteEdited else { return }
-                        isUpdatingNoteFromScope = true
-                        note = CourseEditPlanner.initialNoteForScope(
+                        let nextSlot = CourseEditPlanner.initialSlotForScope(
                             snapshot: live,
                             target: target,
                             focusWeek: focusWeek,
                             scope: next,
-                            maxWeeks: totalWeeks
+                            periodCount: periodCount
                         )
-                        isUpdatingNoteFromScope = false
+                        let resolved = CourseEditPlanner.resolveSlotOnScopeSwitch(
+                            current: ScopeInitialSlot(
+                                dayOfWeek: dayOfWeek,
+                                startPeriod: startPeriod,
+                                endPeriod: endPeriod,
+                                room: room
+                            ),
+                            nextScopeInitial: nextSlot,
+                            dayOfWeekEdited: dayOfWeekEdited,
+                            startPeriodEdited: startPeriodEdited,
+                            endPeriodEdited: endPeriodEdited,
+                            roomEdited: roomEdited
+                        )
+                        dayOfWeek = resolved.dayOfWeek
+                        startPeriod = resolved.startPeriod
+                        endPeriod = resolved.endPeriod
+                        room = resolved.room
+                        if !noteEdited {
+                            isUpdatingNoteFromScope = true
+                            note = CourseEditPlanner.initialNoteForScope(
+                                snapshot: live,
+                                target: target,
+                                focusWeek: focusWeek,
+                                scope: next,
+                                maxWeeks: totalWeeks
+                            )
+                            isUpdatingNoteFromScope = false
+                        }
                     }
                 } header: {
                     Text("编辑范围")
@@ -327,10 +370,42 @@ struct SingleCourseEditView: View {
 
             CourseScheduleSection(
                 header: "时间与地点",
-                room: $room,
-                dayOfWeek: $dayOfWeek,
-                startPeriod: $startPeriod,
-                endPeriod: $endPeriod,
+                room: Binding(
+                    get: { room },
+                    set: {
+                        if $0 != room {
+                            room = $0
+                            roomEdited = true
+                        }
+                    }
+                ),
+                dayOfWeek: Binding(
+                    get: { dayOfWeek },
+                    set: {
+                        if $0 != dayOfWeek {
+                            dayOfWeek = $0
+                            dayOfWeekEdited = true
+                        }
+                    }
+                ),
+                startPeriod: Binding(
+                    get: { startPeriod },
+                    set: {
+                        if $0 != startPeriod {
+                            startPeriod = $0
+                            startPeriodEdited = true
+                        }
+                    }
+                ),
+                endPeriod: Binding(
+                    get: { endPeriod },
+                    set: {
+                        if $0 != endPeriod {
+                            endPeriod = $0
+                            endPeriodEdited = true
+                        }
+                    }
+                ),
                 periods: periods,
                 remindMinutesList: $remindMinutesList,
                 suppressReminder: $suppressReminder
@@ -483,28 +558,15 @@ struct SingleCourseEditView: View {
 
     private func initializeIfNeeded() {
         guard !didInit, let target else { return }
-        let periodCount = max(1, periods.last?.index ?? periods.count)
         let scopes = CourseEditPlanner.availableScopes(snapshot: live, target: target, focusWeek: focusWeek)
         let defaultScope: CourseEditScope = scopes.contains(.allSimilar) ? .allSimilar : .thisWeek
-        let weekException = live.exceptions.first(where: {
-            $0.courseId == target.id && $0.week == focusWeek && $0.type == .RESCHEDULE
-        })
-
-        let resolvedDow =
-            defaultScope == .thisWeek ? (weekException?.newDayOfWeek ?? target.dayOfWeek) : target.dayOfWeek
-        let resolvedStart = min(
-            max(
-                1,
-                defaultScope == .thisWeek ? (weekException?.newStartPeriod ?? target.startPeriod) : target.startPeriod),
-            periodCount
+        let initSlot = CourseEditPlanner.initialSlotForScope(
+            snapshot: live,
+            target: target,
+            focusWeek: focusWeek,
+            scope: defaultScope,
+            periodCount: periodCount
         )
-        let resolvedEnd = min(
-            max(
-                resolvedStart,
-                defaultScope == .thisWeek ? (weekException?.newEndPeriod ?? target.endPeriod) : target.endPeriod),
-            periodCount
-        )
-        let resolvedRoom = defaultScope == .thisWeek ? (weekException?.newRoom ?? target.room) : target.room
         let initialWeeks = CourseEditPlanner.affectedWeeksForScope(
             snapshot: live,
             target: target,
@@ -515,10 +577,10 @@ struct SingleCourseEditView: View {
         scope = defaultScope
         name = target.name
         teacher = target.teacher
-        room = resolvedRoom
-        dayOfWeek = resolvedDow
-        startPeriod = resolvedStart
-        endPeriod = resolvedEnd
+        room = initSlot.room
+        dayOfWeek = initSlot.dayOfWeek
+        startPeriod = initSlot.startPeriod
+        endPeriod = initSlot.endPeriod
         selectedWeeks = initialWeeks
         colorIndex = target.colorIndex
         kind = target.kind
@@ -536,13 +598,13 @@ struct SingleCourseEditView: View {
             maxWeeks: totalWeeks
         )
         isUpdatingNoteFromScope = false
+        dayOfWeekEdited = false
+        startPeriodEdited = false
+        endPeriodEdited = false
+        roomEdited = false
         noteEdited = false
         syncOtherSlots = false
 
-        initDayOfWeek = resolvedDow
-        initStartPeriod = resolvedStart
-        initEndPeriod = resolvedEnd
-        initRoom = resolvedRoom
         initWeeks = initialWeeks
         didInit = true
     }

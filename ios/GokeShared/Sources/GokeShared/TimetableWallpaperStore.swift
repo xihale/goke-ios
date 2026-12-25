@@ -99,22 +99,51 @@ public enum TimetableWallpaperStore {
     }
 
     #if canImport(UIKit)
-        /// Synchronously loads the persisted wallpaper image (with in-memory cache keyed by `updatedAt`),
-        /// ensuring zero-flicker rendering in `TimetableView` and synchronous snapshot rendering in WidgetKit.
-        public static func loadImageSync(
+        /// Returns the in-memory cached wallpaper image without performing any disk I/O or decoding.
+        public static func cachedImage(
             updatedAt: Int64,
             forWidget: Bool = false,
             container: AppGroupContainer = .shared
         ) -> UIImage? {
             guard updatedAt > 0 else { return nil }
             let rootPath = container.rootURL.standardizedFileURL.path
-
-            cacheLock.lock()
-            let cached = forWidget ? widgetCache : appCache
-            cacheLock.unlock()
-            if let cached, cached.updatedAt == updatedAt, cached.rootPath == rootPath {
-                return cached.image
+            return cacheLock.withLock {
+                let cached = forWidget ? widgetCache : appCache
+                if let cached, cached.updatedAt == updatedAt, cached.rootPath == rootPath {
+                    return cached.image
+                }
+                return nil
             }
+        }
+
+        /// Asynchronously loads the persisted wallpaper image, returning immediately on a memory cache hit
+        /// and offloading disk reads and JPEG decoding to a detached `.userInitiated` task on a cache miss.
+        public static func loadImage(
+            updatedAt: Int64,
+            forWidget: Bool = false,
+            container: AppGroupContainer = .shared
+        ) async -> UIImage? {
+            guard updatedAt > 0 else { return nil }
+            if let cached = cachedImage(updatedAt: updatedAt, forWidget: forWidget, container: container) {
+                return cached
+            }
+            return await Task.detached(priority: .userInitiated) {
+                loadImageSync(updatedAt: updatedAt, forWidget: forWidget, container: container)
+            }.value
+        }
+
+        /// Synchronously loads the persisted wallpaper image (with in-memory cache keyed by `updatedAt`),
+        /// used for synchronous snapshot rendering in WidgetKit and as the backing loader for `loadImage`.
+        public static func loadImageSync(
+            updatedAt: Int64,
+            forWidget: Bool = false,
+            container: AppGroupContainer = .shared
+        ) -> UIImage? {
+            guard updatedAt > 0 else { return nil }
+            if let cached = cachedImage(updatedAt: updatedAt, forWidget: forWidget, container: container) {
+                return cached
+            }
+            let rootPath = container.rootURL.standardizedFileURL.path
 
             let loaded: UIImage?
             if forWidget {
@@ -189,6 +218,17 @@ public struct TimetableWallpaperLayer: View {
     public let forWidget: Bool
     public let container: AppGroupContainer
 
+    #if canImport(UIKit)
+        private struct WallpaperLoadKey: Equatable {
+            let hasWallpaper: Bool
+            let updatedAt: Int64
+            let rootPath: String
+        }
+
+        @State private var loadedImage: UIImage?
+        @State private var loadedUpdatedAt: Int64 = 0
+    #endif
+
     public init(
         style: TimetableCardStyle,
         scrimColor: Color,
@@ -203,41 +243,100 @@ public struct TimetableWallpaperLayer: View {
 
     public var body: some View {
         #if canImport(UIKit)
-            if style.hasWallpaper,
-                let image = TimetableWallpaperStore.loadImageSync(
-                    updatedAt: style.wallpaperUpdatedAt,
-                    forWidget: forWidget,
-                    container: container
-                )
-            {
-                let normalized = style.normalized()
-                let scale = CGFloat(normalized.wallpaperScale)
-                let offsetX = CGFloat(normalized.wallpaperOffsetX)
-                let offsetY = CGFloat(normalized.wallpaperOffsetY)
-                let dim = normalized.wallpaperDim
-
-                GeometryReader { proxy in
-                    let w = max(1, proxy.size.width)
-                    let h = max(1, proxy.size.height)
-
-                    ZStack {
-                        wallpaperImage(image: image, mode: normalized.wallpaperScaleMode, width: w, height: h)
-                            .scaleEffect(scale)
-                            .offset(x: offsetX * w, y: offsetY * h)
-
-                        if dim > 0.001 {
-                            scrimColor.opacity(dim)
-                        }
+            if forWidget {
+                if style.hasWallpaper,
+                    let image = TimetableWallpaperStore.loadImageSync(
+                        updatedAt: style.wallpaperUpdatedAt,
+                        forWidget: true,
+                        container: container
+                    )
+                {
+                    wallpaperContent(image: image)
+                }
+            } else {
+                ZStack {
+                    if let image = resolvedInAppImage {
+                        wallpaperContent(image: image)
                     }
-                    .frame(width: w, height: h)
-                    .clipped()
                 }
                 .allowsHitTesting(false)
+                .task(id: loadKey) {
+                    guard style.hasWallpaper else {
+                        loadedImage = nil
+                        loadedUpdatedAt = 0
+                        return
+                    }
+                    let targetUpdatedAt = style.wallpaperUpdatedAt
+                    if let cached = TimetableWallpaperStore.cachedImage(
+                        updatedAt: targetUpdatedAt,
+                        forWidget: false,
+                        container: container
+                    ) {
+                        loadedImage = cached
+                        loadedUpdatedAt = targetUpdatedAt
+                        return
+                    }
+                    let image = await TimetableWallpaperStore.loadImage(
+                        updatedAt: targetUpdatedAt,
+                        forWidget: false,
+                        container: container
+                    )
+                    guard !Task.isCancelled else { return }
+                    loadedImage = image
+                    loadedUpdatedAt = image == nil ? 0 : targetUpdatedAt
+                }
             }
         #endif
     }
 
     #if canImport(UIKit)
+        private var loadKey: WallpaperLoadKey {
+            WallpaperLoadKey(
+                hasWallpaper: style.hasWallpaper,
+                updatedAt: style.wallpaperUpdatedAt,
+                rootPath: container.rootURL.standardizedFileURL.path
+            )
+        }
+
+        private var resolvedInAppImage: UIImage? {
+            guard style.hasWallpaper else { return nil }
+            if let cached = TimetableWallpaperStore.cachedImage(
+                updatedAt: style.wallpaperUpdatedAt,
+                forWidget: false,
+                container: container
+            ) {
+                return cached
+            }
+            return loadedUpdatedAt == style.wallpaperUpdatedAt ? loadedImage : nil
+        }
+
+        @ViewBuilder
+        private func wallpaperContent(image: UIImage) -> some View {
+            let normalized = style.normalized()
+            let scale = CGFloat(normalized.wallpaperScale)
+            let offsetX = CGFloat(normalized.wallpaperOffsetX)
+            let offsetY = CGFloat(normalized.wallpaperOffsetY)
+            let dim = normalized.wallpaperDim
+
+            GeometryReader { proxy in
+                let w = max(1, proxy.size.width)
+                let h = max(1, proxy.size.height)
+
+                ZStack {
+                    wallpaperImage(image: image, mode: normalized.wallpaperScaleMode, width: w, height: h)
+                        .scaleEffect(scale)
+                        .offset(x: offsetX * w, y: offsetY * h)
+
+                    if dim > 0.001 {
+                        scrimColor.opacity(dim)
+                    }
+                }
+                .frame(width: w, height: h)
+                .clipped()
+            }
+            .allowsHitTesting(false)
+        }
+
         @ViewBuilder
         private func wallpaperImage(
             image: UIImage,

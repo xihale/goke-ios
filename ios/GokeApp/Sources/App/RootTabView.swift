@@ -25,6 +25,8 @@ struct RootTabView: View {
     @State private var quickAddDetent: PresentationDetent = .height(210)
     @State private var quickAddHandoffDraft: TodoEditDraft?
     @State private var pendingQuickAddHandoffDraft: TodoEditDraft?
+    @State private var eventHandoffDraft: EventEditDraft?
+    @State private var pendingEventHandoffDraft: EventEditDraft?
 
     init(screens: GokeRootScreensWiring = GokeRootScreensWiring()) {
         self.screens = screens
@@ -37,7 +39,10 @@ struct RootTabView: View {
     /// Tabs are covered whenever a modal sheet (including QuickAdd, its full-editor handoff,
     /// or the app update prompt) is presented and hosts its own toast.
     private var tabsCoveredBySheet: Bool {
-        router.activeSheet != nil || quickAddHandoffDraft != nil || updateManager.isSheetPresented
+        router.activeSheet != nil
+            || quickAddHandoffDraft != nil
+            || eventHandoffDraft != nil
+            || updateManager.isSheetPresented
     }
 
     private var shouldShowTelemetryNotice: Bool {
@@ -56,6 +61,7 @@ struct RootTabView: View {
                     && updateManager.availableUpdate != nil
                     && router.activeSheet == nil
                     && quickAddHandoffDraft == nil
+                    && eventHandoffDraft == nil
             },
             set: { isPresented in
                 if !isPresented {
@@ -162,6 +168,10 @@ struct RootTabView: View {
                 onOpenDetail: { draft in
                     pendingQuickAddHandoffDraft = draft
                     router.activeSheet = nil
+                },
+                onSwitchToEventEdit: { draft in
+                    pendingEventHandoffDraft = draft
+                    router.activeSheet = nil
                 }
             )
             .gokeSheet(detents: [])
@@ -191,6 +201,9 @@ struct RootTabView: View {
                         if let draft = pendingQuickAddHandoffDraft {
                             pendingQuickAddHandoffDraft = nil
                             quickAddHandoffDraft = draft
+                        } else if let eventDraft = pendingEventHandoffDraft {
+                            pendingEventHandoffDraft = nil
+                            eventHandoffDraft = eventDraft
                         }
                     }
                 ) { sheet in
@@ -200,6 +213,16 @@ struct RootTabView: View {
                     TodoEditView(draft: draft, isSheet: true)
                         .gokeSheet(detents: [.large])
                         .gokeToastHost()
+                }
+                .sheet(item: $eventHandoffDraft) { draft in
+                    EventEditView(
+                        initialDate: draft.start?.date,
+                        initialKind: draft.kind,
+                        draft: draft,
+                        isSheet: true
+                    )
+                    .gokeSheet(detents: [.large])
+                    .gokeToastHost()
                 }
         }
         .onAppear {

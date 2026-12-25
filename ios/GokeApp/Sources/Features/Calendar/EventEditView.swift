@@ -11,6 +11,7 @@ public struct EventEditView: View {
     public let eventId: String?
     public let initialDate: LocalDate?
     public let initialKind: EventKind
+    public let draft: EventEditDraft?
     public let isSheet: Bool
 
     @Environment(AppContainer.self) private var container
@@ -58,13 +59,15 @@ public struct EventEditView: View {
         eventId: String? = nil,
         initialDate: LocalDate? = nil,
         initialKind: EventKind = .NORMAL,
+        draft: EventEditDraft? = nil,
         isSheet: Bool = false
     ) {
         self.eventId = eventId
         self.initialDate = initialDate
-        self.initialKind = initialKind
+        self.initialKind = draft?.kind ?? initialKind
+        self.draft = draft
         self.isSheet = isSheet
-        self._kind = State(initialValue: initialKind)
+        self._kind = State(initialValue: draft?.kind ?? initialKind)
     }
 
     private var existingEvent: Event? {
@@ -552,6 +555,54 @@ public struct EventEditView: View {
                 } else {
                     repeatEndMode = .never
                 }
+            }
+        } else if let draft {
+            title = draft.title
+            note = draft.note
+            kind = draft.kind
+            allDay = draft.allDay || draft.kind == .COUNTDOWN
+            if let draftStart = draft.start {
+                startDate = draftStart.toDate()
+                if allDay {
+                    let draftEnd = draft.end ?? draftStart.date.atTime(.endOfDay)
+                    endDate = draftEnd.toDate()
+                } else {
+                    let draftEnd = draft.end ?? draftStart.addingHours(1)
+                    endDate = draftEnd.toDate()
+                }
+                repeatWeekdays = [draftStart.date.dayOfWeek]
+            } else {
+                let baseDate = initialDate ?? LocalDate.today()
+                let nowTime = LocalDateTime.now().time
+                let nextHour = min(22, max(8, nowTime.hour + 1))
+                let startLDT = baseDate.atTime(hour: nextHour, minute: 0)
+                let endLDT = startLDT.addingHours(1)
+                startDate = startLDT.toDate()
+                endDate = endLDT.toDate()
+                repeatWeekdays = [baseDate.dayOfWeek]
+            }
+            if !draft.remindMinutesList.isEmpty {
+                remindMinutesList = Reminders.normalize(draft.remindMinutesList)
+            }
+            if let rule = draft.recurrence {
+                repeatEnabled = true
+                repeatFreq = rule.freq
+                repeatInterval = max(1, rule.interval)
+                if !rule.byDays.isEmpty {
+                    repeatWeekdays = rule.byDays
+                }
+                if let until = rule.until {
+                    repeatEndMode = .until
+                    repeatUntilDate = until.atStartOfDay().toDate()
+                } else if let count = rule.count {
+                    repeatEndMode = .count
+                    repeatCount = max(1, count)
+                } else {
+                    repeatEndMode = .never
+                }
+            }
+            if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                isTitleFocused = true
             }
         } else {
             kind = initialKind

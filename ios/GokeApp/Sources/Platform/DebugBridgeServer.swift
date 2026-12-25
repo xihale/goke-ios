@@ -396,21 +396,11 @@
 
                 try await container.jxfwClient.login(username: user, password: password)
 
-                let exams = try? await container.jxfwClient.fetchExams(term: term)
-                let lessons = try await container.jxfwClient.fetchAllLessons(term: term)
-                let week1 = try? await container.jxfwClient.fetchWeek(term: term, week: 1)
-                let monday = week1.flatMap { JxfwParse.firstMonday(from: $0.days) }
-
-                let ambiguous = JxfwSyncMapper.ambiguousWeeks(lessons).sorted()
-                var weekInstances: [Int: [JxfwInstance]] = [:]
-                if let w1 = week1, ambiguous.contains(1) {
-                    weekInstances[1] = w1.instances
-                }
-                for w in ambiguous where weekInstances[w] == nil {
-                    if let fetched = try? await container.jxfwClient.fetchWeek(term: term, week: w) {
-                        weekInstances[w] = fetched.instances
-                    }
-                }
+                let coordinator = JxfwTimetableSyncCoordinator(client: container.jxfwClient)
+                let syncData = try await coordinator.fetchFullSync(term: term, includeExams: true)
+                let lessons = syncData.lessons
+                let exams = syncData.exams
+                let monday = syncData.week1Monday
 
                 let plan = JxfwSyncMapper.fullImport(
                     snapshot: container.snapshot,
@@ -419,7 +409,7 @@
                     lessons: lessons,
                     exams: exams,
                     week1Monday: monday,
-                    weekInstances: weekInstances
+                    weekInstances: syncData.weekInstances
                 )
                 let committed = await container.actions.commit(plan.changeSet, label: plan.changeSet.description)
 

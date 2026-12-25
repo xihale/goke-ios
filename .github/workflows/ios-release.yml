@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
+          persist-credentials: false
 
       - name: Resolve and validate adapters ref
         id: resolve
@@ -82,6 +83,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || '' }}
+          persist-credentials: false
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
@@ -133,6 +135,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
@@ -159,6 +162,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |
@@ -204,6 +208,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || '' }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check private adapters secret
         env:
@@ -222,6 +227,7 @@ jobs:
           ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
           path: adapters
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify private adapters mounted
         run: |
@@ -429,7 +435,7 @@ jobs:
               --date "$RELEASE_DATE" \
               --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
               --output altstore.json
-            python3 -m json.tool altstore.json >/dev/null
+            python3 scripts/validate_altstore.py altstore.json
             gh release upload "$TAG_NAME" altstore.json --clobber
             git add altstore.json
             if ! git diff --cached --quiet -- altstore.json; then

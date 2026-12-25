@@ -773,6 +773,7 @@ public final class AppContainer {
         let orchestrator = backgroundOrchestrator
         Task {
             await orchestrator.scheduleNextRefresh(snapshot: snapshotForSchedule, settings: currentSettings)
+            await orchestrator.scheduleMaintenanceIfNeeded(settings: currentSettings)
         }
     }
 

@@ -137,6 +137,7 @@ public struct JxfwImportView: View {
     @State private var captchaChallenge: JxfwSliderChallenge?
     @State private var showCaptchaSheet: Bool = false
     @State private var isPreparingCaptcha: Bool = false
+    @State private var syncTask: Task<Void, Never>?
 
     public let returnToCaller: Bool
 
@@ -199,7 +200,7 @@ public struct JxfwImportView: View {
                     message: bannerError.message,
                     retryTitle: "重试",
                     onRetry: {
-                        Task { await runFetchAndPreview() }
+                        startFetchAndPreview()
                     },
                     retryDisabled: isBusy || isPreparingCaptcha,
                     diagnosticSource: "Jxfw.import",
@@ -287,6 +288,10 @@ public struct JxfwImportView: View {
         }
         .task {
             await loadInitialState()
+        }
+        .onDisappear {
+            syncTask?.cancel()
+            syncTask = nil
         }
     }
 
@@ -506,7 +511,7 @@ public struct JxfwImportView: View {
     private var fetchActionSection: some View {
         Section {
             Button {
-                Task { await runFetchAndPreview() }
+                startFetchAndPreview()
             } label: {
                 HStack(spacing: 8) {
                     if isBusy {
@@ -562,6 +567,31 @@ public struct JxfwImportView: View {
         savedPassword = ""
         password = ""
         actions.showToast(message: "已清除本地保存的教务凭据")
+    }
+
+    private func startFetchAndPreview() {
+        syncTask?.cancel()
+        syncTask = Task {
+            await runFetchAndPreview()
+        }
+    }
+
+    private func startPerformFetchAndPreview(retryLeft: Int) {
+        syncTask?.cancel()
+        syncTask = Task {
+            await performFetchAndPreview(retryLeft: retryLeft)
+        }
+    }
+
+    private static func progressText(for progress: JxfwSyncProgress) -> String {
+        switch progress {
+        case .fetchingFullTimetable(let includeExams):
+            includeExams ? "正在并行拉取全学期课表与考试安排..." : "正在拉取全学期课表与开学日期..."
+        case .calibratingAmbiguousWeeks(let completed, let total, _):
+            "正在校准多教室/多教师周次（\(completed)/\(total)）..."
+        case .fetchingWeekTimetable(let week, let includeExams):
+            includeExams ? "正在并行拉取第 \(week) 周课表与考试安排..." : "正在拉取第 \(week) 周课表..."
+        }
     }
 
     /// 拉取入口：先向教务准备滑块验证码挑战；无需验证码（或准备失败）时沿用原有直接登录。
@@ -631,35 +661,22 @@ public struct JxfwImportView: View {
                 return
             }
 
-            let exams: [JxfwExam]?
-            if includeExams {
-                progressMessage = "正在获取考试安排..."
-                exams = try? await container.jxfwClient.fetchExams(term: term)
-            } else {
-                exams = nil
+            let coordinator = JxfwTimetableSyncCoordinator(client: container.jxfwClient)
+            let onProgress: @Sendable (JxfwSyncProgress) -> Void = { progress in
+                Task { @MainActor in
+                    guard isBusy else { return }
+                    progressMessage = Self.progressText(for: progress)
+                }
             }
 
             switch syncMode {
             case .full:
-                progressMessage = "正在拉取全学期课表..."
-                let lessons = try await container.jxfwClient.fetchAllLessons(term: term)
-
-                progressMessage = "正在校准开学第一周日期..."
-                let week1 = try? await container.jxfwClient.fetchWeek(term: term, week: 1)
-                let monday = week1.flatMap { JxfwParse.firstMonday(from: $0.days) }
-                fetchedWeek1Monday = monday
-
-                let ambiguous = JxfwSyncMapper.ambiguousWeeks(lessons).sorted()
-                var weekInstances: [Int: [JxfwInstance]] = [:]
-                if let w1 = week1, ambiguous.contains(1) {
-                    weekInstances[1] = w1.instances
-                }
-                for w in ambiguous where weekInstances[w] == nil {
-                    progressMessage = "正在校准第 \(w) 周多教室/多教师安排..."
-                    if let fetched = try? await container.jxfwClient.fetchWeek(term: term, week: w) {
-                        weekInstances[w] = fetched.instances
-                    }
-                }
+                let syncData = try await coordinator.fetchFullSync(
+                    term: term,
+                    includeExams: includeExams,
+                    onProgress: onProgress
+                )
+                fetchedWeek1Monday = syncData.week1Monday
 
                 let beforeSnap = container.snapshot
                 let isFirstEverImport = beforeSnap.live().courses.isEmpty
@@ -667,10 +684,10 @@ public struct JxfwImportView: View {
                     snapshot: beforeSnap,
                     semester: currentSemester,
                     term: term,
-                    lessons: lessons,
-                    exams: exams,
-                    week1Monday: monday,
-                    weekInstances: weekInstances
+                    lessons: syncData.lessons,
+                    exams: syncData.exams,
+                    week1Monday: syncData.week1Monday,
+                    weekInstances: syncData.weekInstances
                 )
                 if !plan.isNoop && isFirstEverImport {
                     let ok = await actions.commit(plan.changeSet, label: plan.changeSet.description)
@@ -691,21 +708,27 @@ public struct JxfwImportView: View {
                     )
                     return
                 }
-                progressMessage = "正在拉取第 \(selectedWeek) 周课表..."
-                let weekData = try await container.jxfwClient.fetchWeek(term: term, week: selectedWeek)
+                let syncData = try await coordinator.fetchWeeklySync(
+                    term: term,
+                    week: selectedWeek,
+                    includeExams: includeExams,
+                    onProgress: onProgress
+                )
                 let beforeSnap = container.snapshot
                 let plan = JxfwSyncMapper.weeklyUpdate(
                     snapshot: beforeSnap,
                     semester: semester,
                     term: term,
                     week: selectedWeek,
-                    instances: weekData.instances,
-                    exams: exams
+                    instances: syncData.instances,
+                    exams: syncData.exams
                 )
                 pendingDiffBefore = beforeSnap
                 pendingPlan = plan
                 GokeFeedback.play(.success)
             }
+        } catch is CancellationError {
+            return
         } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
             // 登录被滑块验证码拦截：重新准备一次挑战（有界重试）。
             await presentCaptchaForRetry(retryLeft: retryLeft - 1)
@@ -756,7 +779,7 @@ public struct JxfwImportView: View {
                 showCaptchaSheet = false
                 captchaChallenge = nil
                 // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                Task { await performFetchAndPreview(retryLeft: 1) }
+                startPerformFetchAndPreview(retryLeft: 1)
             },
             onCancel: {
                 showCaptchaSheet = false
@@ -2717,8 +2740,17 @@ public struct EmptyClassroomsView: View {
 
     private var filteredRooms: [ClassroomRoom] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filterByPeriods = hasLoadedOccupancy && !selectedPeriods.isEmpty
         let matched = rooms.filter { room in
             if !q.isEmpty && !room.name.localizedCaseInsensitiveContains(q) { return false }
+            if filterByPeriods
+                && !ClassroomPickerLogic.isRoomFree(
+                    occupiedPeriods: occupiedPeriods(for: room),
+                    targetPeriods: selectedPeriods
+                )
+            {
+                return false
+            }
             return true
         }
         return ClassroomPickerLogic.sortRooms(matched)
@@ -2965,23 +2997,6 @@ public struct EmptyClassroomsView: View {
 
             periodSelectorStrip
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-
-            Button {
-                Task { await loadRoomsAndOccupancy() }
-            } label: {
-                HStack {
-                    Label(
-                        isLoadingRooms ? "查询中…" : "查询",
-                        systemImage: "magnifyingglass"
-                    )
-                    Spacer()
-                    if isLoadingRooms {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isLoadingRooms || selectedBuildingCode.isEmpty)
         }
         .listRowBackground(theme.surface)
     }
@@ -3127,32 +3142,47 @@ public struct EmptyClassroomsView: View {
             }
             .listRowBackground(theme.surface)
         } else if filteredRooms.isEmpty {
+            let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             Section {
-                if !searchQuery.isEmpty {
+                if !trimmedQuery.isEmpty {
                     ContentUnavailableView(
-                        "未找到「\(searchQuery)」",
+                        "未找到「\(trimmedQuery)」",
                         systemImage: "magnifyingglass"
                     )
+                } else if !rooms.isEmpty && hasLoadedOccupancy && !selectedPeriods.isEmpty {
+                    ContentUnavailableView {
+                        Label("所选节次暂无空闲教室", systemImage: "building.2")
+                    } description: {
+                        Text("第 \(ClassroomPickerLogic.formatPeriodSpans(selectedPeriods)) 节所有教室均有占用")
+                    } actions: {
+                        Button("清空节次") {
+                            selectedPeriods = []
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     ContentUnavailableView(
-                        "暂无符合条件的教室",
+                        "暂无教室数据",
                         systemImage: "building.2",
-                        description: Text("调整节次或切换教学楼试试")
+                        description: Text("切换教学楼或下拉刷新试试")
                     )
                 }
             }
             .listRowBackground(Color.clear)
         } else {
+            let isPeriodScoped = !selectedPeriods.isEmpty
             ForEach(groupedRooms) { group in
                 Section {
                     ForEach(group.rooms, id: \.code) { room in
                         let occupied = occupiedPeriods(for: room)
                         let status = ClassroomPickerLogic.roomStatus(
                             occupiedPeriods: occupied,
+                            targetPeriods: selectedPeriods,
                             hasOccupancyData: hasLoadedOccupancy
                         )
                         let ratio = ClassroomPickerLogic.freeRatio(
                             occupiedPeriods: occupied,
+                            targetPeriods: selectedPeriods,
                             hasOccupancyData: hasLoadedOccupancy
                         )
                         let badgeColors = statusBadgeColors(status: status, freeRatio: ratio)
@@ -3173,7 +3203,7 @@ public struct EmptyClassroomsView: View {
                                             .foregroundStyle(theme.muted)
                                     }
                                     Spacer()
-                                    Text(status.badgeLabel)
+                                    Text(status.badgeLabel(isPeriodScoped: isPeriodScoped))
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(badgeColors.fg)
                                         .padding(.horizontal, 8)

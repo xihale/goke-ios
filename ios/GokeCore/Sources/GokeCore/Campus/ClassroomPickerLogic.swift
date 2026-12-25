@@ -27,10 +27,14 @@ public enum ClassroomStatus: String, Sendable, Equatable, Hashable {
     case unknown
 
     public var badgeLabel: String {
+        badgeLabel(isPeriodScoped: false)
+    }
+
+    public func badgeLabel(isPeriodScoped: Bool) -> String {
         switch self {
-        case .fullFree: "全天空闲"
+        case .fullFree: isPeriodScoped ? "所选空闲" : "全天空闲"
         case .partialFree: "部分空闲"
-        case .fullOccupied: "全天满"
+        case .fullOccupied: isPeriodScoped ? "所选满" : "全天满"
         case .unknown: "未知"
         }
     }
@@ -215,14 +219,36 @@ public enum ClassroomPickerLogic {
         return tokensA.count < tokensB.count ? -1 : 1
     }
 
-    /// Computes a room's full-day status badge strictly from 1...12 occupancy
-    /// (independent of any user-selected period filter).
-    public static func roomStatus(occupiedPeriods: Set<Int>, hasOccupancyData: Bool = true) -> ClassroomStatus {
+    private static func scopedPeriods(for targetPeriods: Set<Int>) -> [Int] {
+        if targetPeriods.isEmpty {
+            return Array(1...12)
+        }
+        return targetPeriods.filter { (1...12).contains($0) }.sorted()
+    }
+
+    /// Returns whether a room is free for all `targetPeriods` (or has at least one free period
+    /// across 1...12 when `targetPeriods` is empty).
+    public static func isRoomFree(occupiedPeriods: Set<Int>, targetPeriods: Set<Int>) -> Bool {
+        if targetPeriods.isEmpty {
+            return (1...12).contains { !occupiedPeriods.contains($0) }
+        }
+        let scope = scopedPeriods(for: targetPeriods)
+        return scope.allSatisfy { !occupiedPeriods.contains($0) }
+    }
+
+    /// Computes a room's status badge over `targetPeriods` when non-empty, or full-day 1...12 otherwise.
+    public static func roomStatus(
+        occupiedPeriods: Set<Int>,
+        targetPeriods: Set<Int> = [],
+        hasOccupancyData: Bool = true
+    ) -> ClassroomStatus {
         guard hasOccupancyData else { return .unknown }
-        let occupiedCount = (1...12).filter { occupiedPeriods.contains($0) }.count
+        let scope = scopedPeriods(for: targetPeriods)
+        guard !scope.isEmpty else { return .fullFree }
+        let occupiedCount = scope.filter { occupiedPeriods.contains($0) }.count
         switch occupiedCount {
         case 0: return .fullFree
-        case 12: return .fullOccupied
+        case scope.count: return .fullOccupied
         default: return .partialFree
         }
     }
@@ -231,6 +257,7 @@ public enum ClassroomPickerLogic {
         occupancies: [ClassroomOccupancy],
         roomCode: String,
         roomName: String = "",
+        targetPeriods: Set<Int> = [],
         hasOccupancyData: Bool = true
     ) -> ClassroomStatus {
         guard hasOccupancyData else { return .unknown }
@@ -238,17 +265,29 @@ public enum ClassroomPickerLogic {
         for occ in occupancies where occ.roomCode == roomCode || (!roomName.isEmpty && occ.roomName == roomName) {
             occupied.formUnion(occ.periods)
         }
-        return roomStatus(occupiedPeriods: occupied, hasOccupancyData: true)
+        return roomStatus(occupiedPeriods: occupied, targetPeriods: targetPeriods, hasOccupancyData: true)
     }
 
-    public static func freeCount(occupiedPeriods: Set<Int>, hasOccupancyData: Bool = true) -> Int {
+    public static func freeCount(
+        occupiedPeriods: Set<Int>,
+        targetPeriods: Set<Int> = [],
+        hasOccupancyData: Bool = true
+    ) -> Int {
         guard hasOccupancyData else { return 0 }
-        return (1...12).filter { !occupiedPeriods.contains($0) }.count
+        let scope = scopedPeriods(for: targetPeriods)
+        return scope.filter { !occupiedPeriods.contains($0) }.count
     }
 
-    public static func freeRatio(occupiedPeriods: Set<Int>, hasOccupancyData: Bool = true) -> Double {
+    public static func freeRatio(
+        occupiedPeriods: Set<Int>,
+        targetPeriods: Set<Int> = [],
+        hasOccupancyData: Bool = true
+    ) -> Double {
         guard hasOccupancyData else { return 0 }
-        return Double(freeCount(occupiedPeriods: occupiedPeriods, hasOccupancyData: true)) / 12.0
+        let scope = scopedPeriods(for: targetPeriods)
+        guard !scope.isEmpty else { return 1.0 }
+        return Double(freeCount(occupiedPeriods: occupiedPeriods, targetPeriods: targetPeriods, hasOccupancyData: true))
+            / Double(scope.count)
     }
 
     /// Maps a horizontal touch X inside the 12-period grouped strip (1–4 | 5–9 | 10–12) to period 1...12.

@@ -951,6 +951,9 @@ private struct RepairSubmitSheet: View {
         let id = UUID()
         let serverIndex: Int
         let jpegData: Data
+        #if canImport(UIKit)
+            let thumbnail: UIImage?
+        #endif
     }
 
     @Binding var state: RepairState
@@ -1202,13 +1205,21 @@ private struct RepairSubmitSheet: View {
                         ForEach(uploadedPhotos) { item in
                             ZStack(alignment: .topTrailing) {
                                 #if canImport(UIKit)
-                                    if let uiImage = UIImage(data: item.jpegData) {
+                                    if let uiImage = item.thumbnail {
                                         Image(uiImage: uiImage)
                                             .resizable()
                                             .scaledToFill()
                                             .frame(width: 72, height: 72)
                                             .clipShape(
                                                 RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous))
+                                    } else {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                                                .fill(theme.surfaceHighest)
+                                            Image(systemName: "photo")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .frame(width: 72, height: 72)
                                     }
                                 #else
                                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
@@ -1334,24 +1345,32 @@ private struct RepairSubmitSheet: View {
                 guard let rawData = try await item.loadTransferable(type: Data.self) else {
                     return
                 }
-                let jpegData: Data
                 #if canImport(UIKit)
-                    if let img = UIImage(data: rawData),
-                        let compressed = img.jpegData(compressionQuality: 0.72)
-                    {
-                        jpegData = compressed
-                    } else {
-                        jpegData = rawData
-                    }
+                    let processed = await Task.detached(priority: .userInitiated) { () -> (Data, UIImage?) in
+                        if let img = UIImage(data: rawData) {
+                            let compressed = img.jpegData(compressionQuality: 0.72) ?? rawData
+                            let thumb = img.preparingThumbnail(of: CGSize(width: 216, height: 216)) ?? img
+                            return (compressed, thumb)
+                        }
+                        return (rawData, nil)
+                    }.value
+                    let jpegData = processed.0
+                    let thumbnail = processed.1
                 #else
-                    jpegData = rawData
+                    let jpegData = rawData
                 #endif
 
                 let index = try await container.repairClient.uploadPhoto(
                     jpegData: jpegData,
                     fileName: "repair-\(uploadedPhotos.count + 1).jpg"
                 )
-                uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
+                #if canImport(UIKit)
+                    uploadedPhotos.append(
+                        UploadedPhotoItem(serverIndex: index, jpegData: jpegData, thumbnail: thumbnail)
+                    )
+                #else
+                    uploadedPhotos.append(UploadedPhotoItem(serverIndex: index, jpegData: jpegData))
+                #endif
             } catch {
                 formError = "上传照片失败：\(CampusHelpers.campusErrorMessage(error))"
             }

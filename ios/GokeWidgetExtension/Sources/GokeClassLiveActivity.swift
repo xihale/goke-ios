@@ -557,7 +557,7 @@ private struct ClassLiveActivityAdaptiveLockScreenView: View {
 private struct ClassLiveActivityCompactSmallView: View {
     let state: GokeClassActivityState
 
-    private let isLuminanceReduced: Bool = false
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -617,7 +617,7 @@ private struct ClassLiveActivityLockScreenView: View {
     let state: GokeClassActivityState
     let isStale: Bool
 
-    private let isLuminanceReduced: Bool = false
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
