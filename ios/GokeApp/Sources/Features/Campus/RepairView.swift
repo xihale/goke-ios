@@ -618,6 +618,8 @@ private struct RepairLoginSheet: View {
                     )
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("登录校园报修")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

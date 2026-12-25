@@ -1050,6 +1050,8 @@ private struct ErkeLoginSheet: View {
                     )
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("登录第二课堂")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

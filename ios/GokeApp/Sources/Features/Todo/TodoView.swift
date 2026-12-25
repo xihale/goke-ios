@@ -1188,6 +1188,7 @@ struct TodoView: View {
             }
 
             HStack(spacing: 12) {
+                // swiftlint:disable:next no_raw_toolbar_plus_button
                 Image(systemName: "plus")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)

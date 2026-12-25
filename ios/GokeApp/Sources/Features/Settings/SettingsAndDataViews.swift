@@ -2559,6 +2559,8 @@ public struct ShareImportView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "分享链接导入")
         #if canImport(PhotosUI)

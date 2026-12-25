@@ -155,6 +155,7 @@ struct ShowSmsView: View {
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "演出短信识别")
     }

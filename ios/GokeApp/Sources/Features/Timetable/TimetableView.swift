@@ -4455,6 +4455,7 @@ private struct ReschedulePickConfirmSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle("调课 · \(draft.course.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
