@@ -896,4 +896,84 @@ struct GradesDerivedCacheBoxTests {
         #expect(!gradesViewSlice.contains("ExamSchedule.build("))
         #expect(!gradesViewSlice.contains("JxfwGradeCheck.pendingExamsForGradeCheck("))
     }
+
+    @Test("Scale, scoreOverrides, and hypotheticals invalidate only Tier 2 and compute delta + trends")
+    func scaleAndSimulationInvalidateQueryTierOnly() {
+        let cache = GradesDerivedCacheBox()
+        let grades = [
+            JxfwGrade(term: "202401", code: "CS101", name: "高等数学", category: "必修课", credit: 4.0, score: "84", gpa: 3.4),
+            JxfwGrade(term: "202402", code: "CS201", name: "数据结构", category: "必修课", credit: 4.0, score: "92", gpa: 4.2),
+        ]
+        let snapshot = makeExamSnapshot()
+        let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 10, minute: 0))
+
+        let baseline = cache.resolve(
+            grades: grades,
+            planCodes: [],
+            selectedTerm: nil,
+            searchText: "",
+            excludedKeys: [],
+            excludedCategories: [],
+            snapshotRevision: 1,
+            snapshot: snapshot,
+            deferredExamKeys: [],
+            dismissedAutoDeferredExamKeys: [],
+            hasSavedCredentials: false,
+            autoGradeCheckEnabled: false,
+            now: now
+        )
+        #expect(baseline.scale == .gdut5)
+        #expect(baseline.gpaDelta == nil)
+        #expect(baseline.trendPoints.count == 2)
+        #expect(cache.baseComputeCount == 1)
+        #expect(cache.queryComputeCount == 1)
+        #expect(cache.examsComputeCount == 1)
+
+        let scaled = cache.resolve(
+            grades: grades,
+            planCodes: [],
+            selectedTerm: nil,
+            searchText: "",
+            excludedKeys: [],
+            excludedCategories: [],
+            snapshotRevision: 1,
+            snapshot: snapshot,
+            deferredExamKeys: [],
+            dismissedAutoDeferredExamKeys: [],
+            hasSavedCredentials: false,
+            autoGradeCheckEnabled: false,
+            now: now,
+            scale: .standard4
+        )
+        #expect(scaled.scale == .standard4)
+        #expect(abs((scaled.summary.weightedGpa ?? 0) - 3.5) < 1e-9)
+        #expect(cache.baseComputeCount == 1)
+        #expect(cache.queryComputeCount == 2)
+        #expect(cache.examsComputeCount == 1)
+
+        let simulated = cache.resolve(
+            grades: grades,
+            planCodes: [],
+            selectedTerm: nil,
+            searchText: "",
+            excludedKeys: [],
+            excludedCategories: [],
+            snapshotRevision: 1,
+            snapshot: snapshot,
+            deferredExamKeys: [],
+            dismissedAutoDeferredExamKeys: [],
+            hasSavedCredentials: false,
+            autoGradeCheckEnabled: false,
+            now: now,
+            scale: .gdut5,
+            scoreOverrides: [grades[0].filterKey: "94"],
+            hypotheticals: [JxfwHypotheticalGrade(id: "h1", name: "机器学习", credit: 2.0, score: "95")]
+        )
+        #expect(simulated.gpaDelta != nil)
+        #expect((simulated.gpaDelta ?? 0) > 0.0)
+        #expect(abs((simulated.officialSummary.weightedGpa ?? 0) - 3.8) < 1e-9)
+        #expect(cache.baseComputeCount == 1)
+        #expect(cache.queryComputeCount == 3)
+        #expect(cache.examsComputeCount == 1)
+    }
 }

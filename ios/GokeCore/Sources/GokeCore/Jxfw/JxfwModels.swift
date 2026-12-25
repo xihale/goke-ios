@@ -428,6 +428,118 @@ public struct JxfwGradeSummary: Sendable, Hashable {
     }
 }
 
+/// 绩点换算制式（与 Android `core/jxfw/Jxfw.kt` 保持一致）。
+public enum GpaScale: String, CaseIterable, Sendable, Hashable, Codable, Identifiable {
+    case gdut5
+    case standard4
+    case wes4
+    case percentage100
+
+    public var id: String { rawValue }
+
+    public var maxValue: Double {
+        switch self {
+        case .gdut5: return 5.0
+        case .standard4, .wes4: return 4.0
+        case .percentage100: return 100.0
+        }
+    }
+
+    public var fractionDigits: Int {
+        switch self {
+        case .percentage100: return 1
+        case .gdut5, .standard4, .wes4: return 2
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .gdut5: return "广工 5.0"
+        case .standard4: return "标准 4.0"
+        case .wes4: return "WES 4.0"
+        case .percentage100: return "百分制"
+        }
+    }
+}
+
+/// 单学期趋势节点（含当学期加权均绩与截至该学期的累计均绩）。
+public struct JxfwTermGpaTrendPoint: Identifiable, Sendable, Hashable, Equatable {
+    public let term: String
+    public let termLabel: String
+    public let termGpa: Double
+    public let cumulativeGpa: Double
+    public let termCredits: Double
+    public let cumulativeCredits: Double
+    public let courseCount: Int
+
+    public var id: String { term }
+
+    public init(
+        term: String,
+        termLabel: String,
+        termGpa: Double,
+        cumulativeGpa: Double,
+        termCredits: Double,
+        cumulativeCredits: Double,
+        courseCount: Int
+    ) {
+        self.term = term
+        self.termLabel = termLabel
+        self.termGpa = termGpa
+        self.cumulativeGpa = cumulativeGpa
+        self.termCredits = termCredits
+        self.cumulativeCredits = cumulativeCredits
+        self.courseCount = courseCount
+    }
+}
+
+/// 内存级临时计划课程（仅用于试算，不落盘、不覆盖官方成绩）。
+public struct JxfwHypotheticalGrade: Identifiable, Sendable, Hashable, Equatable {
+    public var id: String
+    public var name: String
+    public var credit: Double
+    public var score: String
+    public var term: String
+    public var category: String
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        credit: Double,
+        score: String,
+        term: String = "",
+        category: String = "计划课程"
+    ) {
+        self.id = id
+        self.name = name
+        self.credit = credit
+        self.score = score
+        self.term = term
+        self.category = category
+    }
+
+    public func toGrade() -> JxfwGrade {
+        JxfwGrade(
+            term: term,
+            code: "SIM:\(id)",
+            name: name,
+            category: category,
+            credit: credit,
+            score: score,
+            gpa: JxfwParse.deriveGpaFromScore(score, scale: .gdut5),
+            examType: "模拟"
+        )
+    }
+}
+
+/// 目标均绩反推结果。
+public enum JxfwTargetGpaResult: Equatable, Sendable {
+    case invalidInput
+    case alreadyMet
+    case achievable(requiredGpa: Double)
+    case impossible(requiredGpa: Double, maxScale: Double)
+}
+
 // MARK: - Pure jxfw Parsers (matches `JxfwParse` in Kotlin)
 
 public enum JxfwParse {
@@ -516,26 +628,86 @@ public enum JxfwParse {
         }
     }
 
-    /// 按广工 5.0 绩点口径由总评成绩推导绩点（用于未评教行补齐总分后的本地绩点推导）。
+    /// 按指定制式由总评成绩推导绩点（默认广工 5.0 制式）。
     ///
-    /// - 数值解析成功：`< 60.0 -> 0.0`；`>= 60.0 -> round(clamp((v - 50) / 10, 0, 5) * 100) / 100`。
-    /// - 文本五级制兜底：`优秀 -> 4.5`、`良好 -> 3.5`、`中等 -> 2.5`、`及格 -> 1.5`、`不及格 -> 0.0`，其余 `nil`。
-    public static func deriveGpaFromScore(_ raw: String) -> Double? {
+    /// - 广工 5.0：`< 60 -> 0.0`，`>= 60 -> round(clamp((v - 50) / 10, 0, 5) * 100) / 100`；五级制 `4.5 / 3.5 / 2.5 / 1.5 / 0.0`。
+    /// - 标准 4.0：`>= 90 -> 4.0`，`>= 80 -> 3.0`，`>= 70 -> 2.0`，`>= 60 -> 1.0`，`< 60 -> 0.0`；五级制 `4.0 / 3.0 / 2.0 / 1.0 / 0.0`。
+    /// - WES 4.0：`>= 85 -> 4.0`，`>= 75 -> 3.0`，`>= 60 -> 2.0`，`< 60 -> 0.0`；五级制 `4.0 / 3.5 / 3.0 / 2.0 / 0.0`。
+    /// - 百分制：`round(clamp(v, 0, 100) * 100) / 100`；五级制 `95 / 85 / 75 / 65 / 0`。
+    public static func deriveGpaFromScore(_ raw: String, scale: GpaScale = .gdut5) -> Double? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let v = Double(trimmed), v.isFinite {
-            if v < 60.0 { return 0.0 }
-            let clamped = min(max((v - 50.0) / 10.0, 0.0), 5.0)
-            return (clamped * 100.0).rounded() / 100.0
+            switch scale {
+            case .gdut5:
+                if v < 60.0 { return 0.0 }
+                let clamped = min(max((v - 50.0) / 10.0, 0.0), 5.0)
+                return (clamped * 100.0).rounded() / 100.0
+            case .standard4:
+                if v >= 90.0 { return 4.0 }
+                if v >= 80.0 { return 3.0 }
+                if v >= 70.0 { return 2.0 }
+                if v >= 60.0 { return 1.0 }
+                return 0.0
+            case .wes4:
+                if v >= 85.0 { return 4.0 }
+                if v >= 75.0 { return 3.0 }
+                if v >= 60.0 { return 2.0 }
+                return 0.0
+            case .percentage100:
+                let clamped = min(max(v, 0.0), 100.0)
+                return (clamped * 100.0).rounded() / 100.0
+            }
         }
-        switch trimmed {
-        case "优秀": return 4.5
-        case "良好": return 3.5
-        case "中等": return 2.5
-        case "及格": return 1.5
-        case "不及格": return 0.0
-        default: return nil
+        switch scale {
+        case .gdut5:
+            switch trimmed {
+            case "优秀": return 4.5
+            case "良好": return 3.5
+            case "中等": return 2.5
+            case "及格": return 1.5
+            case "不及格": return 0.0
+            default: return nil
+            }
+        case .standard4:
+            switch trimmed {
+            case "优秀": return 4.0
+            case "良好": return 3.0
+            case "中等": return 2.0
+            case "及格": return 1.0
+            case "不及格": return 0.0
+            default: return nil
+            }
+        case .wes4:
+            switch trimmed {
+            case "优秀": return 4.0
+            case "良好": return 3.5
+            case "中等": return 3.0
+            case "及格": return 2.0
+            case "不及格": return 0.0
+            default: return nil
+            }
+        case .percentage100:
+            switch trimmed {
+            case "优秀": return 95.0
+            case "良好": return 85.0
+            case "中等": return 75.0
+            case "及格": return 65.0
+            case "不及格": return 0.0
+            default: return nil
+            }
         }
+    }
+
+    /// 返回单门课程在目标制式下的绩点（无原始绩点的通过/不通过课程返回 `nil`，与现有排除口径一致）。
+    public static func gradeGpa(_ grade: JxfwGrade, scale: GpaScale = .gdut5) -> Double? {
+        guard let baseGpa = grade.gpa else { return nil }
+        if scale == .gdut5 { return baseGpa }
+        if let converted = deriveGpaFromScore(grade.score, scale: scale) {
+            return converted
+        }
+        let approxScore = baseGpa <= 0.0 ? 0.0 : min(max(baseGpa * 10.0 + 50.0, 0.0), 100.0)
+        return deriveGpaFromScore(String(approxScore), scale: scale)
     }
 
     /// Returns true if the grade entry is explicitly marked as deferred (`缓考`).
@@ -615,7 +787,8 @@ public enum JxfwParse {
         _ grades: [JxfwGrade],
         excludedKeys: Set<String> = [],
         excludedCategories: Set<String> = [],
-        supersededKeys: Set<String>? = nil
+        supersededKeys: Set<String>? = nil,
+        scale: GpaScale = .gdut5
     ) -> JxfwGradeSummary {
         let effectiveSuperseded = supersededKeys ?? supersededGradeKeys(grades)
         let active = filterGrades(grades, excludedKeys: excludedKeys, excludedCategories: excludedCategories)
@@ -630,7 +803,7 @@ public enum JxfwParse {
             guard let c = g.credit, c > 0.0 else { continue }
             totalCredits += c
             if isPassedGrade(g) { earnedCredits += c }
-            guard let p = g.gpa else { continue }
+            guard let p = gradeGpa(g, scale: scale) else { continue }
             gpaCredits += c
             weightedPoints += c * p
         }
@@ -642,5 +815,115 @@ public enum JxfwParse {
             count: active.count,
             earnedCredits: earnedCredits
         )
+    }
+
+    /// 按学期时间顺序（升序）聚合每学期均绩与截至该学期的累计均绩。
+    public static func summarizeTermTrends(
+        _ grades: [JxfwGrade],
+        excludedKeys: Set<String> = [],
+        excludedCategories: Set<String> = [],
+        supersededKeys: Set<String>? = nil,
+        scale: GpaScale = .gdut5
+    ) -> [JxfwTermGpaTrendPoint] {
+        let effectiveSuperseded = supersededKeys ?? supersededGradeKeys(grades)
+        let active = filterGrades(grades, excludedKeys: excludedKeys, excludedCategories: excludedCategories)
+        var grouped: [String: [JxfwGrade]] = [:]
+        for g in active {
+            let term = g.term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty else { continue }
+            grouped[term, default: []].append(g)
+        }
+        let sortedTerms = grouped.keys.sorted()
+        var points: [JxfwTermGpaTrendPoint] = []
+        points.reserveCapacity(sortedTerms.count)
+
+        var cumulativeCredits = 0.0
+        var cumulativeWeighted = 0.0
+
+        for term in sortedTerms {
+            guard let list = grouped[term] else { continue }
+            var termCredits = 0.0
+            var termWeighted = 0.0
+            var termCount = 0
+            for g in list {
+                if isDeferredGrade(g) || isUngradedGrade(g) || effectiveSuperseded.contains(g.filterKey) {
+                    continue
+                }
+                guard let c = g.credit, c > 0.0, let p = gradeGpa(g, scale: scale) else { continue }
+                termCredits += c
+                termWeighted += c * p
+                termCount += 1
+            }
+            guard termCredits > 0.0 else { continue }
+            cumulativeCredits += termCredits
+            cumulativeWeighted += termWeighted
+            points.append(
+                JxfwTermGpaTrendPoint(
+                    term: term,
+                    termLabel: termLabel(term),
+                    termGpa: termWeighted / termCredits,
+                    cumulativeGpa: cumulativeWeighted / cumulativeCredits,
+                    termCredits: termCredits,
+                    cumulativeCredits: cumulativeCredits,
+                    courseCount: termCount
+                )
+            )
+        }
+        return points
+    }
+
+    /// 非破坏性地将成绩覆盖与临时计划课程叠加到课程列表中（返回新数组，不修改原数据）。
+    public static func applySimulation(
+        _ grades: [JxfwGrade],
+        scoreOverrides: [String: String] = [:],
+        hypotheticals: [JxfwHypotheticalGrade] = []
+    ) -> [JxfwGrade] {
+        if scoreOverrides.isEmpty && hypotheticals.isEmpty { return grades }
+        var out: [JxfwGrade] = []
+        out.reserveCapacity(grades.count + hypotheticals.count)
+        for grade in grades {
+            if let overrideRaw = scoreOverrides[grade.filterKey] {
+                let trimmed = overrideRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, let derived = deriveGpaFromScore(trimmed, scale: .gdut5) {
+                    var copy = grade
+                    copy.score = trimmed
+                    copy.gpa = derived
+                    out.append(copy)
+                    continue
+                }
+            }
+            out.append(grade)
+        }
+        for hyp in hypotheticals where hyp.credit > 0.0 && deriveGpaFromScore(hyp.score, scale: .gdut5) != nil {
+            out.append(hyp.toGrade())
+        }
+        return out
+    }
+
+    /// 反推在后续 `plannedCredits` 学分中需要取得的平均绩点以达到 `targetGpa`。
+    public static func solveTargetGpa(
+        currentGpaCredits: Double,
+        currentGpa: Double,
+        plannedCredits: Double,
+        targetGpa: Double,
+        scale: GpaScale = .gdut5
+    ) -> JxfwTargetGpaResult {
+        guard currentGpaCredits >= 0.0,
+            currentGpa.isFinite,
+            plannedCredits > 0.0,
+            plannedCredits.isFinite,
+            targetGpa.isFinite,
+            targetGpa >= 0.0,
+            targetGpa <= scale.maxValue
+        else {
+            return .invalidInput
+        }
+        let needed = (targetGpa * (currentGpaCredits + plannedCredits) - currentGpa * currentGpaCredits) / plannedCredits
+        guard needed.isFinite else { return .invalidInput }
+        if needed <= 0.0 { return .alreadyMet }
+        if needed > scale.maxValue + 1e-9 {
+            return .impossible(requiredGpa: needed, maxScale: scale.maxValue)
+        }
+        return .achievable(requiredGpa: min(needed, scale.maxValue))
     }
 }

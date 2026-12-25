@@ -28,10 +28,14 @@ public struct GradesDerivedSnapshot: Equatable, Sendable {
 
     // MARK: Query & simulator tier
 
+    public let scale: GpaScale
     public let termScopedGrades: [JxfwGrade]
     public let termScopedExcludedGrades: [JxfwGrade]
     public let categories: [String]
     public let summary: JxfwGradeSummary
+    public let officialSummary: JxfwGradeSummary
+    public let gpaDelta: Double?
+    public let trendPoints: [JxfwTermGpaTrendPoint]
     public let averageScore: Double?
     public let displayedGrades: [JxfwGrade]
     public let preTransferVisible: [JxfwGrade]
@@ -82,13 +86,20 @@ public final class GradesDerivedCacheBox {
         let searchText: String
         let excludedKeys: Set<String>
         let excludedCategories: Set<String>
+        let scale: GpaScale
+        let scoreOverrides: [String: String]
+        let hypotheticals: [JxfwHypotheticalGrade]
     }
 
     private struct QueryTier {
+        let scale: GpaScale
         let termScopedGrades: [JxfwGrade]
         let termScopedExcludedGrades: [JxfwGrade]
         let categories: [String]
         let summary: JxfwGradeSummary
+        let officialSummary: JxfwGradeSummary
+        let gpaDelta: Double?
+        let trendPoints: [JxfwTermGpaTrendPoint]
         let averageScore: Double?
         let displayedGrades: [JxfwGrade]
         let preTransferVisible: [JxfwGrade]
@@ -151,7 +162,10 @@ public final class GradesDerivedCacheBox {
         dismissedAutoDeferredExamKeys: Set<String>,
         hasSavedCredentials: Bool,
         autoGradeCheckEnabled: Bool,
-        now: LocalDateTime
+        now: LocalDateTime,
+        scale: GpaScale = .gdut5,
+        scoreOverrides: [String: String] = [:],
+        hypotheticals: [JxfwHypotheticalGrade] = []
     ) -> GradesDerivedSnapshot {
         let base = resolveBase(grades: grades, planCodes: planCodes)
         let query = resolveQuery(
@@ -159,7 +173,10 @@ public final class GradesDerivedCacheBox {
             selectedTerm: selectedTerm,
             searchText: searchText,
             excludedKeys: excludedKeys,
-            excludedCategories: excludedCategories
+            excludedCategories: excludedCategories,
+            scale: scale,
+            scoreOverrides: scoreOverrides,
+            hypotheticals: hypotheticals
         )
         let exams = resolveExams(
             snapshotRevision: snapshotRevision,
@@ -180,10 +197,14 @@ public final class GradesDerivedCacheBox {
             countedGrades: base.countedGrades,
             excludedGrades: base.excludedGrades,
             availableTerms: base.availableTerms,
+            scale: query.scale,
             termScopedGrades: query.termScopedGrades,
             termScopedExcludedGrades: query.termScopedExcludedGrades,
             categories: query.categories,
             summary: query.summary,
+            officialSummary: query.officialSummary,
+            gpaDelta: query.gpaDelta,
+            trendPoints: query.trendPoints,
             averageScore: query.averageScore,
             displayedGrades: query.displayedGrades,
             preTransferVisible: query.preTransferVisible,
@@ -256,14 +277,20 @@ public final class GradesDerivedCacheBox {
         selectedTerm: String?,
         searchText: String,
         excludedKeys: Set<String>,
-        excludedCategories: Set<String>
+        excludedCategories: Set<String>,
+        scale: GpaScale,
+        scoreOverrides: [String: String],
+        hypotheticals: [JxfwHypotheticalGrade]
     ) -> QueryTier {
         let key = QueryKey(
             baseRevision: baseRevision,
             selectedTerm: selectedTerm,
             searchText: searchText,
             excludedKeys: excludedKeys,
-            excludedCategories: excludedCategories
+            excludedCategories: excludedCategories,
+            scale: scale,
+            scoreOverrides: scoreOverrides,
+            hypotheticals: hypotheticals
         )
         if cachedQueryKey == key, let cachedQuery {
             return cachedQuery
@@ -279,15 +306,53 @@ public final class GradesDerivedCacheBox {
             termScopedExcludedGrades = base.excludedGrades
         }
 
-        let categories = JxfwParse.gradeCategories(termScopedGrades)
-        let summary = JxfwParse.summarizeGrades(
+        let simulatedTermScoped = JxfwParse.applySimulation(
             termScopedGrades,
+            scoreOverrides: scoreOverrides,
+            hypotheticals: hypotheticals
+        )
+        let simulatedAllCounted = JxfwParse.applySimulation(
+            base.countedGrades,
+            scoreOverrides: scoreOverrides,
+            hypotheticals: hypotheticals
+        )
+
+        let categories = JxfwParse.gradeCategories(termScopedGrades)
+        let officialSummary = JxfwParse.summarizeGrades(
+            termScopedGrades,
+            excludedKeys: [],
+            excludedCategories: excludedCategories,
+            supersededKeys: base.supersededKeys,
+            scale: scale
+        )
+        let summary = JxfwParse.summarizeGrades(
+            simulatedTermScoped,
             excludedKeys: excludedKeys,
             excludedCategories: excludedCategories,
-            supersededKeys: base.supersededKeys
+            supersededKeys: base.supersededKeys,
+            scale: scale
         )
+        let hasSimulationEdits = !excludedKeys.isEmpty || !scoreOverrides.isEmpty || !hypotheticals.isEmpty
+        let gpaDelta: Double?
+        if hasSimulationEdits,
+            let simGpa = summary.weightedGpa,
+            let baseGpa = officialSummary.weightedGpa
+        {
+            gpaDelta = simGpa - baseGpa
+        } else {
+            gpaDelta = nil
+        }
+
+        let trendPoints = JxfwParse.summarizeTermTrends(
+            simulatedAllCounted,
+            excludedKeys: excludedKeys,
+            excludedCategories: excludedCategories,
+            supersededKeys: base.supersededKeys,
+            scale: scale
+        )
+
         let averageScore = Self.computeAverageScore(
-            termScopedGrades: termScopedGrades,
+            termScopedGrades: simulatedTermScoped,
             excludedKeys: excludedKeys,
             excludedCategories: excludedCategories,
             supersededKeys: base.supersededKeys
@@ -314,10 +379,14 @@ public final class GradesDerivedCacheBox {
         let otherExcludedVisible = Self.searchScoped(otherExcludedBucket, trimmedQuery: trimmedQuery)
 
         let built = QueryTier(
+            scale: scale,
             termScopedGrades: termScopedGrades,
             termScopedExcludedGrades: termScopedExcludedGrades,
             categories: categories,
             summary: summary,
+            officialSummary: officialSummary,
+            gpaDelta: gpaDelta,
+            trendPoints: trendPoints,
             averageScore: averageScore,
             displayedGrades: displayedGrades,
             preTransferVisible: preTransferVisible,

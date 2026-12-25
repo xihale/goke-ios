@@ -3,6 +3,9 @@ import Foundation
 import GokeCore
 import SwiftUI
 import GokeShared
+#if canImport(Charts)
+    import Charts
+#endif
 #if canImport(UIKit)
     import UIKit
 #endif
@@ -824,12 +827,32 @@ public struct GradesView: View {
     @State private var grades: [JxfwGrade] = []
     @State private var lastUpdatedMillis: Int64?
     @State private var selectedTerm: String?
+    @State private var selectedScale: GpaScale = .gdut5
+    @State private var isTrendExpanded: Bool = true
     @State private var isSimulatorMode: Bool = false
     @State private var excludedCategories: Set<String> = []
     @State private var excludedKeys: Set<String> = []
+    @State private var scoreOverrides: [String: String] = [:]
+    @State private var hypotheticals: [JxfwHypotheticalGrade] = []
+    @State private var targetGpaText: String = ""
+    @State private var plannedCreditsText: String = "12"
+    @State private var showAddHypotheticalSheet: Bool = false
+    @State private var editingHypothetical: JxfwHypotheticalGrade?
+    @State private var hypName: String = ""
+    @State private var hypCredit: String = "3"
+    @State private var hypScore: String = "90"
+    @State private var detailOverrideScoreText: String = ""
+    @State private var detailOverrideInvalid: Bool = false
     @State private var searchText: String = ""
     /// 当前专业培养方案内的课程编号（kcbh）；抓不到方案时为空，页面保持全课程口径、不分组。
     @State private var planCodes: [String] = []
+
+    private var hasSimulationEdits: Bool {
+        !excludedKeys.isEmpty
+            || !excludedCategories.isEmpty
+            || !scoreOverrides.isEmpty
+            || !hypotheticals.isEmpty
+    }
 
     @State private var username: String = ""
     @State private var password: String = ""
@@ -874,8 +897,47 @@ public struct GradesView: View {
             dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys,
             hasSavedCredentials: hasSavedCredentials,
             autoGradeCheckEnabled: settings.autoGradeCheckEnabled,
-            now: LocalDateTime.now()
+            now: LocalDateTime.now(),
+            scale: selectedScale,
+            scoreOverrides: scoreOverrides,
+            hypotheticals: hypotheticals
         )
+    }
+
+    private func formatScaleValue(_ value: Double, scale: GpaScale) -> String {
+        if scale.fractionDigits == 1 {
+            return String(format: "%.1f", value)
+        }
+        return String(format: "%.2f", value)
+    }
+
+    private func formatSignedDelta(_ delta: Double, scale: GpaScale) -> String {
+        let sign = delta >= 0.0 ? "+" : "-"
+        return "\(sign)\(formatScaleValue(abs(delta), scale: scale))"
+    }
+
+    private func compactTrendTermLabel(_ termCode: String) -> String {
+        let trimmed = termCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 6 else { return trimmed }
+        let year = String(trimmed.prefix(4))
+        let sem: String
+        switch trimmed.suffix(2) {
+        case "01": sem = "1"
+        case "02": sem = "2"
+        default: sem = String(trimmed.suffix(2))
+        }
+        return "\(year)-\(sem)"
+    }
+
+    private func resetSimulation() {
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            excludedKeys.removeAll()
+            excludedCategories.removeAll()
+            scoreOverrides.removeAll()
+            hypotheticals.removeAll()
+            targetGpaText = ""
+            plannedCreditsText = "12"
+        }
     }
 
     public var body: some View {
@@ -963,6 +1025,7 @@ public struct GradesView: View {
                     if !grades.isEmpty {
                         let derived = resolveDerived()
                         gpaSummarySection(derived)
+                        gpaTrendSection(derived)
                         gradesListSection(derived)
                         excludedGradesSections(derived)
                         finishedExamsSection(derived)
@@ -1031,6 +1094,10 @@ public struct GradesView: View {
             gradeDetailSheet(item.grade)
                 .gokeSheet(detents: [.medium, .large])
         }
+        .sheet(isPresented: $showAddHypotheticalSheet) {
+            hypotheticalCourseSheet
+                .gokeSheet(detents: [.medium])
+        }
         .task {
             loadCachedGrades()
             loadCachedStudyPlan()
@@ -1053,64 +1120,125 @@ public struct GradesView: View {
 
     private func gpaSummarySection(_ derived: GradesDerivedSnapshot) -> some View {
         let summary = derived.summary
+        let officialSummary = derived.officialSummary
         let availableTerms = derived.availableTerms
         let averageScore = derived.averageScore
         let categories = derived.categories
+        let scale = derived.scale
+        let gpaTitle: String =
+            hasSimulationEdits
+            ? "模拟均绩 (GPA)"
+            : (scale == .percentage100 ? "加权百分均分" : "加权绩点")
+
         return Section {
             // Hero GPA Summary
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .lastTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("加权绩点")
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(gpaTitle)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(theme.muted)
-                        Text(summary.weightedGpa.map { String(format: "%.2f", $0) } ?? "—")
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: summary.weightedGpa)
-                            .foregroundStyle(theme.accent)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(summary.weightedGpa.map { formatScaleValue($0, scale: scale) } ?? "—")
+                                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: summary.weightedGpa)
+                                .foregroundStyle(theme.accent)
+
+                            if let delta = derived.gpaDelta, abs(delta) >= 0.0005 {
+                                Text("\(formatSignedDelta(delta, scale: scale)) 较官方")
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(delta >= 0.0 ? theme.success : theme.error)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        (delta >= 0.0 ? theme.success : theme.error).opacity(0.14),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+
+                        if hasSimulationEdits, let baseGpa = officialSummary.weightedGpa {
+                            Text("官方基线 \(formatScaleValue(baseGpa, scale: scale))")
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(theme.muted)
+                        }
                     }
 
                     Spacer(minLength: 8)
 
-                    if !availableTerms.isEmpty {
+                    VStack(alignment: .trailing, spacing: 6) {
                         Menu {
-                            Button {
-                                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                    selectedTerm = nil
-                                }
-                            } label: {
-                                if selectedTerm == nil {
-                                    Label("全部学期", systemImage: "checkmark")
-                                } else {
-                                    Text("全部学期")
-                                }
-                            }
-                            ForEach(availableTerms, id: \.self) { term in
+                            ForEach(GpaScale.allCases) { candidate in
                                 Button {
                                     withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                        selectedTerm = term
+                                        selectedScale = candidate
                                     }
                                 } label: {
-                                    if selectedTerm == term {
-                                        Label(JxfwParse.termLabel(term), systemImage: "checkmark")
+                                    if selectedScale == candidate {
+                                        Label(candidate.displayName, systemImage: "checkmark")
                                     } else {
-                                        Text(JxfwParse.termLabel(term))
+                                        Text(candidate.displayName)
                                     }
                                 }
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(selectedTerm.map(JxfwParse.termLabel) ?? "全部学期")
+                                Text(selectedScale.displayName)
                                     .font(.caption.weight(.semibold))
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption2.weight(.semibold))
                             }
-                            .foregroundStyle(theme.accent)
+                            .foregroundStyle(theme.ink)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(theme.surfaceHighest, in: Capsule())
+                        }
+                        .accessibilityLabel("切换绩点制式")
+
+                        if !availableTerms.isEmpty {
+                            Menu {
+                                Button {
+                                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                        selectedTerm = nil
+                                    }
+                                } label: {
+                                    if selectedTerm == nil {
+                                        Label("全部学期", systemImage: "checkmark")
+                                    } else {
+                                        Text("全部学期")
+                                    }
+                                }
+                                ForEach(availableTerms, id: \.self) { term in
+                                    Button {
+                                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                            selectedTerm = term
+                                        }
+                                    } label: {
+                                        if selectedTerm == term {
+                                            Label(JxfwParse.termLabel(term), systemImage: "checkmark")
+                                        } else {
+                                            Text(JxfwParse.termLabel(term))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(selectedTerm.map(JxfwParse.termLabel) ?? "全部学期")
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(theme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(theme.surfaceHighest, in: Capsule())
+                            }
                         }
                     }
                 }
@@ -1139,6 +1267,37 @@ public struct GradesView: View {
             .padding(.vertical, 4)
 
             Toggle("绩点试算", isOn: $isSimulatorMode.animation(GokeMotion.snappy(reduceMotion: simplifyMotion)))
+
+            if isSimulatorMode {
+                targetGpaSolverRow(summary: summary, scale: scale)
+
+                HStack(spacing: 10) {
+                    Button {
+                        editingHypothetical = nil
+                        hypName = ""
+                        hypCredit = "3"
+                        hypScore = "90"
+                        showAddHypotheticalSheet = true
+                    } label: {
+                        Label("添加计划课程", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    if hasSimulationEdits {
+                        Button(role: .destructive) {
+                            resetSimulation()
+                        } label: {
+                            Text("重置试算")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
 
             if container.jxfwClient.isSupported {
                 Button {
@@ -1182,24 +1341,204 @@ public struct GradesView: View {
                 }
             }
 
-            if !excludedKeys.isEmpty || !excludedCategories.isEmpty {
-                Button("重置筛选") {
-                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                        excludedKeys.removeAll()
-                        excludedCategories.removeAll()
-                    }
+            if !isSimulatorMode && hasSimulationEdits {
+                Button("重置试算", role: .destructive) {
+                    resetSimulation()
                 }
             }
         } footer: {
             if let ts = lastUpdatedMillis, isSimulatorMode {
-                Text("更新于 \(CampusHelpers.formatTimestamp(ts)) · 点击课程可临时排除")
+                Text("更新于 \(CampusHelpers.formatTimestamp(ts)) · 点击课程可模拟改分或排除，仅在内存生效")
             } else if isSimulatorMode {
-                Text("点击课程可临时排除")
+                Text("点击课程可模拟改分或排除，仅在内存生效")
             } else if let ts = lastUpdatedMillis {
                 Text("更新于 \(CampusHelpers.formatTimestamp(ts))")
             }
         }
         .listRowBackground(theme.surface)
+    }
+
+    @ViewBuilder
+    private func targetGpaSolverRow(summary: JxfwGradeSummary, scale: GpaScale) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("目标均绩")
+                        .font(.caption2)
+                        .foregroundStyle(theme.muted)
+                    TextField(
+                        formatScaleValue(scale.maxValue * 0.8, scale: scale),
+                        text: $targetGpaText
+                    )
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("后续学分")
+                        .font(.caption2)
+                        .foregroundStyle(theme.muted)
+                    TextField("12", text: $plannedCreditsText)
+                        .keyboardType(.decimalPad)
+                        .textFieldStyle(.roundedBorder)
+                        .monospacedDigit()
+                }
+            }
+
+            let trimmedTarget = targetGpaText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTarget.isEmpty {
+                let target = Double(trimmedTarget)
+                let planned = Double(plannedCreditsText.trimmingCharacters(in: .whitespacesAndNewlines))
+                let result: JxfwTargetGpaResult = {
+                    guard let target, let planned, let currentGpa = summary.weightedGpa else {
+                        return .invalidInput
+                    }
+                    return JxfwParse.solveTargetGpa(
+                        currentGpaCredits: summary.gpaCredits,
+                        currentGpa: currentGpa,
+                        plannedCredits: planned,
+                        targetGpa: target,
+                        scale: scale
+                    )
+                }()
+
+                switch result {
+                case .invalidInput:
+                    Text("请输入有效目标（0–\(formatScaleValue(scale.maxValue, scale: scale))）与学分")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                case .alreadyMet:
+                    Text("已达成目标均绩")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.success)
+                case let .achievable(requiredGpa):
+                    let plannedVal = planned ?? 0
+                    Text("需均绩 \(formatScaleValue(requiredGpa, scale: scale))（后续 \(formatDecimal(plannedVal)) 学分）")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.accent)
+                case let .impossible(requiredGpa, maxScale):
+                    Text(
+                        "超出上限（需 \(formatScaleValue(requiredGpa, scale: scale)) / \(formatScaleValue(maxScale, scale: scale))）"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.error)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func gpaTrendSection(_ derived: GradesDerivedSnapshot) -> some View {
+        let points = derived.trendPoints
+        let scale = derived.scale
+        if points.count >= 2 {
+            Section {
+                DisclosureGroup(isExpanded: $isTrendExpanded) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            HStack(spacing: 5) {
+                                Capsule()
+                                    .fill(theme.accent)
+                                    .frame(width: 14, height: 3)
+                                Text("学期均绩")
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.muted)
+                            }
+                            HStack(spacing: 5) {
+                                Capsule()
+                                    .fill(theme.muted)
+                                    .frame(width: 14, height: 2)
+                                Text("累计均绩")
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Spacer()
+                            Text("点选学期可筛选")
+                                .font(.caption2)
+                                .foregroundStyle(theme.muted)
+                        }
+
+                        #if canImport(Charts)
+                            let minVal = points.flatMap { [$0.termGpa, $0.cumulativeGpa] }.min() ?? 0.0
+                            let maxVal = points.flatMap { [$0.termGpa, $0.cumulativeGpa] }.max() ?? scale.maxValue
+                            let pad = max((maxVal - minVal) * 0.18, scale == .percentage100 ? 4.0 : 0.25)
+                            let domainLow = max(0.0, minVal - pad)
+                            let domainHigh = min(scale.maxValue, maxVal + pad)
+
+                            Chart {
+                                ForEach(points) { point in
+                                    LineMark(
+                                        x: .value("学期", compactTrendTermLabel(point.term)),
+                                        y: .value("均绩", point.cumulativeGpa),
+                                        series: .value("序列", "累计均绩")
+                                    )
+                                    .foregroundStyle(theme.muted.opacity(0.75))
+                                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+
+                                    LineMark(
+                                        x: .value("学期", compactTrendTermLabel(point.term)),
+                                        y: .value("均绩", point.termGpa),
+                                        series: .value("序列", "学期均绩")
+                                    )
+                                    .foregroundStyle(theme.accent)
+                                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+
+                                    PointMark(
+                                        x: .value("学期", compactTrendTermLabel(point.term)),
+                                        y: .value("均绩", point.termGpa)
+                                    )
+                                    .foregroundStyle(theme.accent)
+                                    .symbolSize(selectedTerm == point.term ? 70 : 38)
+                                }
+                            }
+                            .chartYScale(domain: domainLow...max(domainHigh, domainLow + 0.1))
+                            .chartLegend(.hidden)
+                            .frame(height: 150)
+                            .animation(
+                                simplifyMotion ? nil : GokeMotion.snappy(reduceMotion: false),
+                                value: points
+                            )
+                        #endif
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(points) { point in
+                                    let isSelected = selectedTerm == point.term
+                                    Button {
+                                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                            selectedTerm = isSelected ? nil : point.term
+                                        }
+                                    } label: {
+                                        Text(
+                                            "\(compactTrendTermLabel(point.term)) · \(formatScaleValue(point.termGpa, scale: scale))"
+                                        )
+                                        .font(.caption2.weight(isSelected ? .semibold : .regular))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isSelected ? Color.white : theme.ink)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            isSelected ? theme.accent : theme.surfaceHighest,
+                                            in: Capsule()
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } label: {
+                    Text("学期绩点趋势")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                }
+            }
+            .listRowBackground(theme.surface)
+        }
     }
 
     private func gpaMetricItem(title: String, value: String) -> some View {
@@ -1226,23 +1565,39 @@ public struct GradesView: View {
         isSuperseded: Bool,
         isDeferred: Bool,
         isUngraded: Bool,
-        gpa: Double?
+        gpa: Double?,
+        scale: GpaScale = .gdut5,
+        overrideBadge: String? = nil
     ) -> some View {
         VStack(alignment: .trailing, spacing: 3) {
-            Text(scoreText)
-                .font(.headline)
-                .monospacedDigit()
-                .strikethrough(isSuperseded && !isDeferred && !isUngraded)
-                .foregroundStyle(scoreColor)
+            if let overrideBadge {
+                Text(overrideBadge)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(theme.accent.opacity(0.14), in: Capsule())
+            } else {
+                Text(scoreText)
+                    .font(.headline)
+                    .monospacedDigit()
+                    .strikethrough(isSuperseded && !isDeferred && !isUngraded)
+                    .foregroundStyle(scoreColor)
+            }
             if isSuperseded {
                 Text("已重修")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.muted)
             } else if !isDeferred && !isUngraded, let gpa {
-                Text("绩点 \(String(format: "%.1f", gpa))")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.muted)
+                Text(
+                    scale == .percentage100
+                        ? "折算 \(formatScaleValue(gpa, scale: scale))"
+                        : "绩点 \(formatScaleValue(gpa, scale: scale))"
+                )
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(theme.muted)
             }
         }
     }
@@ -1252,6 +1607,7 @@ public struct GradesView: View {
             if derived.displayedRows.isEmpty
                 && derived.preTransferRows.isEmpty
                 && derived.otherExcludedRows.isEmpty
+                && hypotheticals.isEmpty
             {
                 ContentUnavailableView(
                     searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1261,16 +1617,75 @@ public struct GradesView: View {
                 )
                 .listRowBackground(Color.clear)
             } else {
+                ForEach(hypotheticals) { hyp in
+                    hypotheticalCourseRow(hyp, scale: derived.scale)
+                }
                 ForEach(derived.displayedRows) { item in
-                    gradeRow(item, supersededKeys: derived.supersededKeys)
+                    gradeRow(item, supersededKeys: derived.supersededKeys, scale: derived.scale)
                 }
             }
         } header: {
-            Text("成绩明细（\(derived.displayedRows.count)）")
+            Text("成绩明细（\(derived.displayedRows.count + hypotheticals.count)）")
                 .monospacedDigit()
                 .contentTransition(.numericText())
         }
         .listRowBackground(theme.surface)
+    }
+
+    @ViewBuilder
+    private func hypotheticalCourseRow(_ hyp: JxfwHypotheticalGrade, scale: GpaScale) -> some View {
+        let convertedGpa = JxfwParse.deriveGpaFromScore(hyp.score, scale: scale)
+        Button {
+            editingHypothetical = hyp
+            hypName = hyp.name
+            hypCredit = formatDecimal(hyp.credit)
+            hypScore = hyp.score
+            showAddHypotheticalSheet = true
+        } label: {
+            HStack(alignment: .center, spacing: GokeSpacing.md) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("计划：\(hyp.name)")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(2)
+                    Text("\(formatDecimal(hyp.credit)) 学分 · 计划课程")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                }
+                Spacer(minLength: GokeSpacing.sm)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("预计 \(hyp.score)")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(theme.accent.opacity(0.14), in: Capsule())
+                    if let convertedGpa {
+                        Text(
+                            scale == .percentage100
+                                ? "折算 \(formatScaleValue(convertedGpa, scale: scale))"
+                                : "绩点 \(formatScaleValue(convertedGpa, scale: scale))"
+                        )
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(theme.ink)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    hypotheticals.removeAll { $0.id == hyp.id }
+                }
+            } label: {
+                Label("移除", systemImage: "trash")
+            }
+        }
     }
 
     /// 不计入汇总的课程照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
@@ -1280,7 +1695,12 @@ public struct GradesView: View {
             if !derived.preTransferRows.isEmpty {
                 Section {
                     ForEach(derived.preTransferRows) { item in
-                        gradeRow(item, supersededKeys: derived.supersededKeys, appliesCategoryExclusion: false)
+                        gradeRow(
+                            item,
+                            supersededKeys: derived.supersededKeys,
+                            appliesCategoryExclusion: false,
+                            scale: derived.scale
+                        )
                     }
                 } header: {
                     Text("转专业前 · \(derived.preTransferRows.count) 门")
@@ -1290,7 +1710,12 @@ public struct GradesView: View {
             if !derived.otherExcludedRows.isEmpty {
                 Section {
                     ForEach(derived.otherExcludedRows) { item in
-                        gradeRow(item, supersededKeys: derived.supersededKeys, appliesCategoryExclusion: false)
+                        gradeRow(
+                            item,
+                            supersededKeys: derived.supersededKeys,
+                            appliesCategoryExclusion: false,
+                            scale: derived.scale
+                        )
                     }
                 }
                 .listRowBackground(theme.surface)
@@ -1362,9 +1787,19 @@ public struct GradesView: View {
     private func gradeRow(
         _ item: GradesDerivedRow,
         supersededKeys: Set<String>,
-        appliesCategoryExclusion: Bool = true
+        appliesCategoryExclusion: Bool = true,
+        scale: GpaScale = .gdut5
     ) -> some View {
         let grade = item.grade
+        let overrideRaw = scoreOverrides[grade.filterKey]
+        let effectiveScore = overrideRaw ?? grade.score
+        let effectiveGpa: Double? = {
+            if let overrideRaw, let derived = JxfwParse.deriveGpaFromScore(overrideRaw, scale: scale) {
+                return derived
+            }
+            return JxfwParse.gradeGpa(grade, scale: scale)
+        }()
+        let overrideBadge: String? = overrideRaw.map { "\($0)（原 \(grade.score)）" }
         let isExcluded =
             excludedKeys.contains(grade.filterKey)
             || (appliesCategoryExclusion
@@ -1374,11 +1809,11 @@ public struct GradesView: View {
         let isUnevaluated = grade.unevaluated
         let isSuperseded = supersededKeys.contains(grade.filterKey)
         let passed = JxfwParse.isPassedGrade(grade)
-        let trimmedScore = grade.score.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedScore = effectiveScore.trimmingCharacters(in: .whitespacesAndNewlines)
         let numericScore = Double(trimmedScore)
         let isNumericFail = numericScore.map { $0 < 60.0 } ?? false
         let isFailed =
-            !isDeferred && !isUngraded && !isSuperseded
+            !isDeferred && !isUngraded && !isSuperseded && overrideRaw == nil
             && (grade.gpa == 0.0 || isNumericFail || (!passed && (grade.credit ?? 1.0) > 0.0))
         let scoreText =
             isUnevaluated
@@ -1402,8 +1837,8 @@ public struct GradesView: View {
         }()
 
         HStack(alignment: .center, spacing: GokeSpacing.md) {
-            Button {
-                if isSimulatorMode {
+            if isSimulatorMode {
+                Button {
                     withAnimation(GokeMotion.press(reduceMotion: simplifyMotion)) {
                         if excludedKeys.contains(grade.filterKey) {
                             excludedKeys.remove(grade.filterKey)
@@ -1411,17 +1846,19 @@ public struct GradesView: View {
                             excludedKeys.insert(grade.filterKey)
                         }
                     }
-                } else {
-                    inspectedGrade = item
+                } label: {
+                    Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
+                        .foregroundStyle(isExcluded ? theme.muted : theme.accent)
+                        .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExcluded ? "重新计入：\(grade.name)" : "临时排除：\(grade.name)")
+            }
+
+            Button {
+                inspectedGrade = item
             } label: {
                 HStack(alignment: .center, spacing: GokeSpacing.md) {
-                    if isSimulatorMode {
-                        Image(systemName: isExcluded ? "circle" : "checkmark.circle.fill")
-                            .foregroundStyle(isExcluded ? theme.muted : theme.accent)
-                            .contentTransition(simplifyMotion ? .identity : .symbolEffect(.replace))
-                    }
-
                     VStack(alignment: .leading, spacing: 3) {
                         Text(grade.name)
                             .font(.body)
@@ -1448,7 +1885,9 @@ public struct GradesView: View {
                             isSuperseded: isSuperseded,
                             isDeferred: isDeferred,
                             isUngraded: isUngraded,
-                            gpa: grade.gpa
+                            gpa: effectiveGpa,
+                            scale: scale,
+                            overrideBadge: overrideBadge
                         )
                     }
                 }
@@ -1595,9 +2034,9 @@ public struct GradesView: View {
                             .font(.headline)
                             .monospacedDigit()
                     }
-                    if let gpa = grade.gpa {
-                        LabeledContent("绩点") {
-                            Text(String(format: "%.2f", gpa)).monospacedDigit()
+                    if let scaledGpa = JxfwParse.gradeGpa(grade, scale: selectedScale) {
+                        LabeledContent("\(selectedScale.displayName)绩点") {
+                            Text(formatScaleValue(scaledGpa, scale: selectedScale)).monospacedDigit()
                         }
                     }
                     if !grade.examType.isEmpty {
@@ -1606,6 +2045,67 @@ public struct GradesView: View {
                     if !grade.status.isEmpty {
                         LabeledContent("状态备注", value: grade.status)
                     }
+                }
+                .listRowBackground(theme.surface)
+
+                Section {
+                    LabeledContent("模拟成绩") {
+                        TextField("如 95 或 优秀", text: $detailOverrideScoreText)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+                    }
+
+                    if detailOverrideInvalid {
+                        Text("请输入 0–100 分数或五级制（优秀/良好/中等/及格/不及格）")
+                            .font(.caption)
+                            .foregroundStyle(theme.error)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button("应用模拟分") {
+                            let trimmed = detailOverrideScoreText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if JxfwParse.deriveGpaFromScore(trimmed, scale: .gdut5) != nil {
+                                detailOverrideInvalid = false
+                                isSimulatorMode = true
+                                scoreOverrides[grade.filterKey] = trimmed
+                                inspectedGrade = nil
+                            } else {
+                                detailOverrideInvalid = true
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        if scoreOverrides[grade.filterKey] != nil {
+                            Button("恢复原成绩", role: .destructive) {
+                                scoreOverrides.removeValue(forKey: grade.filterKey)
+                                detailOverrideScoreText = grade.score
+                                detailOverrideInvalid = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    Toggle(
+                        "从试算中排除此课程",
+                        isOn: Binding(
+                            get: { excludedKeys.contains(grade.filterKey) },
+                            set: { exclude in
+                                if exclude {
+                                    isSimulatorMode = true
+                                    excludedKeys.insert(grade.filterKey)
+                                } else {
+                                    excludedKeys.remove(grade.filterKey)
+                                }
+                            }
+                        )
+                    )
+                } header: {
+                    Text("模拟改分（仅内存生效）")
+                } footer: {
+                    Text("官方原成绩：\(grade.score.isEmpty ? "—" : grade.score)，不会修改教务缓存。")
                 }
                 .listRowBackground(theme.surface)
 
@@ -1659,6 +2159,109 @@ public struct GradesView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { inspectedGrade = nil }
+                }
+            }
+            .onAppear {
+                detailOverrideScoreText = scoreOverrides[grade.filterKey] ?? grade.score
+                detailOverrideInvalid = false
+            }
+        }
+        .tint(theme.accent)
+    }
+
+    private var hypotheticalCourseSheet: some View {
+        let trimmedName = hypName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedCredit = Double(hypCredit.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmedScore = hypScore.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previewGpa = JxfwParse.deriveGpaFromScore(trimmedScore, scale: selectedScale)
+        let canSave = !trimmedName.isEmpty && (parsedCredit ?? 0) > 0 && previewGpa != nil
+
+        return NavigationStack {
+            Form {
+                Section("计划课程（仅内存试算）") {
+                    LabeledContent("课程名称") {
+                        TextField("例如：机器学习", text: $hypName)
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(theme.ink)
+                    }
+                    LabeledContent("学分") {
+                        TextField("3", text: $hypCredit)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.decimalPad)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+                    }
+                    LabeledContent("预计成绩") {
+                        TextField("如 90 或 优秀", text: $hypScore)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.ink)
+                    }
+                    if let previewGpa {
+                        LabeledContent("折算\(selectedScale.displayName)") {
+                            Text(formatScaleValue(previewGpa, scale: selectedScale))
+                                .monospacedDigit()
+                                .foregroundStyle(theme.accent)
+                        }
+                    }
+                }
+                .listRowBackground(theme.surface)
+
+                if let existing = editingHypothetical {
+                    Section {
+                        Button("移除计划课程", role: .destructive) {
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                hypotheticals.removeAll { $0.id == existing.id }
+                            }
+                            editingHypothetical = nil
+                            showAddHypotheticalSheet = false
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .listRowBackground(theme.surface)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .gokeRootScreen(background: .grouped)
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
+            .navigationTitle(editingHypothetical == nil ? "添加计划课程" : "编辑计划课程")
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        editingHypothetical = nil
+                        showAddHypotheticalSheet = false
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(editingHypothetical == nil ? "加入试算" : "保存修改") {
+                        guard let credit = parsedCredit, credit > 0 else { return }
+                        isSimulatorMode = true
+                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                            if let existing = editingHypothetical,
+                                let idx = hypotheticals.firstIndex(where: { $0.id == existing.id })
+                            {
+                                hypotheticals[idx].name = trimmedName
+                                hypotheticals[idx].credit = credit
+                                hypotheticals[idx].score = trimmedScore
+                            } else {
+                                hypotheticals.append(
+                                    JxfwHypotheticalGrade(
+                                        name: trimmedName,
+                                        credit: credit,
+                                        score: trimmedScore,
+                                        term: selectedTerm ?? ""
+                                    )
+                                )
+                            }
+                        }
+                        editingHypothetical = nil
+                        showAddHypotheticalSheet = false
+                    }
+                    .disabled(!canSave)
                 }
             }
         }

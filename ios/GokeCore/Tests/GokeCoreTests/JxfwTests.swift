@@ -643,4 +643,113 @@ struct JxfwTests {
             )
         )
     }
+
+    @Test("GpaScale converts numeric and five-level scores across all 4 scales and preserves non-GPA exclusion")
+    func gpaScaleConversionsAndNonGpaExclusion() {
+        #expect(abs((JxfwParse.deriveGpaFromScore("95", scale: .gdut5) ?? -1) - 4.5) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("95", scale: .standard4) ?? -1) - 4.0) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("85", scale: .standard4) ?? -1) - 3.0) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("85", scale: .wes4) ?? -1) - 4.0) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("75", scale: .wes4) ?? -1) - 3.0) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("59", scale: .wes4) ?? -1) - 0.0) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("88.5", scale: .percentage100) ?? -1) - 88.5) < 1e-9)
+
+        #expect(abs((JxfwParse.deriveGpaFromScore("良好", scale: .wes4) ?? -1) - 3.5) < 1e-9)
+        #expect(abs((JxfwParse.deriveGpaFromScore("优秀", scale: .percentage100) ?? -1) - 95.0) < 1e-9)
+        #expect(JxfwParse.deriveGpaFromScore("无效", scale: .gdut5) == nil)
+
+        let passFailOnly = JxfwGrade(
+            term: "202401",
+            code: "MIL101",
+            name: "军事训练",
+            credit: 2.0,
+            score: "通过",
+            gpa: nil
+        )
+        for scale in GpaScale.allCases {
+            #expect(JxfwParse.gradeGpa(passFailOnly, scale: scale) == nil)
+        }
+    }
+
+    @Test("Term GPA trend aggregation orders chronologically and tracks cumulative GPA")
+    func termGpaTrendsChronological() {
+        let grades = [
+            JxfwGrade(term: "202501", code: "C2", name: "数据结构", credit: 4.0, score: "92", gpa: 4.2),
+            JxfwGrade(term: "202401", code: "C1", name: "高等数学", credit: 4.0, score: "82", gpa: 3.2),
+            JxfwGrade(term: "202402", code: "C3", name: "线性代数", credit: 2.0, score: "88", gpa: 3.8),
+        ]
+        let points = JxfwParse.summarizeTermTrends(grades, scale: .gdut5)
+        #expect(points.map(\.term) == ["202401", "202402", "202501"])
+        #expect(abs(points[0].termGpa - 3.2) < 1e-9)
+        #expect(abs(points[0].cumulativeGpa - 3.2) < 1e-9)
+        #expect(abs(points[1].termGpa - 3.8) < 1e-9)
+        #expect(abs(points[1].cumulativeGpa - (4.0 * 3.2 + 2.0 * 3.8) / 6.0) < 1e-9)
+        #expect(abs(points[2].termGpa - 4.2) < 1e-9)
+        #expect(abs(points[2].cumulativeGpa - (4.0 * 3.2 + 2.0 * 3.8 + 4.0 * 4.2) / 10.0) < 1e-9)
+    }
+
+    @Test("Simulation overlays do not mutate original grades and target GPA solver handles boundaries")
+    func simulationAndTargetGpaSolver() {
+        let g1 = JxfwGrade(term: "202401", code: "CS101", name: "高数", credit: 4.0, score: "80", gpa: 3.0)
+        let original = [g1]
+        let hyp = JxfwHypotheticalGrade(id: "h1", name: "机器学习", credit: 4.0, score: "95")
+
+        let simulated = JxfwParse.applySimulation(
+            original,
+            scoreOverrides: [g1.filterKey: "90"],
+            hypotheticals: [hyp]
+        )
+        #expect(original[0].score == "80")
+        #expect(original[0].gpa == 3.0)
+        #expect(simulated.count == 2)
+        #expect(simulated[0].score == "90")
+        #expect(abs((simulated[0].gpa ?? 0) - 4.0) < 1e-9)
+        #expect(abs((JxfwParse.summarizeGrades(simulated).weightedGpa ?? 0) - 4.25) < 1e-9)
+
+        let achievable = JxfwParse.solveTargetGpa(
+            currentGpaCredits: 40.0,
+            currentGpa: 3.5,
+            plannedCredits: 10.0,
+            targetGpa: 3.7,
+            scale: .gdut5
+        )
+        if case let .achievable(required) = achievable {
+            #expect(abs(required - 4.5) < 1e-9)
+        } else {
+            Issue.record("Expected achievable target GPA, got \(achievable)")
+        }
+
+        let impossible = JxfwParse.solveTargetGpa(
+            currentGpaCredits: 40.0,
+            currentGpa: 3.0,
+            plannedCredits: 5.0,
+            targetGpa: 3.9,
+            scale: .standard4
+        )
+        if case let .impossible(required, maxScale) = impossible {
+            #expect(required > 4.0)
+            #expect(maxScale == 4.0)
+        } else {
+            Issue.record("Expected impossible target GPA, got \(impossible)")
+        }
+
+        #expect(
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits: 40.0,
+                currentGpa: 4.0,
+                plannedCredits: 10.0,
+                targetGpa: 2.0,
+                scale: .gdut5
+            ) == .alreadyMet
+        )
+        #expect(
+            JxfwParse.solveTargetGpa(
+                currentGpaCredits: 40.0,
+                currentGpa: 3.5,
+                plannedCredits: 0.0,
+                targetGpa: 3.8,
+                scale: .gdut5
+            ) == .invalidInput
+        )
+    }
 }
