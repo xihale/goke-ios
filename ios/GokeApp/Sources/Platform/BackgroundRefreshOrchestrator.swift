@@ -49,6 +49,7 @@ actor BackgroundRefreshOrchestrator {
     private static let maintenanceMinIntervalSeconds: TimeInterval = 20 * 3600
 
     private let repository: RepositoryActor
+    private let keychain: KeychainStore
     private let appGroup: AppGroupContainer
     private let reminderScheduler: ReminderScheduler
     private let liveActivityManager: LiveActivityManager
@@ -84,6 +85,7 @@ actor BackgroundRefreshOrchestrator {
 
     init(
         repository: RepositoryActor,
+        keychain: KeychainStore = .shared,
         appGroup: AppGroupContainer = .shared,
         reminderScheduler: ReminderScheduler = .shared,
         liveActivityManager: LiveActivityManager = .shared,
@@ -96,6 +98,7 @@ actor BackgroundRefreshOrchestrator {
         policy: BackgroundRefreshPolicy = .default
     ) {
         self.repository = repository
+        self.keychain = keychain
         self.appGroup = appGroup
         self.reminderScheduler = reminderScheduler
         self.liveActivityManager = liveActivityManager
@@ -381,6 +384,15 @@ actor BackgroundRefreshOrchestrator {
                 )
             }
 
+            if !Task.isCancelled {
+                _ = await WebDavSyncManager.runBackgroundSync(
+                    repository: repository,
+                    keychain: keychain,
+                    appGroup: appGroup,
+                    errorLog: errorLog
+                )
+            }
+
             resetConsecutiveFailures()
             recordLastRefresh()
             _ = await scheduleNextRefresh(snapshot: live, settings: settings)
@@ -445,6 +457,15 @@ actor BackgroundRefreshOrchestrator {
             if Task.isCancelled { return false }
             if capabilities.eventKitCourseSyncEnabled {
                 await exportEventKitCourses(snapshot: loaded, live: live)
+            }
+
+            if !Task.isCancelled {
+                _ = await WebDavSyncManager.runBackgroundSync(
+                    repository: repository,
+                    keychain: keychain,
+                    appGroup: appGroup,
+                    errorLog: errorLog
+                )
             }
 
             recordLastMaintenance()

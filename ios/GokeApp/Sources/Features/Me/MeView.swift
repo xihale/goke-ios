@@ -124,6 +124,30 @@ struct MeView: View {
     }
 
     private var calendarSyncStatusText: String {
+        let webDavEnabled = container.webDavSync.preferences.enabled
+        let calText: String? =
+            switch calendarAuthState {
+            case .fullAccess:
+                if !calendarSyncEnabled {
+                    nil
+                } else if selectedCalendarCount > 0 {
+                    "日历 \(selectedCalendarCount)"
+                } else {
+                    "日历已开启"
+                }
+            case .writeOnly:
+                "仅写入"
+            case .denied, .restricted:
+                nil
+            case .notDetermined, .unavailable:
+                nil
+            }
+        if webDavEnabled {
+            if let calText {
+                return "WebDAV · \(calText)"
+            }
+            return "WebDAV 已开启"
+        }
         switch calendarAuthState {
         case .fullAccess:
             guard calendarSyncEnabled else { return "已关闭" }
@@ -492,8 +516,8 @@ struct MeView: View {
         let neutralTint = GokeIconTint.neutral.color(in: theme)
         return Section("数据与连接") {
             navRow(
-                "系统日历同步",
-                systemImage: "calendar.badge.clock",
+                "同步与日历",
+                systemImage: "arrow.triangle.2.circlepath",
                 tint: neutralTint,
                 detail: calendarSyncStatusText,
                 route: .calendarSync
@@ -1042,11 +1066,14 @@ private enum MeSettingsSearchCatalog {
         ),
         MeSettingsSearchItem(
             id: "calendarSync",
-            title: "系统日历同步",
+            title: "同步与日历",
             section: "数据与连接",
-            subtitle: "同步到 Apple 日历",
-            keywords: ["日历", "apple", "eventkit", "系统日历", "写入日历"],
-            systemImage: "calendar.badge.clock",
+            subtitle: "WebDAV 加密同步与 Apple 日历",
+            keywords: [
+                "webdav", "同步", "云同步", "加密", "端到端", "坚果云", "nextcloud", "快照", "回滚",
+                "日历", "apple", "eventkit", "系统日历", "写入日历",
+            ],
+            systemImage: "arrow.triangle.2.circlepath",
             route: .calendarSync,
             isTopLevel: true
         ),

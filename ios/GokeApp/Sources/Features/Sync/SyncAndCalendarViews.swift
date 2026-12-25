@@ -71,6 +71,19 @@ public struct CalendarSyncView: View {
     @State private var lastFailedAction: FailedSyncAction = .sync
     @State private var showResetLinksConfirm: Bool = false
 
+    // MARK: - WebDAV Sync Form State
+    @State private var webDavServerUrl: String = ""
+    @State private var webDavUsername: String = ""
+    @State private var webDavPassword: String = ""
+    @State private var webDavRemotePath: String = WebDavConfig.defaultRemotePath
+    @State private var webDavPassphrase: String = ""
+    @State private var webDavClearPassphrase: Bool = false
+    @State private var webDavAllowInsecureHttp: Bool = false
+    @State private var webDavAutoSync: Bool = true
+    @State private var webDavBackupKeep: Int = WebDavConfig.defaultBackupKeep
+    @State private var showDisconnectWebDavConfirm: Bool = false
+    @State private var pendingRestoreBackup: RemoteBackupInfo?
+
     public init() {}
 
     private var writableCalendars: [EventKitCalendarInfo] {
@@ -90,6 +103,27 @@ public struct CalendarSyncView: View {
 
     public var body: some View {
         Form {
+            if let webDavError = container.webDavSync.lastError {
+                GokeErrorBannerSection(
+                    message: webDavError.message,
+                    retryTitle: "重试",
+                    onRetry: {
+                        Task {
+                            _ = await container.webDavSync.syncNow(manual: true)
+                        }
+                    },
+                    retryDisabled: container.webDavSync.isSyncing || container.webDavSync.isTestingConnection,
+                    diagnosticSource: "WebDavSync",
+                    diagnosticDetail: webDavError.diagnosticDetail
+                )
+            }
+
+            webDavConfigSection
+            if container.webDavSync.preferences.enabled {
+                webDavActionsAndStatusSection
+                webDavBackupsSection
+            }
+
             if let bannerError {
                 GokeErrorBannerSection(
                     message: bannerError.message,
@@ -130,8 +164,11 @@ public struct CalendarSyncView: View {
         .gokeRootScreen(background: .grouped)
         .refreshable {
             await reloadEventKitState()
+            if container.webDavSync.preferences.enabled {
+                _ = await container.webDavSync.syncNow(manual: true)
+            }
         }
-        .gokeDetailScreen(title: "系统日历同步")
+        .gokeDetailScreen(title: "同步与日历")
         .confirmationDialog(
             "重置日历同步映射？",
             isPresented: $showResetLinksConfirm,
@@ -148,9 +185,342 @@ public struct CalendarSyncView: View {
         } message: {
             Text("仅清除本地映射，不会删除工课或系统日历中的已有事件。")
         }
+        .confirmationDialog(
+            "断开 WebDAV 同步？",
+            isPresented: $showDisconnectWebDavConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("断开并清除凭据", role: .destructive) {
+                Task {
+                    await container.webDavSync.disconnect()
+                    loadWebDavFormState()
+                    actions.showToast(message: "已断开 WebDAV 同步并清除钥匙串凭据")
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将立即从系统钥匙串清除密码与加密口令，但不会删除本机数据或远端 WebDAV 文件。")
+        }
+        .confirmationDialog(
+            "回滚到远端备份？",
+            isPresented: Binding(
+                get: { pendingRestoreBackup != nil },
+                set: { isPresented in
+                    if !isPresented { pendingRestoreBackup = nil }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let backup = pendingRestoreBackup {
+                Button("确认回滚", role: .destructive) {
+                    Task {
+                        let ok = await container.webDavSync.restoreRemoteBackup(backup)
+                        pendingRestoreBackup = nil
+                        if ok {
+                            actions.showToast(message: "已回滚到备份 \(backup.fileName)")
+                        }
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {
+                pendingRestoreBackup = nil
+            }
+        } message: {
+            if let backup = pendingRestoreBackup {
+                Text("将使用远端快照「\(backup.fileName)」替换当前本机与远端最新快照。")
+            }
+        }
         .task {
             loadPersistedSelection()
+            await container.webDavSync.hydrateCredentialFlags()
+            loadWebDavFormState()
             await reloadEventKitState()
+        }
+    }
+
+    // MARK: - WebDAV Sync Sections
+
+    private var webDavStatusBadge: (text: String, color: Color) {
+        let mgr = container.webDavSync
+        if mgr.isSyncing {
+            return ("同步中", theme.accent)
+        }
+        if mgr.lastError != nil {
+            return ("同步异常", theme.error)
+        }
+        if mgr.preferences.enabled {
+            return ("已启用", theme.success)
+        }
+        return ("未配置", theme.muted)
+    }
+
+    private var isHttpServerUrl: Bool {
+        webDavServerUrl
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .hasPrefix("http://")
+    }
+
+    private var webDavConfigSection: some View {
+        let mgr = container.webDavSync
+        return Section {
+            LabeledContent("WebDAV 状态") {
+                Text(webDavStatusBadge.text)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(webDavStatusBadge.color)
+            }
+
+            TextField("服务器地址（例如 https://dav.jianguoyun.com/dav）", text: $webDavServerUrl)
+                #if os(iOS)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+
+            TextField("用户名 / 邮箱", text: $webDavUsername)
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+
+            SecureField(
+                mgr.hasStoredPassword ? "应用密码（已保存，留空保持不变）" : "密码 / 应用专用密码",
+                text: $webDavPassword
+            )
+
+            TextField("远端目录（默认 /goke-sync）", text: $webDavRemotePath)
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+
+            SecureField(
+                mgr.hasStoredPassphrase && !webDavClearPassphrase
+                    ? "端到端加密口令（已设置，留空保持不变）"
+                    : "端到端加密口令（可选，AES-256-GCM）",
+                text: $webDavPassphrase
+            )
+
+            if mgr.hasStoredPassphrase && !webDavClearPassphrase {
+                Button("清除已保存的加密口令", role: .destructive) {
+                    webDavClearPassphrase = true
+                    webDavPassphrase = ""
+                }
+                .font(.footnote)
+            }
+
+            if isHttpServerUrl || webDavAllowInsecureHttp {
+                Toggle("允许局域网明文 HTTP（仅限可信局域网）", isOn: $webDavAllowInsecureHttp)
+            }
+
+            Stepper(
+                "远端滚动备份：保留 \(webDavBackupKeep) 份",
+                value: $webDavBackupKeep,
+                in: 0...20
+            )
+
+            Button {
+                Task {
+                    let ok = await mgr.testConnection(
+                        serverUrl: webDavServerUrl,
+                        username: webDavUsername,
+                        passwordInput: webDavPassword,
+                        remotePath: webDavRemotePath,
+                        allowInsecureHttp: webDavAllowInsecureHttp
+                    )
+                    if ok {
+                        actions.showToast(message: "WebDAV 连接与目录写入验证成功")
+                    }
+                }
+            } label: {
+                HStack {
+                    Label(
+                        mgr.isTestingConnection ? "测试中..." : "测试连接",
+                        systemImage: "network"
+                    )
+                    .foregroundStyle(theme.accent)
+                    Spacer()
+                    if mgr.isTestingConnection {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(
+                mgr.isTestingConnection
+                    || webDavServerUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || webDavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            )
+
+            Button {
+                Task { await saveWebDavConfig() }
+            } label: {
+                Label("保存 WebDAV 配置", systemImage: "checkmark.circle")
+                    .foregroundStyle(theme.ink)
+            }
+            .disabled(
+                webDavServerUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || webDavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (webDavPassword.isEmpty && !mgr.hasStoredPassword)
+            )
+        } header: {
+            Text("WebDAV 跨设备加密同步")
+        } footer: {
+            Text("数据保存在你自己的 WebDAV 网盘或 NAS（支持坚果云、Nextcloud、群晖等）。设置口令后将在本机使用 AES-256-GCM 加密上传，不依赖工课服务器。")
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private var webDavActionsAndStatusSection: some View {
+        let mgr = container.webDavSync
+        let prefs = mgr.preferences
+        return Section {
+            Toggle(
+                "自动同步",
+                isOn: Binding(
+                    get: { webDavAutoSync },
+                    set: { newValue in
+                        webDavAutoSync = newValue
+                        mgr.setAutoSync(newValue)
+                    }
+                )
+            )
+
+            if prefs.lastSyncedAtMillis > 0 {
+                LabeledContent("上次同步") {
+                    Text(SyncUIHelpers.formatDateTime(millis: prefs.lastSyncedAtMillis))
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                }
+                LabeledContent("合并统计") {
+                    Text(
+                        "拉取 \(prefs.lastPulledCount) · 推送 \(prefs.lastPushedCount) · 冲突 \(prefs.lastConflictCount)"
+                    )
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.accent)
+                }
+            }
+
+            Button {
+                Task {
+                    if let outcome = await mgr.syncNow(manual: true) {
+                        let m = outcome.mergeResult
+                        actions.showToast(
+                            message: "WebDAV 同步完成：拉取 \(m.pulledCount) · 推送 \(m.pushedCount)"
+                        )
+                    }
+                }
+            } label: {
+                HStack {
+                    Label {
+                        Text(mgr.isSyncing ? "同步中..." : "立即同步")
+                    } icon: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .gokeSpinningSymbol(isActive: mgr.isSyncing)
+                    }
+                    .foregroundStyle(theme.ink)
+                    Spacer()
+                    if mgr.isSyncing {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(mgr.isSyncing || mgr.isRestoringBackup)
+
+            Button("断开 WebDAV 同步", role: .destructive) {
+                showDisconnectWebDavConfirm = true
+            }
+            .disabled(mgr.isSyncing || mgr.isRestoringBackup)
+        } header: {
+            Text("同步控制与状态")
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private var webDavBackupsSection: some View {
+        let mgr = container.webDavSync
+        return Section {
+            Button {
+                Task { await mgr.refreshRemoteBackups() }
+            } label: {
+                HStack {
+                    Label(
+                        mgr.isLoadingBackups ? "加载中..." : "加载远端滚动备份",
+                        systemImage: "clock.arrow.circlepath"
+                    )
+                    .foregroundStyle(theme.ink)
+                    Spacer()
+                    if mgr.isLoadingBackups {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(mgr.isLoadingBackups || mgr.isRestoringBackup)
+
+            ForEach(mgr.remoteBackups) { backup in
+                Button {
+                    pendingRestoreBackup = backup
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(backup.fileName)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(theme.ink)
+                            Text("点击回滚到此远端快照")
+                                .font(.caption)
+                                .foregroundStyle(theme.muted)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.counterclockwise")
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                .disabled(mgr.isRestoringBackup || mgr.isSyncing)
+            }
+        } header: {
+            Text("远端历史备份")
+        } footer: {
+            Text("每次跨日同步会自动在远端 backups/ 目录保留一份历史快照，用于误操作或异常后的时间点回滚。")
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private func loadWebDavFormState() {
+        let prefs = container.webDavSync.preferences
+        webDavServerUrl = prefs.serverUrl
+        webDavUsername = prefs.username
+        webDavPassword = ""
+        webDavRemotePath = prefs.remotePath
+        webDavPassphrase = ""
+        webDavClearPassphrase = false
+        webDavAllowInsecureHttp = prefs.allowInsecureHttp
+        webDavAutoSync = prefs.autoSync
+        webDavBackupKeep = prefs.remoteBackupKeep
+    }
+
+    private func saveWebDavConfig() async {
+        do {
+            try await container.webDavSync.saveConfiguration(
+                serverUrl: webDavServerUrl,
+                username: webDavUsername,
+                password: webDavPassword.isEmpty ? nil : webDavPassword,
+                remotePath: webDavRemotePath,
+                passphrase: webDavPassphrase.isEmpty ? nil : webDavPassphrase,
+                clearPassphrase: webDavClearPassphrase,
+                allowInsecureHttp: webDavAllowInsecureHttp,
+                autoSync: webDavAutoSync,
+                remoteBackupKeep: webDavBackupKeep
+            )
+            webDavPassword = ""
+            webDavPassphrase = ""
+            webDavClearPassphrase = false
+            actions.showToast(message: "已保存 WebDAV 配置")
+        } catch {
+            actions.showToast(message: "保存失败：\(error.localizedDescription)")
         }
     }
 

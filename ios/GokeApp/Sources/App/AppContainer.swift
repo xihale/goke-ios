@@ -39,6 +39,7 @@ public final class AppContainer {
     @ObservationIgnored lazy var erkeClient: any ErkeAdapter = campusAdapterFactory.makeErkeClient()
     @ObservationIgnored lazy var repairClient: any RepairAdapter = campusAdapterFactory.makeRepairClient()
     @ObservationIgnored let eventKitBridge: EventKitBridge
+    @ObservationIgnored let webDavSync: WebDavSyncManager
     @ObservationIgnored let reminderScheduler: ReminderScheduler
     @ObservationIgnored let liveActivityManager: LiveActivityManager
     @ObservationIgnored let backgroundOrchestrator: BackgroundRefreshOrchestrator
@@ -162,8 +163,15 @@ public final class AppContainer {
 
         let repo = RepositoryActor(store: sqliteStore, launchCacheURL: launchCacheURL)
         self.repository = repo
+        self.webDavSync = WebDavSyncManager(
+            repository: repo,
+            keychain: keychain,
+            appGroup: appGroup,
+            errorLog: errorLog
+        )
         self.backgroundOrchestrator = BackgroundRefreshOrchestrator(
             repository: repo,
+            keychain: keychain,
             appGroup: appGroup,
             reminderScheduler: reminderScheduler,
             liveActivityManager: liveActivityManager,
@@ -192,6 +200,16 @@ public final class AppContainer {
             liveActivityManager: liveActivityManager
         )
         self.actions = dispatcher
+
+        dispatcher.onSyncRequested = { [weak self] in
+            self?.webDavSync.scheduleDebouncedSync()
+        }
+
+        self.webDavSync.onRemoteApplied = { [weak self] snap in
+            guard let self else { return }
+            self.applySnapshot(snap)
+            self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+        }
 
         dispatcher.onSnapshotChanged = { [weak self] snap in
             guard let self else { return }
@@ -461,6 +479,10 @@ public final class AppContainer {
 
             if self.isHydrated {
                 self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+                await self.webDavSync.hydrateCredentialFlags()
+                if self.webDavSync.preferences.enabled && self.webDavSync.preferences.autoSync {
+                    _ = await self.webDavSync.syncNow(manual: false)
+                }
             }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
@@ -523,6 +545,9 @@ public final class AppContainer {
 
             if self.isHydrated {
                 self.actions.refreshSideEffects(snapshot: self.liveSnapshot, triggerSync: false)
+                if self.webDavSync.preferences.enabled && self.webDavSync.preferences.autoSync {
+                    _ = await self.webDavSync.syncNow(manual: false)
+                }
             }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()

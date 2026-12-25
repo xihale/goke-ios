@@ -53,6 +53,7 @@ final class ActionDispatcher {
     @ObservationIgnored private let liveActivityManager: LiveActivityManager
 
     @ObservationIgnored var onSnapshotChanged: (@MainActor (AppSnapshot) -> Void)?
+    @ObservationIgnored var onSyncRequested: (@MainActor () -> Void)?
 
     @ObservationIgnored private nonisolated(unsafe) var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var sideEffectTask: Task<Void, Never>?
@@ -382,6 +383,10 @@ final class ActionDispatcher {
         let appGroup = self.appGroup
         let reminderScheduler = self.reminderScheduler
         let liveActivityManager = self.liveActivityManager
+
+        if triggerSync {
+            onSyncRequested?()
+        }
 
         sideEffectTask?.cancel()
         sideEffectTask = Task.detached(priority: .utility) { [weak self] in
