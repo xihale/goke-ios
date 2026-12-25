@@ -176,10 +176,23 @@ public struct ErkeView: View {
             }
         }
         .sheet(isPresented: $showLoginSheet) {
-            ErkeLoginSheet {
-                isAuthenticatedSession = true
-                Task { await refreshDashboardAndMyActivities() }
-            }
+            CampusLoginSheet(
+                navigationTitle: "登录第二课堂",
+                footerText: "凭据仅加密保存在本机系统钥匙串中，用于自动续期第二课堂令牌。",
+                successToast: "第二课堂登录成功",
+                loadCredentials: {
+                    let creds = await container.erkeCredentials()
+                    return (creds.account, creds.password)
+                },
+                authenticate: { account, password in
+                    let token = try await container.erkeClient.login(username: account, password: password)
+                    await container.saveErkeCredentials(account: account, password: password, token: token)
+                },
+                onSuccess: {
+                    isAuthenticatedSession = true
+                    Task { await refreshDashboardAndMyActivities() }
+                }
+            )
             .gokeSheet(detents: [.medium, .large])
         }
         .sheet(item: $selectedActivity) { activity in
@@ -978,114 +991,6 @@ public struct ErkeView: View {
             return String(format: "%.0f", value)
         }
         return String(format: "%.1f", value)
-    }
-}
-
-// MARK: - ErkeLoginSheet
-
-private struct ErkeLoginSheet: View {
-    let onSuccess: () -> Void
-
-    @Environment(AppContainer.self) private var container
-    @Environment(ActionDispatcher.self) private var actions
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var account: String = ""
-    @State private var password: String = ""
-    @State private var isSubmitting: Bool = false
-    @State private var errorText: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("学号") {
-                        TextField("统一身份认证学号", text: $account)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.asciiCapable)
-                            .textContentType(.username)
-                    }
-                    LabeledContent("密码") {
-                        SecureField("统一身份认证密码", text: $password)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .textContentType(.password)
-                    }
-                } header: {
-                    Text("统一身份认证登录")
-                } footer: {
-                    Text("凭据仅加密保存在本机系统钥匙串中，用于自动续期第二课堂令牌。")
-                }
-
-                if let errorText {
-                    Section {
-                        Text(errorText)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    }
-                }
-
-                Section {
-                    Button {
-                        Task { await submitLogin() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isSubmitting {
-                                ProgressView().controlSize(.small)
-                            }
-                            Text(isSubmitting ? "登录中…" : "登录")
-                                .font(.body.weight(.semibold))
-                            Spacer()
-                        }
-                    }
-                    .disabled(
-                        isSubmitting
-                            || account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || password.isEmpty
-                    )
-                }
-            }
-            .navigationTitle("登录第二课堂")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            .task {
-                let creds = await container.erkeCredentials()
-                if account.isEmpty, let savedAccount = creds.account {
-                    account = savedAccount
-                }
-                if password.isEmpty, let savedPassword = creds.password {
-                    password = savedPassword
-                }
-            }
-        }
-    }
-
-    private func submitLogin() async {
-        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedAccount.isEmpty, !password.isEmpty else { return }
-        isSubmitting = true
-        errorText = nil
-        defer { isSubmitting = false }
-        do {
-            let token = try await container.erkeClient.login(username: trimmedAccount, password: password)
-            await container.saveErkeCredentials(account: trimmedAccount, password: password, token: token)
-            actions.showToast(message: "第二课堂登录成功")
-            onSuccess()
-            dismiss()
-        } catch {
-            errorText = CampusHelpers.campusErrorMessage(error)
-        }
     }
 }
 
