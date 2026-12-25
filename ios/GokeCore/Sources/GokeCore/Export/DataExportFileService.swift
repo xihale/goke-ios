@@ -99,7 +99,8 @@ public enum DataExportFileService {
         else {
             return []
         }
-        return urls
+        return
+            urls
             .filter { $0.pathExtension.lowercased() == "json" }
             .map { url in
                 let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
