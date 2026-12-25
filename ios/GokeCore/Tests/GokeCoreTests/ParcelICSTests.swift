@@ -152,6 +152,184 @@ struct ParcelICSTests {
         #expect(ICSCodec.looksLikeTimetable(parsed))
     }
 
+    @Test("ICSCodec honors custom startLocalTime and endLocalTime on exams and custom-timed courses")
+    func icsCustomClockTimes() throws {
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
+        let exam = Course(
+            id: "exam1",
+            semesterId: "s1",
+            name: "数据结构期末考试",
+            teacher: "李教授",
+            room: "教2-101",
+            dayOfWeek: 3,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [16],
+            remindMinutes: 30,
+            kind: .EXAM,
+            startTime: "14:30",
+            endTime: "16:30"
+        )
+        let snap = AppSnapshot(semesters: [sem], courses: [exam])
+
+        for ics in [
+            ICSCodec.write(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000),
+            try #require(
+                ICSCodec.writeTimetable(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000)),
+        ] {
+            let cal = try #require(ICSCodec.parse(ics, targetZone: ICSCodec.shanghaiTimeZone).value)
+            #expect(cal.events.count == 1)
+            let ev = cal.events[0]
+            #expect(ev.summary == "数据结构期末考试")
+            #expect(ev.start?.time == LocalTime(hour: 14, minute: 30))
+            #expect(ev.end?.time == LocalTime(hour: 16, minute: 30))
+            #expect(ev.alarmMinutes == 30)
+        }
+    }
+
+    @Test("ICSCodec skips cancelled single-week and fully excluded multi-week runs without orphan EXDATEs")
+    func icsCancelledRunsSkipped() throws {
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
+        let singleWeekCourse = Course(
+            id: "c-single",
+            semesterId: "s1",
+            name: "单周实验",
+            teacher: "张老师",
+            room: "实验楼301",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [4]
+        )
+        let allCancelledMultiWeek = Course(
+            id: "c-multi-all",
+            semesterId: "s1",
+            name: "全停课专题",
+            teacher: "王老师",
+            room: "教1-101",
+            dayOfWeek: 2,
+            startPeriod: 3,
+            endPeriod: 4,
+            weeks: [1, 2]
+        )
+        let partialCancelledMultiWeek = Course(
+            id: "c-multi-partial",
+            semesterId: "s1",
+            name: "离散数学",
+            teacher: "赵老师",
+            room: "教3-201",
+            dayOfWeek: 4,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1, 2, 3]
+        )
+        let exceptions = [
+            CourseException(id: "ex-single", courseId: "c-single", week: 4, type: .CANCEL),
+            CourseException(id: "ex-m1", courseId: "c-multi-all", week: 1, type: .CANCEL),
+            CourseException(id: "ex-m2", courseId: "c-multi-all", week: 2, type: .CANCEL),
+            CourseException(id: "ex-p2", courseId: "c-multi-partial", week: 2, type: .CANCEL),
+        ]
+        let snap = AppSnapshot(
+            semesters: [sem],
+            courses: [singleWeekCourse, allCancelledMultiWeek, partialCancelledMultiWeek],
+            exceptions: exceptions
+        )
+
+        let ics = try #require(
+            ICSCodec.writeTimetable(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000))
+        #expect(!ics.contains("单周实验"))
+        #expect(!ics.contains("全停课专题"))
+
+        let cal = try #require(ICSCodec.parse(ics, targetZone: ICSCodec.shanghaiTimeZone).value)
+        #expect(cal.events.count == 1)
+        let ev = cal.events[0]
+        #expect(ev.summary == "离散数学")
+        #expect(ev.rrule == "FREQ=WEEKLY;COUNT=3")
+        #expect(ev.exDates.count == 1)
+
+        let imported = try #require(ICSCodec.toCourses(cal, semester: sem, now: 1000).value)
+        #expect(imported.courses.count == 1)
+        #expect(imported.courses[0].weeks == [1, 3])
+    }
+
+    @Test("ICSCodec preserves metadata, reminders, and clock rules on rescheduled events")
+    func icsRescheduledPreservesMetadataAndTimes() throws {
+        let sem = Semester(
+            id: "s1", name: "2026秋", week1Monday: LocalDate(year: 2026, month: 8, day: 31), totalWeeks: 18)
+        let calHelper = SemesterCalendar(semester: sem)
+        let customCourse = Course(
+            id: "c-custom",
+            semesterId: "s1",
+            name: "英语口语测试",
+            teacher: "刘老师",
+            room: "外语楼201",
+            dayOfWeek: 1,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [2, 3],
+            remindMinutes: 20,
+            startTime: "14:15",
+            endTime: "15:45"
+        )
+        // Week 2: rescheduled day & room only (no period override) -> keeps custom clock 14:15-15:45
+        let exKeepCustom = CourseException(
+            id: "ex-keep-custom",
+            courseId: "c-custom",
+            week: 2,
+            type: .RESCHEDULE,
+            newWeek: 2,
+            newDayOfWeek: 5,
+            newRoom: "外语楼305"
+        )
+        // Week 3: rescheduled with explicit period override -> uses period 7-8 slot times
+        let exOverridePeriods = CourseException(
+            id: "ex-override-periods",
+            courseId: "c-custom",
+            week: 3,
+            type: .RESCHEDULE,
+            newWeek: 4,
+            newDayOfWeek: 2,
+            newStartPeriod: 7,
+            newEndPeriod: 8,
+            newRoom: "外语楼401"
+        )
+        let snap = AppSnapshot(
+            semesters: [sem],
+            courses: [customCourse],
+            exceptions: [exKeepCustom, exOverridePeriods]
+        )
+
+        let ics = try #require(
+            ICSCodec.writeTimetable(snapshot: snap, zone: ICSCodec.shanghaiTimeZone, nowMillis: 1_700_000_000_000))
+        // Both weeks [2, 3] are rescheduled, so the base recurring VEVENT must be omitted
+        #expect(!ics.contains("RRULE:"))
+        #expect(!ics.contains("EXDATE:"))
+
+        let cal = try #require(ICSCodec.parse(ics, targetZone: ICSCodec.shanghaiTimeZone).value)
+        #expect(cal.events.count == 2)
+        #expect(ICSCodec.looksLikeTimetable(cal))
+
+        let evKeep = try #require(cal.events.first { $0.uid == "ex-keep-custom@goke" })
+        #expect(evKeep.summary == "英语口语测试")
+        #expect(evKeep.location == "外语楼305 刘老师")
+        #expect(evKeep.description == "第5 - 6节\n外语楼305\n刘老师")
+        #expect(evKeep.alarmMinutes == 20)
+        #expect(evKeep.start == calHelper.dateOf(week: 2, dayOfWeek: 5).atTime(LocalTime(hour: 14, minute: 15)))
+        #expect(evKeep.end == calHelper.dateOf(week: 2, dayOfWeek: 5).atTime(LocalTime(hour: 15, minute: 45)))
+
+        let evOverride = try #require(cal.events.first { $0.uid == "ex-override-periods@goke" })
+        #expect(evOverride.summary == "英语口语测试")
+        #expect(evOverride.location == "外语楼401 刘老师")
+        #expect(evOverride.description == "第7 - 8节\n外语楼401\n刘老师")
+        #expect(evOverride.alarmMinutes == 20)
+        let p7Start = try #require(calHelper.startTime(period: 7))
+        let p8End = try #require(calHelper.endTime(period: 8))
+        #expect(evOverride.start == calHelper.dateOf(week: 4, dayOfWeek: 2).atTime(p7Start))
+        #expect(evOverride.end == calHelper.dateOf(week: 4, dayOfWeek: 2).atTime(p8End))
+    }
+
     @Test("TimetableXlsxExporter generates valid OOXML ZIP with merged cells and conflict styling")
     func timetableXlsxExport() throws {
         let sem = Semester(
