@@ -415,9 +415,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Debug
-          key: ${{ runner.os }}-dd-debug-arm64-v2-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          # Include private-adapters availability in key and restore-keys: the
+          # resolved package graph flips when adapters/ios/GokeAdapters is
+          # checked out, and restoring DerivedData across that boundary fails
+          # with "Missing package product 'GokeAdapters' (in target 'GokeApp')".
+          key: ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
           restore-keys: |
-            ${{ runner.os }}-dd-debug-arm64-v2-
+            ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-
 
       - name: Run iOS Simulator Debug build (arm64 only)
         run: |
