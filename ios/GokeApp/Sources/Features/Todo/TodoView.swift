@@ -1220,7 +1220,7 @@ struct TodoView: View {
                 } description: {
                     Text("当前筛选条件缩小了搜索范围，清除筛选可查看全部匹配待办")
                 } actions: {
-                    Button("清除筛选") { clearAllFilters() }
+                    Button("清除筛选") { clearNonSearchFilters() }
                         .buttonStyle(.borderedProminent)
                 }
             } else {
@@ -1254,6 +1254,15 @@ struct TodoView: View {
                     .buttonStyle(.borderedProminent)
                 Button("批量添加") { router.present(.batchAdd(lines: [])) }
             }
+        }
+    }
+
+    private func clearNonSearchFilters() {
+        withAnimation(GokeMotion.snappy(policy: performance)) {
+            selectedFilter = .timeline
+            selectedPriority = nil
+            sortMode = .standard
+            showCompleted = true
         }
     }
 
