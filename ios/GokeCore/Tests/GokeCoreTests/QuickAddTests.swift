@@ -810,4 +810,118 @@ struct QuickAddTokenSpanAndRewriteTests {
             #expect(sorted[i - 1].utf16Range.upperBound <= sorted[i].utf16Range.lowerBound)
         }
     }
+
+    @Test("Time ranges parse into calendar blocks and handle edge cases")
+    func timeRangesParseIntoCalendarBlocks() {
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let r24 = QuickAddParser.parse("明天 14:00-16:00 组会 #科研", now: monNow)
+        #expect(r24.title == "组会")
+        #expect(r24.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 0))
+        #expect(r24.blockMinutes == 120)
+        #expect(r24.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 16, minute: 0))
+        #expect(r24.dueHasTime)
+        #expect(r24.listName == "科研")
+        #expect(r24.tokens.contains(QuickToken(text: "14:00-16:00", kind: .time)))
+
+        let cnPeriod = QuickAddParser.parse("明天 下午2点-4点 写实验报告", now: monNow)
+        #expect(cnPeriod.title == "写实验报告")
+        #expect(cnPeriod.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 0))
+        #expect(cnPeriod.blockMinutes == 120)
+        #expect(cnPeriod.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 16, minute: 0))
+        #expect(cnPeriod.dueHasTime)
+        #expect(cnPeriod.tokens.contains(QuickToken(text: "下午2点-4点", kind: .time)))
+
+        let tilde = QuickAddParser.parse("明天 9:30~11:00 自习", now: monNow)
+        #expect(tilde.title == "自习")
+        #expect(tilde.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 9, minute: 30))
+        #expect(tilde.blockMinutes == 90)
+        #expect(tilde.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 11, minute: 0))
+
+        let fullTilde = QuickAddParser.parse("明天 9:30～11:00 自习", now: monNow)
+        #expect(fullTilde.title == "自习")
+        #expect(fullTilde.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 9, minute: 30))
+        #expect(fullTilde.blockMinutes == 90)
+        #expect(fullTilde.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 11, minute: 0))
+
+        let cnDao = QuickAddParser.parse("明天 下午2点半到4点半 讨论", now: monNow)
+        #expect(cnDao.title == "讨论")
+        #expect(cnDao.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 30))
+        #expect(cnDao.blockMinutes == 120)
+        #expect(cnDao.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 16, minute: 30))
+
+        let cnZhi = QuickAddParser.parse("明天 上午10点至下午2点 实验室", now: monNow)
+        #expect(cnZhi.title == "实验室")
+        #expect(cnZhi.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 10, minute: 0))
+        #expect(cnZhi.blockMinutes == 240)
+        #expect(cnZhi.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 0))
+
+        let impliedPm = QuickAddParser.parse("明晚 7点-9点 复习", now: monNow)
+        #expect(impliedPm.title == "复习")
+        #expect(impliedPm.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 19, minute: 0))
+        #expect(impliedPm.blockMinutes == 120)
+        #expect(impliedPm.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 21, minute: 0))
+
+        let reversed = QuickAddParser.parse("明天 16:00-14:00 开会", now: monNow)
+        #expect(reversed.blockStart == nil)
+        #expect(reversed.blockMinutes == nil)
+        #expect(reversed.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 16, minute: 0))
+        #expect(reversed.dueHasTime)
+
+        let equalRange = QuickAddParser.parse("明天 14:00-14:00 开会", now: monNow)
+        #expect(equalRange.blockStart == nil)
+        #expect(equalRange.blockMinutes == nil)
+        #expect(equalRange.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 0))
+        #expect(equalRange.dueHasTime)
+
+        let single = QuickAddParser.parse("明天 14:00 开会", now: monNow)
+        #expect(single.title == "开会")
+        #expect(single.blockStart == nil)
+        #expect(single.blockMinutes == nil)
+        #expect(single.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 14, minute: 0))
+        #expect(single.dueHasTime)
+
+        let dateHyphen = QuickAddParser.parse("10-28 交报告", now: monNow)
+        #expect(dateHyphen.title == "交报告")
+        #expect(dateHyphen.due?.date == LocalDate(year: 2026, month: 10, day: 28))
+        #expect(!dateHyphen.dueHasTime)
+        #expect(dateHyphen.blockStart == nil)
+        #expect(dateHyphen.blockMinutes == nil)
+
+        let dateLikeTimeRange = QuickAddParser.parse("明天 9:05-10:30 晨会", now: monNow)
+        #expect(dateLikeTimeRange.title == "晨会")
+        #expect(dateLikeTimeRange.blockStart == LocalDateTime(year: 2026, month: 10, day: 27, hour: 9, minute: 5))
+        #expect(dateLikeTimeRange.blockMinutes == 85)
+        #expect(dateLikeTimeRange.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 10, minute: 30))
+        #expect(dateLikeTimeRange.dueHasTime)
+    }
+
+    @Test("Dismissing time-range token keeps literal text and does not rematch substrings")
+    func dismissTimeRangeTokenDoesNotRematchSubstrings() {
+        let monNow = LocalDateTime(year: 2026, month: 10, day: 26, hour: 9, minute: 0)
+
+        let r = QuickAddParser.parse(
+            "明天 14:00-16:00 组会",
+            now: monNow,
+            ignoredTokens: [QuickToken(text: "14:00-16:00", kind: .time)]
+        )
+        #expect(r.title == "14:00-16:00 组会")
+        #expect(r.due == LocalDateTime(year: 2026, month: 10, day: 27, hour: 0, minute: 0))
+        #expect(!r.dueHasTime)
+        #expect(r.blockStart == nil)
+        #expect(r.blockMinutes == nil)
+        #expect(r.tokens == [QuickToken(text: "明天", kind: .date)])
+
+        let cn = QuickAddParser.parse(
+            "下午2点-4点 实验",
+            now: monNow,
+            ignoredTokens: [QuickToken(text: "下午2点-4点", kind: .time)]
+        )
+        #expect(cn.title == "下午2点-4点 实验")
+        #expect(cn.due == nil)
+        #expect(!cn.dueHasTime)
+        #expect(cn.blockStart == nil)
+        #expect(cn.blockMinutes == nil)
+        #expect(cn.tokens.isEmpty)
+    }
 }

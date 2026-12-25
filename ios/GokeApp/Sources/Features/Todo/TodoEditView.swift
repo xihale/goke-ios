@@ -514,7 +514,11 @@ struct TodoEditView: View {
     private func resolvedWhenPick(from parsed: QuickAddResult) -> WhenPick? {
         if dueBeforeNextClass { return nil }
         if let whenPick { return whenPick }
-        guard !isUntouchedDatelessExisting, let due = parsed.due else { return nil }
+        guard !isUntouchedDatelessExisting else { return nil }
+        if let bs = parsed.blockStart, let bm = parsed.blockMinutes, bm > 0 {
+            return WhenPick(date: bs.date, start: bs.time, minutes: bm)
+        }
+        guard let due = parsed.due else { return nil }
         return WhenPick(date: due.date, start: parsed.dueHasTime ? due.time : nil, minutes: nil)
     }
 

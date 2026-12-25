@@ -64,6 +64,10 @@ public struct QuickAddResult: Sendable, Hashable {
     public var remindPersistent: Bool
     /// Parsed recurrence rule; `nil` when no recurrence phrase was recognized.
     public var repeatRule: Recurrence?
+    /// Parsed calendar time-block start when a start-to-end time range was recognized; `nil` otherwise.
+    public var blockStart: LocalDateTime?
+    /// Parsed calendar time-block duration in positive minutes when a time range was recognized; `nil` otherwise.
+    public var blockMinutes: Int?
     /// `true` only when non-whitespace body text remains after stripping parsed tokens,
     /// preventing token-only input like `"明天 !高"` from being submitted as a task title.
     public var hasBodyText: Bool
@@ -80,6 +84,8 @@ public struct QuickAddResult: Sendable, Hashable {
         remindMinutesList: [Int] = [],
         remindPersistent: Bool = false,
         repeatRule: Recurrence? = nil,
+        blockStart: LocalDateTime? = nil,
+        blockMinutes: Int? = nil,
         hasBodyText: Bool? = nil
     ) {
         self.title = title
@@ -93,6 +99,8 @@ public struct QuickAddResult: Sendable, Hashable {
         self.remindMinutesList = remindMinutesList
         self.remindPersistent = remindPersistent
         self.repeatRule = repeatRule
+        self.blockStart = blockStart
+        self.blockMinutes = blockMinutes
         self.hasBodyText = hasBodyText ?? !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -204,8 +212,8 @@ public enum QuickAddParser {
     private static var isoDateRegex: Regex<(Substring, Substring, Substring, Substring)> {
         /(\d{4})-(\d{1,2})-(\d{1,2})/.asciiOnlyDigits()
     }
-    private static var slashDashDateRegex: Regex<(Substring, Substring, Substring)> {
-        #/(\d{1,2})[/-](\d{1,2})/#.asciiOnlyDigits()
+    private static var slashDashDateRegex: Regex<(Substring, Substring, Substring, Substring)> {
+        #/(?:^|[^0-9:：])((\d{1,2})[/-](\d{1,2}))(?![0-9:：])/#.asciiOnlyDigits()
     }
     private static var dayOfMonthRegex: Regex<(Substring, Substring)> {
         /(\d{1,2})\s*号/.asciiOnlyDigits()
@@ -217,6 +225,9 @@ public enum QuickAddParser {
     private static var stdTimeRegex: Regex<(Substring, Substring?, Substring, Substring?, Substring?)> {
         /(清晨|早晨|早间|早上|上午|中午|午间|午后|下午|傍晚|晚间|晚上|夜间|夜里|半夜|深夜|凌晨)?\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*(?:(?:点|时)\s*(?:过\s*)?(?:(半|一刻|两刻|二刻|三刻|\d{1,2}(?![A-Za-z])|(?:[零〇][一二三四五六七八九]|[一二三四五]?十[一二三四五六七八九]?|[一二三四五六七八九](?=分)))\s*(?:分钟|分)?|整|钟)?|(?:[:：])\s*(\d{1,2}(?![A-Za-z]))\s*(?:分钟|分)?)/
             .asciiOnlyDigits()
+    }
+    private static var timeRangeSepRegex: Regex<Substring> {
+        /\s*[-–~～至到]\s*/
     }
     private static var dashLineRegex: Regex<Substring> {
         /^\s*[-*]\s+/
@@ -319,6 +330,35 @@ public enum QuickAddParser {
         }
         if h == 24 { h = 0 }
         return (0...23).contains(h) ? h : nil
+    }
+
+    private static func parseStdTime(
+        period: String,
+        hourStr: String,
+        min1: String,
+        min2: String,
+        impliedPm: Bool
+    ) -> LocalTime? {
+        guard let hour = cnNumber(hourStr).flatMap({ adjustHour(period: period, rawHour: $0, impliedPm: impliedPm) })
+        else {
+            return nil
+        }
+        let minStr = min1.isEmpty ? min2 : min1
+        let mm: Int?
+        switch minStr {
+        case "半", "两刻", "二刻": mm = 30
+        case "一刻": mm = 15
+        case "三刻": mm = 45
+        case "": mm = 0
+        default:
+            if let n = cnNumber(minStr), (0...59).contains(n) {
+                mm = n
+            } else {
+                mm = nil
+            }
+        }
+        guard let mm else { return nil }
+        return LocalTime(hour: hour, minute: mm)
     }
 
     private static func escapeRegexPattern(_ literal: String) -> String {
@@ -484,20 +524,22 @@ public enum QuickAddParser {
         text: inout String,
         ignoredTokens: Set<QuickToken>,
         tokens: inout [QuickToken],
+        targetRange: ((Regex<Output>.Match) -> Range<String.Index>)? = nil,
         onMatch: (Regex<Output>.Match) -> Void
     ) {
         var matchedText: String?
         while let m = scan.firstMatch(of: regex) {
+            let range = targetRange?(m) ?? m.range
             if let matchedText {
-                let raw = String(scan[m.range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let raw = String(scan[range]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if raw == matchedText {
-                    blankToken(at: m.range, in: &scan, text: &text, alsoInText: true)
+                    blankToken(at: range, in: &scan, text: &text, alsoInText: true)
                     continue
                 }
                 break
             }
             if consumeToken(
-                m.range, kind: .date, scan: &scan, text: &text,
+                range, kind: .date, scan: &scan, text: &text,
                 ignoredTokens: ignoredTokens, tokens: &tokens)
             {
                 onMatch(m)
@@ -702,10 +744,11 @@ public enum QuickAddParser {
 
         // M/D or M-D (after ISO YYYY-MM-DD)
         findDateToken(
-            slashDashDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens
+            slashDashDateRegex, scan: &scan, text: &text, ignoredTokens: ignoredTokens, tokens: &tokens,
+            targetRange: { $0.output.1.startIndex..<$0.output.1.endIndex }
         ) { m in
-            if let mo = Int(m.output.1),
-                let da = Int(m.output.2),
+            if let mo = Int(m.output.2),
+                let da = Int(m.output.3),
                 var d = LocalDate(validatingYear: today.year, month: mo, day: da)
             {
                 if d < today { d = d.addingYears(1) }
@@ -740,6 +783,60 @@ public enum QuickAddParser {
         }
 
         return date
+    }
+
+    private static func parseTimeRange(
+        scan: inout String,
+        text: inout String,
+        impliedPm: Bool,
+        ignoredTokens: Set<QuickToken>,
+        tokens: inout [QuickToken]
+    ) -> (start: LocalTime, minutes: Int)? {
+        var searchStart = scan.startIndex
+        while searchStart < scan.endIndex {
+            guard let startMatch = scan[searchStart...].firstMatch(of: stdTimeRegex) else {
+                break
+            }
+            let afterStartOffset = scan.distance(from: scan.startIndex, to: startMatch.range.upperBound)
+            if let sepMatch = scan[startMatch.range.upperBound...].prefixMatch(of: timeRangeSepRegex),
+                let endMatch = scan[sepMatch.range.upperBound...].prefixMatch(of: stdTimeRegex)
+            {
+                let startPeriod = startMatch.output.1.map(String.init) ?? ""
+                let startTime = parseStdTime(
+                    period: startPeriod,
+                    hourStr: String(startMatch.output.2),
+                    min1: startMatch.output.3.map(String.init) ?? "",
+                    min2: startMatch.output.4.map(String.init) ?? "",
+                    impliedPm: impliedPm
+                )
+                let endPeriodRaw = endMatch.output.1.map(String.init) ?? ""
+                let endPeriod = endPeriodRaw.isEmpty ? startPeriod : endPeriodRaw
+                let endTime = parseStdTime(
+                    period: endPeriod,
+                    hourStr: String(endMatch.output.2),
+                    min1: endMatch.output.3.map(String.init) ?? "",
+                    min2: endMatch.output.4.map(String.init) ?? "",
+                    impliedPm: impliedPm
+                )
+                if let startTime, let endTime {
+                    let dur = (endTime.hour * 60 + endTime.minute) - (startTime.hour * 60 + startTime.minute)
+                    if dur > 0 {
+                        let fullRange = startMatch.range.lowerBound..<endMatch.range.upperBound
+                        let fullEndOffset = scan.distance(from: scan.startIndex, to: fullRange.upperBound)
+                        if consumeToken(
+                            fullRange, kind: .time, scan: &scan, text: &text,
+                            ignoredTokens: ignoredTokens, tokens: &tokens)
+                        {
+                            return (startTime, dur)
+                        }
+                        searchStart = scan.index(scan.startIndex, offsetBy: fullEndOffset)
+                        continue
+                    }
+                }
+            }
+            searchStart = scan.index(scan.startIndex, offsetBy: afterStartOffset)
+        }
+        return nil
     }
 
     private static func parseTime(
@@ -790,32 +887,18 @@ public enum QuickAddParser {
                 break
             }
             let nextOffset = scan.distance(from: scan.startIndex, to: m.range.upperBound)
-            let period = m.output.1.map(String.init) ?? ""
-            let hour = cnNumber(String(m.output.2)).flatMap {
-                adjustHour(period: period, rawHour: $0, impliedPm: impliedPm)
-            }
-            let g3 = m.output.3.map(String.init) ?? ""
-            let g4 = m.output.4.map(String.init) ?? ""
-            let minStr = g3.isEmpty ? g4 : g3
-            let mm: Int?
-            switch minStr {
-            case "半", "两刻", "二刻": mm = 30
-            case "一刻": mm = 15
-            case "三刻": mm = 45
-            case "": mm = 0
-            default:
-                if let n = cnNumber(minStr), (0...59).contains(n) {
-                    mm = n
-                } else {
-                    mm = nil
-                }
-            }
-            if let hour, let mm {
+            if let parsedTime = parseStdTime(
+                period: m.output.1.map(String.init) ?? "",
+                hourStr: String(m.output.2),
+                min1: m.output.3.map(String.init) ?? "",
+                min2: m.output.4.map(String.init) ?? "",
+                impliedPm: impliedPm
+            ) {
                 if consumeToken(
                     m.range, kind: .time, scan: &scan, text: &text,
                     ignoredTokens: ignoredTokens, tokens: &tokens)
                 {
-                    return LocalTime(hour: hour, minute: mm)
+                    return parsedTime
                 }
             }
             searchStart = scan.index(scan.startIndex, offsetBy: nextOffset)
@@ -906,8 +989,18 @@ public enum QuickAddParser {
             impliedPm: &impliedPm
         )
 
-        // 7. Times
-        if let explicitTime = parseTime(
+        // 7. Times (time ranges first, then single-time expressions)
+        var parsedBlockMinutes: Int?
+        if let range = parseTimeRange(
+            scan: &scan,
+            text: &text,
+            impliedPm: impliedPm,
+            ignoredTokens: ignoredTokens,
+            tokens: &tokens
+        ) {
+            time = range.start
+            parsedBlockMinutes = range.minutes
+        } else if let explicitTime = parseTime(
             scan: &scan,
             text: &text,
             impliedPm: impliedPm,
@@ -919,6 +1012,8 @@ public enum QuickAddParser {
 
         let hasTime = time != nil
         var due: LocalDateTime?
+        var blockStart: LocalDateTime?
+        var blockMinutes: Int?
         if date != nil || time != nil || repeatRule != nil {
             let baseTime = time ?? .midnight
             let d: LocalDate
@@ -937,7 +1032,14 @@ public enum QuickAddParser {
                 }
                 d = fallbackDay
             }
-            due = LocalDateTime(date: d, time: baseTime)
+            if let startTime = time, let dur = parsedBlockMinutes, dur > 0 {
+                let startDt = LocalDateTime(date: d, time: startTime)
+                blockStart = startDt
+                blockMinutes = dur
+                due = startDt.addingMinutes(dur)
+            } else {
+                due = LocalDateTime(date: d, time: baseTime)
+            }
         }
 
         let finalRemind = Reminders.normalize(remindOffsets)
@@ -960,6 +1062,8 @@ public enum QuickAddParser {
             remindMinutesList: finalRemind,
             remindPersistent: finalPersistent,
             repeatRule: repeatRule,
+            blockStart: blockStart,
+            blockMinutes: blockMinutes,
             hasBodyText: !collapsed.isEmpty
         )
     }
