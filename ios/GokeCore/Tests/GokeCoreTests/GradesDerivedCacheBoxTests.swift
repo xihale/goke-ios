@@ -898,11 +898,12 @@ struct GradesDerivedCacheBoxTests {
     }
 
     @Test("Scale, scoreOverrides, and hypotheticals invalidate only Tier 2 and compute delta + trends")
+    @MainActor
     func scaleAndSimulationInvalidateQueryTierOnly() {
         let cache = GradesDerivedCacheBox()
         let grades = [
-            JxfwGrade(term: "202401", code: "CS101", name: "高等数学", category: "必修课", credit: 4.0, score: "84", gpa: 3.4),
-            JxfwGrade(term: "202402", code: "CS201", name: "数据结构", category: "必修课", credit: 4.0, score: "92", gpa: 4.2),
+            JxfwGrade(term: "202401", code: "CS101", name: "高等数学", credit: 4.0, score: "84", gpa: 3.4, category: "必修课"),
+            JxfwGrade(term: "202402", code: "CS201", name: "数据结构", credit: 4.0, score: "92", gpa: 4.2, category: "必修课"),
         ]
         let snapshot = makeExamSnapshot()
         let now = LocalDateTime(date: LocalDate(year: 2027, month: 1, day: 10), time: LocalTime(hour: 10, minute: 0))

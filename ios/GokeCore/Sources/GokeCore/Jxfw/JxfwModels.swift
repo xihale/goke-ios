@@ -523,10 +523,10 @@ public struct JxfwHypotheticalGrade: Identifiable, Sendable, Hashable, Equatable
             term: term,
             code: "SIM:\(id)",
             name: name,
-            category: category,
             credit: credit,
             score: score,
             gpa: JxfwParse.deriveGpaFromScore(score, scale: .gdut5),
+            category: category,
             examType: "模拟"
         )
     }
@@ -918,7 +918,9 @@ public enum JxfwParse {
         else {
             return .invalidInput
         }
-        let needed = (targetGpa * (currentGpaCredits + plannedCredits) - currentGpa * currentGpaCredits) / plannedCredits
+        let needed =
+            (targetGpa * (currentGpaCredits + plannedCredits) - currentGpa * currentGpaCredits)
+            / plannedCredits
         guard needed.isFinite else { return .invalidInput }
         if needed <= 0.0 { return .alreadyMet }
         if needed > scale.maxValue + 1e-9 {
