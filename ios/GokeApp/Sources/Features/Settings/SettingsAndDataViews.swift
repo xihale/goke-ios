@@ -1559,6 +1559,8 @@ public struct ImportFileView: View {
     @State private var isImporting: Bool = false
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
+    @State private var preRestoreFailedBundle: ExportBundle?
+    @State private var preRestoreFailedMessage: String?
 
     public init(initialURL: URL? = nil, targetSemesterId: String? = nil) {
         self.initialURL = initialURL
@@ -1680,7 +1682,33 @@ public struct ImportFileView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将覆盖当前全部数据，且无法撤销。")
+            Text("将先保存一份恢复前快照，再用备份覆盖当前全部数据，并清空操作历史。")
+        }
+        .alert(
+            "无法保存恢复前快照",
+            isPresented: Binding(
+                get: { preRestoreFailedBundle != nil },
+                set: {
+                    if !$0 {
+                        preRestoreFailedBundle = nil
+                        preRestoreFailedMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("重试") {
+                if let bundle = preRestoreFailedBundle {
+                    preRestoreFailedBundle = nil
+                    preRestoreFailedMessage = nil
+                    Task { await replaceWithBackup(bundle) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                preRestoreFailedBundle = nil
+                preRestoreFailedMessage = nil
+            }
+        } message: {
+            Text(preRestoreFailedMessage ?? "未能先备份当前数据，已中止恢复以保护本地数据。请检查存储空间后重试或取消。")
         }
         .task {
             if let initialURL {
@@ -2132,6 +2160,8 @@ public struct ImportFileView: View {
                 do {
                     let bundle = try BackupCodec.decode(text)
                     return .success((.backup(bundle, filename: name), nil))
+                } catch let codecError as BackupCodecError {
+                    return .failure(codecError)
                 } catch {
                     return .failure(TimetableShareError("无法识别该文件格式：\(error.localizedDescription)"))
                 }
@@ -2252,15 +2282,39 @@ public struct ImportFileView: View {
         }
     }
 
+    private struct PreRestoreSnapshotError: Error {
+        let underlying: Error
+    }
+
     private func replaceWithBackup(_ bundle: ExportBundle) async {
         isImporting = true
         defer { isImporting = false }
+        let backupsDir = container.appGroup.backupsDirectoryURL
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let stamp = SettingsUIHelpers.formatBackupStamp()
         do {
-            try await container.repository.replaceAll(with: bundle.snapshot)
+            try await container.repository.replaceAll(with: bundle.snapshot) { currentSnapshot in
+                do {
+                    _ = try DataExportFileService.createPreRestoreSnapshot(
+                        snapshot: currentSnapshot,
+                        nowMillis: nowMillis,
+                        stamp: stamp,
+                        directory: backupsDir
+                    )
+                } catch {
+                    throw PreRestoreSnapshotError(underlying: error)
+                }
+            }
             let updated = await container.repository.snapshot
             actions.refreshSideEffects(snapshot: updated, triggerSync: true)
-            actions.showToast(message: "已从备份完全恢复本地数据")
+            actions.showToast(message: "已保存恢复前快照，并从备份完全恢复本地数据")
             dismiss()
+        } catch let snapshotError as PreRestoreSnapshotError {
+            container.recordError(source: "DataManagement.PreRestoreSnapshot", error: snapshotError.underlying)
+            let message = "未能保存恢复前快照，已中止恢复以保护本地数据（\(snapshotError.underlying.localizedDescription)）。请检查存储空间后重试或取消。"
+            errorMessage = message
+            preRestoreFailedMessage = message
+            preRestoreFailedBundle = bundle
         } catch {
             errorMessage = "恢复失败：\(error.localizedDescription)"
         }

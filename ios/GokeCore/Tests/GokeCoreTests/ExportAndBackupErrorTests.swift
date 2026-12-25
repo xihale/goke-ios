@@ -344,4 +344,119 @@ struct ExportAndBackupErrorTests {
         #expect(semesterChanged != baseKey)
         #expect(modeChanged != baseKey)
     }
+
+    @Test("createPreRestoreSnapshot writes readable bundle, prunes pre-restore files, and throws on failure")
+    func createPreRestoreSnapshotWritesPrunesAndPropagatesErrors() throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let backupsDir = tempDir.appendingPathComponent("nested/backups", isDirectory: true)
+        let snapshot = makeSnapshotWithSemester()
+
+        // Create a regular backup that must NOT be pruned by pre-restore retention.
+        try FileManager.default.createDirectory(at: backupsDir, withIntermediateDirectories: true)
+        let regularBackup = try DataExportFileService.createLocalBackup(
+            snapshot: snapshot,
+            nowMillis: 1_700_000_000_000,
+            stamp: "20260301-080000",
+            directory: backupsDir
+        )
+
+        var createdURLs: [URL] = []
+        for idx in 0..<5 {
+            let url = try DataExportFileService.createPreRestoreSnapshot(
+                snapshot: snapshot,
+                nowMillis: 1_700_000_000_000 + Int64(idx * 1000),
+                stamp: "20260302-12000\(idx)",
+                directory: backupsDir,
+                keep: 3
+            )
+            let modDate = Date(timeIntervalSince1970: 1_700_000_000 + Double(idx * 100))
+            try FileManager.default.setAttributes([.modificationDate: modDate], ofItemAtPath: url.path)
+            createdURLs.append(url)
+        }
+
+        // Write one more so pruning runs with deterministic timestamps.
+        let newest = try DataExportFileService.createPreRestoreSnapshot(
+            snapshot: snapshot,
+            nowMillis: 1_700_000_010_000,
+            stamp: "20260302-120009",
+            directory: backupsDir,
+            keep: 3
+        )
+        #expect(newest.lastPathComponent.hasPrefix(DataExportFileService.preRestorePrefix))
+
+        let listed = DataExportFileService.listBackupFiles(in: backupsDir)
+        let preRestoreFiles = listed.filter { $0.name.hasPrefix(DataExportFileService.preRestorePrefix) }
+        #expect(preRestoreFiles.count == 3)
+        #expect(FileManager.default.fileExists(atPath: regularBackup.path))
+
+        let decoded = try BackupCodec.decode(try String(contentsOf: newest, encoding: .utf8))
+        #expect(decoded.version == 1)
+        #expect(decoded.snapshot.semesters.count == 1)
+        #expect(decoded.snapshot.courses.count == 1)
+
+        // Blocking file as directory causes snapshot creation to throw.
+        let blockingFile = tempDir.appendingPathComponent("not-a-dir")
+        try Data("occupied".utf8).write(to: blockingFile)
+        #expect(throws: Error.self) {
+            try DataExportFileService.createPreRestoreSnapshot(
+                snapshot: snapshot,
+                nowMillis: 1_700_000_020_000,
+                stamp: "20260302-120010",
+                directory: blockingFile
+            )
+        }
+    }
+
+    @Test("BackupCodec.decode rejects backup schema versions above or below 1 with update prompt")
+    func backupCodecRejectsUnsupportedVersions() throws {
+        let futureJson = """
+            {
+              "app": "goke-ios",
+              "version": 2,
+              "exportedAt": 1766486400000,
+              "snapshot": {
+                "semesters": [],
+                "courses": [],
+                "exceptions": [],
+                "events": [],
+                "tasks": [],
+                "lists": []
+              }
+            }
+            """
+        do {
+            _ = try BackupCodec.decode(futureJson)
+            Issue.record("Expected BackupCodecError.unsupportedVersion for version 2")
+        } catch let error as BackupCodecError {
+            #expect(error == .unsupportedVersion(found: 2, minSupported: 1, maxSupported: 1))
+            #expect(error.localizedDescription.contains("更新"))
+            #expect(error.localizedDescription.contains("v2"))
+        }
+
+        let zeroJson = """
+            {
+              "app": "goke-ios",
+              "version": 0,
+              "exportedAt": 1766486400000,
+              "snapshot": {}
+            }
+            """
+        #expect(throws: BackupCodecError.unsupportedVersion(found: 0, minSupported: 1, maxSupported: 1)) {
+            _ = try BackupCodec.decode(zeroJson)
+        }
+
+        let negativeJson = """
+            {
+              "app": "goke-ios",
+              "version": -1,
+              "exportedAt": 1766486400000,
+              "snapshot": {}
+            }
+            """
+        #expect(throws: BackupCodecError.unsupportedVersion(found: -1, minSupported: 1, maxSupported: 1)) {
+            _ = try BackupCodec.decode(negativeJson)
+        }
+    }
 }

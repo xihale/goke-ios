@@ -313,9 +313,14 @@ public actor RepositoryActor {
         publish(snapshot.purgeIds(Set(ids)))
     }
 
-    public func replaceAll(with newSnapshot: AppSnapshot) async throws {
-        try await store.clearAll()
-        try await store.write(upserts: newSnapshot.allRecords())
+    public func replaceAll(
+        with newSnapshot: AppSnapshot,
+        beforeReplace: (@Sendable (AppSnapshot) async throws -> Void)? = nil
+    ) async throws {
+        if let beforeReplace {
+            try await beforeReplace(snapshot)
+        }
+        try await store.replaceAll(records: newSnapshot.allRecords())
         history = []
         publish(newSnapshot)
     }

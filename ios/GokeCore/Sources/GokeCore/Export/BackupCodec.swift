@@ -33,8 +33,23 @@ public struct ExportBundle: Sendable, Hashable, Codable {
     }
 }
 
+/// Errors thrown when decoding a backup bundle fails validation.
+public enum BackupCodecError: Error, LocalizedError, Equatable, Sendable {
+    case unsupportedVersion(found: Int, minSupported: Int, maxSupported: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedVersion(let found, _, _):
+            return "不支持的备份版本（v\(found)），请先更新工课后再恢复"
+        }
+    }
+}
+
 /// JSON backup encoder/decoder supporting both Goke v1 `ExportBundle` and legacy `mintcal-web` record arrays.
 public enum BackupCodec {
+    public static let minSupportedVersion = 1
+    public static let maxSupportedVersion = 1
+
     public static func encode(_ bundle: ExportBundle, pretty: Bool = true) throws -> String {
         try MintJSON.encodeToString(bundle, pretty: pretty)
     }
@@ -43,6 +58,9 @@ public enum BackupCodec {
         let data = Data(text.utf8)
         let decoder = MintJSON.makeDecoder()
         let root = try decoder.decode(JSONValue.self, from: data)
+        if let obj = root.objectValue {
+            try validateRawVersion(in: obj)
+        }
         let bundle: ExportBundle
         if let obj = root.objectValue {
             if obj["snapshot"] != nil {
@@ -55,7 +73,25 @@ public enum BackupCodec {
         } else {
             bundle = try decoder.decode(ExportBundle.self, from: data)
         }
+        try validateVersion(bundle.version)
         return sanitize(bundle)
+    }
+
+    private static func validateRawVersion(in object: [String: JSONValue]) throws {
+        guard let versionValue = object["version"] else { return }
+        if case .int(let rawVersion) = versionValue {
+            try validateVersion(Int(clamping: rawVersion))
+        }
+    }
+
+    private static func validateVersion(_ version: Int) throws {
+        guard (minSupportedVersion...maxSupportedVersion).contains(version) else {
+            throw BackupCodecError.unsupportedVersion(
+                found: version,
+                minSupported: minSupportedVersion,
+                maxSupported: maxSupportedVersion
+            )
+        }
     }
 
     private static func sanitize(_ bundle: ExportBundle) -> ExportBundle {
