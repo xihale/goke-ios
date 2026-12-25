@@ -48,10 +48,11 @@ public enum TimetableXlsxExporter {
 
     public static func write(
         snapshot: AppSnapshot,
-        includeTeacher: Bool = true
+        includeTeacher: Bool = true,
+        semesterId: String? = nil
     ) throws -> Data {
         let live = snapshot.live()
-        guard let sem = live.currentSemester else {
+        guard let sem = live.resolveSemester(id: semesterId) else {
             throw TimetableXlsxError.noCurrentSemester
         }
         return write(
@@ -637,10 +638,11 @@ public enum SharedTimetable {
         displayName: String,
         updatedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         expiresAt: Int64? = nil,
-        code: String? = nil
+        code: String? = nil,
+        semesterId: String? = nil
     ) throws -> SharedTimetablePayload {
         let live = snapshot.live()
-        guard let sem = live.currentSemester else {
+        guard let sem = live.resolveSemester(id: semesterId) else {
             throw TimetableXlsxError.noCurrentSemester
         }
         let liveCourses = live.courses.filter { $0.semesterId == sem.id && $0.deletedAt == nil }

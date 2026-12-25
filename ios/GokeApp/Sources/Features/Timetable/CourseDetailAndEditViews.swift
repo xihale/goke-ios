@@ -1580,7 +1580,7 @@ struct EditTimetableView: View {
                     if trimmedQuery.isEmpty, let target = targetSemester {
                         Section("工具") {
                             Button {
-                                router.present(.timetableExport)
+                                router.present(.timetableExport(semesterId: target.id))
                             } label: {
                                 Label("导出与分享", systemImage: "square.and.arrow.up")
                             }
@@ -2870,6 +2870,7 @@ struct TimetableExportSheet: View {
     }
 
     let initialWeek: Int?
+    let semesterId: String?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSettingsStore.self) private var settingsStore
@@ -2943,13 +2944,14 @@ struct TimetableExportSheet: View {
         return "部分格式生成失败（\(errors.joined(separator: "；"))）"
     }
 
-    init(initialWeek: Int? = nil) {
+    init(initialWeek: Int? = nil, semesterId: String? = nil) {
         self.initialWeek = initialWeek
+        self.semesterId = semesterId
         self._mode = State(initialValue: .localExport)
     }
 
     private var semester: Semester? {
-        container.liveSnapshot.currentSemester
+        container.liveSnapshot.resolveSemester(id: semesterId)
     }
 
     private var totalWeeks: Int {
@@ -3009,6 +3011,19 @@ struct TimetableExportSheet: View {
             Group {
                 if let sem = semester {
                     VStack(spacing: 0) {
+                        HStack(spacing: GokeSpacing.xs) {
+                            Image(systemName: "calendar")
+                                .font(.caption)
+                                .foregroundStyle(theme.muted)
+                            Text("当前课表：\(sem.name)")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.muted)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, GokeSpacing.lg)
+                        .padding(.top, GokeSpacing.xs)
+
                         Picker("模式", selection: $mode) {
                             ForEach(Mode.allCases) { item in
                                 Text(item.title).tag(item)
@@ -3103,6 +3118,23 @@ struct TimetableExportSheet: View {
 
     private func quickShareForm(semester: Semester) -> some View {
         Form {
+            Section {
+                LabeledContent("本次分享课表") {
+                    Text(semester.name)
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                }
+            } footer: {
+                if let rec = activeShare,
+                    !rec.semesterName.isEmpty,
+                    rec.semesterName != semester.name
+                {
+                    Text("当前云端链接正在分享「\(rec.semesterName)」，更新后将替换为「\(semester.name)」")
+                        .foregroundStyle(theme.error)
+                }
+            }
+            .listRowBackground(theme.surface)
+
             if let rec = activeShare {
                 Section {
                     Button {
@@ -3424,7 +3456,8 @@ struct TimetableExportSheet: View {
             let payload = try SharedTimetable.fromSnapshot(
                 container.liveSnapshot,
                 displayName: shareDisplayName.trimmingCharacters(in: .whitespacesAndNewlines),
-                expiresAt: chosenExpiry
+                expiresAt: chosenExpiry,
+                semesterId: semester.id
             )
             let token = await TimetableShareStorage.loadManageToken()
             let res = try await client.putShare(
@@ -3658,7 +3691,8 @@ struct TimetableExportSheet: View {
             do {
                 let xlsxData = try TimetableXlsxExporter.write(
                     snapshot: live,
-                    includeTeacher: includeTeacher
+                    includeTeacher: includeTeacher,
+                    semesterId: sem.id
                 )
                 guard !Task.isCancelled else { return nil }
                 let targetURL = tempDir.appendingPathComponent("Goke_\(safeName).xlsx")
@@ -3669,7 +3703,7 @@ struct TimetableExportSheet: View {
             }
 
             guard !Task.isCancelled else { return nil }
-            if let icsString = ICSCodec.writeTimetable(snapshot: live),
+            if let icsString = ICSCodec.writeTimetable(snapshot: live, semesterId: sem.id),
                 let data = icsString.data(using: .utf8)
             {
                 guard !Task.isCancelled else { return nil }
@@ -3687,7 +3721,8 @@ struct TimetableExportSheet: View {
                 let payload = try SharedTimetable.fromSnapshot(
                     live,
                     displayName: displayName,
-                    expiresAt: ShareExpiry.maxMillis(sem)
+                    expiresAt: ShareExpiry.maxMillis(sem),
+                    semesterId: sem.id
                 )
                 let jsonString = try SharedTimetable.toJSON(payload)
                 if let data = jsonString.data(using: .utf8) {

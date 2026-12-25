@@ -30,6 +30,13 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
             ?? semesters.first { !$0.isReference && $0.deletedAt == nil }
     }
 
+    public func resolveSemester(id semesterId: String? = nil) -> Semester? {
+        if let semesterId {
+            return semesters.first { $0.id == semesterId && $0.deletedAt == nil }
+        }
+        return currentSemester
+    }
+
     public var hasDeletedRecords: Bool {
         semesters.contains { $0.deletedAt != nil }
             || courses.contains { $0.deletedAt != nil }

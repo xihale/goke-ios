@@ -506,14 +506,15 @@ public enum ICSCodec {
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
-    /// Convenience overload exporting only the current semester timetable from an `AppSnapshot`.
+    /// Convenience overload exporting the target (or current) semester timetable from an `AppSnapshot`.
     public static func writeTimetable(
         snapshot: AppSnapshot,
+        semesterId: String? = nil,
         zone: TimeZone = shanghaiTimeZone,
         nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) -> String? {
         let live = snapshot.live()
-        guard let sem = live.currentSemester else { return nil }
+        guard let sem = live.resolveSemester(id: semesterId) else { return nil }
         return writeTimetable(
             semester: sem,
             courses: live.courses,

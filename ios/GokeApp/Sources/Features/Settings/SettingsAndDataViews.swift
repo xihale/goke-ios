@@ -1162,7 +1162,7 @@ public struct DataManagementView: View {
         let hasCurrentSemester = live.currentSemester != nil
         return Section {
             Button {
-                router.present(.timetableExport)
+                router.present(.timetableExport())
             } label: {
                 LabeledContent {
                     if !hasCurrentSemester {
