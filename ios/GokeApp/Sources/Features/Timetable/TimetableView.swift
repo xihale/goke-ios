@@ -944,12 +944,12 @@ struct TimetableView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        router.push(.importFile())
+                        router.push(.importFile(targetSemesterId: viewedSemester?.id))
                     } label: {
                         Label("导入课表文件", systemImage: "doc.badge.plus")
                     }
                     Button {
-                        router.push(.shareImport())
+                        router.push(.shareImport(targetSemesterId: viewedSemester?.id))
                     } label: {
                         Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
                     }
