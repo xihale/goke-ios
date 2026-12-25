@@ -175,6 +175,7 @@ public struct CourseSelectionView: View {
                             onSecondaryAction: {
                                 router.push(.jxfw(returnToCaller: true))
                             },
+                            suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                             diagnosticSource: "CourseSelection",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )
@@ -227,7 +228,7 @@ public struct CourseSelectionView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "选课")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

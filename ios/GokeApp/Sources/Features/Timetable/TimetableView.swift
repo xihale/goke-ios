@@ -73,6 +73,7 @@ private enum TimetableActiveSheet: Identifiable {
     case weekPicker
     case quickSettings
     case timetableSwitcher
+    case importHub
     case export
     case importShift
     case createSemester
@@ -94,6 +95,7 @@ private enum TimetableActiveSheet: Identifiable {
         case .weekPicker: "weekPicker"
         case .quickSettings: "quickSettings"
         case .timetableSwitcher: "timetableSwitcher"
+        case .importHub: "importHub"
         case .export: "export"
         case .importShift: "importShift"
         case .createSemester: "createSemester"
@@ -122,6 +124,11 @@ private enum PendingTimetableSheetAction {
     case openQuickSlot(QuickSlotDraft)
     case openCourseDetail(courseId: String)
     case openTodoDraft(TodoEditDraft)
+    case openJxfw
+    case openImportFile(targetSemesterId: String?)
+    case openShareImport(targetSemesterId: String?)
+    case openImportShift
+    case openCreateSemester
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
 
@@ -515,25 +522,40 @@ struct TimetableView: View {
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
 
+            case .importHub:
+                TimetableImportHubSheet(
+                    showShiftImport: isViewingPrimary,
+                    onImportJxfw: {
+                        pendingSheetAction = .openJxfw
+                        activeSheet = nil
+                    },
+                    onImportShare: {
+                        pendingSheetAction = .openShareImport(targetSemesterId: viewedSemester?.id)
+                        activeSheet = nil
+                    },
+                    onImportFile: {
+                        pendingSheetAction = .openImportFile(targetSemesterId: viewedSemester?.id)
+                        activeSheet = nil
+                    },
+                    onCreateSemester: {
+                        pendingSheetAction = .openCreateSemester
+                        activeSheet = nil
+                    },
+                    onImportShift: {
+                        pendingSheetAction = .openImportShift
+                        activeSheet = nil
+                    }
+                )
+                .gokeSheet(detents: Set([.medium, .large]))
+
             case .export:
-                TimetableExportSheet(initialWeek: selectedWeek)
+                TimetableExportSheet(initialWeek: selectedWeek, semesterId: viewedSemester?.id)
                     .gokeSheet(detents: Set([.large]))
 
             case .importShift:
                 if let sem = viewedSemester {
                     ShiftImportSheet(semester: sem) { session in
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            shiftPreview = session
-                            if let firstConflict = session.conflicts.first {
-                                selectedWeekOverride = firstConflict.week
-                            } else if let range = session.plan.dateRange,
-                                let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
-                                (1...totalWeeks).contains(week)
-                            {
-                                selectedWeekOverride = week
-                            }
-                        }
-                        refreshShiftJobNameIfNeeded(semester: sem, fallbackTitle: "勤工俭学")
+                        activateShiftPreview(session, semester: sem)
                     }
                     .gokeSheet(detents: Set([.medium, .large]))
                 }
@@ -775,12 +797,16 @@ struct TimetableView: View {
             }
             consumeRequestedWeekIfNeeded()
             consumePendingRescheduleIfNeeded()
+            consumePendingShiftPreviewIfNeeded()
         }
         .onChange(of: router.requestedTimetableWeek) { _, _ in
             consumeRequestedWeekIfNeeded()
         }
         .onChange(of: router.pendingRescheduleCourseId) { _, _ in
             consumePendingRescheduleIfNeeded()
+        }
+        .onChange(of: router.pendingShiftPreview) { _, _ in
+            consumePendingShiftPreviewIfNeeded()
         }
         .onChange(of: router.reselectCount(for: .timetable)) { _, _ in
             withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
@@ -936,22 +962,18 @@ struct TimetableView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    activeSheet = .quickSettings
+                    activeSheet = .importHub
                 } label: {
-                    Label("课表设置", systemImage: "slider.horizontal.3")
+                    Label("导入课表", systemImage: "square.and.arrow.down")
                 }
+                .accessibilityLabel("导入课表")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        router.push(.importFile())
+                        activeSheet = .quickSettings
                     } label: {
-                        Label("导入课表文件", systemImage: "doc.badge.plus")
-                    }
-                    Button {
-                        router.push(.shareImport())
-                    } label: {
-                        Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
+                        Label("课表设置", systemImage: "slider.horizontal.3")
                     }
                     if isViewingPrimary {
                         Button {
@@ -992,6 +1014,16 @@ struct TimetableView: View {
             router.push(.courseDetail(courseId: courseId))
         case .openTodoDraft(let draft):
             activeSheet = .todoDraft(draft)
+        case .openJxfw:
+            router.push(.jxfw())
+        case .openImportFile(let targetSemesterId):
+            router.push(.importFile(targetSemesterId: targetSemesterId))
+        case .openShareImport(let targetSemesterId):
+            router.push(.shareImport(targetSemesterId: targetSemesterId))
+        case .openImportShift:
+            activeSheet = .importShift
+        case .openCreateSemester:
+            activeSheet = .createSemester
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
             beginReschedulePicking(
                 course: course,
@@ -1344,7 +1376,7 @@ struct TimetableView: View {
                     Text("本学期还没有课程")
                         .font(GokeTypography.bodyMedium.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics) / 分享链接导入")
+                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics、.json) / 分享链接导入")
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                 }
@@ -1369,7 +1401,7 @@ struct TimetableView: View {
                     Button {
                         router.push(.jxfw())
                     } label: {
-                        Label("登录教务", systemImage: "arrow.down.doc")
+                        Label("登录教务", systemImage: "graduationcap")
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
@@ -1377,18 +1409,12 @@ struct TimetableView: View {
                 }
 
                 Button {
-                    router.push(.importFile(targetSemesterId: viewedSemester?.id))
+                    activeSheet = .importHub
                 } label: {
-                    Label("导入文件", systemImage: "doc.badge.plus")
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-
-                Button {
-                    router.push(.shareImport(targetSemesterId: viewedSemester?.id))
-                } label: {
-                    Label("分享导入", systemImage: "link.badge.plus")
+                    Label(
+                        isViewingReference ? "导入课表" : "更多导入方式",
+                        systemImage: "square.and.arrow.down"
+                    )
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
@@ -1562,6 +1588,31 @@ struct TimetableView: View {
         }
     }
 
+    private func consumePendingShiftPreviewIfNeeded() {
+        guard let session = router.consumePendingShiftPreview(),
+            let sem = primarySemester ?? viewedSemester
+        else { return }
+        activateShiftPreview(session, semester: sem)
+    }
+
+    private func activateShiftPreview(_ session: ShiftPreviewSession, semester: Semester) {
+        if let primary = primarySemester, semester.id == primary.id, viewedSemesterId != nil {
+            viewedSemesterId = nil
+        }
+        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+            shiftPreview = session
+            if let firstConflict = session.conflicts.first {
+                selectedWeekOverride = max(1, min(totalWeeks, firstConflict.week))
+            } else if let range = session.plan.dateRange,
+                let week = TimetableDiff.weekOfDate(in: container.liveSnapshot, date: range.lowerBound),
+                (1...totalWeeks).contains(week)
+            {
+                selectedWeekOverride = week
+            }
+        }
+        refreshShiftJobNameIfNeeded(semester: semester, fallbackTitle: "勤工俭学")
+    }
+
     private func applyShiftPreview(_ session: ShiftPreviewSession) {
         settingsStore.update { $0.shiftPersonName = session.selectedPerson }
         let cs = session.plan.changeSet
@@ -1656,19 +1707,17 @@ struct TimetableView: View {
     }
 
     private var emptySemesterView: some View {
-        ContentUnavailableView {
-            Label("还没有课表", systemImage: "calendar.day.timeline.left")
-        } description: {
-            Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics 文件及课表分享链接导入")
-        } actions: {
-            Button("登录教务") { router.push(.jxfw()) }
-                .buttonStyle(.borderedProminent)
-            Button("新建学期") { activeSheet = .createSemester }
-                .buttonStyle(.bordered)
-            Button("导入文件") { router.push(.importFile()) }
-                .buttonStyle(.bordered)
-            Button("分享链接导入") { router.push(.shareImport()) }
-                .buttonStyle(.bordered)
+        ScrollView {
+            TimetableImportHubContent(
+                showsHeader: true,
+                onImportJxfw: { router.push(.jxfw()) },
+                onImportShare: { router.push(.shareImport()) },
+                onImportFile: { router.push(.importFile()) },
+                onCreateSemester: { activeSheet = .createSemester },
+                onImportShift: nil
+            )
+            .padding(.horizontal, GokeSpacing.md)
+            .padding(.vertical, GokeSpacing.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1774,7 +1823,7 @@ struct TimetableView: View {
         }
         .padding(.horizontal, GokeSpacing.md)
         .padding(.vertical, 8)
-        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
             activeSheet = .cancelledWeek(week: selectedWeek)
@@ -2679,8 +2728,8 @@ private struct TimetableWeekPageView: View {
         let colCount = columns.count
         return Canvas { context, size in
             if showLines {
-                let hColor = Color(.separator).opacity(0.45)
-                let vColor = Color(.separator).opacity(0.36)
+                let hColor = theme.separator.opacity(0.45)
+                let vColor = theme.separator.opacity(0.36)
                 for p in 1...periodCount {
                     let y = periodTopY(p)
                     var path = Path()
@@ -2711,7 +2760,7 @@ private struct TimetableWeekPageView: View {
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(path, with: .color(Color(.separator).opacity(0.5)), lineWidth: 0.5)
+                context.stroke(path, with: .color(theme.separator.opacity(0.5)), lineWidth: 0.5)
             }
         }
         .allowsHitTesting(false)
@@ -2750,7 +2799,7 @@ private struct TimetableWeekPageView: View {
                 .frame(width: width, height: height, alignment: .topLeading)
                 .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
                 .overlay {
-                    shape.strokeBorder(Color(.separator).opacity(0.55), lineWidth: 0.75)
+                    shape.strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.75)
                 }
                 .offset(x: x, y: y)
                 .allowsHitTesting(false)
@@ -2780,7 +2829,10 @@ private struct TimetableWeekPageView: View {
                         .foregroundStyle(theme.muted)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(
+                            theme.surfaceHigh,
+                            in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                        )
                     Text(course.name)
                         .font(.system(size: 10.5 * cardFontScale, weight: .medium))
                         .strikethrough(true, color: theme.muted.opacity(0.8))
@@ -2800,7 +2852,7 @@ private struct TimetableWeekPageView: View {
                 .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
                 .overlay {
                     shape.strokeBorder(
-                        Color(.separator).opacity(0.75),
+                        theme.separator.opacity(0.75),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                     )
                 }
@@ -4313,7 +4365,16 @@ private struct ReschedulePickConfirmSheet: View {
 
     @State private var sourceWeek: Int = 1
     @State private var newRoom: String = ""
+    @State private var initialSourceWeek: Int = 1
+    @State private var initialRoom: String = ""
     @State private var didInit: Bool = false
+    @State private var isSaving: Bool = false
+
+    private var isDirty: Bool {
+        guard didInit else { return false }
+        let trimmedRoom = newRoom.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sourceWeek != initialSourceWeek || trimmedRoom != initialRoom
+    }
 
     private var selectableSourceWeeks: [Int] {
         let sorted = draft.course.weeks.sorted()
@@ -4406,6 +4467,7 @@ private struct ReschedulePickConfirmSheet: View {
                         .padding(.vertical, 2)
                     }
                     .tint(.primary)
+                    .disabled(isSaving)
                 }
 
                 Section {
@@ -4438,40 +4500,33 @@ private struct ReschedulePickConfirmSheet: View {
                             .textCase(nil)
                     }
                 }
-
-                Section {
-                    Button {
-                        commitReschedule()
-                    } label: {
-                        Text(sameSlotAsOriginal ? "恢复原安排" : "确认调课")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("调课 · \(draft.course.name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
+            .gokeKeyboardDoneToolbar()
+            .gokeEditorToolbar(
+                title: "调课 · \(draft.course.name)",
+                canSave: true,
+                isDirty: isDirty,
+                saveLabel: sameSlotAsOriginal ? "恢复原安排" : "确认调课",
+                isSaving: isSaving,
+                onCancel: { dismiss() },
+                onSave: { commitReschedule() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
+                let resolvedRoom = draft.initialRoom.isEmpty ? draft.course.room : draft.initialRoom
                 sourceWeek = draft.sourceWeek
-                newRoom = draft.initialRoom.isEmpty ? draft.course.room : draft.initialRoom
+                newRoom = resolvedRoom
+                initialSourceWeek = draft.sourceWeek
+                initialRoom = resolvedRoom.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
     }
 
     private func commitReschedule() {
+        guard !isSaving else { return }
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let existing = container.liveSnapshot.exceptions.first {
             $0.courseId == draft.course.id && $0.week == sourceWeek
@@ -4488,7 +4543,9 @@ private struct ReschedulePickConfirmSheet: View {
                     createdAt: nowMillis,
                     changes: [.remove(before: .courseException(existing))]
                 )
+                isSaving = true
                 Task {
+                    defer { isSaving = false }
                     let ok = await actions.commit(cs, label: "已恢复原安排")
                     if ok {
                         onConfirmed(sourceWeek)
@@ -4529,7 +4586,9 @@ private struct ReschedulePickConfirmSheet: View {
             createdAt: nowMillis,
             changes: [change]
         )
+        isSaving = true
         Task {
+            defer { isSaving = false }
             let ok = await actions.commit(cs, label: "已调至\(summary)")
             if ok {
                 onConfirmed(draft.targetWeek)
@@ -4689,7 +4748,6 @@ private struct TimetableStackedClusterSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: Set([.medium, .large]))
     }
 }
 
@@ -4800,6 +4858,212 @@ private struct TimetableGridTouchOverlay: UIViewRepresentable {
     }
 }
 
+// MARK: - TimetableImportHub
+
+private struct TimetableImportHubContent: View {
+    @Environment(\.gokeTheme) private var theme
+
+    let showsHeader: Bool
+    let onImportJxfw: () -> Void
+    let onImportShare: () -> Void
+    let onImportFile: () -> Void
+    let onCreateSemester: (() -> Void)?
+    let onImportShift: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: GokeSpacing.md) {
+            if showsHeader {
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: GokeRadius.sm, style: .continuous)
+                        .fill(theme.accent.opacity(0.14))
+                        .frame(width: 48, height: 48)
+                        .overlay {
+                            Image(systemName: "calendar")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(theme.accent)
+                        }
+                        .padding(.bottom, 6)
+
+                    Text("快速导入你的课表")
+                        .font(GokeTypography.titleLarge.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.center)
+
+                    Text("选择一种方式，几秒钟生成本周课表")
+                        .font(GokeTypography.subheadline)
+                        .foregroundStyle(theme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.bottom, GokeSpacing.sm)
+            }
+
+            Button(action: onImportJxfw) {
+                HStack(spacing: 14) {
+                    RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+                        .fill(theme.onAccentDynamic.opacity(0.18))
+                        .frame(width: 40, height: 40)
+                        .overlay {
+                            Image(systemName: "graduationcap.fill")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(theme.onAccentDynamic)
+                        }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("登录教务导入")
+                            .font(GokeTypography.bodyLarge.weight(.semibold))
+                            .foregroundStyle(theme.onAccentDynamic)
+                        Text("自动同步学校教务系统课表")
+                            .font(GokeTypography.caption)
+                            .foregroundStyle(theme.onAccentDynamic.opacity(0.88))
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(theme.onAccentDynamic.opacity(0.9))
+                }
+                .padding(GokeSpacing.md)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
+                        .fill(theme.accent)
+                )
+            }
+            .buttonStyle(.plain)
+
+            VStack(spacing: 0) {
+                importHubRow(
+                    title: "分享链接 / 分享码 / 二维码",
+                    subtitle: "从同学分享的工课链接一键导入",
+                    systemImage: "qrcode",
+                    action: onImportShare
+                )
+
+                Divider()
+                    .padding(.leading, 68)
+
+                importHubRow(
+                    title: "导入课表文件",
+                    subtitle: "支持 .wakeup_schedule、.xlsx、.ics 迁移",
+                    systemImage: "doc.badge.arrow.up",
+                    action: onImportFile
+                )
+
+                if let onCreateSemester {
+                    Divider()
+                        .padding(.leading, 68)
+
+                    importHubRow(
+                        title: "手动新建学期",
+                        subtitle: "自定义学期开始日期与节次时间",
+                        systemImage: "calendar.badge.plus",
+                        action: onCreateSemester
+                    )
+                }
+
+                if let onImportShift {
+                    Divider()
+                        .padding(.leading, 68)
+
+                    importHubRow(
+                        title: "导入排班表",
+                        subtitle: "导入排班表并叠加到当前课表",
+                        systemImage: "person.badge.clock",
+                        action: onImportShift
+                    )
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
+                    .fill(theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
+                    .strokeBorder(theme.outlineVariant.opacity(0.45), lineWidth: 0.5)
+            )
+        }
+        .frame(maxWidth: 520)
+    }
+
+    private func importHubRow(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+                    .fill(theme.accent.opacity(0.12))
+                    .frame(width: 40, height: 40)
+                    .overlay {
+                        Image(systemName: systemImage)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(theme.accent)
+                    }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(GokeTypography.bodyLarge.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                    Text(subtitle)
+                        .font(GokeTypography.caption)
+                        .foregroundStyle(theme.muted)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(theme.muted.opacity(0.75))
+            }
+            .padding(GokeSpacing.md)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct TimetableImportHubSheet: View {
+    @Environment(\.gokeTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    let showShiftImport: Bool
+    let onImportJxfw: () -> Void
+    let onImportShare: () -> Void
+    let onImportFile: () -> Void
+    let onCreateSemester: () -> Void
+    let onImportShift: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                TimetableImportHubContent(
+                    showsHeader: false,
+                    onImportJxfw: onImportJxfw,
+                    onImportShare: onImportShare,
+                    onImportFile: onImportFile,
+                    onCreateSemester: onCreateSemester,
+                    onImportShift: showShiftImport ? onImportShift : nil
+                )
+                .padding(GokeSpacing.md)
+            }
+            .background(theme.paper)
+            .navigationTitle("导入课表")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - TimetableQuickSettingsSheet
 
 private struct TimetableQuickSettingsSheet: View {
@@ -4814,11 +5078,81 @@ private struct TimetableQuickSettingsSheet: View {
     let onOpenPeriods: (String) -> Void
     let onOpenEditTimetable: (String?) -> Void
 
+    private var liveSemester: Semester? {
+        guard let id = currentSemester?.id else { return nil }
+        return container.liveSnapshot.semesters.first { $0.id == id } ?? currentSemester
+    }
+
+    private var hasWeekendOverride: Bool {
+        liveSemester?.showWeekendOverride != nil
+    }
+
+    private var effectiveShowWeekend: Bool {
+        liveSemester?.showWeekendOverride ?? showWeekend
+    }
+
+    private var weekendToggleBinding: Binding<Bool> {
+        Binding(
+            get: { effectiveShowWeekend },
+            set: { newValue in
+                if hasWeekendOverride {
+                    updateWeekendOverride(newValue)
+                } else {
+                    showWeekend = newValue
+                }
+            }
+        )
+    }
+
+    private func updateWeekendOverride(_ newValue: Bool?) {
+        guard let sem = liveSemester, sem.showWeekendOverride != newValue else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = sem
+        updated.showWeekendOverride = newValue
+        updated.updatedAt = nowMillis
+        let label = newValue == nil ? "已恢复「\(sem.name)」周末显示跟随全局" : "已更新「\(sem.name)」周末显示"
+        let cs = ChangeSet(
+            description: label,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(sem), after: .semester(updated))]
+        )
+        Task {
+            _ = await actions.commit(cs, label: label)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("显示选项") {
-                    Toggle("显示周末", isOn: $showWeekend)
+                    Toggle(isOn: weekendToggleBinding) {
+                        if hasWeekendOverride {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("显示周末")
+                                Text("当前课表单独设置")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text("显示周末")
+                        }
+                    }
+
+                    if hasWeekendOverride {
+                        Button {
+                            updateWeekendOverride(nil)
+                        } label: {
+                            HStack {
+                                Text("恢复跟随全局")
+                                Spacer()
+                                Text(showWeekend ? "全局：显示" : "全局：隐藏")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.subheadline)
+                    }
 
                     Toggle(
                         "显示教师",

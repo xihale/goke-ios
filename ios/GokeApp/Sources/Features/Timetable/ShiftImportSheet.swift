@@ -67,11 +67,7 @@ struct ShiftImportSheet: View {
                 }
 
                 if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(theme.error)
-                    }
+                    GokeErrorBannerSection(message: errorMessage)
                 }
             }
             .navigationTitle("导入排班表")

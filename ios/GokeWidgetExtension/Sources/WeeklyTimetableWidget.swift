@@ -13,7 +13,7 @@ struct WeeklyTimetableWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(
             kind: Self.kind,
-            provider: WidgetSnapshotProvider(scope: [.weekLayout])
+            provider: WidgetSnapshotProvider(scope: [.weekLayout, .intraDayTicks])
         ) { entry in
             WeeklyTimetableWidgetView(entry: entry)
                 .containerBackground(for: .widget) {

@@ -136,6 +136,8 @@ struct GokeRouteDestinationView: View {
             TimetableStyleView()
         case .reminders:
             ReminderSettingsView()
+        case .faq(let initialArticleId, let initialCategory):
+            FaqView(initialArticleId: initialArticleId, initialCategory: initialCategory)
         case .about:
             AboutView()
         }
@@ -204,8 +206,8 @@ struct GokeSheetContentView: View {
         case .shareImport(let initialInput):
             ShareImportSheetHost(initialInput: initialInput)
                 .gokeSheet(detents: [.large])
-        case .timetableExport:
-            TimetableExportSheet()
+        case .timetableExport(let semesterId):
+            TimetableExportSheet(semesterId: semesterId)
                 .gokeSheet(detents: [.medium, .large])
         }
     }

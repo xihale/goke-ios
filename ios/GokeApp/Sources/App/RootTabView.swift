@@ -93,7 +93,7 @@ struct RootTabView: View {
             path: router.pathBinding(for: tab),
             isSelectedTab: router.selectedTab == tab,
             isMounted: isTabMounted(tab),
-            isToastActive: router.selectedTab == tab && !tabsCoveredBySheet,
+            isToastActive: router.selectedTab == tab && !tabsCoveredBySheet && !actions.hasActiveModalToastHost,
             showTelemetryNotice: router.selectedTab == tab && shouldShowTelemetryNotice,
             onKeepTelemetry: {
                 settingsStore.update {
@@ -176,10 +176,8 @@ struct RootTabView: View {
             )
             .gokeSheet(detents: [])
             .presentationDetents([.height(210), .medium, .large], selection: $quickAddDetent)
-            .gokeToastHost()
         } else {
             screens.makeSheetContent(for: sheet)
-                .gokeToastHost()
         }
     }
 
@@ -212,7 +210,6 @@ struct RootTabView: View {
                 .sheet(item: $quickAddHandoffDraft) { draft in
                     TodoEditView(draft: draft, isSheet: true)
                         .gokeSheet(detents: [.large])
-                        .gokeToastHost()
                 }
                 .sheet(item: $eventHandoffDraft) { draft in
                     EventEditView(
@@ -222,7 +219,6 @@ struct RootTabView: View {
                         isSheet: true
                     )
                     .gokeSheet(detents: [.large])
-                    .gokeToastHost()
                 }
         }
         .onAppear {
@@ -247,7 +243,6 @@ struct RootTabView: View {
                     }
                 )
                 .gokeSheet(detents: [.medium, .large])
-                .gokeToastHost()
             }
         }
         .onChange(of: router.selectedTab) { _, newTab in

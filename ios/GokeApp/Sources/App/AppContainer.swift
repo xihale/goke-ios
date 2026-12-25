@@ -40,11 +40,13 @@ public final class AppContainer {
     @ObservationIgnored lazy var repairClient: any RepairAdapter = campusAdapterFactory.makeRepairClient()
     @ObservationIgnored let eventKitBridge: EventKitBridge
     @ObservationIgnored let webDavSync: WebDavSyncManager
+    @ObservationIgnored let calendarSubscriptions: CalendarSubscriptionManager
     @ObservationIgnored let reminderScheduler: ReminderScheduler
     @ObservationIgnored let liveActivityManager: LiveActivityManager
     @ObservationIgnored let backgroundOrchestrator: BackgroundRefreshOrchestrator
     @ObservationIgnored let intentBridge: GokeIntentBridge
     @ObservationIgnored let errorLog: GokeErrorLog
+    @ObservationIgnored let portalReachability = PortalReachabilityService()
     @ObservationIgnored let telemetryClient: TelemetryClient
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher
@@ -145,6 +147,14 @@ public final class AppContainer {
             resolvedSettings?.settings.soundFeedback ?? true
         }
         self.eventKitBridge = eventKitBridge ?? EventKitBridge(container: appGroup)
+        let subscriptionStore: CalendarSubscriptionStore? =
+            inMemory
+            ? nil
+            : CalendarSubscriptionStore(
+                fileURL: appGroup.rootURL.appendingPathComponent("calendar_subscriptions.json", isDirectory: false)
+            )
+        let subscriptionManager = CalendarSubscriptionManager(store: subscriptionStore)
+        self.calendarSubscriptions = subscriptionManager
         self.reminderScheduler = reminderScheduler
         self.liveActivityManager = liveActivityManager
         self.intentBridge = intentBridge
@@ -176,6 +186,7 @@ public final class AppContainer {
             reminderScheduler: reminderScheduler,
             liveActivityManager: liveActivityManager,
             eventKitBridge: self.eventKitBridge,
+            calendarSubscriptions: subscriptionManager,
             errorLog: errorLog
         )
 
@@ -551,6 +562,7 @@ public final class AppContainer {
             }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
+            await self.calendarSubscriptions.refreshAll(dueOnly: true)
             await self.maybePingTelemetryDaily()
         }
     }

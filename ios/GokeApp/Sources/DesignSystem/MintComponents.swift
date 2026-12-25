@@ -707,76 +707,29 @@ extension View {
     }
 }
 
-// MARK: - GokeErrorBannerSection
+// MARK: - GokeErrorBannerSection & GokeErrorBannerCard
 
-/// Reusable native `List`/`Form` error banner styled with `theme.errorContainer` and `theme.error`.
-/// Supports an optional section header, single- or multi-line messages with optional monospaced digits,
-/// an inline retry button, optional secondary recovery action (e.g. re-login),
-/// and an optional diagnostic copy action backed by `GokeErrorLog`.
-struct GokeErrorBannerSection: View {
+/// Shared inner layout and `GokeErrorLog` diagnostic reporting used by both
+/// `GokeErrorBannerSection` (native `List`/`Form` section) and `GokeErrorBannerCard`
+/// (`ScrollView` / inline `Section` card).
+private struct GokeErrorBannerContent: View {
     let messages: [String]
-    let sectionHeader: String?
     let monospacedDigits: Bool
     let retryTitle: String
     let onRetry: (() -> Void)?
     let retryDisabled: Bool
     let secondaryTitle: String?
     let onSecondaryAction: (() -> Void)?
+    let suggestsPortalSelfCheck: Bool
+    let onOpenPortalSelfCheck: (() -> Void)?
     let diagnosticSource: String?
     let diagnosticDetail: String?
+    let onDismiss: (() -> Void)?
 
     @Environment(\.gokeTheme) private var theme
+    @Environment(AppRouter.self) private var router: AppRouter?
+    @Environment(AppContainer.self) private var container: AppContainer?
     @State private var copiedDiagnostics: Bool = false
-
-    init(
-        message: String,
-        sectionHeader: String? = nil,
-        monospacedDigits: Bool = false,
-        retryTitle: String = "重试",
-        onRetry: (() -> Void)? = nil,
-        retryDisabled: Bool = false,
-        secondaryTitle: String? = nil,
-        onSecondaryAction: (() -> Void)? = nil,
-        diagnosticSource: String? = nil,
-        diagnosticDetail: String? = nil
-    ) {
-        self.init(
-            messages: [message],
-            sectionHeader: sectionHeader,
-            monospacedDigits: monospacedDigits,
-            retryTitle: retryTitle,
-            onRetry: onRetry,
-            retryDisabled: retryDisabled,
-            secondaryTitle: secondaryTitle,
-            onSecondaryAction: onSecondaryAction,
-            diagnosticSource: diagnosticSource,
-            diagnosticDetail: diagnosticDetail
-        )
-    }
-
-    init(
-        messages: [String],
-        sectionHeader: String? = nil,
-        monospacedDigits: Bool = false,
-        retryTitle: String = "重试",
-        onRetry: (() -> Void)? = nil,
-        retryDisabled: Bool = false,
-        secondaryTitle: String? = nil,
-        onSecondaryAction: (() -> Void)? = nil,
-        diagnosticSource: String? = nil,
-        diagnosticDetail: String? = nil
-    ) {
-        self.messages = messages
-        self.sectionHeader = sectionHeader
-        self.monospacedDigits = monospacedDigits
-        self.retryTitle = retryTitle
-        self.onRetry = onRetry
-        self.retryDisabled = retryDisabled
-        self.secondaryTitle = secondaryTitle
-        self.onSecondaryAction = onSecondaryAction
-        self.diagnosticSource = diagnosticSource
-        self.diagnosticDetail = diagnosticDetail
-    }
 
     private var primaryMessage: String {
         messages.joined(separator: "\n")
@@ -789,24 +742,74 @@ struct GokeErrorBannerSection: View {
         return !detail.isEmpty
     }
 
+    private var canOpenPortalSelfCheck: Bool {
+        onOpenPortalSelfCheck != nil || (suggestsPortalSelfCheck && router != nil)
+    }
+
     private var hasActions: Bool {
         onRetry != nil
             || (secondaryTitle != nil && onSecondaryAction != nil)
+            || canOpenPortalSelfCheck
             || hasDiagnostics
     }
 
     var body: some View {
         Group {
-            if let sectionHeader, !sectionHeader.isEmpty {
-                Section(sectionHeader) {
-                    sectionContent
+            if hasActions || onDismiss != nil {
+                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                    messageHeader
+
+                    if hasActions {
+                        HStack(spacing: GokeSpacing.sm) {
+                            if let onRetry {
+                                Button(retryTitle, action: onRetry)
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .tint(theme.error)
+                                    .disabled(retryDisabled)
+                            }
+
+                            if let secondaryTitle, let onSecondaryAction {
+                                Button(secondaryTitle, action: onSecondaryAction)
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .tint(theme.error)
+                            }
+
+                            if canOpenPortalSelfCheck {
+                                Button("校园网自检") {
+                                    if let onOpenPortalSelfCheck {
+                                        onOpenPortalSelfCheck()
+                                    } else {
+                                        container?.portalReachability.requestAutoCheckOnNextOpen()
+                                        router?.push(.reliability)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .tint(theme.error)
+                            }
+
+                            if hasDiagnostics {
+                                Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
+                                    copyDiagnostics()
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .tint(theme.error)
+                            }
+                        }
+                    }
                 }
-                .listRowBackground(theme.errorContainer)
+                .padding(.vertical, 2)
             } else {
-                Section {
-                    sectionContent
+                ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
+                    bannerLabel(line)
                 }
-                .listRowBackground(theme.errorContainer)
             }
         }
         .onChange(of: messages) { _, _ in
@@ -815,43 +818,24 @@ struct GokeErrorBannerSection: View {
     }
 
     @ViewBuilder
-    private var sectionContent: some View {
-        if hasActions {
-            VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
-                    bannerLabel(line)
-                }
-
-                HStack(spacing: GokeSpacing.sm) {
-                    if let onRetry {
-                        Button(retryTitle, action: onRetry)
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .tint(theme.error)
-                            .disabled(retryDisabled)
-                    }
-
-                    if let secondaryTitle, let onSecondaryAction {
-                        Button(secondaryTitle, action: onSecondaryAction)
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .tint(theme.error)
-                    }
-
-                    if hasDiagnostics {
-                        Button(copiedDiagnostics ? "已复制诊断信息" : "复制诊断信息") {
-                            copyDiagnostics()
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .tint(theme.error)
+    private var messageHeader: some View {
+        if let onDismiss {
+            HStack(alignment: .top, spacing: GokeSpacing.sm) {
+                VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+                    ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
+                        bannerLabel(line)
                     }
                 }
+                Spacer(minLength: 4)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.muted)
+                        .gokeMinTapTarget(44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("关闭错误提示")
             }
-            .padding(.vertical, 2)
         } else {
             ForEach(Array(messages.enumerated()), id: \.offset) { _, line in
                 bannerLabel(line)
@@ -868,11 +852,13 @@ struct GokeErrorBannerSection: View {
                     .monospacedDigit()
                     .foregroundStyle(theme.error)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(text)
                     .font(.subheadline)
                     .foregroundStyle(theme.error)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -884,17 +870,238 @@ struct GokeErrorBannerSection: View {
         let source = diagnosticSource ?? "GokeApp"
         let detail = diagnosticDetail ?? ""
         let summary = primaryMessage
+        let portalSummary = container?.portalReachability.latestCompactSummary
         Task {
             await GokeErrorLog.shared.record(
                 source: source,
                 summary: summary,
                 detail: detail
             )
-            let report = await GokeErrorLog.shared.formattedDiagnosticReport(limit: 5)
+            let report = await GokeErrorLog.shared.formattedDiagnosticReport(
+                limit: 5,
+                portalSummary: portalSummary
+            )
             #if canImport(UIKit)
                 UIPasteboard.general.string = report
             #endif
             copiedDiagnostics = true
         }
+    }
+}
+
+/// Reusable native `List`/`Form` error banner styled with `theme.errorContainer` and `theme.error`.
+/// Supports an optional section header, single- or multi-line messages with optional monospaced digits,
+/// an inline retry button, optional secondary recovery action (e.g. re-login),
+/// optional diagnostic copy action backed by `GokeErrorLog`, and optional dismiss button.
+struct GokeErrorBannerSection: View {
+    let messages: [String]
+    let sectionHeader: String?
+    let monospacedDigits: Bool
+    let retryTitle: String
+    let onRetry: (() -> Void)?
+    let retryDisabled: Bool
+    let secondaryTitle: String?
+    let onSecondaryAction: (() -> Void)?
+    let suggestsPortalSelfCheck: Bool
+    let onOpenPortalSelfCheck: (() -> Void)?
+    let diagnosticSource: String?
+    let diagnosticDetail: String?
+    let onDismiss: (() -> Void)?
+
+    @Environment(\.gokeTheme) private var theme
+
+    init(
+        message: String,
+        sectionHeader: String? = nil,
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.init(
+            messages: [message],
+            sectionHeader: sectionHeader,
+            monospacedDigits: monospacedDigits,
+            retryTitle: retryTitle,
+            onRetry: onRetry,
+            retryDisabled: retryDisabled,
+            secondaryTitle: secondaryTitle,
+            onSecondaryAction: onSecondaryAction,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck,
+            onOpenPortalSelfCheck: onOpenPortalSelfCheck,
+            diagnosticSource: diagnosticSource,
+            diagnosticDetail: diagnosticDetail,
+            onDismiss: onDismiss
+        )
+    }
+
+    init(
+        messages: [String],
+        sectionHeader: String? = nil,
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.messages = messages
+        self.sectionHeader = sectionHeader
+        self.monospacedDigits = monospacedDigits
+        self.retryTitle = retryTitle
+        self.onRetry = onRetry
+        self.retryDisabled = retryDisabled
+        self.secondaryTitle = secondaryTitle
+        self.onSecondaryAction = onSecondaryAction
+        self.suggestsPortalSelfCheck = suggestsPortalSelfCheck
+        self.onOpenPortalSelfCheck = onOpenPortalSelfCheck
+        self.diagnosticSource = diagnosticSource
+        self.diagnosticDetail = diagnosticDetail
+        self.onDismiss = onDismiss
+    }
+
+    var body: some View {
+        if let sectionHeader, !sectionHeader.isEmpty {
+            Section(sectionHeader) {
+                content
+            }
+            .listRowBackground(theme.errorContainer)
+        } else {
+            Section {
+                content
+            }
+            .listRowBackground(theme.errorContainer)
+        }
+    }
+
+    private var content: some View {
+        GokeErrorBannerContent(
+            messages: messages,
+            monospacedDigits: monospacedDigits,
+            retryTitle: retryTitle,
+            onRetry: onRetry,
+            retryDisabled: retryDisabled,
+            secondaryTitle: secondaryTitle,
+            onSecondaryAction: onSecondaryAction,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck,
+            onOpenPortalSelfCheck: onOpenPortalSelfCheck,
+            diagnosticSource: diagnosticSource,
+            diagnosticDetail: diagnosticDetail,
+            onDismiss: onDismiss
+        )
+    }
+}
+
+/// Reusable non-`Form` error banner card styled with `theme.errorContainer` and `theme.error`,
+/// for `ScrollView` and inline `Section` rows. Shares identical rendering and `GokeErrorLog`
+/// diagnostic copying with `GokeErrorBannerSection`.
+struct GokeErrorBannerCard: View {
+    let messages: [String]
+    let monospacedDigits: Bool
+    let retryTitle: String
+    let onRetry: (() -> Void)?
+    let retryDisabled: Bool
+    let secondaryTitle: String?
+    let onSecondaryAction: (() -> Void)?
+    let suggestsPortalSelfCheck: Bool
+    let onOpenPortalSelfCheck: (() -> Void)?
+    let diagnosticSource: String?
+    let diagnosticDetail: String?
+    let onDismiss: (() -> Void)?
+
+    @Environment(\.gokeTheme) private var theme
+
+    init(
+        message: String,
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.init(
+            messages: [message],
+            monospacedDigits: monospacedDigits,
+            retryTitle: retryTitle,
+            onRetry: onRetry,
+            retryDisabled: retryDisabled,
+            secondaryTitle: secondaryTitle,
+            onSecondaryAction: onSecondaryAction,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck,
+            onOpenPortalSelfCheck: onOpenPortalSelfCheck,
+            diagnosticSource: diagnosticSource,
+            diagnosticDetail: diagnosticDetail,
+            onDismiss: onDismiss
+        )
+    }
+
+    init(
+        messages: [String],
+        monospacedDigits: Bool = false,
+        retryTitle: String = "重试",
+        onRetry: (() -> Void)? = nil,
+        retryDisabled: Bool = false,
+        secondaryTitle: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
+        suggestsPortalSelfCheck: Bool = false,
+        onOpenPortalSelfCheck: (() -> Void)? = nil,
+        diagnosticSource: String? = nil,
+        diagnosticDetail: String? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.messages = messages
+        self.monospacedDigits = monospacedDigits
+        self.retryTitle = retryTitle
+        self.onRetry = onRetry
+        self.retryDisabled = retryDisabled
+        self.secondaryTitle = secondaryTitle
+        self.onSecondaryAction = onSecondaryAction
+        self.suggestsPortalSelfCheck = suggestsPortalSelfCheck
+        self.onOpenPortalSelfCheck = onOpenPortalSelfCheck
+        self.diagnosticSource = diagnosticSource
+        self.diagnosticDetail = diagnosticDetail
+        self.onDismiss = onDismiss
+    }
+
+    var body: some View {
+        GokeErrorBannerContent(
+            messages: messages,
+            monospacedDigits: monospacedDigits,
+            retryTitle: retryTitle,
+            onRetry: onRetry,
+            retryDisabled: retryDisabled,
+            secondaryTitle: secondaryTitle,
+            onSecondaryAction: onSecondaryAction,
+            suggestsPortalSelfCheck: suggestsPortalSelfCheck,
+            onOpenPortalSelfCheck: onOpenPortalSelfCheck,
+            diagnosticSource: diagnosticSource,
+            diagnosticDetail: diagnosticDetail,
+            onDismiss: onDismiss
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, GokeSpacing.md)
+        .padding(.vertical, GokeSpacing.sm)
+        .background(
+            theme.errorContainer,
+            in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
+        )
     }
 }

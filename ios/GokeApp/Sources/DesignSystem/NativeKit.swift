@@ -65,7 +65,7 @@ extension View {
         }
     }
 
-    /// Standard sheet chrome: drag indicator, detents, system background (Liquid Glass on iOS 26).
+    /// Standard sheet chrome: drag indicator, detents, automatic modal toast host, and system background.
     func gokeSheet(
         detents: Set<PresentationDetent> = [.large],
         dragIndicator: Visibility = .visible
@@ -325,6 +325,7 @@ private struct GokeSheetModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .gokeSheetChrome(detents: detents, dragIndicator: dragIndicator)
+            .gokeToastHost(role: .modal)
     }
 }
 

@@ -50,6 +50,11 @@ public enum JxfwSyncMapper {
     public static let paletteSize = 8
     private static let maxWeeks = 30
 
+    /// Evaluates whether Jxfw sync should present the simplified first-run flow.
+    public static func isFirstRun(currentSemester: Semester?, hasSavedCredentials: Bool) -> Bool {
+        currentSemester == nil && !hasSavedCredentials
+    }
+
     private static var weekRemarkLineRegex: Regex<(Substring, Substring, Substring)> {
         /^第([\d,\-]+)周：(.*)$/
     }

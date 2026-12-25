@@ -45,6 +45,7 @@ final class ActionDispatcher {
     private(set) var lastUndoneOpId: String?
     private(set) var isBusy: Bool = false
     private(set) var lastErrorMessage: String?
+    private var modalToastHostStack = ModalToastHostStack()
 
     @ObservationIgnored private let repository: RepositoryActor
     @ObservationIgnored private let settingsStore: AppSettingsStore
@@ -305,6 +306,30 @@ final class ActionDispatcher {
     @discardableResult
     func deleteSemester(_ semester: Semester) async -> Bool {
         await deleteSemester(id: semester.id)
+    }
+
+    // MARK: - Modal Toast Host Stack
+
+    /// Whether any modal sheet or full-screen cover is currently hosting toasts.
+    var hasActiveModalToastHost: Bool {
+        modalToastHostStack.hasActiveHost
+    }
+
+    /// Registers a modal toast host token at the top of the active-host stack.
+    func registerModalToastHost(_ id: UUID) {
+        guard !modalToastHostStack.isTop(id) else { return }
+        modalToastHostStack.register(id)
+    }
+
+    /// Removes a modal toast host token by exact UUID match.
+    func unregisterModalToastHost(_ id: UUID) {
+        guard modalToastHostStack.contains(id) else { return }
+        modalToastHostStack.unregister(id)
+    }
+
+    /// Returns whether the given modal toast host token is currently topmost.
+    func isTopModalToastHost(_ id: UUID) -> Bool {
+        modalToastHostStack.isTop(id)
     }
 
     // MARK: - Toast & Side Effects

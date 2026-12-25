@@ -92,7 +92,8 @@ private struct CalendarGridData: Equatable, Sendable {
     func agendaItems(
         for date: LocalDate,
         liveSnapshot: AppSnapshot,
-        defaultBlockMinutes: Int
+        defaultBlockMinutes: Int,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> [AgendaItem] {
         if let cached = agendaByDate[date] {
             return cached
@@ -103,7 +104,8 @@ private struct CalendarGridData: Equatable, Sendable {
         return AgendaEngine.forDay(
             snapshot: liveSnapshot,
             date: date,
-            defaultBlockMinutes: defaultBlockMinutes
+            defaultBlockMinutes: defaultBlockMinutes,
+            subscribedEvents: subscribedEvents
         )
     }
 
@@ -113,7 +115,8 @@ private struct CalendarGridData: Equatable, Sendable {
         today: LocalDate,
         weekStartsMonday: Bool,
         defaultBlockMinutes: Int,
-        liveSnapshot: AppSnapshot
+        liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> CalendarGridData {
         let startDate: LocalDate
         let totalCells: Int
@@ -158,7 +161,8 @@ private struct CalendarGridData: Equatable, Sendable {
             snapshot: liveSnapshot,
             from: startDate,
             to: endDate,
-            defaultBlockMinutes: defaultBlockMinutes
+            defaultBlockMinutes: defaultBlockMinutes,
+            subscribedEvents: subscribedEvents
         )
         let marksMap = AgendaEngine.marks(from: agendaMap)
 
@@ -197,6 +201,7 @@ private struct CalendarGridBaseKey: Equatable {
     let weekStartsMonday: Bool
     let defaultBlockMinutes: Int
     let snapshotRevision: UInt64
+    let subscriptionRevision: UInt64
 }
 
 private struct CalendarGridWindowKey: Equatable {
@@ -224,7 +229,8 @@ private final class CalendarGridCacheBox {
         for offset: Int,
         key: CalendarGridBaseKey,
         anchorDate: LocalDate,
-        liveSnapshot: AppSnapshot
+        liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent]
     ) -> CalendarGridData {
         if baseKey != key {
             baseKey = key
@@ -239,7 +245,8 @@ private final class CalendarGridCacheBox {
             today: key.today,
             weekStartsMonday: key.weekStartsMonday,
             defaultBlockMinutes: key.defaultBlockMinutes,
-            liveSnapshot: liveSnapshot
+            liveSnapshot: liveSnapshot,
+            subscribedEvents: subscribedEvents
         )
         grids[offset] = built
         return built
@@ -249,7 +256,8 @@ private final class CalendarGridCacheBox {
         offsets: [Int],
         key: CalendarGridBaseKey,
         anchorForOffset: (Int) -> LocalDate,
-        liveSnapshot: AppSnapshot
+        liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent]
     ) {
         if baseKey != key {
             baseKey = key
@@ -262,7 +270,8 @@ private final class CalendarGridCacheBox {
                 today: key.today,
                 weekStartsMonday: key.weekStartsMonday,
                 defaultBlockMinutes: key.defaultBlockMinutes,
-                liveSnapshot: liveSnapshot
+                liveSnapshot: liveSnapshot,
+                subscribedEvents: subscribedEvents
             )
         }
         let keep = Set(offsets)
@@ -275,6 +284,7 @@ private final class CalendarGridCacheBox {
 private enum CalendarPendingDismissAction {
     case openCourse(CourseOccurrence)
     case openEvent(Event)
+    case openSubscribedEvent(Event, subscriptionTitle: String)
     case presentSheet(GokeSheet)
 }
 
@@ -282,6 +292,7 @@ private enum CalendarActiveSheet: Identifiable {
     case datePicker
     case dayPreview(CalendarPreviewDate)
     case eventDetail(Event)
+    case subscribedEventDetail(Event, subscriptionTitle: String)
     case coursePreview(CourseOccurrence)
 
     var id: String {
@@ -289,6 +300,7 @@ private enum CalendarActiveSheet: Identifiable {
         case .datePicker: "datePicker"
         case .dayPreview(let wrapper): "dayPreview:\(wrapper.id)"
         case .eventDetail(let event): "eventDetail:\(event.id)"
+        case .subscribedEventDetail(let event, _): "subscribedEventDetail:\(event.id)"
         case .coursePreview(let occ): "coursePreview:\(occ.id)"
         }
     }
@@ -305,6 +317,7 @@ struct CalendarView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -338,7 +351,8 @@ struct CalendarView: View {
             today: today,
             weekStartsMonday: weekStartsMonday,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
-            snapshotRevision: container.snapshotRevision
+            snapshotRevision: container.snapshotRevision,
+            subscriptionRevision: container.calendarSubscriptions.revision
         )
     }
 
@@ -384,7 +398,8 @@ struct CalendarView: View {
             for: offset,
             key: gridBaseKey,
             anchorDate: anchorDate(forPageOffset: offset, mode: mode),
-            liveSnapshot: container.liveSnapshot
+            liveSnapshot: container.liveSnapshot,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
         )
     }
 
@@ -401,7 +416,8 @@ struct CalendarView: View {
         let dayItems = grid.agendaItems(
             for: selectedDate,
             liveSnapshot: live,
-            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes
+            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
         )
         let listColors = cachedListColors
 
@@ -430,7 +446,10 @@ struct CalendarView: View {
                     onStepPage: { stepPage(by: $0) },
                     onGotoToday: { goto(today) },
                     onOpenCourse: { occ in activeSheet = .coursePreview(occ) },
-                    onOpenEvent: { event in activeSheet = .eventDetail(event) }
+                    onOpenEvent: { event in activeSheet = .eventDetail(event) },
+                    onOpenSubscribedEvent: { event, title in
+                        activeSheet = .subscribedEventDetail(event, subscriptionTitle: title)
+                    }
                 )
             } else {
                 VStack(spacing: 0) {
@@ -466,6 +485,7 @@ struct CalendarView: View {
             recomputeGridWindow()
         }
         .onAppear {
+            container.calendarSubscriptions.ensureLoaded()
             refreshClockAndToday()
             consumeRequestedDateIfNeeded()
         }
@@ -511,6 +531,8 @@ struct CalendarView: View {
                     activeSheet = .coursePreview(occ)
                 case .openEvent(let event):
                     activeSheet = .eventDetail(event)
+                case .openSubscribedEvent(let event, let subscriptionTitle):
+                    activeSheet = .subscribedEventDetail(event, subscriptionTitle: subscriptionTitle)
                 case .presentSheet(let sheet):
                     router.present(sheet)
                 }
@@ -534,7 +556,8 @@ struct CalendarView: View {
                 let entries = grid.agendaItems(
                     for: wrapper.date,
                     liveSnapshot: live,
-                    defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes
+                    defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+                    subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
                 )
                 CalendarDayPreviewSheet(
                     date: wrapper.date,
@@ -549,6 +572,11 @@ struct CalendarView: View {
                     onOpenEvent: { eventId in
                         if let event = live.events.first(where: { $0.id == eventId }) {
                             pendingDismissAction = .openEvent(event)
+                        } else if let sub = container.calendarSubscriptions.enabledOverlayEvents.first(where: {
+                            $0.event.id == eventId
+                        }) {
+                            pendingDismissAction = .openSubscribedEvent(
+                                sub.event, subscriptionTitle: sub.subscriptionTitle)
                         }
                         activeSheet = nil
                     },
@@ -599,6 +627,18 @@ struct CalendarView: View {
                     onOpenConvertedTask: { taskId in
                         pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
                     }
+                )
+                .gokeSheet(detents: [.medium, .large])
+
+            case .subscribedEventDetail(let event, let subscriptionTitle):
+                GokeEventDetailSheet(
+                    event: event,
+                    snapshot: container.liveSnapshot,
+                    onDismiss: { activeSheet = nil },
+                    onEdit: nil,
+                    onOpenConvertedTask: { _ in },
+                    readOnly: true,
+                    subscriptionTitle: subscriptionTitle
                 )
                 .gokeSheet(detents: [.medium, .large])
 
@@ -788,7 +828,7 @@ struct CalendarView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 10)
         .background(
-            Color(.secondarySystemGroupedBackground),
+            theme.groupedSurface,
             in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         )
         .clipped()
@@ -846,6 +886,11 @@ struct CalendarView: View {
                         onOpenEvent: { eventId in
                             if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
                                 activeSheet = .eventDetail(event)
+                            } else if let sub = container.calendarSubscriptions.enabledOverlayEvents.first(where: {
+                                $0.event.id == eventId
+                            }) {
+                                activeSheet = .subscribedEventDetail(
+                                    sub.event, subscriptionTitle: sub.subscriptionTitle)
                             }
                         },
                         onEditEvent: { eventId in
@@ -1002,7 +1047,8 @@ struct CalendarView: View {
             offsets: targetOffsets,
             key: key,
             anchorForOffset: { anchorDate(forPageOffset: $0, mode: key.mode) },
-            liveSnapshot: container.liveSnapshot
+            liveSnapshot: container.liveSnapshot,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
         )
     }
 
@@ -1012,7 +1058,7 @@ struct CalendarView: View {
         var doneIds = Set<String>()
         for item in items {
             switch item {
-            case .course, .event:
+            case .course, .event, .subscribedEvent:
                 scheduled += 1
             case .task(let t, _, _):
                 if t.done { doneIds.insert(t.id) } else { pendingIds.insert(t.id) }
@@ -1043,6 +1089,7 @@ private struct CalendarTimelineClockHost: View {
     let onGotoToday: () -> Void
     let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (Event) -> Void
+    let onOpenSubscribedEvent: (Event, String) -> Void
 
     @State private var currentNow: LocalDateTime
 
@@ -1059,7 +1106,8 @@ private struct CalendarTimelineClockHost: View {
         onStepPage: @escaping (Int) -> Void,
         onGotoToday: @escaping () -> Void,
         onOpenCourse: @escaping (CourseOccurrence) -> Void,
-        onOpenEvent: @escaping (Event) -> Void
+        onOpenEvent: @escaping (Event) -> Void,
+        onOpenSubscribedEvent: @escaping (Event, String) -> Void
     ) {
         self.isVisible = isVisible
         self.shouldTick = shouldTick
@@ -1074,6 +1122,7 @@ private struct CalendarTimelineClockHost: View {
         self.onGotoToday = onGotoToday
         self.onOpenCourse = onOpenCourse
         self.onOpenEvent = onOpenEvent
+        self.onOpenSubscribedEvent = onOpenSubscribedEvent
         self._currentNow = State(initialValue: refreshNow)
     }
 
@@ -1092,7 +1141,8 @@ private struct CalendarTimelineClockHost: View {
             onStepPage: onStepPage,
             onGotoToday: onGotoToday,
             onOpenCourse: onOpenCourse,
-            onOpenEvent: onOpenEvent
+            onOpenEvent: onOpenEvent,
+            onOpenSubscribedEvent: onOpenSubscribedEvent
         )
         .task(id: clockKey) {
             await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
@@ -1138,7 +1188,7 @@ private struct CalendarDayCellView: View, Equatable {
         let fgColor: Color = {
             if isSelected { return theme.onAccent }
             if cell.isToday { return theme.accent }
-            if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
+            if !cell.isCurrentMonth { return theme.tertiaryLabel }
             return .primary
         }()
 
@@ -1161,7 +1211,7 @@ private struct CalendarDayCellView: View, Equatable {
                     Text("\(cell.date.day)")
                         .font(.body.weight((cell.isToday || isSelected) ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected && !cell.isToday ? Color(.systemBackground) : fgColor)
+                        .foregroundStyle(isSelected && !cell.isToday ? theme.systemBackground : fgColor)
                 }
                 .frame(width: 32, height: 32)
                 .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: isSelected)
@@ -1182,7 +1232,7 @@ private struct CalendarDayCellView: View, Equatable {
                                 switch kind {
                                 case 1: return theme.secondary
                                 case 2: return theme.accent
-                                case 3: return Color(.tertiaryLabel)
+                                case 3: return theme.tertiaryLabel
                                 default: return Color.secondary.opacity(0.65)
                                 }
                             }()

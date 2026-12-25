@@ -15,6 +15,11 @@ struct GokeWidgetBundle: WidgetBundle {
         if #available(iOS 18.0, *) {
             QuickAddControlWidget()
         }
-        GokeClassLiveActivity()
+        if #available(iOS 18.0, *) {
+            GokeClassLiveActivitySupplemental()
+        }
+        if #unavailable(iOS 18.0) {
+            GokeClassLiveActivity()
+        }
     }
 }

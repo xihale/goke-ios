@@ -58,19 +58,25 @@ private enum SettingsUIHelpers {
         #endif
     }
 
-    private static let dateTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f
-    }()
+    private static let dateTimeFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 
-    private static let backupStampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd-HHmmss"
-        return f
-    }()
+    private static let backupStampFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits)-\
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 
     private static let fileSizeFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
@@ -80,11 +86,11 @@ private enum SettingsUIHelpers {
 
     static func formatDateTime(millis: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-        return dateTimeFormatter.string(from: date)
+        return dateTimeFormat.format(date)
     }
 
     static func formatBackupStamp(date: Date = Date()) -> String {
-        backupStampFormatter.string(from: date)
+        backupStampFormat.format(date)
     }
 
     static func formatFileSize(_ bytes: Int64) -> String {
@@ -1156,7 +1162,7 @@ public struct DataManagementView: View {
         let hasCurrentSemester = live.currentSemester != nil
         return Section {
             Button {
-                router.present(.timetableExport)
+                router.present(.timetableExport())
             } label: {
                 LabeledContent {
                     if !hasCurrentSemester {
@@ -1518,6 +1524,7 @@ public struct ImportFileView: View {
 
     private enum ParsedPayload: Sendable {
         case backup(ExportBundle, filename: String)
+        case sharedTimetable(SharedTimetableImport, filename: String, warnings: [String])
         case ics(IcsCalendar, filename: String, warnings: [String])
         case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
         case wakeup(WakeUpImport, filename: String, warnings: [String])
@@ -1551,6 +1558,7 @@ public struct ImportFileView: View {
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
     @State private var applyWakeUpSemesterMetadata: Bool = false
+    @State private var applySharedSemesterMetadata: Bool = false
     @State private var isLoadingFile: Bool = false
     @State private var targetMode: ImportTargetMode = .existingSemester
     @State private var selectedSemesterId: String = ""
@@ -1559,6 +1567,8 @@ public struct ImportFileView: View {
     @State private var isImporting: Bool = false
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
+    @State private var preRestoreFailedBundle: ExportBundle?
+    @State private var preRestoreFailedMessage: String?
 
     public init(initialURL: URL? = nil, targetSemesterId: String? = nil) {
         self.initialURL = initialURL
@@ -1586,21 +1596,19 @@ public struct ImportFileView: View {
         Form {
             Group {
                 if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
-                        if parsedPayload == nil {
-                            Button("重新选择文件") {
-                                showFileImporter = true
-                            }
-                        }
-                    }
+                    GokeErrorBannerSection(
+                        message: errorMessage,
+                        retryTitle: "重新选择文件",
+                        onRetry: parsedPayload == nil ? { showFileImporter = true } : nil
+                    )
                 }
 
                 if let payload = parsedPayload {
                     switch payload {
                     case .backup(let bundle, let filename):
                         backupSections(bundle: bundle, filename: filename)
+                    case .sharedTimetable(let imported, let filename, let warnings):
+                        sharedTimetableSections(imported: imported, filename: filename, warnings: warnings)
                     case .ics(let calendar, let filename, let warnings):
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
                     case .xlsx(let imported, let filename, let warnings, let autoSemester):
@@ -1621,7 +1629,7 @@ public struct ImportFileView: View {
                 ContentUnavailableView {
                     Label("导入文件", systemImage: "square.and.arrow.down")
                 } description: {
-                    Text("支持 .xlsx、.wakeup_schedule、.ics 及 JSON 备份")
+                    Text("支持 .xlsx、.wakeup_schedule、.ics、JSON 课表及 JSON 备份")
                 } actions: {
                     Button("选择文件") {
                         showFileImporter = true
@@ -1680,7 +1688,33 @@ public struct ImportFileView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将覆盖当前全部数据，且无法撤销。")
+            Text("将先保存一份恢复前快照，再用备份覆盖当前全部数据，并清空操作历史。")
+        }
+        .alert(
+            "无法保存恢复前快照",
+            isPresented: Binding(
+                get: { preRestoreFailedBundle != nil },
+                set: {
+                    if !$0 {
+                        preRestoreFailedBundle = nil
+                        preRestoreFailedMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("重试") {
+                if let bundle = preRestoreFailedBundle {
+                    preRestoreFailedBundle = nil
+                    preRestoreFailedMessage = nil
+                    Task { await replaceWithBackup(bundle) }
+                }
+            }
+            Button("取消", role: .cancel) {
+                preRestoreFailedBundle = nil
+                preRestoreFailedMessage = nil
+            }
+        } message: {
+            Text(preRestoreFailedMessage ?? "未能先备份当前数据，已中止恢复以保护本地数据。请检查存储空间后重试或取消。")
         }
         .task {
             if let initialURL {
@@ -2004,6 +2038,117 @@ public struct ImportFileView: View {
         }
     }
 
+    @ViewBuilder
+    private func sharedTimetableSections(imported: SharedTimetableImport, filename: String, warnings: [String])
+        -> some View
+    {
+        Section("文件信息") {
+            LabeledContent("文件名", value: filename)
+            LabeledContent("类型", value: "JSON 课表")
+            if !imported.name.isEmpty {
+                LabeledContent("课表名称", value: imported.name)
+            }
+            if !imported.semesterName.isEmpty {
+                LabeledContent("来源学期", value: imported.semesterName)
+            }
+        }
+
+        Section {
+            LabeledContent("解析课程") {
+                Text("\(imported.courses.count) 门")
+                    .monospacedDigit()
+            }
+            if !imported.exceptions.isEmpty {
+                LabeledContent("调停课记录") {
+                    Text("\(imported.exceptions.count) 条")
+                        .monospacedDigit()
+                }
+            }
+            LabeledContent("最大周次") {
+                Text("第 \(imported.maxWeek) 周")
+                    .monospacedDigit()
+            }
+            if let monday = imported.week1Monday {
+                LabeledContent("建议开学周一", value: monday.description)
+            }
+            if let tw = imported.totalWeeks {
+                LabeledContent("建议总周数") {
+                    Text("\(tw) 周")
+                        .monospacedDigit()
+                }
+            }
+            if !imported.periods.isEmpty {
+                LabeledContent("建议节次时间") {
+                    Text("\(imported.periods.count) 节")
+                        .monospacedDigit()
+                }
+            }
+        } header: {
+            Text("解析统计")
+        } footer: {
+            if !warnings.isEmpty {
+                let preview = warnings.prefix(3).joined(separator: "；")
+                Text("提示 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
+            }
+        }
+
+        ImportDestinationFormSection(
+            activeSemesters: activeSemesters,
+            targetMode: $targetMode,
+            selectedSemesterId: $selectedSemesterId,
+            referenceTableName: $referenceTableName,
+            replaceImported: $replaceImported,
+            autoPrimaryName: imported.semesterName.isEmpty ? "默认学期" : imported.semesterName,
+            autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
+        )
+
+        if effectiveTargetMode == .existingSemester,
+            imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
+        {
+            Section("学期设置") {
+                Toggle("同时应用文件中的开学日期、周数与节次时间到目标课表", isOn: $applySharedSemesterMetadata)
+            }
+        }
+
+        if !imported.courses.isEmpty {
+            Section("课程预览（前 \(min(imported.courses.count, 8)) 门）") {
+                ForEach(Array(imported.courses.prefix(8)), id: \.id) { course in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(course.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        let detail = [
+                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
+                            course.room.isEmpty ? nil : course.room,
+                            course.teacher.isEmpty ? nil : course.teacher,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        Text(detail)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+
+        Section {
+            Button {
+                Task { await commitSharedTimetableImport(imported) }
+            } label: {
+                HStack {
+                    Text(isImporting ? "正在导入..." : "确认导入")
+                        .font(.body.weight(.semibold))
+                    if isImporting {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isImporting)
+        }
+    }
+
     private func dayLabel(_ dow: Int) -> String {
         switch dow {
         case 1: "一"
@@ -2020,6 +2165,7 @@ public struct ImportFileView: View {
         errorMessage = nil
         parsedPayload = nil
         applyWakeUpSemesterMetadata = false
+        applySharedSemesterMetadata = false
         isLoadingFile = true
         let semesters = activeSemesters
         let semester = container.liveSnapshot.currentSemester
@@ -2129,11 +2275,23 @@ public struct ImportFileView: View {
                     }
                 }
 
-                do {
-                    let bundle = try BackupCodec.decode(text)
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                let parseSemester =
+                    semester
+                    ?? Semester.autoCreatedForImport(
+                        week1Monday: LocalDate.today().startOfWeekMonday,
+                        now: now
+                    )
+                switch JsonFileImportDecoder.decode(text: text, semester: parseSemester, now: now) {
+                case .success(.sharedTimetable(let imported, let warnings)):
+                    return .success((.sharedTimetable(imported, filename: name, warnings: warnings), nil))
+                case .success(.backup(let bundle)):
                     return .success((.backup(bundle, filename: name), nil))
-                } catch {
-                    return .failure(TimetableShareError("无法识别该文件格式：\(error.localizedDescription)"))
+                case .failure(let err):
+                    if let codecError = err as? BackupCodecError {
+                        return .failure(codecError)
+                    }
+                    return .failure(TimetableShareError(err.localizedDescription))
                 }
             }.value
 
@@ -2141,12 +2299,58 @@ public struct ImportFileView: View {
             switch outcome {
             case .success(let (payload, mode)):
                 parsedPayload = payload
+                if case .sharedTimetable(let imported, _, _) = payload {
+                    if !imported.name.isEmpty {
+                        referenceTableName = imported.name
+                    } else if !imported.semesterName.isEmpty {
+                        referenceTableName = imported.semesterName
+                    }
+                }
                 if let mode {
                     icsMode = mode
                 }
             case .failure(let err):
                 errorMessage = err.localizedDescription
             }
+        }
+    }
+
+    private func commitSharedTimetableImport(_ imported: SharedTimetableImport) async {
+        isImporting = true
+        defer { isImporting = false }
+
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName =
+            !imported.name.isEmpty
+            ? imported.name
+            : (!imported.semesterName.isEmpty ? imported.semesterName : "参考课表")
+        let resolvedRefName = trimmedRef.isEmpty ? fallbackName : trimmedRef
+        let autoPrimaryName = imported.semesterName.isEmpty ? "默认学期" : imported.semesterName
+        let cs = ImportDestinationPlanner.planShareImport(
+            snapshot: container.snapshot,
+            mode: effectiveTargetMode,
+            existingSemester: selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            imported: imported,
+            now: now,
+            referenceName: resolvedRefName,
+            autoPrimaryName: autoPrimaryName,
+            fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+            applySemesterMetadata: applySharedSemesterMetadata,
+            replaceImported: replaceImported
+        )
+        guard !cs.isEmpty else {
+            actions.showToast(message: "课表内容与本地一致，无需变更")
+            dismiss()
+            return
+        }
+        let label =
+            effectiveTargetMode == .newReference
+            ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
+            : "已导入 \(imported.courses.count) 门课程"
+        if await actions.commit(cs, label: label) {
+            router.finishTimetableImport()
         }
     }
 
@@ -2252,15 +2456,39 @@ public struct ImportFileView: View {
         }
     }
 
+    private struct PreRestoreSnapshotError: Error {
+        let underlying: Error
+    }
+
     private func replaceWithBackup(_ bundle: ExportBundle) async {
         isImporting = true
         defer { isImporting = false }
+        let backupsDir = container.appGroup.backupsDirectoryURL
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let stamp = SettingsUIHelpers.formatBackupStamp()
         do {
-            try await container.repository.replaceAll(with: bundle.snapshot)
+            try await container.repository.replaceAll(with: bundle.snapshot) { currentSnapshot in
+                do {
+                    _ = try DataExportFileService.createPreRestoreSnapshot(
+                        snapshot: currentSnapshot,
+                        nowMillis: nowMillis,
+                        stamp: stamp,
+                        directory: backupsDir
+                    )
+                } catch {
+                    throw PreRestoreSnapshotError(underlying: error)
+                }
+            }
             let updated = await container.repository.snapshot
             actions.refreshSideEffects(snapshot: updated, triggerSync: true)
-            actions.showToast(message: "已从备份完全恢复本地数据")
+            actions.showToast(message: "已保存恢复前快照，并从备份完全恢复本地数据")
             dismiss()
+        } catch let snapshotError as PreRestoreSnapshotError {
+            container.recordError(source: "DataManagement.PreRestoreSnapshot", error: snapshotError.underlying)
+            let message = "未能保存恢复前快照，已中止恢复以保护本地数据（\(snapshotError.underlying.localizedDescription)）。请检查存储空间后重试或取消。"
+            errorMessage = message
+            preRestoreFailedMessage = message
+            preRestoreFailedBundle = bundle
         } catch {
             errorMessage = "恢复失败：\(error.localizedDescription)"
         }
@@ -2455,10 +2683,7 @@ public struct ShareImportView: View {
             }
 
             if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
+                GokeErrorBannerSection(message: errorMessage)
             }
 
             if let imported = fetchedImport {
@@ -2559,6 +2784,8 @@ public struct ShareImportView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .gokeKeyboardDoneToolbar()
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "分享链接导入")
         #if canImport(PhotosUI)
@@ -3254,11 +3481,13 @@ public struct ReliabilityView: View {
     }
 
     @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
     @Environment(AppSettingsStore.self) private var settingsStore
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     @State private var reminderAuth: ReminderAuthorizationSnapshot = .denied
     @State private var notificationPermState: NotificationPermissionState = .notDetermined
@@ -3323,6 +3552,13 @@ public struct ReliabilityView: View {
     @State private var showSheetClearErrorsConfirm: Bool = false
     @State private var showAdvancedDiagnostics: Bool = false
     @State private var copiedDiagnosticReport: Bool = false
+    @State private var faqBundle: OfflineFaqBundle = OfflineFaqCatalog.load()
+    @State private var faqSearchQuery: String = ""
+    @State private var expandedFaqIds: Set<String> = []
+    @State private var showQqGroupSheet: Bool = false
+
+    private static let qqGroupNumber = "1137453860"
+    private static let qqGroupURLString = "https://qm.qq.com/q/VWUh0uEhKY"
 
     public init() {}
 
@@ -3330,23 +3566,48 @@ public struct ReliabilityView: View {
         List {
             Group {
                 summarySection
+                portalReachabilitySection
+                offlineFaqSection
                 permissionsSection
                 platformHealthSection
                 errorHistorySection
+                qqFallbackSection
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .gokeDetailScreen(title: "权限与自检")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task {
+                        await runDiagnostics()
+                        _ = await container.portalReachability.runCheck()
+                        await refreshDiagnosticReportText()
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .gokeSpinningSymbol(isActive: container.portalReachability.snapshot.isChecking)
+                }
+                .disabled(container.portalReachability.snapshot.isChecking)
+                .accessibilityLabel("重新检测校园网与权限")
+            }
+        }
         .refreshable {
             await runDiagnostics()
+            _ = await container.portalReachability.runCheck()
+            await refreshDiagnosticReportText()
         }
         .task {
             if container.bootstrapError != nil {
                 showAdvancedDiagnostics = true
             }
             await runDiagnostics()
+            if container.portalReachability.consumePendingAutoCheck() {
+                _ = await container.portalReachability.runCheck()
+                await refreshDiagnosticReportText()
+            }
         }
         .onChange(of: container.bootstrapError) { _, newError in
             if newError != nil {
@@ -3362,11 +3623,15 @@ public struct ReliabilityView: View {
             diagnosticReportSheet
                 .gokeSheet(detents: [.medium, .large])
         }
+        .sheet(isPresented: $showQqGroupSheet) {
+            reliabilityQqGroupSheet
+                .gokeSheet(detents: [.medium])
+        }
         .confirmationDialog("清空异常日志", isPresented: $showClearErrorsConfirm, titleVisibility: .visible) {
             Button("清空全部日志", role: .destructive) {
                 Task {
                     await container.clearErrorLog()
-                    diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+                    await refreshDiagnosticReportText()
                     actions.showToast(message: "已清空诊断日志")
                 }
             }
@@ -3424,7 +3689,284 @@ public struct ReliabilityView: View {
                 }
             }
             .padding(.vertical, 4)
+
+            if container.portalReachability.snapshot.hasAnyFailure {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.modified)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("校园网 / 教务入口当前不可达")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("请先确认已连接校园 Wi-Fi 或开启学校 VPN，再点击下方重新检测。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
         }
+    }
+
+    private var portalReachabilitySection: some View {
+        let snapshot = container.portalReachability.snapshot
+        return Section {
+            ForEach(snapshot.results) { item in
+                portalProbeRow(item)
+            }
+
+            Button {
+                copySanitizedPortalSummary()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.accent)
+                    Text("复制诊断摘要")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.accent)
+                    Spacer()
+                    if let checkedMillis = snapshot.checkedAtMillis {
+                        Text(SettingsUIHelpers.formatDateTime(millis: checkedMillis))
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .tint(theme.accent)
+        } header: {
+            HStack {
+                Text("校园网与教务连通性")
+                Spacer()
+                Button(snapshot.isChecking ? "检测中..." : (snapshot.hasChecked ? "重新检测" : "开始检测")) {
+                    Task {
+                        _ = await container.portalReachability.runCheck()
+                        await refreshDiagnosticReportText()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .textCase(nil)
+                .disabled(snapshot.isChecking)
+            }
+        } footer: {
+            Text("仅在你主动点击或下拉刷新时执行轻量 HEAD 探测（单主机上限 5 秒），不发送账号密码或 Cookie，也不跟踪登录跳转。")
+        }
+    }
+
+    @ViewBuilder
+    private func portalProbeRow(_ item: PortalProbeResult) -> some View {
+        let diagStatus: DiagnosticStatus = {
+            switch item.status {
+            case .reachable:
+                return .ok
+            case .dnsFailure, .connectionOrTlsFailure:
+                return .warning
+            case .offline:
+                return .error
+            case .idle, .checking:
+                return .neutral
+            }
+        }()
+        let statusColor = diagStatus.color(in: theme)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Image(systemName: diagStatus.systemImage)
+                            .font(.subheadline)
+                            .foregroundStyle(statusColor)
+                        Text(item.target.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text(item.status.displayLabel)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(statusColor)
+                    }
+                    Text(item.target.host)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                if let articleId = item.status.recommendedFaqArticleId,
+                    let guideTitle = item.status.guideButtonTitle
+                {
+                    Button(guideTitle) {
+                        router.push(.faq(initialArticleId: articleId))
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .tint(theme.accent)
+                }
+            }
+
+            if let hint = portalFailureHint(for: item.status) {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func portalFailureHint(for status: PortalProbeStatus) -> String? {
+        switch status {
+        case .dnsFailure:
+            return "域名解析失败：校外访问通常需连接校园 Wi-Fi 或开启广工 VPN。"
+        case .connectionOrTlsFailure(let isTimeout):
+            return isTimeout
+                ? "连接超时：教务服务响应缓慢或正值选课/查分高峰，可关闭代理后重试。"
+                : "连接或证书握手异常：请确认未开启抓包/代理工具，或稍后重试。"
+        case .offline:
+            return "当前设备处于离线状态，请检查蜂窝网络或 Wi-Fi 连接。"
+        case .idle, .checking, .reachable:
+            return nil
+        }
+    }
+
+    private var offlineFaqSection: some View {
+        let filtered = OfflineFaqCatalog.filter(bundle: faqBundle, query: faqSearchQuery)
+        let previewItems = Array(filtered.prefix(4))
+        return Section("离线常见问题") {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                TextField("搜索校园网、导入、小组件或提醒...", text: $faqSearchQuery)
+                    .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !faqSearchQuery.isEmpty {
+                    Button {
+                        faqSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if previewItems.isEmpty {
+                Text("未找到匹配的常见问题")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(previewItems) { article in
+                    OfflineFaqAccordionRow(
+                        article: article,
+                        isExpanded: Binding(
+                            get: { expandedFaqIds.contains(article.id) },
+                            set: { isOpen in
+                                if isOpen {
+                                    expandedFaqIds.insert(article.id)
+                                } else {
+                                    expandedFaqIds.remove(article.id)
+                                }
+                            }
+                        ),
+                        onOpenPortalCheck: article.showPortalCheckShortcut
+                            ? {
+                                Task {
+                                    _ = await container.portalReachability.runCheck()
+                                    await refreshDiagnosticReportText()
+                                }
+                            }
+                            : nil
+                    )
+                }
+            }
+
+            NavigationLink(value: GokeRoute.faq()) {
+                LabeledContent("查看全部常见问题") {
+                    Text("\(faqBundle.articles.count) 条")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var qqFallbackSection: some View {
+        Section {
+            Button {
+                showQqGroupSheet = true
+            } label: {
+                LabeledContent {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Text("仍未解决？前往 QQ 交流群反馈")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(.primary)
+        }
+    }
+
+    private var reliabilityQqGroupSheet: some View {
+        NavigationStack {
+            List {
+                Section("QQ 交流群") {
+                    LabeledContent("群号") {
+                        Text(Self.qqGroupNumber)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        #if canImport(UIKit)
+                            UIPasteboard.general.string = Self.qqGroupNumber
+                        #endif
+                        actions.showToast(message: "已复制 QQ 群号")
+                    } label: {
+                        Label("复制群号", systemImage: "doc.on.doc")
+                    }
+                    if let url = URL(string: Self.qqGroupURLString) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label("一键加群", systemImage: "arrow.up.right.square")
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("QQ 交流群")
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showQqGroupSheet = false }
+                }
+            }
+        }
+    }
+
+    private func copySanitizedPortalSummary() {
+        let latestError = container.recentErrors.first.map { "[\($0.source)] \($0.summary)" }
+        let summary = PortalDiagnosticsFormatter.formatSummary(
+            snapshot: container.portalReachability.snapshot,
+            appVersion: GokeAppVersion.fullLabel,
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            recentErrorSummary: latestError
+        )
+        #if canImport(UIKit)
+            UIPasteboard.general.string = summary
+        #endif
+        actions.showToast(message: "已复制脱敏诊断摘要")
     }
 
     private var permissionsSection: some View {
@@ -3745,7 +4287,7 @@ public struct ReliabilityView: View {
                 Button("清空全部日志", role: .destructive) {
                     Task {
                         await container.clearErrorLog()
-                        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+                        await refreshDiagnosticReportText()
                         actions.showToast(message: "已清空诊断日志")
                     }
                 }
@@ -3836,13 +4378,20 @@ public struct ReliabilityView: View {
             ).count
         widgetSnapshotMillis = container.appGroup.readWidgetSnapshot()?.generatedAtMillis
         await container.refreshErrorLog()
-        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+        await refreshDiagnosticReportText()
     }
 
     private func openDiagnosticSheet() async {
         await container.refreshErrorLog()
-        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(limit: 20)
+        await refreshDiagnosticReportText()
         showDiagnosticSheet = true
+    }
+
+    private func refreshDiagnosticReportText() async {
+        diagnosticReportText = await container.errorLog.formattedDiagnosticReport(
+            limit: 20,
+            portalSummary: container.portalReachability.latestCompactSummary
+        )
     }
 }
 
@@ -4084,6 +4633,10 @@ public struct AboutView: View {
                     }
                 }
                 .tint(.primary)
+            }
+
+            NavigationLink(value: GokeRoute.faq()) {
+                aboutRowLabel("帮助与常见问题", systemImage: "questionmark.circle")
             }
 
             Button {
@@ -4559,7 +5112,7 @@ public struct AboutView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(GokeSpacing.lg)
             }
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(theme.systemBackground.ignoresSafeArea())
             .navigationTitle("Goke-NC-SA-2.0")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

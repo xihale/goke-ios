@@ -147,17 +147,13 @@ struct ExamsView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "考试安排")
         .toolbar {
+            GokeAddToolbarItem(label: "手动添加考试") {
+                openManualAddExam()
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    openManualAddExam()
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("手动添加考试")
-
                 Button {
                     router.push(.reminders)
                 } label: {
@@ -182,6 +178,7 @@ struct ExamsView: View {
         .sheet(isPresented: $showCaptchaSheet) {
             if let challenge = captchaChallenge {
                 sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
             }
         }
         .sheet(
@@ -406,6 +403,7 @@ struct ExamsView: View {
             onSecondaryAction: {
                 router.push(.jxfw(returnToCaller: true))
             },
+            suggestsPortalSelfCheck: error.suggestsPortalSelfCheck,
             diagnosticSource: "Exams",
             diagnosticDetail: error.diagnosticDetail
         )
@@ -1038,7 +1036,7 @@ private struct ExamDetailSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .background(theme.groupedBackground.ignoresSafeArea())
             .navigationTitle("考试详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

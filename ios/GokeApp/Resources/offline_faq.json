@@ -1,0 +1,266 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "campus_network",
+      "title": "校园网与 VPN"
+    },
+    {
+      "id": "import_sync",
+      "title": "导入与同步"
+    },
+    {
+      "id": "widgets",
+      "title": "桌面小组件"
+    },
+    {
+      "id": "reminders",
+      "title": "课前提醒"
+    },
+    {
+      "id": "backup_recovery",
+      "title": "备份与恢复"
+    }
+  ],
+  "articles": [
+    {
+      "id": "vpn_guide",
+      "category": "campus_network",
+      "title": "校外无法刷新成绩或导入课表怎么办？",
+      "summary": "教务与统一认证默认依赖校园网环境，校外访问需先连接学校 VPN。",
+      "keywords": [
+        "校外",
+        "刷新",
+        "成绩",
+        "导入",
+        "课表",
+        "校园网",
+        "vpn",
+        "webvpn",
+        "dns",
+        "authserver",
+        "jxfw",
+        "无法解析"
+      ],
+      "steps": [
+        "在校园内请连接宿舍/教学楼校园 Wi-Fi 并完成上网认证；在校外请先连接广东工业大学校园 VPN（如 EasyConnect / aTrust / WebVPN）。",
+        "若手机开启了第三方代理、加速器或自定义加密 DNS，建议先暂时关闭，避免校内域名解析异常。",
+        "返回「权限与自检」页面点击「重新检测」，确认 authserver.gdut.edu.cn 与 jxfw.gdut.edu.cn 均显示可达后再重试同步。"
+      ],
+      "showPortalCheckShortcut": true
+    },
+    {
+      "id": "portal_timeout_tls",
+      "category": "campus_network",
+      "title": "已连校园网或 VPN，但仍提示连接超时或证书异常",
+      "summary": "DNS 解析通过但 HTTPS 连接失败，多见于教务维护、选课高峰拥堵或系统代理冲突。",
+      "keywords": [
+        "超时",
+        "连接超时",
+        "tls",
+        "ssl",
+        "证书",
+        "代理",
+        "维护",
+        "拥堵",
+        "jxfw",
+        "authserver",
+        "连接失败"
+      ],
+      "steps": [
+        "检查系统 WLAN 设置中是否残留 HTTP 代理，或是否同时开启了多个 VPN / 分流工具，关闭后重试。",
+        "在手机浏览器直接访问 jxfw.gdut.edu.cn，确认教务系统当前未处于夜间维护或选课高峰排队状态。",
+        "如浏览器可打开但应用仍超时，请在「权限与自检」点击「复制诊断摘要」，再前往 QQ 交流群反馈。"
+      ],
+      "showPortalCheckShortcut": true
+    },
+    {
+      "id": "eas_jxfw_import",
+      "category": "import_sync",
+      "title": "教务系统（EAS / JXFW）登录或导入课表失败",
+      "summary": "排查统一认证密码、图形验证码、短信验证及学期切换问题。",
+      "keywords": [
+        "eas",
+        "jxfw",
+        "教务",
+        "统一认证",
+        "登录",
+        "验证码",
+        "短信",
+        "导入失败",
+        "密码"
+      ],
+      "steps": [
+        "先确认统一认证账号（学号）与密码无误，且能正常登录学校门户。",
+        "若提示触发图形验证码或短信二次验证，请在校园网环境下先用手机浏览器完成一次统一认证登录，再回工课重试。",
+        "如果导入后课表为空，请检查教务系统当前学期是否已排课，或切换至对应目标学期后再同步。"
+      ],
+      "showPortalCheckShortcut": true
+    },
+    {
+      "id": "ios_file_import",
+      "category": "import_sync",
+      "title": "如何通过文件、WakeUp 或分享链接导入课表（含 iOS 文件导入）",
+      "summary": "无需教务网络也可离线导入 ICS、工课 JSON 或同学分享的课表。",
+      "keywords": [
+        "文件导入",
+        "ics",
+        "json",
+        "wakeup",
+        "分享",
+        "ios",
+        "文件",
+        "离线导入",
+        "课表"
+      ],
+      "steps": [
+        "在「数据管理 → 导入课表」中选择本地 .ics / .json 文件，或使用「分享码 / 链接导入」直接解析同学分享的课表。",
+        "iOS 用户若从微信/QQ 收到课表文件，先点右上角「用其他应用打开」→「存储到“文件”」，再在工课的导入页选取该文件。",
+        "导入前可在预览页确认目标学期与冲突项，确认无误后再提交，支持随时撤销。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "widget_android_oem",
+      "category": "widgets",
+      "title": "桌面小组件不刷新或显示空白（MIUI / 鸿蒙 / OPPO / vivo）",
+      "summary": "国产定制系统常限制后台刷新，需放开省电策略与自启动权限。",
+      "keywords": [
+        "桌面",
+        "小组件",
+        "不刷新",
+        "空白",
+        "miui",
+        "小米",
+        "澎湃",
+        "华为",
+        "鸿蒙",
+        "harmonyos",
+        "oppo",
+        "vivo",
+        "widget"
+      ],
+      "steps": [
+        "长按桌面异常小组件并移除，然后重新从系统小组件列表添加对应尺寸的工课小组件。",
+        "小米 MIUI / 澎湃 OS：在「应用设置 → 省电策略」选择「无限制」，并开启「自启动」。",
+        "华为 / 鸿蒙 HarmonyOS：在「应用启动管理」关闭工课自动管理，手动开启允许自启动、后台活动与关联启动。",
+        "若仍停留在旧日期，打开工课主界面即可立即触发一次小组件全量刷新。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "widget_ios_sidestore",
+      "category": "widgets",
+      "title": "iOS 侧载、App Group 小组件与 SideStore 自动续签说明",
+      "summary": "说明个人签名 App Group 限制、7 天续签流程与自动续签建议。",
+      "keywords": [
+        "ios",
+        "侧载",
+        "sidestore",
+        "altstore",
+        "app group",
+        "续签",
+        "wireguard",
+        "小组件",
+        "签名"
+      ],
+      "steps": [
+        "免费个人 Apple ID 侧载时若未包含共享 App Group 权限，工课会自动启用本地回退模式；主 App 功能正常，但桌面小组件可能无法跨进程读取最新快照。",
+        "使用 SideStore 侧载每 7 天需在 Wi-Fi 下开启 WireGuard VPN 并在 SideStore 内点击刷新签名。",
+        "建议在系统「快捷指令 → 自动化」中配置每周定时提醒或自动触发 SideStore 刷新任务，防止过期闪退。",
+        "在「关于工课 → SideStore 软件源」可一键订阅官方软件源，后续更新无需重新下载 IPA。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "reminders_oem_blocked",
+      "category": "reminders",
+      "title": "小米 / 华为 / 鸿蒙课前提醒被拦截或不响",
+      "summary": "确保通知通道、精准闹钟与无限制省电策略全部开启。",
+      "keywords": [
+        "小米",
+        "华为",
+        "鸿蒙",
+        "课前提醒",
+        "拦截",
+        "通知",
+        "闹钟",
+        "不响",
+        "漏提醒",
+        "省电"
+      ],
+      "steps": [
+        "前往「权限与自检」确认通知总开关、提醒通知渠道、精准闹钟与忽略电池优化均已就绪。",
+        "在系统通知管理中开启工课的「允许通知」「横幅通知」与「锁屏通知」，避免被归类为静默通知。",
+        "在系统应用设置中将工课省电策略设为「无限制」，并在「权限与自检」点击发送测试提醒验证送达。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "reminders_ios_bg",
+      "category": "reminders",
+      "title": "iOS 课前提醒未送达或后台刷新异常",
+      "summary": "检查系统通知授权、专注模式过滤及后台 App 刷新。",
+      "keywords": [
+        "ios",
+        "提醒",
+        "通知",
+        "后台刷新",
+        "专注模式",
+        "实时活动",
+        "灵动岛"
+      ],
+      "steps": [
+        "打开「权限与自检」，确认「本地通知」与「后台 App 刷新」均为正常状态，必要时点击「校准」重排提醒。",
+        "检查系统「专注模式（勿扰/睡眠）」是否将工课加入了允许通知列表。",
+        "如需在锁屏查看上课进度，请在系统设置中开启工课的「实时活动」权限。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "backup_restore",
+      "category": "backup_recovery",
+      "title": "如何备份数据，或在换机/重装后恢复课表与待办",
+      "summary": "使用本地 JSON 备份与回收站保护数据不丢失。",
+      "keywords": [
+        "备份",
+        "恢复",
+        "换机",
+        "重装",
+        "导出",
+        "回收站",
+        "误删",
+        "数据"
+      ],
+      "steps": [
+        "在「数据管理」中可随时手动导出完整 JSON 备份文件，或开启自动备份以便换机时一键还原。",
+        "若误删课程或待办，可先到「回收站」直接恢复，或通过底部撤销条立即撤回。",
+        "重装或升级前建议先导出一次备份并保存到系统「文件」或云盘中。"
+      ],
+      "showPortalCheckShortcut": false
+    },
+    {
+      "id": "crash_recovery",
+      "category": "backup_recovery",
+      "title": "遇到闪退或持续异常时如何安全反馈",
+      "summary": "复制脱敏诊断摘要再反馈，不会泄露密码、Cookie 或学号。",
+      "keywords": [
+        "闪退",
+        "崩溃",
+        "报错",
+        "异常",
+        "诊断",
+        "反馈",
+        "qq群",
+        "隐私",
+        "日志"
+      ],
+      "steps": [
+        "先在「权限与自检」运行一次校园网连通性检测，然后点击「复制诊断摘要」。",
+        "诊断摘要会自动剥离密码、Cookie、会话令牌、学号及本机内部堆栈路径，仅保留版本、网络状态与连通性结果。",
+        "将诊断摘要粘贴至 QQ 交流群反馈，开发者可快速定位问题而无需反复追问环境信息。"
+      ],
+      "showPortalCheckShortcut": true
+    }
+  ]
+}

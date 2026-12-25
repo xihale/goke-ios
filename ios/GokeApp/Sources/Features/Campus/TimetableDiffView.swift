@@ -206,21 +206,17 @@ public struct TimetableDiffView: View {
                 .padding(.horizontal, GokeSpacing.md)
 
                 if report.affectedWeeks.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(report.affectedWeeks.prefix(12), id: \.self) { w in
-                                Button("第\(w)周") {
-                                    selectedWeek = w
-                                }
-                                .font(.caption.weight(w == selectedWeek ? .semibold : .regular))
-                                .monospacedDigit()
-                                .buttonStyle(.bordered)
-                                .tint(w == selectedWeek ? theme.accent : theme.muted)
-                                .controlSize(.small)
-                            }
-                        }
-                        .padding(.horizontal, GokeSpacing.md)
+                    GokeInlineFilterStrip(
+                        items: report.affectedWeeks.prefix(12).map {
+                            GokeInlineFilterItem(id: $0, title: "第\($0)周")
+                        },
+                        selectedID: selectedWeek,
+                        font: .caption
+                    ) { week in
+                        selectedWeek = week
                     }
+                    .monospacedDigit()
+                    .padding(.horizontal, GokeSpacing.md)
                 }
 
                 let cells = TimetableDiff.week(before: before, after: after, week: selectedWeek)

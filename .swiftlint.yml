@@ -47,3 +47,15 @@ custom_rules:
       - string
     message: "面向用户的字符串禁止包含内部构建或逆向术语（半开源/逆向/协议适配器/私有协议），请改用平实中文文案。"
     severity: error
+  no_raw_toolbar_plus_button:
+    included: "ios/GokeApp/Sources/Features/.*\\.swift"
+    name: "Use GokeAddToolbarItem Instead of Raw Plus Image"
+    regex: '^[ \t]*(?!//)[^\n]*Image\(\s*systemName:\s*"plus"\s*\)'
+    message: "功能页顶栏新建按钮请使用 NativeKit 的 GokeAddToolbarItem / GokeAddToolbarMenu（非工具栏行内图标可加 // swiftlint:disable:next no_raw_toolbar_plus_button）。"
+    severity: error
+  no_bare_sheet:
+    included: "ios/GokeApp/Sources/Features/.*\\.swift"
+    name: "Apply .gokeSheet Inside Feature .sheet Blocks"
+    regex: '^([ \t]*)\.sheet\((?:[^\n]*\)[ \t]*\{(?![^\n]*\.gokeSheet\b)[^\n]*\}[ \t]*$|(?:(?!\.gokeSheet\b)(?!\n\1\})[\s\S])*?\n\1\})'
+    message: "功能页 .sheet 弹窗内容必须应用 NativeKit 的 .gokeSheet(...) 修饰符以统一抓手与 detent 外观。"
+    severity: error

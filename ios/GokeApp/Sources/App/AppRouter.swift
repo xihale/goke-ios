@@ -74,6 +74,7 @@ enum GokeRoute: Hashable, Sendable {
     case timetableStyle
     case preferences
     case reminders
+    case faq(initialArticleId: String? = nil, initialCategory: String? = nil)
     case about
 }
 
@@ -99,7 +100,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
     case rescheduleTask(taskId: String)
     case importFile(url: URL)
     case shareImport(initialInput: String? = nil)
-    case timetableExport
+    case timetableExport(semesterId: String? = nil)
 
     var id: String {
         switch self {
@@ -121,8 +122,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "importFile:\(url.absoluteString)"
         case .shareImport(let initialInput):
             "shareImport:\(initialInput ?? "")"
-        case .timetableExport:
-            "timetableExport"
+        case .timetableExport(let semesterId):
+            "timetableExport:\(semesterId ?? "")"
         }
     }
 }
@@ -183,6 +184,9 @@ public final class AppRouter {
     /// Course ID and optional source week handed off to `TimetableView` to enter cross-week grid reschedule-picking mode.
     var pendingRescheduleCourseId: String?
     var pendingRescheduleSourceWeek: Int?
+
+    /// Parsed shift preview session handed off to `TimetableView` to enter live shift preview mode.
+    var pendingShiftPreview: ShiftPreviewSession?
 
     @ObservationIgnored private nonisolated(unsafe) var intentObserverTask: Task<Void, Never>?
 
@@ -325,6 +329,22 @@ public final class AppRouter {
     @discardableResult
     func consumePendingRescheduleCourseId() -> String? {
         consumePendingRescheduleRequest()?.courseId
+    }
+
+    /// Switches to the Timetable tab (popping to root so the grid is visible) and queues `session`
+    /// for live shift import preview on `TimetableView`.
+    func startTimetableShiftPreview(_ session: ShiftPreviewSession) {
+        pendingShiftPreview = session
+        activeSheet = nil
+        selectTab(.timetable, popToRoot: true)
+    }
+
+    /// Consumes and clears `pendingShiftPreview` once `TimetableView` activates live shift preview.
+    @discardableResult
+    func consumePendingShiftPreview() -> ShiftPreviewSession? {
+        guard let session = pendingShiftPreview else { return nil }
+        pendingShiftPreview = nil
+        return session
     }
 
     // MARK: - Sheet Presentation

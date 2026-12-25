@@ -29,6 +29,7 @@ private struct TimelineAllDayOverflowTarget: Identifiable, Hashable {
 
 private enum TimelineAllDayOverflowAction {
     case openEvent(Event)
+    case openSubscribedEvent(Event, String)
     case openTask(String)
 }
 
@@ -91,6 +92,7 @@ struct CalendarTimelineView: View {
     let onGotoToday: () -> Void
     let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (Event) -> Void
+    let onOpenSubscribedEvent: (Event, String) -> Void
 
     @State private var drawerExpanded: Bool = false
     @State private var filter: UnscheduledTaskFilter = .today
@@ -125,7 +127,9 @@ struct CalendarTimelineView: View {
             dates: dates,
             defaultBlockMinutes: defaultBlockMinutes,
             snapshotRevision: container.snapshotRevision,
-            snapshot: container.liveSnapshot
+            snapshot: container.liveSnapshot,
+            subscriptionRevision: container.calendarSubscriptions.revision,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
         )
     }
 
@@ -206,6 +210,8 @@ struct CalendarTimelineView: View {
                     switch action {
                     case .openEvent(let event):
                         onOpenEvent(event)
+                    case .openSubscribedEvent(let event, let title):
+                        onOpenSubscribedEvent(event, title)
                     case .openTask(let taskId):
                         router.present(.todoEdit(taskId: taskId))
                     }
@@ -275,7 +281,7 @@ struct CalendarTimelineView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(headerSwipeGesture)
         }
-        .background(Color(.systemBackground))
+        .background(theme.systemBackground)
     }
 
     private var headerSwipeGesture: some Gesture {
@@ -338,7 +344,7 @@ struct CalendarTimelineView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                                 .background(
-                                    Color(.tertiarySystemFill),
+                                    theme.tertiaryFill,
                                     in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                                 )
                         }
@@ -351,7 +357,7 @@ struct CalendarTimelineView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground).opacity(0.45))
+        .background(theme.secondarySystemBackground.opacity(0.45))
     }
 
     @ViewBuilder
@@ -370,6 +376,24 @@ struct CalendarTimelineView: View {
                     .padding(.vertical, 3)
                     .background(
                         theme.secondaryContainer,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+        case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+            let pair = theme.courseColor(index: event.colorIndex)
+            Button {
+                onOpenSubscribedEvent(event, subscriptionTitle)
+            } label: {
+                Text(event.title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(pair.foreground)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        pair.background,
                         in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
                     )
             }
@@ -415,6 +439,27 @@ struct CalendarTimelineView: View {
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
+                            }
+                        }
+                    case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+                        let pair = theme.courseColor(index: event.colorIndex)
+                        Button {
+                            pendingOverflowAction = .openSubscribedEvent(event, subscriptionTitle)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(pair.barColor)
+                                    .frame(width: 8, height: 8)
+                                Text(event.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                Spacer()
+                                Text(subscriptionTitle.isEmpty ? "只读" : subscriptionTitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                         }
                     case .task(let task, _, _):
@@ -559,8 +604,8 @@ struct CalendarTimelineView: View {
                     with: .color(Color.accentColor.opacity(0.06))
                 )
             }
-            let lineColor = Color(.separator).opacity(0.45)
-            let halfLineColor = Color(.separator).opacity(0.22)
+            let lineColor = theme.separator.opacity(0.45)
+            let halfLineColor = theme.separator.opacity(0.22)
             for h in 0..<24 {
                 let y = CGFloat(h) * hourHeight
                 var p = Path()
@@ -770,6 +815,37 @@ struct CalendarTimelineView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                         .strokeBorder(theme.secondary.opacity(0.45), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+        case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+            let pair = theme.courseColor(index: event.colorIndex)
+            Button {
+                onOpenSubscribedEvent(event, subscriptionTitle)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pair.foreground)
+                        .lineLimit(durationMinutes >= 45 ? 2 : 1)
+                    if !event.location.isEmpty && durationMinutes >= 35 {
+                        Text(event.location)
+                            .font(.caption2)
+                            .foregroundStyle(pair.foreground.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(
+                    pair.background,
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                        .strokeBorder(pair.barColor.opacity(0.45), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
@@ -1018,7 +1094,7 @@ struct CalendarTimelineView: View {
                 .transition(simplifyMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(theme.groupedSurface)
         .overlay(alignment: .top) {
             Divider()
         }
@@ -1090,13 +1166,13 @@ struct CalendarTimelineView: View {
         .padding(.vertical, 8)
         .frame(minWidth: 124, maxWidth: 184, alignment: .leading)
         .background(
-            isSelected ? Color.accentColor.opacity(0.14) : Color(.systemBackground),
+            isSelected ? Color.accentColor.opacity(0.14) : theme.systemBackground,
             in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous)
                 .strokeBorder(
-                    isSelected ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
+                    isSelected ? Color.accentColor : theme.separator.opacity(0.5), lineWidth: isSelected ? 1.5 : 1)
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1138,20 +1214,16 @@ struct CalendarTimelineView: View {
         return NavigationStack {
             List {
                 Section("调整时长") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(durationPresets, id: \.self) { preset in
-                                let selected = preset == currentDur
-                                Button("\(preset)分钟") {
-                                    activeBlockTask = nil
-                                    commitResize(task: task, durationMinutes: preset)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(selected ? Color.accentColor : Color.secondary)
-                            }
-                        }
-                        .padding(.vertical, 4)
+                    GokeInlineFilterStrip(
+                        items: durationPresets.map {
+                            GokeInlineFilterItem(id: $0, title: "\($0)分钟")
+                        },
+                        selectedID: currentDur
+                    ) { preset in
+                        activeBlockTask = nil
+                        commitResize(task: task, durationMinutes: preset)
                     }
+                    .monospacedDigit()
                 }
 
                 Section {

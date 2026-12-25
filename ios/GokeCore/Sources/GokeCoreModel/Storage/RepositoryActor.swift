@@ -142,14 +142,13 @@ public actor RepositoryActor {
         }
     }
 
-    /// Loads records from SQLite (purging trash older than 30 days directly in SQL), ensures a default semester exists,
+    /// Loads records from SQLite (purging trash older than 30 days directly in SQL),
     /// and schedules an asynchronous `LaunchTimetableCache` refresh when `launchCacheURL` is configured.
     @discardableResult
     public func load() async throws -> AppSnapshot {
         let now = clock()
         let cutoff = now - Self.trashRetentionDays * 24 * 3_600_000
-        var snap = try await store.loadSnapshot(purgeDeletedBefore: cutoff)
-        snap = try await withDefaultSemester(snap, now: now)
+        let snap = try await store.loadSnapshot(purgeDeletedBefore: cutoff)
         isReady = true
         publish(snap, immediateCacheRefresh: true)
         return snap
@@ -314,9 +313,14 @@ public actor RepositoryActor {
         publish(snapshot.purgeIds(Set(ids)))
     }
 
-    public func replaceAll(with newSnapshot: AppSnapshot) async throws {
-        try await store.clearAll()
-        try await store.write(upserts: newSnapshot.allRecords())
+    public func replaceAll(
+        with newSnapshot: AppSnapshot,
+        beforeReplace: (@Sendable (AppSnapshot) async throws -> Void)? = nil
+    ) async throws {
+        if let beforeReplace {
+            try await beforeReplace(snapshot)
+        }
+        try await store.replaceAll(records: newSnapshot.allRecords())
         history = []
         publish(newSnapshot)
     }

@@ -39,16 +39,19 @@ enum CampusHelpers {
         }
     }
 
-    private static let timestampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
+    private static let timestampFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
 
     static func formatTimestamp(_ millis: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-        return timestampFormatter.string(from: date)
+        return timestampFormat.format(date)
     }
 
     static func compactTermLabel(_ termCode: String) -> String {
@@ -146,7 +149,9 @@ public struct JxfwImportView: View {
     }
 
     private var currentSemester: Semester? { container.liveSnapshot.currentSemester }
-    private var isFirstRun: Bool { currentSemester == nil && !hasSavedCredentials }
+    private var isFirstRun: Bool {
+        JxfwSyncMapper.isFirstRun(currentSemester: currentSemester, hasSavedCredentials: hasSavedCredentials)
+    }
     private var effectivePassword: String {
         if !password.isEmpty { return password }
         return hasSavedCredentials ? savedPassword : ""
@@ -203,6 +208,7 @@ public struct JxfwImportView: View {
                         startFetchAndPreview()
                     },
                     retryDisabled: isBusy || isPreparingCaptcha,
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Jxfw.import",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -829,7 +835,8 @@ public struct GradesView: View {
     @State private var password: String = ""
     @State private var hasSavedCredentials: Bool = false
     @State private var showLoginSheet: Bool = false
-    @State private var inspectedGrade: IdentifiableGrade?
+    @State private var inspectedGrade: GradesDerivedRow?
+    @State private var derivedCache = GradesDerivedCacheBox()
     private enum GradesLoadAction {
         case refresh
         case transcript
@@ -852,143 +859,22 @@ public struct GradesView: View {
 
     public init() {}
 
-    /// 口径对齐教务官方成绩单：只汇总当前专业培养方案命中的课程；抓不到方案时保持全课程口径、不分组。
-    private var grouping: Bool { !planCodes.isEmpty }
-
-    private var countedKeys: Set<String> {
-        grouping
-            ? JxfwParse.countedGradeKeys(planCourseCodes: planCodes, grades: grades)
-            : Set(grades.map(\.filterKey))
-    }
-
-    private var countedGrades: [JxfwGrade] {
-        grouping ? grades.filter { countedKeys.contains($0.filterKey) } : grades
-    }
-
-    /// 不计入汇总的课程（仅在有方案时才有）：照常列在计入课程之后。
-    private var excludedGrades: [JxfwGrade] {
-        grouping ? grades.filter { !countedKeys.contains($0.filterKey) } : []
-    }
-
-    private var availableTerms: [String] {
-        Array(Set(countedGrades.map(\.term).filter { !$0.isEmpty })).sorted(by: >)
-    }
-
-    private var termScopedGrades: [JxfwGrade] {
-        guard let selectedTerm else { return countedGrades }
-        return countedGrades.filter { $0.term == selectedTerm }
-    }
-
-    private var termScopedExcludedGrades: [JxfwGrade] {
-        guard let selectedTerm else { return excludedGrades }
-        return excludedGrades.filter { $0.term == selectedTerm }
-    }
-
-    /// 「转专业前」= 不在当前专业培养方案内、且不是公共选修课的课程。
-    private var preTransferKeys: Set<String> {
-        grouping ? JxfwParse.preTransferGradeKeys(planCourseCodes: planCodes, grades: grades) : []
-    }
-
-    private var categories: [String] {
-        JxfwParse.gradeCategories(termScopedGrades)
-    }
-
-    private var supersededKeys: Set<String> {
-        JxfwParse.supersededGradeKeys(grades)
-    }
-
-    private var summary: JxfwGradeSummary {
-        JxfwParse.summarizeGrades(
-            termScopedGrades,
+    private func resolveDerived() -> GradesDerivedSnapshot {
+        let settings = container.settingsStore.settings
+        return derivedCache.resolve(
+            grades: grades,
+            planCodes: planCodes,
+            selectedTerm: selectedTerm,
+            searchText: searchText,
             excludedKeys: excludedKeys,
             excludedCategories: excludedCategories,
-            supersededKeys: supersededKeys
-        )
-    }
-
-    private var averageScore: Double? {
-        let active = JxfwParse.filterGrades(
-            termScopedGrades,
-            excludedKeys: excludedKeys,
-            excludedCategories: excludedCategories
-        )
-        var weightedSum = 0.0
-        var creditSum = 0.0
-        var plainSum = 0.0
-        var plainCount = 0
-        for g in active {
-            if JxfwParse.isDeferredGrade(g) || JxfwParse.isUngradedGrade(g) || supersededKeys.contains(g.filterKey) {
-                continue
-            }
-            guard let numeric = Double(g.score.trimmingCharacters(in: .whitespacesAndNewlines)), numeric.isFinite else {
-                continue
-            }
-            plainSum += numeric
-            plainCount += 1
-            if let c = g.credit, c > 0.0 {
-                weightedSum += numeric * c
-                creditSum += c
-            }
-        }
-        if creditSum > 0.0 {
-            return weightedSum / creditSum
-        }
-        return plainCount > 0 ? (plainSum / Double(plainCount)) : nil
-    }
-
-    /// 学期筛选与搜索对「计入」与「不计入」两段同样生效。
-    private func searchScoped(_ list: [JxfwGrade]) -> [JxfwGrade] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered =
-            query.isEmpty
-            ? list
-            : list.filter {
-                $0.name.localizedCaseInsensitiveContains(query)
-                    || $0.code.localizedCaseInsensitiveContains(query)
-                    || $0.category.localizedCaseInsensitiveContains(query)
-            }
-        return filtered.sorted { lhs, rhs in
-            if lhs.term != rhs.term { return lhs.term > rhs.term }
-            return lhs.name < rhs.name
-        }
-    }
-
-    private var displayedGrades: [JxfwGrade] {
-        searchScoped(termScopedGrades)
-    }
-
-    private var preTransferVisible: [JxfwGrade] {
-        searchScoped(termScopedExcludedGrades.filter { preTransferKeys.contains($0.filterKey) })
-    }
-
-    private var otherExcludedVisible: [JxfwGrade] {
-        searchScoped(termScopedExcludedGrades.filter { !preTransferKeys.contains($0.filterKey) })
-    }
-
-    private var finishedExams: [ExamEntry] {
-        let settings = container.settingsStore.settings
-        return ExamSchedule.build(
+            snapshotRevision: container.snapshotRevision,
             snapshot: container.liveSnapshot,
-            now: LocalDateTime.now(),
-            grades: grades,
-            manualDeferredKeys: settings.deferredExamKeys,
-            dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
-        ).finished
-    }
-
-    private var pendingGradeExamKeys: Set<String> {
-        let settings = container.settingsStore.settings
-        guard hasSavedCredentials, settings.autoGradeCheckEnabled else {
-            return []
-        }
-        return Set(
-            JxfwGradeCheck.pendingExamsForGradeCheck(
-                snapshot: container.liveSnapshot,
-                now: LocalDateTime.now(),
-                grades: grades,
-                manualDeferredKeys: settings.deferredExamKeys,
-                dismissedAutoDeferredKeys: settings.dismissedAutoDeferredExamKeys
-            ).map(\.key)
+            deferredExamKeys: settings.deferredExamKeys,
+            dismissedAutoDeferredExamKeys: settings.dismissedAutoDeferredExamKeys,
+            hasSavedCredentials: hasSavedCredentials,
+            autoGradeCheckEnabled: settings.autoGradeCheckEnabled,
+            now: LocalDateTime.now()
         )
     }
 
@@ -1068,16 +954,18 @@ public struct GradesView: View {
                             onSecondaryAction: {
                                 showLoginSheet = true
                             },
+                            suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                             diagnosticSource: lastFailedAction == .transcript ? "Jxfw.transcript" : "Jxfw.grades",
                             diagnosticDetail: bannerError.diagnosticDetail
                         )
                     }
 
                     if !grades.isEmpty {
-                        gpaSummarySection
-                        gradesListSection
-                        excludedGradesSections
-                        finishedExamsSection
+                        let derived = resolveDerived()
+                        gpaSummarySection(derived)
+                        gradesListSection(derived)
+                        excludedGradesSections(derived)
+                        finishedExamsSection(derived)
                     } else if isLoading {
                         Section {
                             HStack(spacing: GokeSpacing.md) {
@@ -1100,7 +988,7 @@ public struct GradesView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "成绩与绩点")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1163,8 +1051,12 @@ public struct GradesView: View {
         }
     }
 
-    private var gpaSummarySection: some View {
-        Section {
+    private func gpaSummarySection(_ derived: GradesDerivedSnapshot) -> some View {
+        let summary = derived.summary
+        let availableTerms = derived.availableTerms
+        let averageScore = derived.averageScore
+        let categories = derived.categories
+        return Section {
             // Hero GPA Summary
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
@@ -1327,21 +1219,6 @@ public struct GradesView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private struct IdentifiableGrade: Identifiable {
-        let id: String
-        let grade: JxfwGrade
-    }
-
-    private func identifiableGrades(_ list: [JxfwGrade]) -> [IdentifiableGrade] {
-        var counts: [String: Int] = [:]
-        return list.map { grade in
-            let base = "\(grade.filterKey)|\(grade.examType)|\(grade.status)"
-            let index = counts[base, default: 0]
-            counts[base] = index + 1
-            return IdentifiableGrade(id: index == 0 ? base : "\(base)#\(index)", grade: grade)
-        }
-    }
-
     @ViewBuilder
     private func gradeScoreColumn(
         scoreText: String,
@@ -1370,9 +1247,12 @@ public struct GradesView: View {
         }
     }
 
-    private var gradesListSection: some View {
+    private func gradesListSection(_ derived: GradesDerivedSnapshot) -> some View {
         Section {
-            if displayedGrades.isEmpty && preTransferVisible.isEmpty && otherExcludedVisible.isEmpty {
+            if derived.displayedRows.isEmpty
+                && derived.preTransferRows.isEmpty
+                && derived.otherExcludedRows.isEmpty
+            {
                 ContentUnavailableView(
                     searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "暂无成绩"
@@ -1381,12 +1261,12 @@ public struct GradesView: View {
                 )
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(identifiableGrades(displayedGrades)) { item in
-                    gradeRow(item)
+                ForEach(derived.displayedRows) { item in
+                    gradeRow(item, supersededKeys: derived.supersededKeys)
                 }
             }
         } header: {
-            Text("成绩明细（\(displayedGrades.count)）")
+            Text("成绩明细（\(derived.displayedRows.count)）")
                 .monospacedDigit()
                 .contentTransition(.numericText())
         }
@@ -1395,22 +1275,22 @@ public struct GradesView: View {
 
     /// 不计入汇总的课程照常渲染在计入课程之后：其中「转专业前」的课带一个标题，其余（未通过 / 重修旧记录）不带。
     @ViewBuilder
-    private var excludedGradesSections: some View {
-        if grouping {
-            if !preTransferVisible.isEmpty {
+    private func excludedGradesSections(_ derived: GradesDerivedSnapshot) -> some View {
+        if derived.grouping {
+            if !derived.preTransferRows.isEmpty {
                 Section {
-                    ForEach(identifiableGrades(preTransferVisible)) { item in
-                        gradeRow(item, appliesCategoryExclusion: false)
+                    ForEach(derived.preTransferRows) { item in
+                        gradeRow(item, supersededKeys: derived.supersededKeys, appliesCategoryExclusion: false)
                     }
                 } header: {
-                    Text("转专业前 · \(preTransferVisible.count) 门")
+                    Text("转专业前 · \(derived.preTransferRows.count) 门")
                 }
                 .listRowBackground(theme.surface)
             }
-            if !otherExcludedVisible.isEmpty {
+            if !derived.otherExcludedRows.isEmpty {
                 Section {
-                    ForEach(identifiableGrades(otherExcludedVisible)) { item in
-                        gradeRow(item, appliesCategoryExclusion: false)
+                    ForEach(derived.otherExcludedRows) { item in
+                        gradeRow(item, supersededKeys: derived.supersededKeys, appliesCategoryExclusion: false)
                     }
                 }
                 .listRowBackground(theme.surface)
@@ -1420,10 +1300,10 @@ public struct GradesView: View {
 
     /// 已考完考试折叠列表；对正在自动查分（考完满 7 天且尚未出分）的科目展示静默小铃铛提示。
     @ViewBuilder
-    private var finishedExamsSection: some View {
-        let items = finishedExams
+    private func finishedExamsSection(_ derived: GradesDerivedSnapshot) -> some View {
+        let items = derived.finishedExams
         if !items.isEmpty {
-            let checkingKeys = pendingGradeExamKeys
+            let checkingKeys = derived.pendingGradeExamKeys
             Section {
                 DisclosureGroup(isExpanded: $finishedExamsExpanded) {
                     ForEach(items) { exam in
@@ -1479,7 +1359,11 @@ public struct GradesView: View {
     /// 单行成绩；计入课程与不计入课程共用同一套行内标记（缓考 / 未出分 / 未评教 / 已重修 / 未通过）。
     /// `appliesCategoryExclusion` 只对计入课程为 true：不计入课程本来就不在汇总里，类别筛选不该把它们也置灰。
     @ViewBuilder
-    private func gradeRow(_ item: IdentifiableGrade, appliesCategoryExclusion: Bool = true) -> some View {
+    private func gradeRow(
+        _ item: GradesDerivedRow,
+        supersededKeys: Set<String>,
+        appliesCategoryExclusion: Bool = true
+    ) -> some View {
         let grade = item.grade
         let isExcluded =
             excludedKeys.contains(grade.filterKey)
@@ -2157,6 +2041,7 @@ public struct PhysicalTestView: View {
                         Task { await refreshUsingSessionOrPrompt() }
                     },
                     retryDisabled: isLoading,
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Tzcs",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -2826,6 +2711,7 @@ public struct EmptyClassroomsView: View {
                     onSecondaryAction: {
                         showLoginSheet = true
                     },
+                    suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Jwcwx",
                     diagnosticDetail: bannerError.diagnosticDetail
                 )
@@ -2910,6 +2796,7 @@ public struct EmptyClassroomsView: View {
                 if let bannerError {
                     GokeErrorBannerSection(
                         message: bannerError.message,
+                        suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                         diagnosticSource: "Jwcwx",
                         diagnosticDetail: bannerError.diagnosticDetail
                     )

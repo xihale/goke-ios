@@ -507,6 +507,14 @@ struct GokeClassLiveActivity: Widget {
     }
 }
 
+@available(iOS 18.0, *)
+struct GokeClassLiveActivitySupplemental: Widget {
+    var body: some WidgetConfiguration {
+        GokeClassLiveActivity.makeConfiguration()
+            .supplementalActivityFamilies([.small])
+    }
+}
+
 // MARK: - Lock Screen / StandBy / Watch / CarPlay Host
 
 private struct ClassLiveActivityLockScreenHost: View {
@@ -717,17 +725,25 @@ private struct ClassLiveActivityLockScreenView: View {
                         )
                     }
                     if showControls {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(isStale ? accentColor : .secondary)
-                            .frame(width: 24, height: 24)
-                            .background(Color.secondary.opacity(0.12), in: Circle())
+                        Button(intent: RefreshLiveActivityIntent()) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isStale ? accentColor : .secondary)
+                                .frame(width: 24, height: 24)
+                                .background(Color.secondary.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("刷新课程状态")
 
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .background(Color.secondary.opacity(0.12), in: Circle())
+                        Button(intent: DismissLiveActivityIntent()) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .background(Color.secondary.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭实时活动")
                     }
                 }
             }

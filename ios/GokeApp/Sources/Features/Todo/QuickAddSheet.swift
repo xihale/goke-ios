@@ -373,6 +373,12 @@ struct QuickAddSheet: View {
             } else {
                 due = d.atTime(.endOfDay)
             }
+        } else if useParsed, let bs = parsed.blockStart, let bm = parsed.blockMinutes, bm > 0 {
+            let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+            due = pick.resolvedDue
+            dueHasTime = pick.resolvedDueHasTime
+            resolvedBlockStart = pick.resolvedBlockStart
+            resolvedBlockMinutes = pick.resolvedBlockMinutes
         } else if useParsed, let pd = parsed.due {
             due = parsed.dueHasTime ? pd : pd.date.atTime(.endOfDay)
             dueHasTime = parsed.dueHasTime
@@ -1099,7 +1105,10 @@ struct QuickAddSheet: View {
     ) -> String? {
         guard !ignoreParsed, parsed.hasBodyText(in: title), !parsed.tokens.isEmpty else { return nil }
         var parts: [String] = []
-        if let due = parsed.due {
+        if let bs = parsed.blockStart, let bm = parsed.blockMinutes, bm > 0 {
+            let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+            parts.append(GokeWhenFormatter.formatWhenPick(pick, today: today))
+        } else if let due = parsed.due {
             let pick = WhenPick(date: due.date, start: parsed.dueHasTime ? due.time : nil)
             parts.append(GokeWhenFormatter.formatWhenPick(pick, today: today))
         }
@@ -1127,15 +1136,20 @@ struct QuickAddSheet: View {
     /// Writes every resolved field back into the form and strips recognised tokens from the title.
     private func apply(_ r: Resolved) {
         title = r.title
-        if let due = r.due {
+        if let bs = r.blockStart, let bm = r.blockMinutes, bm > 0 {
+            hasDate = true
+            dueDate = Self.date(from: bs.date)
+            hasTime = true
+            dueTime = Self.date(from: bs.time)
+            blockStart = bs
+            blockMinutes = bm
+        } else if let due = r.due {
             hasDate = true
             dueDate = Self.date(from: due.date)
             hasTime = r.dueHasTime
             if r.dueHasTime { dueTime = Self.date(from: due.time) }
-            if r.blockStart == nil {
-                blockStart = nil
-                blockMinutes = nil
-            }
+            blockStart = nil
+            blockMinutes = nil
         }
         priority = r.priority
         listId = r.listId
@@ -1494,7 +1508,6 @@ struct BatchAddSheet: View {
                 }
             }
         }
-        .gokeSheet(detents: [.medium, .large])
     }
 
     private func batchPreviewRow(
@@ -1590,15 +1603,29 @@ struct BatchAddSheet: View {
             let item = batchItem.result
             let due: LocalDateTime?
             let dueHasTime: Bool
-            if let parsedDue = item.due {
+            let itemBlockStart: LocalDateTime?
+            let itemBlockMinutes: Int?
+            if let bs = item.blockStart, let bm = item.blockMinutes, bm > 0 {
+                let pick = WhenPick(date: bs.date, start: bs.time, minutes: bm)
+                due = pick.resolvedDue
+                dueHasTime = pick.resolvedDueHasTime
+                itemBlockStart = pick.resolvedBlockStart
+                itemBlockMinutes = pick.resolvedBlockMinutes
+            } else if let parsedDue = item.due {
                 due = item.dueHasTime ? parsedDue : parsedDue.date.atTime(.endOfDay)
                 dueHasTime = item.dueHasTime
+                itemBlockStart = nil
+                itemBlockMinutes = nil
             } else if let sharedDueDate {
                 due = sharedDueDate.atTime(.endOfDay)
                 dueHasTime = false
+                itemBlockStart = nil
+                itemBlockMinutes = nil
             } else {
                 due = nil
                 dueHasTime = false
+                itemBlockStart = nil
+                itemBlockMinutes = nil
             }
 
             let parentId = batchItem.parentIndex.flatMap { pIdx in
@@ -1632,6 +1659,8 @@ struct BatchAddSheet: View {
                 remindPersistent: item.remindPersistent && !reminders.isEmpty,
                 courseId: matchedCourseId,
                 dueBeforeNextClass: matchedCourseId != nil && due == nil,
+                blockStart: itemBlockStart,
+                blockMinutes: itemBlockMinutes,
                 sortOrder: maxSortOrder + idx + 1,
                 source: .IMPORT,
                 updatedAt: nowMillis,

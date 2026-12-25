@@ -54,6 +54,7 @@ actor BackgroundRefreshOrchestrator {
     private let reminderScheduler: ReminderScheduler
     private let liveActivityManager: LiveActivityManager
     private let eventKitBridge: EventKitBridge
+    private let calendarSubscriptions: CalendarSubscriptionManager?
     private let gradeCheckScheduler: JxfwGradeCheckScheduler
     private let jxfwClientProvider: @Sendable () -> any JxfwAdapterClient
     private let errorLog: GokeErrorLog
@@ -90,6 +91,7 @@ actor BackgroundRefreshOrchestrator {
         reminderScheduler: ReminderScheduler = .shared,
         liveActivityManager: LiveActivityManager = .shared,
         eventKitBridge: EventKitBridge = EventKitBridge(),
+        calendarSubscriptions: CalendarSubscriptionManager? = nil,
         gradeCheckScheduler: JxfwGradeCheckScheduler = .shared,
         jxfwClientProvider: @escaping @Sendable () -> any JxfwAdapterClient = {
             CampusAdapterLoader.makeFactory().makeJxfwClient()
@@ -103,6 +105,7 @@ actor BackgroundRefreshOrchestrator {
         self.reminderScheduler = reminderScheduler
         self.liveActivityManager = liveActivityManager
         self.eventKitBridge = eventKitBridge
+        self.calendarSubscriptions = calendarSubscriptions
         self.gradeCheckScheduler = gradeCheckScheduler
         self.jxfwClientProvider = jxfwClientProvider
         self.errorLog = errorLog
@@ -391,6 +394,10 @@ actor BackgroundRefreshOrchestrator {
                     appGroup: appGroup,
                     errorLog: errorLog
                 )
+            }
+
+            if !Task.isCancelled, let subs = calendarSubscriptions {
+                _ = await subs.refreshAll(dueOnly: true)
             }
 
             resetConsecutiveFailures()
