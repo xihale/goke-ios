@@ -593,6 +593,19 @@ public enum ICSCodec {
         emit("END:VEVENT")
     }
 
+    private static func courseLocation(room: String, teacher: String) -> String {
+        [room, teacher]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func courseDescription(startPeriod: Int, endPeriod: Int, room: String, teacher: String) -> String {
+        var desc = "第\(startPeriod) - \(endPeriod)节"
+        if !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(room)" }
+        if !teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(teacher)" }
+        return desc
+    }
+
     private static func writeCourses(
         semester: Semester,
         courses: [Course],
@@ -607,11 +620,11 @@ public enum ICSCodec {
             for ex in exceptions where ex.courseId == c.id && ex.deletedAt == nil {
                 exByWeek[ex.week] = ex
             }
-            var desc = "第\(c.startPeriod) - \(c.endPeriod)节"
-            if !c.room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(c.room)" }
-            if !c.teacher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { desc += "\n\(c.teacher)" }
-            guard let sTime = cal.startTime(period: c.startPeriod),
-                let eTime = cal.endTime(period: c.endPeriod)
+            let desc = courseDescription(
+                startPeriod: c.startPeriod, endPeriod: c.endPeriod, room: c.room, teacher: c.teacher)
+            let loc = courseLocation(room: c.room, teacher: c.teacher)
+            guard let sTime = c.startLocalTime ?? cal.startTime(period: c.startPeriod),
+                let eTime = c.endLocalTime ?? cal.endTime(period: c.endPeriod)
             else { continue }
 
             let sortedWeeks = c.weeks.sorted()
@@ -627,7 +640,8 @@ public enum ICSCodec {
             if !cur.isEmpty { runs.append(cur) }
 
             for (idx, run) in runs.enumerated() {
-                guard let firstWeek = run.first else { continue }
+                let activeWeeks = run.filter { exByWeek[$0] == nil }
+                guard !activeWeeks.isEmpty, let firstWeek = run.first else { continue }
                 let firstStart = cal.dateOf(week: firstWeek, dayOfWeek: c.dayOfWeek).atTime(sTime)
                 let firstEnd = cal.dateOf(week: firstWeek, dayOfWeek: c.dayOfWeek).atTime(eTime)
                 emit("BEGIN:VEVENT")
@@ -636,19 +650,17 @@ public enum ICSCodec {
                 emit("DTSTART:\(formatUTC(firstStart, zone: zone))")
                 emit("DTEND:\(formatUTC(firstEnd, zone: zone))")
                 emit("SUMMARY:\(escape(c.name))")
-                let loc = [c.room, c.teacher].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                    .joined(separator: " ")
                 emit("LOCATION:\(escape(loc))")
                 emit("DESCRIPTION:\(escape(desc))")
                 if run.count > 1 {
                     emit("RRULE:FREQ=WEEKLY;COUNT=\(run.count)")
-                }
-                let exWeeks = run.filter { exByWeek[$0] != nil }
-                if !exWeeks.isEmpty {
-                    let exVals = exWeeks.map { w in
-                        formatUTC(cal.dateOf(week: w, dayOfWeek: c.dayOfWeek).atTime(sTime), zone: zone)
-                    }.joined(separator: ",")
-                    emit("EXDATE:\(exVals)")
+                    let exWeeks = run.filter { exByWeek[$0] != nil }
+                    if !exWeeks.isEmpty {
+                        let exVals = exWeeks.map { w in
+                            formatUTC(cal.dateOf(week: w, dayOfWeek: c.dayOfWeek).atTime(sTime), zone: zone)
+                        }.joined(separator: ",")
+                        emit("EXDATE:\(exVals)")
+                    }
                 }
                 writeAlarm(minutes: c.remindMinutes, summary: c.name, emit: emit)
                 emit("END:VEVENT")
@@ -658,16 +670,24 @@ public enum ICSCodec {
                 guard ex.type == .RESCHEDULE, c.weeks.contains(w) else { continue }
                 let nw = ex.newWeek ?? w
                 let nd = ex.newDayOfWeek ?? c.dayOfWeek
-                guard let st = cal.startTime(period: ex.newStartPeriod ?? c.startPeriod),
-                    let et = cal.endTime(period: ex.newEndPeriod ?? c.endPeriod)
+                let sp = ex.newStartPeriod ?? c.startPeriod
+                let ep = ex.newEndPeriod ?? c.endPeriod
+                let useCustomClock = ex.newStartPeriod == nil && ex.newEndPeriod == nil
+                guard let st = (useCustomClock ? c.startLocalTime : nil) ?? cal.startTime(period: sp),
+                    let et = (useCustomClock ? c.endLocalTime : nil) ?? cal.endTime(period: ep)
                 else { continue }
+                let resRoom = ex.newRoom ?? c.room
+                let resLoc = courseLocation(room: resRoom, teacher: c.teacher)
+                let resDesc = courseDescription(startPeriod: sp, endPeriod: ep, room: resRoom, teacher: c.teacher)
                 emit("BEGIN:VEVENT")
                 emit("UID:\(ex.id)@goke")
                 emit("DTSTAMP:\(stamp)")
                 emit("DTSTART:\(formatUTC(cal.dateOf(week: nw, dayOfWeek: nd).atTime(st), zone: zone))")
                 emit("DTEND:\(formatUTC(cal.dateOf(week: nw, dayOfWeek: nd).atTime(et), zone: zone))")
                 emit("SUMMARY:\(escape(c.name))")
-                emit("LOCATION:\(escape(ex.newRoom ?? c.room))")
+                emit("LOCATION:\(escape(resLoc))")
+                emit("DESCRIPTION:\(escape(resDesc))")
+                writeAlarm(minutes: c.remindMinutes, summary: c.name, emit: emit)
                 emit("END:VEVENT")
             }
         }
