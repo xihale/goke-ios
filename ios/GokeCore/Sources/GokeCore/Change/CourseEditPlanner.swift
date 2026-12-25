@@ -71,6 +71,26 @@ public struct SingleCoursePatch: Sendable, Hashable {
     }
 }
 
+/// Initial slot and room values for a given `CourseEditScope` in the direct single-course editor.
+public struct ScopeInitialSlot: Sendable, Hashable {
+    public var dayOfWeek: Int
+    public var startPeriod: Int
+    public var endPeriod: Int
+    public var room: String
+
+    public init(
+        dayOfWeek: Int,
+        startPeriod: Int,
+        endPeriod: Int,
+        room: String
+    ) {
+        self.dayOfWeek = dayOfWeek
+        self.startPeriod = startPeriod
+        self.endPeriod = endPeriod
+        self.room = room
+    }
+}
+
 /// Pure, deterministic planner for direct single-course editing (matches Android `CourseEditPlanner.kt`):
 /// - Splits or batch-updates courses according to `CourseEditScope` (`thisWeek` / `thisAndFollowing` / `allSimilar`);
 /// - Coalesces non-overlapping fragments with identical attributes back into a single course to prevent fragmentation;
@@ -232,6 +252,70 @@ public enum CourseEditPlanner: Sendable {
         }
     }
 
+    /// Computes the initial weekday, period range, and room for `scope`
+    /// (prefers an active `RESCHEDULE` exception on `focusWeek` when `scope == .thisWeek`).
+    public static func initialSlotForScope(
+        snapshot: AppSnapshot,
+        target: Course,
+        focusWeek: Int,
+        scope: CourseEditScope,
+        periodCount: Int? = nil
+    ) -> ScopeInitialSlot {
+        let weekException: CourseException? =
+            if scope == .thisWeek {
+                snapshot.exceptions.first(where: {
+                    $0.deletedAt == nil
+                        && $0.courseId == target.id
+                        && $0.week == focusWeek
+                        && $0.type == .RESCHEDULE
+                })
+            } else {
+                nil
+            }
+        let rawDow = weekException?.newDayOfWeek ?? target.dayOfWeek
+        let rawStart = weekException?.newStartPeriod ?? target.startPeriod
+        let rawEnd = weekException?.newEndPeriod ?? target.endPeriod
+        let rawRoom = weekException?.newRoom ?? target.room
+        let clampedStart: Int
+        let clampedEnd: Int
+        if let periodCount {
+            let maxPeriod = max(1, periodCount)
+            clampedStart = min(max(1, rawStart), maxPeriod)
+            clampedEnd = min(max(clampedStart, rawEnd), maxPeriod)
+        } else {
+            clampedStart = rawStart
+            clampedEnd = max(clampedStart, rawEnd)
+        }
+        return ScopeInitialSlot(
+            dayOfWeek: rawDow,
+            startPeriod: clampedStart,
+            endPeriod: clampedEnd,
+            room: rawRoom
+        )
+    }
+
+    /// Refreshes only unmodified slot and room fields from `nextScopeInitial` when switching scope.
+    public static func resolveSlotOnScopeSwitch(
+        current: ScopeInitialSlot,
+        nextScopeInitial: ScopeInitialSlot,
+        dayOfWeekEdited: Bool,
+        startPeriodEdited: Bool,
+        endPeriodEdited: Bool,
+        roomEdited: Bool
+    ) -> ScopeInitialSlot {
+        let nextDow = dayOfWeekEdited ? current.dayOfWeek : nextScopeInitial.dayOfWeek
+        let nextStart = startPeriodEdited ? current.startPeriod : nextScopeInitial.startPeriod
+        let rawEnd = endPeriodEdited ? current.endPeriod : nextScopeInitial.endPeriod
+        let nextEnd = max(nextStart, rawEnd)
+        let nextRoom = roomEdited ? current.room : nextScopeInitial.room
+        return ScopeInitialSlot(
+            dayOfWeek: nextDow,
+            startPeriod: nextStart,
+            endPeriod: nextEnd,
+            room: nextRoom
+        )
+    }
+
     /// Plans all changes for saving a single-course edit (splitting, batch-updating, coalescing, and migrating exceptions & tasks).
     public static func planSave(
         snapshot: AppSnapshot,
@@ -301,6 +385,17 @@ public enum CourseEditPlanner: Sendable {
             case .thisWeek:
                 affectedCourses = [target]
                 origAffectedWeeks = [focusWeek]
+                let activeReschedule = snapshot.exceptions.first(where: {
+                    $0.deletedAt == nil
+                        && $0.courseId == target.id
+                        && $0.week == focusWeek
+                        && $0.type == .RESCHEDULE
+                })
+                if let newWeek = activeReschedule?.newWeek, newWeek >= 1, newWeek != focusWeek {
+                    targetWeeks = [newWeek]
+                } else {
+                    targetWeeks = origAffectedWeeks
+                }
             case .thisAndFollowing:
                 affectedCourses = group.filter { c in c.weeks.contains(where: { $0 >= focusWeek }) }
                 var ws = Set<Int>()
@@ -308,11 +403,12 @@ public enum CourseEditPlanner: Sendable {
                     for w in c.weeks where w >= focusWeek { ws.insert(w) }
                 }
                 origAffectedWeeks = ws
+                targetWeeks = origAffectedWeeks
             case .allSimilar:
                 affectedCourses = group
                 origAffectedWeeks = allGroupWeeks
+                targetWeeks = origAffectedWeeks
             }
-            targetWeeks = origAffectedWeeks
         }
         guard !targetWeeks.isEmpty else { return [] }
 
