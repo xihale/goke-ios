@@ -739,15 +739,7 @@ public struct JxfwNoticesView: View {
         }
     }
 
-    private static let timestampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
-
     private static func formatTimestamp(_ millis: Int64) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-        return timestampFormatter.string(from: date)
+        CampusHelpers.formatTimestamp(millis)
     }
 }
