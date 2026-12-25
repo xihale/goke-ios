@@ -657,6 +657,8 @@ private struct JxfwEvaluationFormSheet: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .gokeRootScreen(background: .grouped)
             .gokeEditorToolbar(
                 title: item.courseName,

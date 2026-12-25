@@ -105,6 +105,8 @@ struct CampusLoginSheet: View {
                     )
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .gokeKeyboardDoneToolbar()
             .navigationTitle(navigationTitle)
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
