@@ -298,6 +298,130 @@ enum TodoAttachmentStore {
     }
 }
 
+// MARK: - TodoAttachmentImportModifier
+
+private struct TodoAttachmentImportModifier: ViewModifier {
+    @Binding var showFileImporter: Bool
+    @Binding var photoPickerItems: [PhotosPickerItem]
+    @Binding var isImporting: Bool
+    @Binding var attachments: [Attachment]
+    @Binding var existingFiles: Set<String>
+    let fileUnitLabel: String
+    let photoUnitLabel: String
+    let onFeedback: @MainActor (String) -> Void
+
+    @Environment(\.gokePerformance) private var performance
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.item],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .failure:
+                    onFeedback("无法打开所选文件，请检查权限")
+                case .success(let urls):
+                    guard !urls.isEmpty, !isImporting else { return }
+                    isImporting = true
+                    Task {
+                        defer { isImporting = false }
+                        var imported: [Attachment] = []
+                        var failedCount = 0
+                        for url in urls {
+                            if let att = await TodoAttachmentStore.importFileURLAsync(url) {
+                                imported.append(att)
+                            } else {
+                                failedCount += 1
+                            }
+                        }
+                        if !imported.isEmpty {
+                            for att in imported where !att.isImage {
+                                existingFiles.insert(att.file)
+                            }
+                            withAnimation(GokeMotion.snappy(policy: performance)) {
+                                attachments.append(contentsOf: imported)
+                            }
+                        }
+                        if failedCount > 0 {
+                            onFeedback(
+                                imported.isEmpty
+                                    ? "附件导入失败，请检查文件权限或格式"
+                                    : "已导入 \(imported.count) \(fileUnitLabel)，\(failedCount) 个失败"
+                            )
+                        }
+                    }
+                }
+            }
+            .onChange(of: photoPickerItems) { _, newItems in
+                guard !newItems.isEmpty else { return }
+                let itemsToLoad = newItems
+                photoPickerItems = []
+                guard !isImporting else { return }
+                isImporting = true
+                Task {
+                    defer { isImporting = false }
+                    var imported: [Attachment] = []
+                    var failedCount = 0
+                    for item in itemsToLoad {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
+                            if let attachment = await TodoAttachmentStore.importImageDataAsync(
+                                data, contentType: contentType)
+                            {
+                                imported.append(attachment)
+                            } else {
+                                failedCount += 1
+                            }
+                        } else {
+                            failedCount += 1
+                        }
+                    }
+                    if !imported.isEmpty {
+                        withAnimation(GokeMotion.snappy(policy: performance)) {
+                            attachments.append(contentsOf: imported)
+                        }
+                    }
+                    if failedCount > 0 {
+                        onFeedback(
+                            imported.isEmpty
+                                ? "图片导入失败，请重试"
+                                : "已导入 \(imported.count) \(photoUnitLabel)，\(failedCount) 张失败"
+                        )
+                    }
+                }
+            }
+    }
+}
+
+@MainActor
+extension View {
+    func todoAttachmentImporters(
+        showFileImporter: Binding<Bool>,
+        photoPickerItems: Binding<[PhotosPickerItem]>,
+        isImporting: Binding<Bool>,
+        attachments: Binding<[Attachment]>,
+        existingFiles: Binding<Set<String>>,
+        fileUnitLabel: String,
+        photoUnitLabel: String,
+        onFeedback: @escaping @MainActor (String) -> Void
+    ) -> some View {
+        modifier(
+            TodoAttachmentImportModifier(
+                showFileImporter: showFileImporter,
+                photoPickerItems: photoPickerItems,
+                isImporting: isImporting,
+                attachments: attachments,
+                existingFiles: existingFiles,
+                fileUnitLabel: fileUnitLabel,
+                photoUnitLabel: photoUnitLabel,
+                onFeedback: onFeedback
+            )
+        )
+    }
+}
+
 // MARK: - TodoAttachmentEditorView
 
 /// Inline todo attachment editor supporting aspect-ratio-aware 1-col images, crisp square 2/3-col
@@ -525,82 +649,16 @@ struct TodoAttachmentEditorView: View {
                 }
             }
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .failure:
-                pasteFeedback = "无法打开所选文件，请检查权限"
-            case .success(let urls):
-                guard !urls.isEmpty, !isImporting else { return }
-                isImporting = true
-                Task {
-                    defer { isImporting = false }
-                    var imported: [Attachment] = []
-                    var failedCount = 0
-                    for url in urls {
-                        if let att = await TodoAttachmentStore.importFileURLAsync(url) {
-                            imported.append(att)
-                        } else {
-                            failedCount += 1
-                        }
-                    }
-                    if !imported.isEmpty {
-                        for att in imported where !att.isImage {
-                            existingFiles.insert(att.file)
-                        }
-                        withAnimation(GokeMotion.snappy(policy: performance)) {
-                            attachments.append(contentsOf: imported)
-                        }
-                    }
-                    if failedCount > 0 {
-                        pasteFeedback =
-                            imported.isEmpty
-                            ? "附件导入失败，请检查文件权限或格式"
-                            : "已导入 \(imported.count) 个，\(failedCount) 个失败"
-                    }
-                }
-            }
-        }
-        .onChange(of: pickerItems) { _, newItems in
-            guard !newItems.isEmpty else { return }
-            let itemsToLoad = newItems
-            pickerItems = []
-            guard !isImporting else { return }
-            isImporting = true
-            Task {
-                defer { isImporting = false }
-                var imported: [Attachment] = []
-                var failedCount = 0
-                for item in itemsToLoad {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        let contentType = item.supportedContentTypes.first(where: { $0.conforms(to: .image) })
-                        if let attachment = await TodoAttachmentStore.importImageDataAsync(
-                            data, contentType: contentType)
-                        {
-                            imported.append(attachment)
-                        } else {
-                            failedCount += 1
-                        }
-                    } else {
-                        failedCount += 1
-                    }
-                }
-                if !imported.isEmpty {
-                    withAnimation(GokeMotion.snappy(policy: performance)) {
-                        attachments.append(contentsOf: imported)
-                    }
-                }
-                if failedCount > 0 {
-                    pasteFeedback =
-                        imported.isEmpty
-                        ? "图片导入失败，请重试"
-                        : "已导入 \(imported.count) 张，\(failedCount) 张失败"
-                }
-            }
-        }
+        .todoAttachmentImporters(
+            showFileImporter: $showFileImporter,
+            photoPickerItems: $pickerItems,
+            isImporting: $isImporting,
+            attachments: $attachments,
+            existingFiles: $existingFiles,
+            fileUnitLabel: "个",
+            photoUnitLabel: "张",
+            onFeedback: { pasteFeedback = $0 }
+        )
         .onAppear {
             refreshClipboardImageState()
         }
