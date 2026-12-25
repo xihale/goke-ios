@@ -4334,7 +4334,16 @@ private struct ReschedulePickConfirmSheet: View {
 
     @State private var sourceWeek: Int = 1
     @State private var newRoom: String = ""
+    @State private var initialSourceWeek: Int = 1
+    @State private var initialRoom: String = ""
     @State private var didInit: Bool = false
+    @State private var isSaving: Bool = false
+
+    private var isDirty: Bool {
+        guard didInit else { return false }
+        let trimmedRoom = newRoom.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sourceWeek != initialSourceWeek || trimmedRoom != initialRoom
+    }
 
     private var selectableSourceWeeks: [Int] {
         let sorted = draft.course.weeks.sorted()
@@ -4427,6 +4436,7 @@ private struct ReschedulePickConfirmSheet: View {
                         .padding(.vertical, 2)
                     }
                     .tint(.primary)
+                    .disabled(isSaving)
                 }
 
                 Section {
@@ -4459,40 +4469,33 @@ private struct ReschedulePickConfirmSheet: View {
                             .textCase(nil)
                     }
                 }
-
-                Section {
-                    Button {
-                        commitReschedule()
-                    } label: {
-                        Text(sameSlotAsOriginal ? "恢复原安排" : "确认调课")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
             }
             .listStyle(.insetGrouped)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("调课 · \(draft.course.name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
+            .gokeKeyboardDoneToolbar()
+            .gokeEditorToolbar(
+                title: "调课 · \(draft.course.name)",
+                canSave: true,
+                isDirty: isDirty,
+                saveLabel: sameSlotAsOriginal ? "恢复原安排" : "确认调课",
+                isSaving: isSaving,
+                onCancel: { dismiss() },
+                onSave: { commitReschedule() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
+                let resolvedRoom = draft.initialRoom.isEmpty ? draft.course.room : draft.initialRoom
                 sourceWeek = draft.sourceWeek
-                newRoom = draft.initialRoom.isEmpty ? draft.course.room : draft.initialRoom
+                newRoom = resolvedRoom
+                initialSourceWeek = draft.sourceWeek
+                initialRoom = resolvedRoom.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
     }
 
     private func commitReschedule() {
+        guard !isSaving else { return }
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let existing = container.liveSnapshot.exceptions.first {
             $0.courseId == draft.course.id && $0.week == sourceWeek
@@ -4509,7 +4512,9 @@ private struct ReschedulePickConfirmSheet: View {
                     createdAt: nowMillis,
                     changes: [.remove(before: .courseException(existing))]
                 )
+                isSaving = true
                 Task {
+                    defer { isSaving = false }
                     let ok = await actions.commit(cs, label: "已恢复原安排")
                     if ok {
                         onConfirmed(sourceWeek)
@@ -4550,7 +4555,9 @@ private struct ReschedulePickConfirmSheet: View {
             createdAt: nowMillis,
             changes: [change]
         )
+        isSaving = true
         Task {
+            defer { isSaving = false }
             let ok = await actions.commit(cs, label: "已调至\(summary)")
             if ok {
                 onConfirmed(draft.targetWeek)
