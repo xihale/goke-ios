@@ -1,0 +1,552 @@
+import Foundation
+import GokeCoreModel
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
+public struct WebDavConfig: Sendable, Hashable {
+    public static let defaultRemotePath = "/goke-sync"
+    public static let defaultBackupKeep = 5
+
+    public var serverUrl: String
+    public var username: String
+    public var password: String
+    public var remotePath: String
+    public var passphrase: String?
+    public var allowInsecureHttp: Bool
+    public var remoteBackupKeep: Int
+
+    public init(
+        serverUrl: String,
+        username: String,
+        password: String,
+        remotePath: String = Self.defaultRemotePath,
+        passphrase: String? = nil,
+        allowInsecureHttp: Bool = false,
+        remoteBackupKeep: Int = Self.defaultBackupKeep
+    ) {
+        self.serverUrl = serverUrl
+        self.username = username
+        self.password = password
+        self.remotePath = remotePath
+        self.passphrase = passphrase
+        self.allowInsecureHttp = allowInsecureHttp
+        self.remoteBackupKeep = remoteBackupKeep
+    }
+}
+
+public enum WebDavError: Error, Sendable, Equatable, LocalizedError {
+    case invalidUrl
+    case insecureHttpNotAllowed
+    case authFailed
+    case forbidden
+    case notFound
+    case conflictPreconditionFailed
+    case rateLimited
+    case serverError(Int)
+    case networkError(String)
+    case cryptoError(SyncCryptoError)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidUrl:
+            "WebDAV 服务器地址格式无效，请检查链接"
+        case .insecureHttpNotAllowed:
+            "默认仅允许 HTTPS 连接；若为局域网服务请先开启「允许局域网明文 HTTP」"
+        case .authFailed:
+            "WebDAV 账号或密码验证失败（401），请检查应用专用密码"
+        case .forbidden:
+            "WebDAV 目录无读写权限（403），请检查目录路径与权限"
+        case .notFound:
+            "远端目录或文件不存在（404），请检查服务器地址与路径"
+        case .conflictPreconditionFailed:
+            "多设备并发写入冲突（412），请点击重试重新合并"
+        case .rateLimited:
+            "WebDAV 服务器请求过于频繁（429），请稍后重试"
+        case .serverError(let code):
+            "WebDAV 服务器返回错误（HTTP \(code)），请稍后重试"
+        case .networkError:
+            "网络连接失败，请检查网络或服务器地址后重试"
+        case .cryptoError(let err):
+            err.localizedDescription
+        }
+    }
+}
+
+public struct WebDavHttpRequest: Sendable, Equatable {
+    public var method: String
+    public var url: String
+    public var headers: [String: String]
+    public var body: Data?
+
+    public init(
+        method: String,
+        url: String,
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) {
+        self.method = method
+        self.url = url
+        self.headers = headers
+        self.body = body
+    }
+}
+
+public struct WebDavHttpResponse: Sendable, Equatable {
+    public var statusCode: Int
+    public var headers: [String: String]
+    public var body: Data
+
+    public init(
+        statusCode: Int,
+        headers: [String: String] = [:],
+        body: Data = Data()
+    ) {
+        self.statusCode = statusCode
+        self.headers = headers
+        self.body = body
+    }
+
+    public func header(_ name: String) -> String? {
+        headers.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame })?.value
+    }
+}
+
+public protocol WebDavTransport: Sendable {
+    func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse
+}
+
+public struct RemoteBackupInfo: Sendable, Hashable, Identifiable {
+    public var id: String { fileName }
+    public let fileName: String
+    public let url: String
+
+    public init(fileName: String, url: String) {
+        self.fileName = fileName
+        self.url = url
+    }
+}
+
+public struct WebDavSyncOutcome: Sendable, Equatable {
+    public let mergeResult: MergeResult
+    public let etag: String?
+    public let syncedAt: Int64
+    public let remoteBackupCreated: Bool
+
+    public init(
+        mergeResult: MergeResult,
+        etag: String?,
+        syncedAt: Int64,
+        remoteBackupCreated: Bool
+    ) {
+        self.mergeResult = mergeResult
+        self.etag = etag
+        self.syncedAt = syncedAt
+        self.remoteBackupCreated = remoteBackupCreated
+    }
+}
+
+/// Standard `URLSession` WebDAV transport.
+public final class URLSessionWebDavTransport: WebDavTransport {
+    private let session: URLSession
+
+    public init(timeoutSeconds: TimeInterval = 30) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds * 2
+        self.session = URLSession(configuration: config)
+    }
+
+    public func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
+        guard let url = URL(string: request.url) else {
+            throw WebDavError.invalidUrl
+        }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = request.method
+        urlRequest.httpBody = request.body
+        for (key, value) in request.headers {
+            urlRequest.setValue(value, forHTTPHeaderField: key)
+        }
+        do {
+            let (data, response) = try await session.data(for: urlRequest)
+            guard let http = response as? HTTPURLResponse else {
+                throw WebDavError.networkError("Non-HTTP response")
+            }
+            var headers: [String: String] = [:]
+            for (k, v) in http.allHeaderFields {
+                if let key = k as? String, let val = v as? String {
+                    headers[key] = val
+                }
+            }
+            return WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: data)
+        } catch let err as WebDavError {
+            throw err
+        } catch {
+            throw WebDavError.networkError(error.localizedDescription)
+        }
+    }
+}
+
+/// Stateless WebDAV snapshot sync client matching Android `WebDavClient.kt`.
+public final class WebDavClient: Sendable {
+    public static let syncFileName = "goke-sync.json"
+    public static let backupsDirName = "backups"
+    public static let maxConflictRetries = 3
+    private static let probeFileName = ".goke-probe"
+
+    private let transport: any WebDavTransport
+    private let clock: @Sendable () -> Int64
+
+    public init(
+        transport: any WebDavTransport = URLSessionWebDavTransport(),
+        clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    ) {
+        self.transport = transport
+        self.clock = clock
+    }
+
+    public func resolveFolderUrl(_ config: WebDavConfig) throws -> String {
+        let rawBase = config.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard let comps = URLComponents(string: rawBase),
+            let scheme = comps.scheme?.lowercased(),
+            scheme == "https" || scheme == "http",
+            let host = comps.host,
+            !host.isEmpty
+        else {
+            throw WebDavError.invalidUrl
+        }
+        if scheme == "http" && !config.allowInsecureHttp {
+            throw WebDavError.insecureHttpNotAllowed
+        }
+        let cleanPath = config.remotePath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if cleanPath.isEmpty {
+            return "\(rawBase)/"
+        }
+        return "\(rawBase)/\(cleanPath)/"
+    }
+
+    public func testConnection(_ config: WebDavConfig) async throws {
+        let folderUrl = try resolveFolderUrl(config)
+        try await ensureCollection(config, collectionUrl: folderUrl)
+        let probeUrl = "\(folderUrl)\(Self.probeFileName)"
+        var headers = authHeaders(config)
+        headers["Content-Type"] = "text/plain; charset=utf-8"
+        let putResp = try await transport.execute(
+            WebDavHttpRequest(
+                method: "PUT",
+                url: probeUrl,
+                headers: headers,
+                body: Data("goke-probe".utf8)
+            )
+        )
+        try checkWriteStatus(putResp)
+        _ = try? await transport.execute(
+            WebDavHttpRequest(
+                method: "DELETE",
+                url: probeUrl,
+                headers: authHeaders(config)
+            )
+        )
+    }
+
+    public func sync(
+        config: WebDavConfig,
+        localProvider: @Sendable () async throws -> (AppSnapshot, [Record]),
+        onApplyRemote: @Sendable (MergeResult) async throws -> Void,
+        shouldWriteRemoteBackup: Bool = false,
+        maxConflictRetries: Int = WebDavClient.maxConflictRetries
+    ) async throws -> WebDavSyncOutcome {
+        let folderUrl = try resolveFolderUrl(config)
+        try await ensureCollection(config, collectionUrl: folderUrl)
+        let syncFileUrl = "\(folderUrl)\(Self.syncFileName)"
+
+        var attempt = 0
+        while true {
+            attempt += 1
+            let getResp = try await transport.execute(
+                WebDavHttpRequest(
+                    method: "GET",
+                    url: syncFileUrl,
+                    headers: authHeaders(config)
+                )
+            )
+
+            let remoteBundle: ExportBundle?
+            let remoteEtag: String?
+            switch getResp.statusCode {
+            case 200:
+                do {
+                    remoteBundle = try SyncCrypto.decodeBundle(getResp.body, passphrase: config.passphrase)
+                } catch let cryptoErr as SyncCryptoError {
+                    throw WebDavError.cryptoError(cryptoErr)
+                }
+                remoteEtag = getResp.header("ETag")
+            case 404:
+                remoteBundle = nil
+                remoteEtag = nil
+            default:
+                throw mapErrorStatus(getResp.statusCode)
+            }
+
+            let (localSnapshot, localPurged) = try await localProvider()
+            let mergeResult = SnapshotMerger.merge(
+                local: localSnapshot,
+                remote: remoteBundle?.snapshot,
+                localPurged: localPurged
+            )
+            let now = clock()
+
+            if !mergeResult.remoteNeedsUpdate {
+                if !mergeResult.toApplyLocally.isEmpty || mergeResult.discardPristineLocal {
+                    try await onApplyRemote(mergeResult)
+                }
+                return WebDavSyncOutcome(
+                    mergeResult: mergeResult,
+                    etag: remoteEtag,
+                    syncedAt: now,
+                    remoteBackupCreated: false
+                )
+            }
+
+            let outBundle = ExportBundle(exportedAt: now, snapshot: mergeResult.mergedSnapshot)
+            let encodedPayload: Data
+            do {
+                encodedPayload = try SyncCrypto.encodeBundle(outBundle, passphrase: config.passphrase)
+            } catch let cryptoErr as SyncCryptoError {
+                throw WebDavError.cryptoError(cryptoErr)
+            }
+
+            var putHeaders = authHeaders(config)
+            putHeaders["Content-Type"] = "application/json; charset=utf-8"
+            if let remoteEtag, !remoteEtag.isEmpty {
+                putHeaders["If-Match"] = remoteEtag
+            } else if remoteBundle == nil {
+                putHeaders["If-None-Match"] = "*"
+            }
+
+            let putResp = try await transport.execute(
+                WebDavHttpRequest(
+                    method: "PUT",
+                    url: syncFileUrl,
+                    headers: putHeaders,
+                    body: encodedPayload
+                )
+            )
+
+            if putResp.statusCode == 412 || putResp.statusCode == 409 {
+                if attempt <= maxConflictRetries {
+                    continue
+                }
+                throw WebDavError.conflictPreconditionFailed
+            }
+            try checkWriteStatus(putResp)
+
+            if !mergeResult.toApplyLocally.isEmpty || mergeResult.discardPristineLocal {
+                try await onApplyRemote(mergeResult)
+            }
+
+            var backupCreated = false
+            if shouldWriteRemoteBackup && config.remoteBackupKeep > 0 {
+                do {
+                    try await writeRollingBackup(
+                        config: config,
+                        folderUrl: folderUrl,
+                        encodedPayload: encodedPayload,
+                        nowMillis: now
+                    )
+                    backupCreated = true
+                } catch {
+                    backupCreated = false
+                }
+            }
+
+            return WebDavSyncOutcome(
+                mergeResult: mergeResult,
+                etag: putResp.header("ETag") ?? remoteEtag,
+                syncedAt: now,
+                remoteBackupCreated: backupCreated
+            )
+        }
+    }
+
+    public func listRemoteBackups(_ config: WebDavConfig) async throws -> [RemoteBackupInfo] {
+        let folderUrl = try resolveFolderUrl(config)
+        let backupsUrl = "\(folderUrl)\(Self.backupsDirName)/"
+        var headers = authHeaders(config)
+        headers["Depth"] = "1"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(method: "PROPFIND", url: backupsUrl, headers: headers)
+        )
+        if resp.statusCode == 404 {
+            return []
+        }
+        guard (200...299).contains(resp.statusCode) else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+        let xml = String(data: resp.body, encoding: .utf8) ?? ""
+        let names = Self.extractBackupNames(from: xml)
+        return names.map { RemoteBackupInfo(fileName: $0, url: "\(backupsUrl)\($0)") }
+    }
+
+    public func fetchRemoteBackup(_ config: WebDavConfig, fileName: String) async throws -> ExportBundle {
+        guard Self.isValidBackupFileName(fileName) else {
+            throw WebDavError.invalidUrl
+        }
+        let folderUrl = try resolveFolderUrl(config)
+        let url = "\(folderUrl)\(Self.backupsDirName)/\(fileName)"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(method: "GET", url: url, headers: authHeaders(config))
+        )
+        guard resp.statusCode == 200 else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+        do {
+            return try SyncCrypto.decodeBundle(resp.body, passphrase: config.passphrase)
+        } catch let cryptoErr as SyncCryptoError {
+            throw WebDavError.cryptoError(cryptoErr)
+        }
+    }
+
+    public func pushSnapshotDirect(_ config: WebDavConfig, snapshot: AppSnapshot) async throws -> String? {
+        let folderUrl = try resolveFolderUrl(config)
+        try await ensureCollection(config, collectionUrl: folderUrl)
+        let syncFileUrl = "\(folderUrl)\(Self.syncFileName)"
+        let now = clock()
+        let payload: Data
+        do {
+            payload = try SyncCrypto.encodeBundle(
+                ExportBundle(exportedAt: now, snapshot: snapshot),
+                passphrase: config.passphrase
+            )
+        } catch let cryptoErr as SyncCryptoError {
+            throw WebDavError.cryptoError(cryptoErr)
+        }
+        var headers = authHeaders(config)
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(method: "PUT", url: syncFileUrl, headers: headers, body: payload)
+        )
+        try checkWriteStatus(resp)
+        return resp.header("ETag")
+    }
+
+    private func writeRollingBackup(
+        config: WebDavConfig,
+        folderUrl: String,
+        encodedPayload: Data,
+        nowMillis: Int64
+    ) async throws {
+        let backupsUrl = "\(folderUrl)\(Self.backupsDirName)/"
+        try await ensureCollection(config, collectionUrl: backupsUrl)
+        let stamp = Self.formatBackupStamp(millis: nowMillis)
+        let fileName = "backup-\(stamp).json"
+        var headers = authHeaders(config)
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        let putResp = try await transport.execute(
+            WebDavHttpRequest(
+                method: "PUT",
+                url: "\(backupsUrl)\(fileName)",
+                headers: headers,
+                body: encodedPayload
+            )
+        )
+        try checkWriteStatus(putResp)
+
+        if let existing = try? await listRemoteBackups(config), existing.count > config.remoteBackupKeep {
+            for stale in existing.dropFirst(config.remoteBackupKeep) {
+                _ = try? await transport.execute(
+                    WebDavHttpRequest(method: "DELETE", url: stale.url, headers: authHeaders(config))
+                )
+            }
+        }
+    }
+
+    private func ensureCollection(_ config: WebDavConfig, collectionUrl: String) async throws {
+        var propHeaders = authHeaders(config)
+        propHeaders["Depth"] = "0"
+        let propResp = try await transport.execute(
+            WebDavHttpRequest(method: "PROPFIND", url: collectionUrl, headers: propHeaders)
+        )
+        switch propResp.statusCode {
+        case 200...299:
+            return
+        case 404:
+            let mkcolResp = try await transport.execute(
+                WebDavHttpRequest(method: "MKCOL", url: collectionUrl, headers: authHeaders(config))
+            )
+            if !(200...299).contains(mkcolResp.statusCode) && mkcolResp.statusCode != 405 {
+                throw mapErrorStatus(mkcolResp.statusCode)
+            }
+        default:
+            throw mapErrorStatus(propResp.statusCode)
+        }
+    }
+
+    private func authHeaders(_ config: WebDavConfig) -> [String: String] {
+        if config.username.isEmpty && config.password.isEmpty {
+            return [:]
+        }
+        let token = Data("\(config.username):\(config.password)".utf8).base64EncodedString()
+        return ["Authorization": "Basic \(token)"]
+    }
+
+    private func checkWriteStatus(_ resp: WebDavHttpResponse) throws {
+        guard (200...299).contains(resp.statusCode) else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+    }
+
+    private func mapErrorStatus(_ code: Int) -> WebDavError {
+        switch code {
+        case 401: .authFailed
+        case 403: .forbidden
+        case 404: .notFound
+        case 409, 412: .conflictPreconditionFailed
+        case 429: .rateLimited
+        case 500...599: .serverError(code)
+        default: .networkError("HTTP \(code)")
+        }
+    }
+
+    private static func formatBackupStamp(millis: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(
+            format: "%04d%02d%02d-%02d%02d%02d",
+            c.year ?? 1970,
+            c.month ?? 1,
+            c.day ?? 1,
+            c.hour ?? 0,
+            c.minute ?? 0,
+            c.second ?? 0
+        )
+    }
+
+    private static func extractBackupNames(from xml: String) -> [String] {
+        let pattern = #"backup-[0-9]{8}-[0-9]{6}\.json"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(xml.startIndex..., in: xml)
+        var seen = Set<String>()
+        var names: [String] = []
+        for match in regex.matches(in: xml, range: range) {
+            if let r = Range(match.range, in: xml) {
+                let name = String(xml[r])
+                if seen.insert(name).inserted {
+                    names.append(name)
+                }
+            }
+        }
+        return names.sorted(by: >)
+    }
+
+    private static func isValidBackupFileName(_ name: String) -> Bool {
+        let pattern = #"^backup-[0-9]{8}-[0-9]{6}\.json$"#
+        return name.range(of: pattern, options: .regularExpression) != nil
+    }
+}

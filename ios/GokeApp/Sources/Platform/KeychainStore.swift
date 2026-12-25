@@ -9,6 +9,8 @@ public enum KeychainKey: Sendable, Hashable {
     case jxfwAccount
     case jxfwPassword
     case tzcsPassword
+    case webDavPassword
+    case webDavPassphrase
     case custom(String)
 
     public var account: String {
@@ -16,6 +18,8 @@ public enum KeychainKey: Sendable, Hashable {
         case .jxfwAccount: "campus.jxfw.account"
         case .jxfwPassword: "campus.jxfw.password"
         case .tzcsPassword: "campus.tzcs.password"
+        case .webDavPassword: "sync.webdav.password"
+        case .webDavPassphrase: "sync.webdav.passphrase"
         case .custom(let raw): raw
         }
     }

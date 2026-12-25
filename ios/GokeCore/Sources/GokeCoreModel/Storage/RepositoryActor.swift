@@ -262,13 +262,14 @@ public actor RepositoryActor {
         return true
     }
 
-    /// Applies remote records (strictly newer or missing locally) without writing to oplog.
+    /// Applies remote records (strictly newer, missing locally, or equal-timestamp deletion) without writing to oplog.
     @discardableResult
     public func applyRemote(_ records: [Record]) async throws -> Int {
         let localById = Dictionary(snapshot.allRecords().map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let toWrite = records.filter { remote in
             guard let local = localById[remote.id] else { return true }
-            return remote.updatedAt > local.updatedAt
+            if remote.updatedAt > local.updatedAt { return true }
+            return remote.updatedAt == local.updatedAt && remote.deletedAt != nil && local.deletedAt == nil
         }
         guard !toWrite.isEmpty else { return 0 }
         try await store.write(upserts: toWrite)
