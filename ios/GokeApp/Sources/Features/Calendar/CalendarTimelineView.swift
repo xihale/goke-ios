@@ -1138,20 +1138,16 @@ struct CalendarTimelineView: View {
         return NavigationStack {
             List {
                 Section("调整时长") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(durationPresets, id: \.self) { preset in
-                                let selected = preset == currentDur
-                                Button("\(preset)分钟") {
-                                    activeBlockTask = nil
-                                    commitResize(task: task, durationMinutes: preset)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(selected ? Color.accentColor : Color.secondary)
-                            }
-                        }
-                        .padding(.vertical, 4)
+                    GokeInlineFilterStrip(
+                        items: durationPresets.map {
+                            GokeInlineFilterItem(id: $0, title: "\($0)分钟")
+                        },
+                        selectedID: currentDur
+                    ) { preset in
+                        activeBlockTask = nil
+                        commitResize(task: task, durationMinutes: preset)
                     }
+                    .monospacedDigit()
                 }
 
                 Section {

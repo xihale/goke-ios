@@ -73,11 +73,7 @@ struct CampusLoginSheet: View {
                 }
 
                 if let errorText {
-                    Section {
-                        Text(errorText)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    }
+                    GokeErrorBannerSection(message: errorText)
                 }
 
                 Section {

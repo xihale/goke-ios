@@ -496,34 +496,18 @@ public struct JxfwNoticesView: View {
         ScrollView {
             VStack(spacing: 0) {
                 if let bannerError = store.lastError {
-                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
-                        Label {
-                            Text(bannerError.message)
-                                .font(.subheadline)
-                                .foregroundStyle(theme.error)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(theme.error)
-                        }
-
-                        HStack(spacing: GokeSpacing.sm) {
-                            Button("重试") {
-                                Task { await store.refresh(force: true) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(store.isBusy)
-
-                            if bannerError.suggestsRelogin {
-                                Button("重新登录") {
-                                    router.push(.jxfw(returnToCaller: true))
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    GokeErrorBannerCard(
+                        message: bannerError.message,
+                        onRetry: {
+                            Task { await store.refresh(force: true) }
+                        },
+                        retryDisabled: store.isBusy,
+                        secondaryTitle: bannerError.suggestsRelogin ? "重新登录" : nil,
+                        onSecondaryAction: bannerError.suggestsRelogin
+                            ? { router.push(.jxfw(returnToCaller: true)) } : nil,
+                        diagnosticSource: "Jxfw.notices",
+                        diagnosticDetail: bannerError.diagnosticDetail
+                    )
                     .padding(.horizontal, GokeSpacing.lg)
                     .padding(.vertical, GokeSpacing.sm)
                 }
