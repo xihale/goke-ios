@@ -4814,11 +4814,81 @@ private struct TimetableQuickSettingsSheet: View {
     let onOpenPeriods: (String) -> Void
     let onOpenEditTimetable: (String?) -> Void
 
+    private var liveSemester: Semester? {
+        guard let id = currentSemester?.id else { return nil }
+        return container.liveSnapshot.semesters.first { $0.id == id } ?? currentSemester
+    }
+
+    private var hasWeekendOverride: Bool {
+        liveSemester?.showWeekendOverride != nil
+    }
+
+    private var effectiveShowWeekend: Bool {
+        liveSemester?.showWeekendOverride ?? showWeekend
+    }
+
+    private var weekendToggleBinding: Binding<Bool> {
+        Binding(
+            get: { effectiveShowWeekend },
+            set: { newValue in
+                if hasWeekendOverride {
+                    updateWeekendOverride(newValue)
+                } else {
+                    showWeekend = newValue
+                }
+            }
+        )
+    }
+
+    private func updateWeekendOverride(_ newValue: Bool?) {
+        guard let sem = liveSemester, sem.showWeekendOverride != newValue else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        var updated = sem
+        updated.showWeekendOverride = newValue
+        updated.updatedAt = nowMillis
+        let label = newValue == nil ? "已恢复「\(sem.name)」周末显示跟随全局" : "已更新「\(sem.name)」周末显示"
+        let cs = ChangeSet(
+            description: label,
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(sem), after: .semester(updated))]
+        )
+        Task {
+            _ = await actions.commit(cs, label: label)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("显示选项") {
-                    Toggle("显示周末", isOn: $showWeekend)
+                    Toggle(isOn: weekendToggleBinding) {
+                        if hasWeekendOverride {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("显示周末")
+                                Text("当前课表单独设置")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text("显示周末")
+                        }
+                    }
+
+                    if hasWeekendOverride {
+                        Button {
+                            updateWeekendOverride(nil)
+                        } label: {
+                            HStack {
+                                Text("恢复跟随全局")
+                                Spacer()
+                                Text(showWeekend ? "全局：显示" : "全局：隐藏")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.subheadline)
+                    }
 
                     Toggle(
                         "显示教师",
