@@ -1437,6 +1437,7 @@ struct EditTimetableView: View {
 
     @State private var searchText: String = ""
     @State private var activeSheet: EditTimetableActiveSheet?
+    @State private var semesterToPromote: Semester?
     @State private var semesterToDelete: Semester?
     @State private var courseToDelete: Course?
     @State private var courseGroupToDelete: CourseGroup?
@@ -1532,7 +1533,7 @@ struct EditTimetableView: View {
                     }
                 }
 
-                if trimmedQuery.isEmpty {
+                if trimmedQuery.isEmpty && !isEditingNonPrimary {
                     Section {
                         jxfwSyncCard
                     }
@@ -1585,13 +1586,13 @@ struct EditTimetableView: View {
                             }
 
                             Button {
-                                router.push(.importFile())
+                                router.push(.importFile(targetSemesterId: target.id))
                             } label: {
                                 Label("导入文件", systemImage: "doc.badge.plus")
                             }
 
                             Button {
-                                router.push(.shareImport())
+                                router.push(.shareImport(targetSemesterId: target.id))
                             } label: {
                                 Label("通过分享链接/口令导入", systemImage: "link.badge.plus")
                             }
@@ -1674,6 +1675,26 @@ struct EditTimetableView: View {
                 )
                 .gokeSheet(detents: Set([.medium]))
             }
+        }
+        .confirmationDialog(
+            "将「\(semesterToPromote?.name ?? "")」设为主课表？",
+            isPresented: Binding(
+                get: { semesterToPromote != nil },
+                set: { if !$0 { semesterToPromote = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("设为主课表") {
+                if let target = semesterToPromote {
+                    setCurrentSemester(target)
+                }
+                semesterToPromote = nil
+            }
+            Button("取消", role: .cancel) {
+                semesterToPromote = nil
+            }
+        } message: {
+            Text("今日视图、小组件与教务同步将跟随新的主课表。")
         }
         .confirmationDialog(
             "删除学期「\(semesterToDelete?.name ?? "")」？",
@@ -1828,7 +1849,7 @@ struct EditTimetableView: View {
 
             if !sem.isCurrent && !sem.isReference {
                 Button("设为主课表") {
-                    setCurrentSemester(sem)
+                    semesterToPromote = sem
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
@@ -1838,7 +1859,7 @@ struct EditTimetableView: View {
             Menu {
                 if !sem.isCurrent && !sem.isReference {
                     Button("设为主课表", systemImage: "checkmark.circle") {
-                        setCurrentSemester(sem)
+                        semesterToPromote = sem
                     }
                 }
                 if sem.isReference {
@@ -1870,7 +1891,7 @@ struct EditTimetableView: View {
         .contextMenu {
             if !sem.isCurrent && !sem.isReference {
                 Button("设为主课表", systemImage: "checkmark.circle") {
-                    setCurrentSemester(sem)
+                    semesterToPromote = sem
                 }
             }
             if sem.isReference {
