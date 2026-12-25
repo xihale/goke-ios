@@ -128,7 +128,7 @@ public final class WebDavSyncManager {
     public private(set) var isLoadingBackups: Bool = false
     public private(set) var isRestoringBackup: Bool = false
     public private(set) var remoteBackups: [RemoteBackupInfo] = []
-    public private(set) var lastError: MappedGokeError?
+    private(set) var lastError: MappedGokeError?
     public private(set) var hasStoredPassword: Bool = false
     public private(set) var hasStoredPassphrase: Bool = false
 
