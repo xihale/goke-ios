@@ -429,7 +429,7 @@ jobs:
               --date "$RELEASE_DATE" \
               --notes-file "$RUNNER_TEMP/ios-release-notes.txt" \
               --output altstore.json
-            python3 -m json.tool altstore.json >/dev/null
+            python3 scripts/validate_altstore.py altstore.json
             gh release upload "$TAG_NAME" altstore.json --clobber
             git add altstore.json
             if ! git diff --cached --quiet -- altstore.json; then

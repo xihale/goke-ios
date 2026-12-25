@@ -27,8 +27,10 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,9 +42,11 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from sync_ios_version import parse_version_string  # noqa: E402
+from validate_altstore import validate_manifest  # noqa: E402
 
 DEFAULT_REPO = "xihale/goke-ios"
 DEFAULT_OUTPUT = REPO_ROOT / "altstore.json"
+DEFAULT_MAX_RELEASE_PAGES = 50
 INFO_PLIST_PATH = REPO_ROOT / "ios" / "GokeApp" / "Resources" / "Info.plist"
 ENTITLEMENTS_PATH = REPO_ROOT / "ios" / "GokeApp" / "Resources" / "GokeApp.entitlements"
 
@@ -130,8 +134,43 @@ def pick_ipa_asset(assets: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def fetch_github_ios_releases(repo: str) -> list[dict[str, Any]]:
-    url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+LINK_ENTRY_RE = re.compile(r'<([^>]+)>((?:[^,<]|"[^"]*")*)')
+LINK_REL_RE = re.compile(r';\s*rel\s*=\s*(?:"([^"]+)"|([^\s;]+))', re.IGNORECASE)
+
+
+def parse_next_link(link_header: str | None) -> str | None:
+    if not link_header:
+        return None
+    for match in LINK_ENTRY_RE.finditer(link_header):
+        url = match.group(1).strip()
+        params = match.group(2)
+        for rel_match in LINK_REL_RE.finditer(params):
+            rel_value = rel_match.group(1) or rel_match.group(2) or ""
+            if "next" in rel_value.lower().split():
+                return url or None
+    return None
+
+
+def _get_link_header(headers: Any) -> str | None:
+    if headers is None:
+        return None
+    get_all = getattr(headers, "get_all", None)
+    if callable(get_all):
+        values = get_all("Link")
+        if values:
+            return ", ".join(str(v) for v in values if v)
+    value = headers.get("Link")
+    return str(value) if value else None
+
+
+def fetch_github_ios_releases(
+    repo: str,
+    *,
+    max_pages: int = DEFAULT_MAX_RELEASE_PAGES,
+) -> list[dict[str, Any]]:
+    if max_pages <= 0:
+        raise ValueError(f"max_pages must be positive, got {max_pages}")
+
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "goke-altstore-source-generator",
@@ -140,18 +179,44 @@ def fetch_github_ios_releases(repo: str) -> list[dict[str, Any]]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            releases = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"GitHub API 请求失败 ({exc.code}): {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"GitHub API 网络请求失败: {exc}") from exc
+    releases: list[Any] = []
+    visited_urls: set[str] = set()
+    next_url: str | None = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+    page_count = 0
 
-    if not isinstance(releases, list):
-        raise RuntimeError("GitHub API 返回格式异常（预期 list）")
+    while next_url is not None:
+        if next_url in visited_urls:
+            raise RuntimeError(f"GitHub API 分页 Link 头检测到循环链接: {next_url}")
+        if page_count >= max_pages:
+            raise RuntimeError(f"GitHub API 分页超过最大页数限制 ({max_pages})")
+
+        visited_urls.add(next_url)
+        page_count += 1
+        current_url = next_url
+
+        req = urllib.request.Request(current_url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                page_releases = json.loads(resp.read().decode("utf-8"))
+                link_header = _get_link_header(resp.headers)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"GitHub API 请求失败 ({exc.code}): {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"GitHub API 网络请求失败: {exc}") from exc
+
+        if not isinstance(page_releases, list):
+            raise RuntimeError("GitHub API 返回格式异常（预期 list）")
+
+        releases.extend(page_releases)
+        raw_next = parse_next_link(link_header)
+        if raw_next is None:
+            next_url = None
+        else:
+            resolved = urllib.parse.urljoin(current_url, raw_next)
+            if not resolved.startswith(("https://", "http://")):
+                raise RuntimeError(f"GitHub API 分页 Link 头包含无效 URL: {raw_next!r}")
+            next_url = resolved
 
     versions: list[dict[str, Any]] = []
     for rel in releases:
@@ -356,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     manifest = build_source_manifest(versions)
+    try:
+        validate_manifest(manifest)
+    except ValueError as exc:
+        print(f"Error: generated AltStore manifest failed validation: {exc}", file=sys.stderr)
+        return 1
+
     rendered = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
