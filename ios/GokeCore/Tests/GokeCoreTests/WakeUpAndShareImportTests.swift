@@ -475,7 +475,7 @@ struct WakeUpAndShareImportTests {
             newSemesterId: "sem-ref-json",
             referenceName: imported.name
         )
-        #expect(refPlan.addCount == 3) // 1 reference semester + 1 course + 1 exception
+        #expect(refPlan.addCount == 3)  // 1 reference semester + 1 course + 1 exception
         #expect(refPlan.modifyCount == 0)
 
         let autoPrimaryPlan = ImportDestinationPlanner.planShareImport(
