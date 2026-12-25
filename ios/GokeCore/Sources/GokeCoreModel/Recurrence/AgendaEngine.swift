@@ -668,6 +668,14 @@ public typealias CourseOccurrenceKey = TaskLogic.CourseOccurrenceKey
 public enum AgendaItem: Sendable, Hashable, Identifiable {
     case course(CourseOccurrence)
     case event(event: Event, start: LocalDateTime, end: LocalDateTime, allDay: Bool)
+    case subscribedEvent(
+        event: Event,
+        start: LocalDateTime,
+        end: LocalDateTime,
+        allDay: Bool,
+        subscriptionId: String,
+        subscriptionTitle: String
+    )
     case task(task: GokeTask, due: LocalDateTime, hasTime: Bool)
     case block(task: GokeTask, start: LocalDateTime, end: LocalDateTime)
 
@@ -675,6 +683,8 @@ public enum AgendaItem: Sendable, Hashable, Identifiable {
         switch self {
         case .course(let occ): return "course:\(occ.id)"
         case .event(let ev, let start, _, _): return "event:\(ev.id)#\(start.description)"
+        case .subscribedEvent(let ev, let start, _, _, let subId, _):
+            return "sub:\(subId):\(ev.id)#\(start.description)"
         case .task(let t, _, _): return "task:\(t.id)"
         case .block(let t, let start, _): return "block:\(t.id)#\(start.description)"
         }
@@ -684,6 +694,7 @@ public enum AgendaItem: Sendable, Hashable, Identifiable {
         switch self {
         case .course(let occ): return occ.start
         case .event(_, let start, _, let allDay): return allDay ? start.date.atStartOfDay() : start
+        case .subscribedEvent(_, let start, _, let allDay, _, _): return allDay ? start.date.atStartOfDay() : start
         case .task(_, let due, let hasTime): return hasTime ? due : due.date.atTime(.endOfDay)
         case .block(_, let start, _): return start
         }
@@ -693,6 +704,7 @@ public enum AgendaItem: Sendable, Hashable, Identifiable {
         switch self {
         case .course: return 1
         case .event(_, _, _, let allDay): return allDay ? 0 : 1
+        case .subscribedEvent(_, _, _, let allDay, _, _): return allDay ? 0 : 1
         case .task(_, _, let hasTime): return hasTime ? 1 : 2
         case .block: return 1
         }
@@ -722,7 +734,8 @@ public enum AgendaEngine {
         from: LocalDate,
         to: LocalDate,
         defaultBlockMinutes: Int = 30,
-        includeDoneTasks: Bool = true
+        includeDoneTasks: Bool = true,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> [LocalDate: [AgendaItem]] {
         let s = snapshot.live()
         var out: [LocalDate: [AgendaItem]] = [:]
@@ -759,6 +772,37 @@ public enum AgendaEngine {
             while d <= last && d <= to {
                 add(d, .event(event: occ.event, start: occ.start, end: occ.end, allDay: allDay))
                 d = d.addingDays(1)
+            }
+        }
+
+        if !subscribedEvents.isEmpty {
+            let metaById = Dictionary(subscribedEvents.map { ($0.event.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for occ in EventExpander.occurrences(events: subscribedEvents.map(\.event), from: from, to: to) {
+                guard let meta = metaById[occ.event.id] else { continue }
+                let allDay = occ.event.allDay
+                var d = occ.start.date
+                let last: LocalDate
+                if allDay {
+                    last = occ.end.date
+                } else if occ.end.time == .midnight && occ.end > occ.start {
+                    last = occ.end.date.addingDays(-1)
+                } else {
+                    last = occ.end.date
+                }
+                while d <= last && d <= to {
+                    add(
+                        d,
+                        .subscribedEvent(
+                            event: occ.event,
+                            start: occ.start,
+                            end: occ.end,
+                            allDay: allDay,
+                            subscriptionId: meta.subscriptionId,
+                            subscriptionTitle: meta.subscriptionTitle
+                        )
+                    )
+                    d = d.addingDays(1)
+                }
             }
         }
 
@@ -834,14 +878,16 @@ public enum AgendaEngine {
         snapshot: AppSnapshot,
         date: LocalDate,
         defaultBlockMinutes: Int = 30,
-        includeDoneTasks: Bool = true
+        includeDoneTasks: Bool = true,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> [AgendaItem] {
         range(
             snapshot: snapshot,
             from: date,
             to: date,
             defaultBlockMinutes: defaultBlockMinutes,
-            includeDoneTasks: includeDoneTasks
+            includeDoneTasks: includeDoneTasks,
+            subscribedEvents: subscribedEvents
         )[date] ?? []
     }
 
@@ -878,7 +924,7 @@ public enum AgendaEngine {
                 switch item {
                 case .course:
                     courses += 1
-                case .event:
+                case .event, .subscribedEvent:
                     events += 1
                 case .task(let t, _, _):
                     if t.done { doneTaskIds.insert(t.id) } else { openTaskIds.insert(t.id) }
@@ -893,9 +939,10 @@ public enum AgendaEngine {
     public static func marks(
         snapshot: AppSnapshot,
         from: LocalDate,
-        to: LocalDate
+        to: LocalDate,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> [LocalDate: DayMarks] {
-        marks(from: range(snapshot: snapshot, from: from, to: to))
+        marks(from: range(snapshot: snapshot, from: from, to: to, subscribedEvents: subscribedEvents))
     }
 }
 

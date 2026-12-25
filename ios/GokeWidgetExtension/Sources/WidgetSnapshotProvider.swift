@@ -167,6 +167,12 @@ private final class WidgetTimelineBuilder {
                             .event(WidgetTimedEvent(event: event, start: start, end: end))
                         )
                     }
+                case .subscribedEvent(let event, let start, let end, let allDay, _, _):
+                    if !allDay && end > localNow {
+                        remainingSchedule.append(
+                            .event(WidgetTimedEvent(event: event, start: start, end: end))
+                        )
+                    }
                 case .task:
                     break
                 }
@@ -760,7 +766,8 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                         boundaryCandidates.append(endDate)
                     }
                     appendOngoingTicks(start: startDate, end: endDate)
-                case .event(_, let start, let end, let allDay):
+                case .event(_, let start, let end, let allDay),
+                    .subscribedEvent(_, let start, let end, let allDay, _, _):
                     guard !allDay else { continue }
                     let startDate = start.toDate(in: timeZone)
                     let endDate = end.toDate(in: timeZone)

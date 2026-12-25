@@ -137,6 +137,29 @@ struct GokeAgendaRow: View {
                 }
             }
 
+        case .subscribedEvent(let event, let start, let end, let allDay, _, let subscriptionTitle):
+            let phase: TimePhase =
+                allDay
+                ? .upcoming
+                : CourseProgress.phase(start: start, end: end, now: now)
+            let timeLabel = allDay ? "全天" : start.time.description
+            let endLabel = (!allDay && end > start) ? end.time.description : nil
+            let pair = theme.courseColor(index: event.colorIndex)
+            let trimmedSource = subscriptionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sourceTag = trimmedSource.isEmpty ? "只读" : "\(trimmedSource) · 只读"
+
+            GokeAgendaRowShell(
+                time: timeLabel,
+                endTime: endLabel,
+                barColor: pair.barColor,
+                progressPair: pair,
+                title: event.title,
+                subtitle: TodayFormatters.smartFoldRoom(event.location),
+                phase: phase,
+                tag: sourceTag,
+                onTap: { onOpenEvent(event.id) }
+            )
+
         case .task(let task, let due, let hasTime):
             let listColor: Color? = task.listId
                 .flatMap { listColors[$0] }
@@ -389,6 +412,8 @@ struct GokeEventDetailSheet: View {
     let onDismiss: () -> Void
     var onEdit: (() -> Void)?
     let onOpenConvertedTask: (String) -> Void
+    var readOnly: Bool = false
+    var subscriptionTitle: String? = nil
 
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
@@ -460,6 +485,11 @@ struct GokeEventDetailSheet: View {
                         }
                     }
 
+                    if readOnly {
+                        let sourceLabel = subscriptionTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        LabeledContent("订阅来源", value: sourceLabel.isEmpty ? "URL 订阅" : sourceLabel)
+                        LabeledContent("状态", value: "只读")
+                    }
                     if let kindLabel {
                         LabeledContent("类型", value: kindLabel)
                     }
@@ -479,20 +509,28 @@ struct GokeEventDetailSheet: View {
                     }
                 }
 
-                Section {
-                    Button {
-                        showConvertConfirm = true
-                    } label: {
-                        Label("转为待办", systemImage: "checklist")
+                if readOnly {
+                    Section {
+                        Text("此日程来自外部 ICS 订阅，为只读展示，将在下次刷新时自动同步更新。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                    .disabled(isWorking)
+                } else {
+                    Section {
+                        Button {
+                            showConvertConfirm = true
+                        } label: {
+                            Label("转为待办", systemImage: "checklist")
+                        }
+                        .disabled(isWorking)
 
-                    Button(role: .destructive) {
-                        showDeleteConfirm = true
-                    } label: {
-                        Label("删除日程", systemImage: "trash")
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("删除日程", systemImage: "trash")
+                        }
+                        .disabled(isWorking)
                     }
-                    .disabled(isWorking)
                 }
             }
             .listStyle(.insetGrouped)
@@ -506,7 +544,7 @@ struct GokeEventDetailSheet: View {
                         Button("关闭", action: onDismiss)
                     }
                 }
-                if let onEdit {
+                if !readOnly, let onEdit {
                     ToolbarItem(placement: .primaryAction) {
                         Button("编辑") {
                             onEdit()
@@ -721,6 +759,19 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
                     }
                 return "下一项 · \(kindPrefix)\(timeText) \(event.title)\(locSuffix)"
 
+            case .subscribedEvent(let event, let start, let end, let allDay, _, _):
+                let loc = TodayFormatters.smartFoldRoom(event.location)
+                let locSuffix = loc.isEmpty ? "" : " · \(loc)"
+                let timeText: String =
+                    if !allDay && end > start {
+                        "\(start.time.description)–\(end.time.description)"
+                    } else if allDay {
+                        "全天"
+                    } else {
+                        start.time.description
+                    }
+                return "下一项 · \(timeText) \(event.title)\(locSuffix)"
+
             case .block(let task, let start, let end):
                 let isExam = task.extra["kind"] == EventKind.EXAM.rawValue
                 let kindPrefix = (isExam && !task.title.contains("考试")) ? "考试 · " : ""
@@ -769,7 +820,8 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         liveSnapshot live: AppSnapshot,
         defaultBlockMinutes: Int,
         now: LocalDateTime,
-        dayOffset: Int
+        dayOffset: Int,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> TodayDisplaySnapshot {
         let actualToday = now.date
         let targetDate = actualToday.addingDays(dayOffset)
@@ -797,7 +849,8 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
         let items = AgendaEngine.forDay(
             snapshot: live,
             date: targetDate,
-            defaultBlockMinutes: defaultBlockMinutes
+            defaultBlockMinutes: defaultBlockMinutes,
+            subscribedEvents: subscribedEvents
         )
 
         var overdueEffectiveDues: [String: LocalDateTime] = [:]
@@ -863,6 +916,9 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
             case .event(_, _, let end, let allDay):
                 eventCount += 1
                 if !allDay && end < now { doneCount += 1 }
+            case .subscribedEvent(_, _, let end, let allDay, _, _):
+                eventCount += 1
+                if !allDay && end < now { doneCount += 1 }
             case .task(let t, _, _):
                 dayTaskIds.insert(t.id)
                 if t.done {
@@ -888,6 +944,7 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
                     switch item {
                     case .course(let occ): return occ.end > now
                     case .event(_, _, let end, let allDay): return !allDay && end > now
+                    case .subscribedEvent(_, _, let end, let allDay, _, _): return !allDay && end > now
                     case .block(let t, _, let end): return !t.done && end > now
                     case .task: return false
                     }
@@ -927,6 +984,7 @@ private struct TodayDisplaySnapshot: Equatable, Sendable {
 
 private struct TodayRecomputeBaseKey: Equatable {
     let snapshotRevision: UInt64
+    let subscriptionRevision: UInt64
     let defaultBlockMinutes: Int
     let today: LocalDate
     let pageAnchorDate: LocalDate
@@ -964,6 +1022,7 @@ private final class TodayPageCacheBox {
         actualDayOffset: Int,
         key: TodayRecomputeBaseKey,
         liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent],
         now: LocalDateTime
     ) -> TodayDisplaySnapshot {
         if baseKey != key {
@@ -977,7 +1036,8 @@ private final class TodayPageCacheBox {
             liveSnapshot: liveSnapshot,
             defaultBlockMinutes: key.defaultBlockMinutes,
             now: now,
-            dayOffset: actualDayOffset
+            dayOffset: actualDayOffset,
+            subscribedEvents: subscribedEvents
         )
         pages[pageOffset] = built
         return built
@@ -988,6 +1048,7 @@ private final class TodayPageCacheBox {
         anchorDeltaFromToday: Int,
         key: TodayRecomputeBaseKey,
         liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent],
         now: LocalDateTime
     ) {
         if baseKey != key {
@@ -999,7 +1060,8 @@ private final class TodayPageCacheBox {
                 liveSnapshot: liveSnapshot,
                 defaultBlockMinutes: key.defaultBlockMinutes,
                 now: now,
-                dayOffset: anchorDeltaFromToday + offset
+                dayOffset: anchorDeltaFromToday + offset,
+                subscribedEvents: subscribedEvents
             )
         }
         let keep = Set(offsets)
@@ -1033,11 +1095,13 @@ struct TodayView: View {
     @State private var expandedDoneDates: Set<LocalDate> = []
     private enum TodayActiveSheet: Identifiable {
         case eventDetail(Event)
+        case subscribedEventDetail(Event, subscriptionTitle: String)
         case coursePreview(CourseOccurrence)
 
         var id: String {
             switch self {
             case .eventDetail(let event): "eventDetail:\(event.id)"
+            case .subscribedEventDetail(let event, _): "subscribedEventDetail:\(event.id)"
             case .coursePreview(let occ): "coursePreview:\(occ.id)"
             }
         }
@@ -1053,6 +1117,7 @@ struct TodayView: View {
     private var baseKey: TodayRecomputeBaseKey {
         TodayRecomputeBaseKey(
             snapshotRevision: container.snapshotRevision,
+            subscriptionRevision: container.calendarSubscriptions.revision,
             defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
             today: lastKnownToday,
             pageAnchorDate: pageAnchorDate
@@ -1080,6 +1145,7 @@ struct TodayView: View {
             actualDayOffset: actualDayOffset,
             key: baseKey,
             liveSnapshot: container.liveSnapshot,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents,
             now: now
         )
     }
@@ -1120,6 +1186,7 @@ struct TodayView: View {
                     pageDate: pageDate,
                     today: lastKnownToday,
                     liveSnapshot: container.liveSnapshot,
+                    subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents,
                     defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
                     onDayChanged: { nextDay in
                         handleDayRolloverIfNeeded(currentToday: nextDay)
@@ -1144,6 +1211,7 @@ struct TodayView: View {
             recomputeDisplayWindow()
         }
         .onAppear {
+            container.calendarSubscriptions.ensureLoaded()
             refreshClockAndCheckRollover()
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -1185,6 +1253,18 @@ struct TodayView: View {
                     onOpenConvertedTask: { taskId in
                         pendingSheetAfterDismiss = .todoEdit(taskId: taskId)
                     }
+                )
+                .gokeSheet(detents: [.medium, .large])
+
+            case .subscribedEventDetail(let event, let subscriptionTitle):
+                GokeEventDetailSheet(
+                    event: event,
+                    snapshot: container.liveSnapshot,
+                    onDismiss: { activeSheet = nil },
+                    onEdit: nil,
+                    onOpenConvertedTask: { _ in },
+                    readOnly: true,
+                    subscriptionTitle: subscriptionTitle
                 )
                 .gokeSheet(detents: [.medium, .large])
 
@@ -1614,6 +1694,10 @@ struct TodayView: View {
                     onOpenEvent: { eventId in
                         if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
                             activeSheet = .eventDetail(event)
+                        } else if let sub = container.calendarSubscriptions.enabledOverlayEvents.first(where: {
+                            $0.event.id == eventId
+                        }) {
+                            activeSheet = .subscribedEventDetail(sub.event, subscriptionTitle: sub.subscriptionTitle)
                         }
                     },
                     onEditEvent: { eventId in
@@ -1788,6 +1872,7 @@ struct TodayView: View {
             anchorDeltaFromToday: lastKnownToday.daysUntil(pageAnchorDate),
             key: key,
             liveSnapshot: container.liveSnapshot,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents,
             now: now
         )
     }
@@ -1806,6 +1891,7 @@ private struct TodayLivePageHost<Content: View>: View {
     let pageDate: LocalDate
     let today: LocalDate
     let liveSnapshot: AppSnapshot
+    let subscribedEvents: [SubscribedEvent]
     let defaultBlockMinutes: Int
     let onDayChanged: (LocalDate) -> Void
     @ViewBuilder let content: (TodayDisplaySnapshot) -> Content
@@ -1819,6 +1905,7 @@ private struct TodayLivePageHost<Content: View>: View {
         pageDate: LocalDate,
         today: LocalDate,
         liveSnapshot: AppSnapshot,
+        subscribedEvents: [SubscribedEvent],
         defaultBlockMinutes: Int,
         onDayChanged: @escaping (LocalDate) -> Void,
         @ViewBuilder content: @escaping (TodayDisplaySnapshot) -> Content
@@ -1829,6 +1916,7 @@ private struct TodayLivePageHost<Content: View>: View {
         self.pageDate = pageDate
         self.today = today
         self.liveSnapshot = liveSnapshot
+        self.subscribedEvents = subscribedEvents
         self.defaultBlockMinutes = defaultBlockMinutes
         self.onDayChanged = onDayChanged
         self.content = content
@@ -1844,7 +1932,8 @@ private struct TodayLivePageHost<Content: View>: View {
             liveSnapshot: liveSnapshot,
             defaultBlockMinutes: defaultBlockMinutes,
             now: currentNow,
-            dayOffset: currentNow.date.daysUntil(pageDate)
+            dayOffset: currentNow.date.daysUntil(pageDate),
+            subscribedEvents: subscribedEvents
         )
         content(liveData)
             .task(id: clockKey) {

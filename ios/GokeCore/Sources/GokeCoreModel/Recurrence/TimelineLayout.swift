@@ -122,6 +122,13 @@ public enum TimelineLayout {
                     let range = clampToDayMinutes(date: date, start: start, end: end)
                     rawTimed.append(RawTimedItem(item: item, startMinute: range.start, endMinute: range.end))
                 }
+            case .subscribedEvent(_, let start, let end, let isAllDay, _, _):
+                if isAllDay {
+                    allDay.append(item)
+                } else {
+                    let range = clampToDayMinutes(date: date, start: start, end: end)
+                    rawTimed.append(RawTimedItem(item: item, startMinute: range.start, endMinute: range.end))
+                }
             case .block(_, let start, let end):
                 let range = clampToDayMinutes(date: date, start: start, end: end)
                 rawTimed.append(RawTimedItem(item: item, startMinute: range.start, endMinute: range.end))
