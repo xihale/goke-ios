@@ -3165,7 +3165,7 @@ private struct TodoCustomRepeatSheet: View {
                                     Text(GokeWhenFormatter.weekdayChar(day))
                                         .font(.subheadline.weight(.semibold))
                                         .frame(maxWidth: .infinity, minHeight: 36)
-                                        .background(selected ? theme.accent : Color(.secondarySystemFill))
+                                        .background(selected ? theme.accent : theme.secondaryFill)
                                         .foregroundStyle(selected ? theme.onAccent : .primary)
                                         .clipShape(
                                             RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)

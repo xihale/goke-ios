@@ -762,6 +762,8 @@ struct TodoAttachmentEditorView: View {
 // MARK: - Thumbnail Tile
 
 private struct AttachmentThumbnailTile: View {
+    @Environment(\.gokeTheme) private var theme
+
     let attachment: Attachment
     let height: CGFloat
     let cornerRadius: CGFloat
@@ -803,7 +805,7 @@ private struct AttachmentThumbnailTile: View {
                             .scaledToFill()
                     } else {
                         ZStack {
-                            Color(.secondarySystemFill)
+                            theme.secondaryFill
                             Image(systemName: "photo")
                                 .font(.title3)
                                 .foregroundStyle(.secondary)

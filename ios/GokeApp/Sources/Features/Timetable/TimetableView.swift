@@ -1792,7 +1792,7 @@ struct TimetableView: View {
         }
         .padding(.horizontal, GokeSpacing.md)
         .padding(.vertical, 8)
-        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: GokeRadius.card, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
             activeSheet = .cancelledWeek(week: selectedWeek)
@@ -2697,8 +2697,8 @@ private struct TimetableWeekPageView: View {
         let colCount = columns.count
         return Canvas { context, size in
             if showLines {
-                let hColor = Color(.separator).opacity(0.45)
-                let vColor = Color(.separator).opacity(0.36)
+                let hColor = theme.separator.opacity(0.45)
+                let vColor = theme.separator.opacity(0.36)
                 for p in 1...periodCount {
                     let y = periodTopY(p)
                     var path = Path()
@@ -2729,7 +2729,7 @@ private struct TimetableWeekPageView: View {
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
-                context.stroke(path, with: .color(Color(.separator).opacity(0.5)), lineWidth: 0.5)
+                context.stroke(path, with: .color(theme.separator.opacity(0.5)), lineWidth: 0.5)
             }
         }
         .allowsHitTesting(false)
@@ -2768,7 +2768,7 @@ private struct TimetableWeekPageView: View {
                 .frame(width: width, height: height, alignment: .topLeading)
                 .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
                 .overlay {
-                    shape.strokeBorder(Color(.separator).opacity(0.55), lineWidth: 0.75)
+                    shape.strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.75)
                 }
                 .offset(x: x, y: y)
                 .allowsHitTesting(false)
@@ -2798,7 +2798,10 @@ private struct TimetableWeekPageView: View {
                         .foregroundStyle(theme.muted)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(
+                            theme.surfaceHigh,
+                            in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                        )
                     Text(course.name)
                         .font(.system(size: 10.5 * cardFontScale, weight: .medium))
                         .strikethrough(true, color: theme.muted.opacity(0.8))
@@ -2818,7 +2821,7 @@ private struct TimetableWeekPageView: View {
                 .background(theme.surfaceHigh.opacity(ghostAlpha), in: shape)
                 .overlay {
                     shape.strokeBorder(
-                        Color(.separator).opacity(0.75),
+                        theme.separator.opacity(0.75),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                     )
                 }

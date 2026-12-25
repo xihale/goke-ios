@@ -305,6 +305,7 @@ struct CalendarView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ActionDispatcher.self) private var actions
     @Environment(AppSettingsStore.self) private var settingsStore
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -788,7 +789,7 @@ struct CalendarView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 10)
         .background(
-            Color(.secondarySystemGroupedBackground),
+            theme.groupedSurface,
             in: RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         )
         .clipped()
@@ -1138,7 +1139,7 @@ private struct CalendarDayCellView: View, Equatable {
         let fgColor: Color = {
             if isSelected { return theme.onAccent }
             if cell.isToday { return theme.accent }
-            if !cell.isCurrentMonth { return Color(.tertiaryLabel) }
+            if !cell.isCurrentMonth { return theme.tertiaryLabel }
             return .primary
         }()
 
@@ -1161,7 +1162,7 @@ private struct CalendarDayCellView: View, Equatable {
                     Text("\(cell.date.day)")
                         .font(.body.weight((cell.isToday || isSelected) ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected && !cell.isToday ? Color(.systemBackground) : fgColor)
+                        .foregroundStyle(isSelected && !cell.isToday ? theme.systemBackground : fgColor)
                 }
                 .frame(width: 32, height: 32)
                 .animation(GokeMotion.press(reduceMotion: simplifyMotion), value: isSelected)
@@ -1182,7 +1183,7 @@ private struct CalendarDayCellView: View, Equatable {
                                 switch kind {
                                 case 1: return theme.secondary
                                 case 2: return theme.accent
-                                case 3: return Color(.tertiaryLabel)
+                                case 3: return theme.tertiaryLabel
                                 default: return Color.secondary.opacity(0.65)
                                 }
                             }()

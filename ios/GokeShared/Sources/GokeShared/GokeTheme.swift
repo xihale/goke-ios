@@ -512,6 +512,8 @@ public struct GokeTheme: Sendable, Equatable, Hashable {
     public var primaryLabel: Color { .primary }
     /// Secondary chrome text (`.secondary`).
     public var secondaryLabel: Color { .secondary }
+    /// Tertiary chrome text (`UIColor.tertiaryLabel`).
+    public var tertiaryLabel: Color { Native.tertiaryLabel }
 
     // MARK: - The Native Theme
 
@@ -586,6 +588,7 @@ private enum Native {
         static var opaqueSeparator: Color { Color(uiColor: .opaqueSeparator) }
         static var label: Color { Color(uiColor: .label) }
         static var secondaryLabel: Color { Color(uiColor: .secondaryLabel) }
+        static var tertiaryLabel: Color { Color(uiColor: .tertiaryLabel) }
         static var red: Color { Color(uiColor: .systemRed) }
         static var orange: Color { Color(uiColor: .systemOrange) }
         static var yellow: Color { Color(uiColor: .systemYellow) }
@@ -607,6 +610,7 @@ private enum Native {
         static var opaqueSeparator: Color { Color(light: 0xC6C6C8, dark: 0x38383A) }
         static var label: Color { Color(light: 0x000000, dark: 0xFFFFFF) }
         static var secondaryLabel: Color { Color(light: 0x3C3C43, dark: 0xEBEBF5).opacity(0.6) }
+        static var tertiaryLabel: Color { Color(light: 0x3C3C43, dark: 0xEBEBF5).opacity(0.3) }
         static var red: Color { Color(light: 0xFF3B30, dark: 0xFF453A) }
         static var orange: Color { Color(light: 0xFF9500, dark: 0xFF9F0A) }
         static var yellow: Color { Color(light: 0xFFCC00, dark: 0xFFD60A) }

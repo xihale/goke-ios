@@ -984,7 +984,7 @@ public struct GradesView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .background(theme.groupedBackground.ignoresSafeArea())
         .gokeDetailScreen(title: "成绩与绩点")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

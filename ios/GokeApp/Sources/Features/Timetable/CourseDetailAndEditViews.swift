@@ -3024,7 +3024,7 @@ struct TimetableExportSheet: View {
                             localExportForm(semester: sem)
                         }
                     }
-                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                    .background(theme.groupedBackground.ignoresSafeArea())
                 } else {
                     ContentUnavailableView("暂无可分享的课表", systemImage: "qrcode")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
