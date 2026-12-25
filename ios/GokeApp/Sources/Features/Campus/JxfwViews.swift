@@ -2740,8 +2740,17 @@ public struct EmptyClassroomsView: View {
 
     private var filteredRooms: [ClassroomRoom] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filterByPeriods = hasLoadedOccupancy && !selectedPeriods.isEmpty
         let matched = rooms.filter { room in
             if !q.isEmpty && !room.name.localizedCaseInsensitiveContains(q) { return false }
+            if filterByPeriods
+                && !ClassroomPickerLogic.isRoomFree(
+                    occupiedPeriods: occupiedPeriods(for: room),
+                    targetPeriods: selectedPeriods
+                )
+            {
+                return false
+            }
             return true
         }
         return ClassroomPickerLogic.sortRooms(matched)
@@ -2988,23 +2997,6 @@ public struct EmptyClassroomsView: View {
 
             periodSelectorStrip
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-
-            Button {
-                Task { await loadRoomsAndOccupancy() }
-            } label: {
-                HStack {
-                    Label(
-                        isLoadingRooms ? "查询中…" : "查询",
-                        systemImage: "magnifyingglass"
-                    )
-                    Spacer()
-                    if isLoadingRooms {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isLoadingRooms || selectedBuildingCode.isEmpty)
         }
         .listRowBackground(theme.surface)
     }
@@ -3150,32 +3142,47 @@ public struct EmptyClassroomsView: View {
             }
             .listRowBackground(theme.surface)
         } else if filteredRooms.isEmpty {
+            let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             Section {
-                if !searchQuery.isEmpty {
+                if !trimmedQuery.isEmpty {
                     ContentUnavailableView(
-                        "未找到「\(searchQuery)」",
+                        "未找到「\(trimmedQuery)」",
                         systemImage: "magnifyingglass"
                     )
+                } else if !rooms.isEmpty && hasLoadedOccupancy && !selectedPeriods.isEmpty {
+                    ContentUnavailableView {
+                        Label("所选节次暂无空闲教室", systemImage: "building.2")
+                    } description: {
+                        Text("第 \(ClassroomPickerLogic.formatPeriodSpans(selectedPeriods)) 节所有教室均有占用")
+                    } actions: {
+                        Button("清空节次") {
+                            selectedPeriods = []
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 } else {
                     ContentUnavailableView(
-                        "暂无符合条件的教室",
+                        "暂无教室数据",
                         systemImage: "building.2",
-                        description: Text("调整节次或切换教学楼试试")
+                        description: Text("切换教学楼或下拉刷新试试")
                     )
                 }
             }
             .listRowBackground(Color.clear)
         } else {
+            let isPeriodScoped = !selectedPeriods.isEmpty
             ForEach(groupedRooms) { group in
                 Section {
                     ForEach(group.rooms, id: \.code) { room in
                         let occupied = occupiedPeriods(for: room)
                         let status = ClassroomPickerLogic.roomStatus(
                             occupiedPeriods: occupied,
+                            targetPeriods: selectedPeriods,
                             hasOccupancyData: hasLoadedOccupancy
                         )
                         let ratio = ClassroomPickerLogic.freeRatio(
                             occupiedPeriods: occupied,
+                            targetPeriods: selectedPeriods,
                             hasOccupancyData: hasLoadedOccupancy
                         )
                         let badgeColors = statusBadgeColors(status: status, freeRatio: ratio)
@@ -3196,7 +3203,7 @@ public struct EmptyClassroomsView: View {
                                             .foregroundStyle(theme.muted)
                                     }
                                     Spacer()
-                                    Text(status.badgeLabel)
+                                    Text(status.badgeLabel(isPeriodScoped: isPeriodScoped))
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(badgeColors.fg)
                                         .padding(.horizontal, 8)
