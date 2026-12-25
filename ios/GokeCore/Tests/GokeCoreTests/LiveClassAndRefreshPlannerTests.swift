@@ -422,4 +422,99 @@ struct LiveClassAndRefreshPlannerTests {
         withDigest.dailyDigest = true
         #expect(withDigest.hasAnyReminderEnabled)
     }
+
+    @Test("BackgroundRefreshPlanner.nextMaintenanceDate gates on active capabilities, 20h throttle, and force")
+    func maintenancePlannerGatingAndThrottle() {
+        let t0100 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 1, minute: 0).toDate(in: tz)
+        let t0300 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 3, minute: 0).toDate(in: tz)
+        let t1000 = LocalDateTime(year: 2026, month: 3, day: 2, hour: 10, minute: 0).toDate(in: tz)
+        let nextDay0300 = LocalDateTime(year: 2026, month: 3, day: 3, hour: 3, minute: 0).toDate(in: tz)
+
+        // 1. Inactive capabilities always return nil (even with force: true).
+        #expect(!BackgroundMaintenanceCapabilities.none.hasAnyActive)
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                capabilities: .none,
+                timeZone: tz
+            ) == nil
+        )
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                capabilities: .none,
+                timeZone: tz,
+                force: true
+            ) == nil
+        )
+
+        // 2. Auto-backup enabled -> returns next 03:00 (same day when before 03:00, next day at/after 03:00).
+        let backupOnly = BackgroundMaintenanceCapabilities(autoBackupEnabled: true)
+        #expect(backupOnly.hasAnyActive)
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t0100,
+                capabilities: backupOnly,
+                timeZone: tz
+            ) == t0300
+        )
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t0300,
+                capabilities: backupOnly,
+                timeZone: tz
+            ) == nextDay0300
+        )
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                capabilities: backupOnly,
+                timeZone: tz
+            ) == nextDay0300
+        )
+
+        // 3. EventKit course sync enabled -> returns next 03:00.
+        let calendarOnly = BackgroundMaintenanceCapabilities(eventKitCourseSyncEnabled: true)
+        #expect(calendarOnly.hasAnyActive)
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                capabilities: calendarOnly,
+                timeZone: tz
+            ) == nextDay0300
+        )
+
+        // 4. 20-hour throttle suppresses rescheduling when force is false.
+        let tenHoursAgo = t1000.addingTimeInterval(-10 * 3600)
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                lastMaintenanceAt: tenHoursAgo,
+                capabilities: backupOnly,
+                timeZone: tz
+            ) == nil
+        )
+
+        // 5. Exactly 20 hours elapsed allows scheduling again.
+        let twentyHoursAgo = t1000.addingTimeInterval(-20 * 3600)
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                lastMaintenanceAt: twentyHoursAgo,
+                capabilities: backupOnly,
+                timeZone: tz
+            ) == nextDay0300
+        )
+
+        // 6. force: true overrides the 20-hour throttle when a capability is active.
+        #expect(
+            BackgroundRefreshPlanner.nextMaintenanceDate(
+                now: t1000,
+                lastMaintenanceAt: tenHoursAgo,
+                capabilities: calendarOnly,
+                timeZone: tz,
+                force: true
+            ) == nextDay0300
+        )
+    }
 }

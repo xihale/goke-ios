@@ -32,6 +32,28 @@ public struct BackgroundRefreshCapabilities: Sendable, Equatable, Hashable {
     }
 }
 
+/// Active maintenance capabilities that justify waking the app via `BGProcessingTask`.
+public struct BackgroundMaintenanceCapabilities: Sendable, Equatable, Hashable {
+    /// Whether automatic daily JSON backup is enabled.
+    public var autoBackupEnabled: Bool
+    /// Whether EventKit course calendar reconciliation is enabled and authorized.
+    public var eventKitCourseSyncEnabled: Bool
+
+    public static let none = BackgroundMaintenanceCapabilities()
+
+    public var hasAnyActive: Bool {
+        autoBackupEnabled || eventKitCourseSyncEnabled
+    }
+
+    public init(
+        autoBackupEnabled: Bool = false,
+        eventKitCourseSyncEnabled: Bool = false
+    ) {
+        self.autoBackupEnabled = autoBackupEnabled
+        self.eventKitCourseSyncEnabled = eventKitCourseSyncEnabled
+    }
+}
+
 /// Policy parameters for `BackgroundRefreshPlanner`.
 public struct BackgroundRefreshPolicy: Sendable, Equatable, Hashable {
     public var leadWindowMinutes: Int
@@ -195,5 +217,42 @@ public enum BackgroundRefreshPlanner {
         }
 
         return BackgroundRefreshPlan(earliestBeginDate: selected.date, reason: selected.reason)
+    }
+
+    /// Default minimum interval between daily maintenance runs (20 hours).
+    public static let defaultMaintenanceMinIntervalSeconds: TimeInterval = 20 * 3600
+
+    /// Computes the next local 03:00 maintenance date gated on active maintenance capabilities,
+    /// enforcing `minIntervalSeconds` since `lastMaintenanceAt` unless `force` is true.
+    public static func nextMaintenanceDate(
+        now: Date,
+        lastMaintenanceAt: Date? = nil,
+        capabilities: BackgroundMaintenanceCapabilities = .none,
+        timeZone: TimeZone = .current,
+        minIntervalSeconds: TimeInterval = defaultMaintenanceMinIntervalSeconds,
+        force: Bool = false
+    ) -> Date? {
+        guard capabilities.hasAnyActive else {
+            return nil
+        }
+
+        if !force, let lastMaintenanceAt {
+            let elapsedSeconds = max(0, now.timeIntervalSince(lastMaintenanceAt))
+            if elapsedSeconds < minIntervalSeconds {
+                return nil
+            }
+        }
+
+        let localNow = LocalDateTime.fromDate(now, in: timeZone)
+        let todayThreeAM = localNow.date
+            .atTime(LocalTime(hour: 3, minute: 0))
+            .toDate(in: timeZone)
+        if todayThreeAM > now {
+            return todayThreeAM
+        }
+        return localNow.date
+            .addingDays(1)
+            .atTime(LocalTime(hour: 3, minute: 0))
+            .toDate(in: timeZone)
     }
 }
