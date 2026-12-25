@@ -3127,7 +3127,29 @@ private struct TodoCustomRepeatSheet: View {
     @State private var draftByDays: Set<Int> = []
     @State private var useUntil: Bool = false
     @State private var draftUntil: Date = Date()
+    @State private var initialFreq: Freq = .WEEKLY
+    @State private var initialInterval: Int = 1
+    @State private var initialByDays: Set<Int> = []
+    @State private var initialUseUntil: Bool = false
+    @State private var initialUntilDate: LocalDate?
     @State private var didInit: Bool = false
+
+    private var isDirty: Bool {
+        guard didInit else { return false }
+        if draftFreq != initialFreq || draftInterval != initialInterval {
+            return true
+        }
+        if draftFreq == .WEEKLY && draftByDays != initialByDays {
+            return true
+        }
+        if useUntil != initialUseUntil {
+            return true
+        }
+        if useUntil && LocalDateTime.fromDate(draftUntil).date != initialUntilDate {
+            return true
+        }
+        return false
+    }
 
     private var unitLabel: String {
         switch draftFreq {
@@ -3207,38 +3229,49 @@ private struct TodoCustomRepeatSheet: View {
                     }
                 }
             }
-            .navigationTitle("自定义重复")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") {
-                        onEnsureDate()
-                        freq = draftFreq
-                        interval = max(1, draftInterval)
-                        byDays = draftFreq == .WEEKLY ? draftByDays : []
-                        until = useUntil ? LocalDateTime.fromDate(draftUntil).date : nil
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
+            .gokeEditorToolbar(
+                title: "自定义重复",
+                canSave: true,
+                isDirty: isDirty,
+                saveLabel: "应用",
+                onCancel: { dismiss() },
+                onSave: { applyRepeatRule() }
+            )
             .onAppear {
                 guard !didInit else { return }
                 didInit = true
-                draftFreq = freq ?? .WEEKLY
-                draftInterval = max(1, interval)
-                draftByDays = byDays
+                let resolvedFreq = freq ?? .WEEKLY
+                let resolvedInterval = max(1, interval)
+                let resolvedUseUntil = until != nil
+                let resolvedDraftUntil: Date
                 if let until {
-                    useUntil = true
-                    draftUntil = until.atTime(LocalTime(hour: 12, minute: 0)).toDate()
+                    resolvedDraftUntil = until.atTime(LocalTime(hour: 12, minute: 0)).toDate()
                 } else if let semesterEnd {
-                    draftUntil = semesterEnd.atTime(LocalTime(hour: 12, minute: 0)).toDate()
+                    resolvedDraftUntil = semesterEnd.atTime(LocalTime(hour: 12, minute: 0)).toDate()
+                } else {
+                    resolvedDraftUntil = draftUntil
                 }
+                draftFreq = resolvedFreq
+                draftInterval = resolvedInterval
+                draftByDays = byDays
+                useUntil = resolvedUseUntil
+                draftUntil = resolvedDraftUntil
+                initialFreq = resolvedFreq
+                initialInterval = resolvedInterval
+                initialByDays = byDays
+                initialUseUntil = resolvedUseUntil
+                initialUntilDate = LocalDateTime.fromDate(resolvedDraftUntil).date
             }
         }
         .tint(theme.accent)
+    }
+
+    private func applyRepeatRule() {
+        onEnsureDate()
+        freq = draftFreq
+        interval = max(1, draftInterval)
+        byDays = draftFreq == .WEEKLY ? draftByDays : []
+        until = useUntil ? LocalDateTime.fromDate(draftUntil).date : nil
+        dismiss()
     }
 }
