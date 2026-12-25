@@ -600,4 +600,47 @@ struct JxfwTests {
         #expect(fallbackSem.totalWeeks == 20)
         #expect(fallbackSem.periods == GdutPeriods.default)
     }
+
+    @Test("Clean zero-semester install evaluates isFirstRun true and routes imports to autoPrimary")
+    func cleanInstallFirstRunAndAutoPrimaryRouting() async throws {
+        let store = try SQLiteStore(path: ":memory:")
+        let repo = RepositoryActor(store: store, clock: { 1000 })
+        let snap = try await repo.load()
+        let live = snap.live()
+
+        #expect(live.semesters.isEmpty)
+        #expect(live.currentSemester == nil)
+        #expect(
+            JxfwSyncMapper.isFirstRun(
+                currentSemester: live.currentSemester,
+                hasSavedCredentials: false
+            )
+        )
+        #expect(
+            !JxfwSyncMapper.isFirstRun(
+                currentSemester: live.currentSemester,
+                hasSavedCredentials: true
+            )
+        )
+
+        let active = ImportDestinationPlanner.sortedActiveSemesters(from: live)
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(activeSemesters: active, isShareImport: false)
+                == .autoPrimary
+        )
+        #expect(
+            ImportDestinationPlanner.defaultTargetMode(activeSemesters: active, isShareImport: true)
+                == .autoPrimary
+        )
+
+        try await repo.ensureDefaultSemester()
+        let afterEnsure = await repo.snapshot.live()
+        #expect(afterEnsure.currentSemester != nil)
+        #expect(
+            !JxfwSyncMapper.isFirstRun(
+                currentSemester: afterEnsure.currentSemester,
+                hasSavedCredentials: false
+            )
+        )
+    }
 }

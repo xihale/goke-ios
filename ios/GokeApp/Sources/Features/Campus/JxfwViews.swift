@@ -149,7 +149,9 @@ public struct JxfwImportView: View {
     }
 
     private var currentSemester: Semester? { container.liveSnapshot.currentSemester }
-    private var isFirstRun: Bool { currentSemester == nil && !hasSavedCredentials }
+    private var isFirstRun: Bool {
+        JxfwSyncMapper.isFirstRun(currentSemester: currentSemester, hasSavedCredentials: hasSavedCredentials)
+    }
     private var effectivePassword: String {
         if !password.isEmpty { return password }
         return hasSavedCredentials ? savedPassword : ""

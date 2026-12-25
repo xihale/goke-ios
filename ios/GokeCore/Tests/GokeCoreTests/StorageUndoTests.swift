@@ -59,8 +59,10 @@ struct StorageUndoTests {
         await repo.setTrackPurges(true)
 
         let initialSnap = try await repo.load()
-        // Auto-creates default semester
-        #expect(initialSnap.semesters.count == 1)
+        // Clean load leaves semesters empty (no eager placeholder seeding)
+        #expect(initialSnap.semesters.isEmpty)
+        #expect(initialSnap.currentSemester == nil)
+        #expect(await repo.isReady)
 
         // 1. Add a task via ChangeSet
         let task = GokeTask(id: "t-1", title: "买牛奶")
@@ -162,7 +164,7 @@ struct StorageUndoTests {
         let stream = await repo.snapshotStream()
         var iterator = stream.makeAsyncIterator()
         let first = await iterator.next()
-        #expect(first?.semesters.count == 1)
+        #expect(first?.semesters.isEmpty == true)
         #expect(first?.tasks.isEmpty == true)
 
         let task = GokeTask(id: "t-stream", title: "Stream Task")
@@ -396,13 +398,21 @@ struct StorageUndoTests {
         )
 
         let derived = try await repo.loadWithDerived()
-        #expect(derived.live.currentSemester != nil)
+        #expect(derived.live.currentSemester == nil)
+        #expect(derived.live.semesters.isEmpty)
         #expect(derived.deletedRecordCount == 0)
         await repo.flushLaunchCacheNow()
-        let cachedAfterLoad = try #require(LaunchTimetableCache.loadSync(from: repoCacheURL, now: nowDate))
-        #expect(cachedAfterLoad.currentSemester?.id == derived.live.currentSemester?.id)
+        #expect(LaunchTimetableCache.loadSync(from: repoCacheURL, now: nowDate) == nil)
 
-        let semId = try #require(derived.live.currentSemester?.id)
+        // Explicit ensureDefaultSemester creates a semester on demand and refreshes launch cache
+        try await repo.ensureDefaultSemester()
+        let ensuredSnap = await repo.snapshot.live()
+        #expect(ensuredSnap.currentSemester != nil)
+        await repo.flushLaunchCacheNow()
+        let cachedAfterLoad = try #require(LaunchTimetableCache.loadSync(from: repoCacheURL, now: nowDate))
+        #expect(cachedAfterLoad.currentSemester?.id == ensuredSnap.currentSemester?.id)
+
+        let semId = try #require(ensuredSnap.currentSemester?.id)
         let newCourse = Course(
             id: "c-repo", semesterId: semId, name: "操作系统", dayOfWeek: 3, startPeriod: 1, endPeriod: 2, weeks: [1, 2])
         try await repo.commit(
