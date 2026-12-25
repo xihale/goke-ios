@@ -2654,9 +2654,19 @@ public struct EmptyClassroomsView: View {
     @State private var loadGeneration: Int = 0
     @State private var inspectedRoom: ClassroomRoom?
 
+    private enum CaptchaContinuation {
+        case signIn
+        case loadBuildings
+        case loadRooms
+    }
+
     @State private var isLoadingAuth: Bool = false
     @State private var isLoadingRooms: Bool = false
     @State private var bannerError: MappedGokeError?
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var captchaContinuation: CaptchaContinuation?
+    @State private var showCaptchaSheet: Bool = false
+    @State private var showRootCaptchaSheet: Bool = false
 
     @State private var dragAnchorPeriod: Int?
     @State private var dragSelectMode: Bool = true
@@ -2833,6 +2843,12 @@ public struct EmptyClassroomsView: View {
             casLoginSheet
                 .gokeSheet(detents: [.medium, .large])
         }
+        .sheet(isPresented: $showRootCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
+            }
+        }
         .sheet(
             item: Binding(
                 get: { inspectedRoom.map(InspectedRoomItem.init) },
@@ -2859,6 +2875,13 @@ public struct EmptyClassroomsView: View {
     private var casLoginSheet: some View {
         NavigationStack {
             Form {
+                if let bannerError {
+                    GokeErrorBannerSection(
+                        message: bannerError.message,
+                        diagnosticSource: "Jwcwx",
+                        diagnosticDetail: bannerError.diagnosticDetail
+                    )
+                }
                 casLoginSection
             }
             .scrollContentBackground(.hidden)
@@ -2876,6 +2899,12 @@ public struct EmptyClassroomsView: View {
             }
         }
         .tint(theme.accent)
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
+            }
+        }
     }
 
     private var casLoginSection: some View {
@@ -3354,7 +3383,7 @@ public struct EmptyClassroomsView: View {
         }
     }
 
-    private func signInAndLoadBuildings() async {
+    private func signInAndLoadBuildings(retryLeft: Int = 1) async {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty else { return }
         isLoadingAuth = true
@@ -3373,6 +3402,13 @@ public struct EmptyClassroomsView: View {
             if !selectedBuildingCode.isEmpty {
                 await loadRoomsAndOccupancy()
             }
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            await presentCaptchaForRetry(
+                continuation: .signIn,
+                retryLeft: retryLeft - 1,
+                fallbackError: err,
+                errorSource: "Jwcwx.login"
+            )
         } catch {
             bannerError = GokeErrorMapper.map(error, fallback: "登录空教室查询失败，请稍后重试")
             if CampusHelpers.isUnexpectedJxfwError(error) {
@@ -3381,20 +3417,23 @@ public struct EmptyClassroomsView: View {
         }
     }
 
-    private func reloginSilentlyIfPossible() async -> Bool {
+    private func reloginSilentlyIfPossible() async throws -> Bool {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty else { return false }
         do {
             try await container.jwcwxClient.login(username: user, password: password)
             isAuthenticated = true
             return true
+        } catch let err as JxfwError where err.kind == .captcha {
+            isAuthenticated = false
+            throw err
         } catch {
             isAuthenticated = false
             return false
         }
     }
 
-    private func loadBuildings() async {
+    private func loadBuildings(retryLeft: Int = 1) async {
         isLoadingAuth = true
         bannerError = nil
         defer { isLoadingAuth = false }
@@ -3403,7 +3442,7 @@ public struct EmptyClassroomsView: View {
             do {
                 list = try await container.jwcwxClient.fetchBuildings()
             } catch let err as JxfwError where err.kind == .session {
-                if await reloginSilentlyIfPossible() {
+                if try await reloginSilentlyIfPossible() {
                     list = try await container.jwcwxClient.fetchBuildings()
                 } else {
                     throw err
@@ -3416,6 +3455,13 @@ public struct EmptyClassroomsView: View {
             if selectedBuildingCode.isEmpty, let first = campusBuildings.first ?? list.first {
                 selectedBuildingCode = first.code
             }
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            await presentCaptchaForRetry(
+                continuation: .loadBuildings,
+                retryLeft: retryLeft - 1,
+                fallbackError: err,
+                errorSource: "Jwcwx.buildings"
+            )
         } catch {
             if let err = error as? JxfwError, err.kind == .session {
                 isAuthenticated = false
@@ -3427,7 +3473,7 @@ public struct EmptyClassroomsView: View {
         }
     }
 
-    private func loadRoomsAndOccupancy() async {
+    private func loadRoomsAndOccupancy(retryLeft: Int = 1) async {
         guard !selectedBuildingCode.isEmpty else { return }
         loadGeneration += 1
         let gen = loadGeneration
@@ -3450,7 +3496,7 @@ public struct EmptyClassroomsView: View {
                 async let fetchedOcc = client.fetchOccupancy(buildingCode: code, date: date)
                 (r, o) = try await (fetchedRooms, fetchedOcc)
             } catch let err as JxfwError where err.kind == .session {
-                if await reloginSilentlyIfPossible() {
+                if try await reloginSilentlyIfPossible() {
                     async let retryRooms = client.fetchRooms(buildingCode: code)
                     async let retryOcc = client.fetchOccupancy(buildingCode: code, date: date)
                     (r, o) = try await (retryRooms, retryOcc)
@@ -3465,6 +3511,14 @@ public struct EmptyClassroomsView: View {
             loadedBuildingName = buildingName
             loadedDate = date
             GokeFeedback.play(.success)
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            guard gen == loadGeneration else { return }
+            await presentCaptchaForRetry(
+                continuation: .loadRooms,
+                retryLeft: retryLeft - 1,
+                fallbackError: err,
+                errorSource: "Jwcwx.rooms"
+            )
         } catch {
             guard gen == loadGeneration else { return }
             hasLoadedOccupancy = false
@@ -3476,5 +3530,138 @@ public struct EmptyClassroomsView: View {
                 container.recordError(source: "Jwcwx.rooms", error: error)
             }
         }
+    }
+
+    private func presentCaptchaForRetry(
+        continuation: CaptchaContinuation,
+        retryLeft: Int,
+        fallbackError: Error,
+        errorSource: String
+    ) async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else {
+            bannerError = GokeErrorMapper.map(fallbackError, fallback: fallbackMessage(for: continuation))
+            return
+        }
+        do {
+            if let challenge = try await container.jwcwxClient.prepareLoginCaptcha(username: user) {
+                captchaContinuation = continuation
+                presentCaptcha(challenge)
+                return
+            }
+            await retryDirectlyAfterNilCaptcha(continuation, retryLeft: retryLeft)
+        } catch {
+            bannerError = GokeErrorMapper.map(error, fallback: "准备登录验证失败，请稍后重试")
+            if CampusHelpers.isUnexpectedJxfwError(error) {
+                container.recordError(source: errorSource, error: error)
+            }
+        }
+    }
+
+    /// 登录面板仍打开时用内嵌 sheet，否则用空教室页根级 sheet，避免同时呈现两个 sheet。
+    private func presentCaptcha(_ challenge: JxfwSliderChallenge) {
+        captchaChallenge = challenge
+        if showLoginSheet {
+            showCaptchaSheet = true
+        } else {
+            showRootCaptchaSheet = true
+        }
+    }
+
+    private func retryDirectlyAfterNilCaptcha(_ continuation: CaptchaContinuation, retryLeft: Int) async {
+        switch continuation {
+        case .signIn:
+            await signInAndLoadBuildings(retryLeft: retryLeft)
+        case .loadBuildings:
+            await loadBuildings(retryLeft: retryLeft)
+        case .loadRooms:
+            await loadRoomsAndOccupancy(retryLeft: retryLeft)
+        }
+    }
+
+    private func continueAfterCaptcha(_ continuation: CaptchaContinuation) async {
+        switch continuation {
+        case .signIn:
+            await signInAndLoadBuildings(retryLeft: 0)
+        case .loadBuildings:
+            let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !user.isEmpty, !password.isEmpty else { return }
+            isLoadingAuth = true
+            bannerError = nil
+            do {
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                try await container.jwcwxClient.login(username: user, password: password)
+                isAuthenticated = true
+            } catch {
+                isLoadingAuth = false
+                bannerError = GokeErrorMapper.map(error, fallback: "加载教学楼列表失败，请稍后重试")
+                if CampusHelpers.isUnexpectedJxfwError(error) {
+                    container.recordError(source: "Jwcwx.buildings", error: error)
+                }
+                return
+            }
+            isLoadingAuth = false
+            await loadBuildings(retryLeft: 0)
+        case .loadRooms:
+            let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !user.isEmpty, !password.isEmpty else { return }
+            isLoadingRooms = true
+            bannerError = nil
+            do {
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                try await container.jwcwxClient.login(username: user, password: password)
+                isAuthenticated = true
+            } catch {
+                isLoadingRooms = false
+                bannerError = GokeErrorMapper.map(error, fallback: "加载空教室数据失败，请稍后重试")
+                if CampusHelpers.isUnexpectedJxfwError(error) {
+                    container.recordError(source: "Jwcwx.rooms", error: error)
+                }
+                return
+            }
+            isLoadingRooms = false
+            await loadRoomsAndOccupancy(retryLeft: 0)
+        }
+    }
+
+    private func fallbackMessage(for continuation: CaptchaContinuation) -> String {
+        switch continuation {
+        case .signIn: "登录空教室查询失败，请稍后重试"
+        case .loadBuildings: "加载教学楼列表失败，请稍后重试"
+        case .loadRooms: "加载空教室数据失败，请稍后重试"
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jwcwxClient
+        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                showRootCaptchaSheet = false
+                captchaChallenge = nil
+                let continuation = captchaContinuation
+                captchaContinuation = nil
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                guard let continuation else { return }
+                Task { await continueAfterCaptcha(continuation) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                showRootCaptchaSheet = false
+                captchaChallenge = nil
+                captchaContinuation = nil
+            }
+        )
     }
 }

@@ -41,22 +41,17 @@ public struct CourseSelectionView: View {
         var id: String { "\(item.kcrwdm)-\(mode == .enroll ? "enroll" : "drop")" }
     }
 
-    private enum ActiveSheet: Identifiable {
-        case login
-        case detail(XkCourseItem)
-
-        var id: String {
-            switch self {
-            case .login: "login"
-            case .detail(let item): "detail:\(item.kcrwdm)"
-            }
-        }
+    private enum CaptchaContinuation {
+        case load(page: Int)
+        case enroll(XkCourseItem)
+        case drop(XkCourseItem)
     }
 
     private static let pageSize = 50
 
     @Environment(AppContainer.self) private var container
     @Environment(ActionDispatcher.self) private var actions
+    @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -67,9 +62,8 @@ public struct CourseSelectionView: View {
 
     @State private var username: String = ""
     @State private var password: String = ""
-    @State private var loginUsername: String = ""
-    @State private var loginPassword: String = ""
     @State private var hasCredentials: Bool = false
+    @State private var lastHandledJxfwAuthTick: Int?
 
     @State private var window: XkWindowStatus?
     @State private var wallet: XkCreditWallet?
@@ -94,9 +88,12 @@ public struct CourseSelectionView: View {
     @State private var actionBusyId: String?
     @State private var bannerError: MappedGokeError?
 
-    @State private var activeSheet: ActiveSheet?
+    @State private var inspectedCourse: XkCourseItem?
     @State private var pendingConfirmRequest: ConfirmRequest?
     @State private var confirmRequest: ConfirmRequest?
+    @State private var captchaChallenge: JxfwSliderChallenge?
+    @State private var captchaContinuation: CaptchaContinuation?
+    @State private var showCaptchaSheet: Bool = false
 
     public init() {}
 
@@ -151,7 +148,7 @@ public struct CourseSelectionView: View {
                     Text("请先绑定广工教务账号")
                 } actions: {
                     Button("登录教务") {
-                        openLoginSheet()
+                        router.push(.jxfw(returnToCaller: true))
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -176,7 +173,7 @@ public struct CourseSelectionView: View {
                             retryDisabled: isLoading,
                             secondaryTitle: "重新登录",
                             onSecondaryAction: {
-                                openLoginSheet()
+                                router.push(.jxfw(returnToCaller: true))
                             },
                             diagnosticSource: "CourseSelection",
                             diagnosticDetail: bannerError.diagnosticDetail
@@ -265,7 +262,7 @@ public struct CourseSelectionView: View {
                 }
 
                 Button {
-                    openLoginSheet()
+                    router.push(.jxfw(returnToCaller: true))
                 } label: {
                     Image(systemName: "person.crop.circle")
                 }
@@ -281,39 +278,39 @@ public struct CourseSelectionView: View {
                 .accessibilityLabel(isLoading ? "正在刷新选课" : "刷新选课")
             }
         }
+        .sheet(isPresented: $showCaptchaSheet) {
+            if let challenge = captchaChallenge {
+                sliderCaptchaSheet(challenge: challenge)
+                    .gokeSheet(detents: [.medium, .large])
+            }
+        }
         .sheet(
-            item: $activeSheet,
+            item: $inspectedCourse,
             onDismiss: {
                 if let pending = pendingConfirmRequest {
                     pendingConfirmRequest = nil
                     confirmRequest = pending
                 }
             }
-        ) { sheet in
-            switch sheet {
-            case .login:
-                casLoginSheet
-                    .gokeSheet(detents: [.medium, .large])
-            case .detail(let item):
-                XkCourseDetailSheet(
-                    item: item,
-                    canDrop: window?.canDrop ?? false,
-                    windowOpen: window?.isOpen ?? false,
-                    busy: actionBusyId == item.kcrwdm,
-                    loadDetail: { target in
-                        try await loadCourseDetail(for: target)
-                    },
-                    onEnroll: {
-                        pendingConfirmRequest = ConfirmRequest(item: item, mode: .enroll)
-                        activeSheet = nil
-                    },
-                    onDrop: {
-                        pendingConfirmRequest = ConfirmRequest(item: item, mode: .drop)
-                        activeSheet = nil
-                    }
-                )
-                .gokeSheet(detents: [.medium, .large])
-            }
+        ) { item in
+            XkCourseDetailSheet(
+                item: item,
+                canDrop: window?.canDrop ?? false,
+                windowOpen: window?.isOpen ?? false,
+                busy: actionBusyId == item.kcrwdm,
+                loadDetail: { target in
+                    try await loadCourseDetail(for: target)
+                },
+                onEnroll: {
+                    pendingConfirmRequest = ConfirmRequest(item: item, mode: .enroll)
+                    inspectedCourse = nil
+                },
+                onDrop: {
+                    pendingConfirmRequest = ConfirmRequest(item: item, mode: .drop)
+                    inspectedCourse = nil
+                }
+            )
+            .gokeSheet(detents: [.medium, .large])
         }
         .confirmationDialog(
             confirmRequest?.mode == .drop ? "确认退选课程" : "确认选课",
@@ -343,6 +340,19 @@ public struct CourseSelectionView: View {
         } message: {
             if let req = confirmRequest {
                 Text(confirmationMessage(for: req))
+            }
+        }
+        .onAppear {
+            if let lastTick = lastHandledJxfwAuthTick {
+                if router.jxfwAuthTick != lastTick {
+                    lastHandledJxfwAuthTick = router.jxfwAuthTick
+                    Task {
+                        await reloadSavedCredentials()
+                        await loadCourseSelection(page: 1)
+                    }
+                }
+            } else {
+                lastHandledJxfwAuthTick = router.jxfwAuthTick
             }
         }
         .task {
@@ -572,7 +582,7 @@ public struct CourseSelectionView: View {
         let anyBusy = actionBusyId != nil
         return VStack(alignment: .leading, spacing: GokeSpacing.sm) {
             Button {
-                activeSheet = .detail(item)
+                inspectedCourse = item
             } label: {
                 VStack(alignment: .leading, spacing: GokeSpacing.xs) {
                     HStack(alignment: .top, spacing: GokeSpacing.sm) {
@@ -692,119 +702,18 @@ public struct CourseSelectionView: View {
         .padding(.vertical, 3)
     }
 
-    private func openLoginSheet() {
-        loginUsername = username
-        loginPassword = ""
-        activeSheet = .login
-    }
-
-    private var casLoginSheet: some View {
-        let effectivePassword =
-            loginPassword.isEmpty && hasCredentials
-                && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username ? password : loginPassword
-        return NavigationStack {
-            Form {
-                Section("教务账号") {
-                    LabeledContent("学号") {
-                        TextField("请输入学号", text: $loginUsername)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.asciiCapable)
-                            .textContentType(.username)
-                            .foregroundStyle(theme.ink)
-                    }
-
-                    LabeledContent("密码") {
-                        SecureField(
-                            hasCredentials && loginUsername.trimmingCharacters(in: .whitespacesAndNewlines) == username
-                                ? "已保存，留空则沿用"
-                                : "请输入密码",
-                            text: $loginPassword
-                        )
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.password)
-                        .foregroundStyle(theme.ink)
-                    }
-                }
-                .listRowBackground(theme.surface)
-
-                Section {
-                    Button {
-                        let trimmedUser = loginUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let pwd = effectivePassword
-                        activeSheet = nil
-                        Task {
-                            await loginAndLoad(username: trimmedUser, password: pwd)
-                        }
-                    } label: {
-                        Text("登录")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .disabled(
-                        loginUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || effectivePassword.isEmpty)
-                }
-                .listRowBackground(theme.surface)
-            }
-            .scrollContentBackground(.hidden)
-            .gokeRootScreen(background: .grouped)
-            .scrollDismissesKeyboard(.interactively)
-            .gokeKeyboardDoneToolbar()
-            .navigationTitle("登录教务")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { activeSheet = nil }
-                }
-            }
-        }
-        .tint(theme.accent)
-    }
-
     // MARK: - Networking & Data
 
-    private func loginAndLoad(username candidateUser: String, password candidatePwd: String) async {
-        guard !candidateUser.isEmpty, !candidatePwd.isEmpty else { return }
-        loadGeneration += 1
-        let gen = loadGeneration
-        isLoading = true
-        isLoadingMore = false
-        bannerError = nil
-
-        await container.jxfwClient.resetSession()
-        do {
-            try await container.jxfwClient.login(username: candidateUser, password: candidatePwd)
-            guard gen == loadGeneration else { return }
-            // Only persist to Keychain AFTER login succeeds so a typo never poisons auto-login.
-            try? await container.keychain.set(candidateUser, for: .jxfwAccount)
-            try? await container.keychain.set(candidatePwd, for: .jxfwPassword)
-            self.username = candidateUser
-            self.password = candidatePwd
-            self.hasCredentials = true
-        } catch {
-            guard gen == loadGeneration else { return }
-            isLoading = false
-            bannerError = GokeErrorMapper.map(error, fallback: "登录教务失败，请稍后重试")
-            return
-        }
-
-        await loadCourseSelection(page: 1)
+    private func reloadSavedCredentials() async {
+        let acc = ((try? await container.keychain.get(.jxfwAccount)) ?? nil) ?? ""
+        let pwd = ((try? await container.keychain.get(.jxfwPassword)) ?? nil) ?? ""
+        username = acc
+        password = pwd
+        hasCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
     private func bootstrap() async {
-        if let acc = (try? await container.keychain.get(.jxfwAccount)) ?? nil, !acc.isEmpty {
-            username = acc
-        }
-        if let pwd = (try? await container.keychain.get(.jxfwPassword)) ?? nil, !pwd.isEmpty {
-            password = pwd
-        }
-        hasCredentials = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+        await reloadSavedCredentials()
         if hasCredentials && window == nil {
             await loadCourseSelection(page: 1)
         }
@@ -832,7 +741,7 @@ public struct CourseSelectionView: View {
         }
     }
 
-    private func loadCourseSelection(page: Int) async {
+    private func loadCourseSelection(page: Int, retryLeft: Int = 1) async {
         let targetPage = max(1, page)
         let isRefresh = targetPage == 1
         loadGeneration += 1
@@ -987,6 +896,13 @@ public struct CourseSelectionView: View {
                 self.enrolled = mergedEnrolled
                 self.reachedEnd = didReachEnd
             }
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            guard gen == loadGeneration else { return }
+            await presentCaptchaForRetry(
+                continuation: .load(page: targetPage),
+                retryLeft: retryLeft - 1,
+                fallbackError: err
+            )
         } catch {
             guard gen == loadGeneration else { return }
             bannerError = GokeErrorMapper.map(error, fallback: "加载选课列表失败，请稍后重试")
@@ -1037,15 +953,16 @@ public struct CourseSelectionView: View {
         return detail
     }
 
-    private func performEnroll(_ item: XkCourseItem) async {
+    private func performEnroll(_ item: XkCourseItem, retryLeft: Int = 1) async {
         guard actionBusyId == nil else { return }
         actionBusyId = item.kcrwdm
-        defer { actionBusyId = nil }
 
+        var captchaError: JxfwError?
         do {
             let result = try await withSessionRetry {
                 try await container.jxfwClient.xkEnroll(kcrwdm: item.kcrwdm, kcmc: item.name)
             }
+            actionBusyId = nil
             switch result {
             case .success:
                 actions.showToast(message: "已成功选课：\(item.displayName)")
@@ -1053,12 +970,26 @@ public struct CourseSelectionView: View {
             case .failure(let reason, let kind):
                 actions.showToast(message: Self.failureMessage(kind: kind, reason: reason))
             }
+            return
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            captchaError = err
         } catch {
+            actionBusyId = nil
             actions.showToast(message: GokeErrorMapper.map(error, fallback: "选课失败，请稍后重试").message)
+            return
+        }
+
+        actionBusyId = nil
+        if let captchaError {
+            await presentCaptchaForRetry(
+                continuation: .enroll(item),
+                retryLeft: retryLeft - 1,
+                fallbackError: captchaError
+            )
         }
     }
 
-    private func performDrop(_ item: XkCourseItem) async {
+    private func performDrop(_ item: XkCourseItem, retryLeft: Int = 1) async {
         guard actionBusyId == nil else { return }
         guard let window, window.isOpen else {
             actions.showToast(message: Self.failureMessage(kind: .OUT_OF_WINDOW, reason: ""))
@@ -1070,12 +1001,13 @@ public struct CourseSelectionView: View {
         }
 
         actionBusyId = item.kcrwdm
-        defer { actionBusyId = nil }
 
+        var captchaError: JxfwError?
         do {
             let result = try await withSessionRetry {
                 try await container.jxfwClient.xkDrop(kcrwdm: item.kcrwdm, kcmc: item.name)
             }
+            actionBusyId = nil
             switch result {
             case .success:
                 actions.showToast(message: "已退选：\(item.displayName)")
@@ -1083,9 +1015,103 @@ public struct CourseSelectionView: View {
             case .failure(let reason, let kind):
                 actions.showToast(message: Self.failureMessage(kind: kind, reason: reason))
             }
+            return
+        } catch let err as JxfwError where err.kind == .captcha && retryLeft > 0 {
+            captchaError = err
         } catch {
+            actionBusyId = nil
             actions.showToast(message: GokeErrorMapper.map(error, fallback: "退选失败，请稍后重试").message)
+            return
         }
+
+        actionBusyId = nil
+        if let captchaError {
+            await presentCaptchaForRetry(
+                continuation: .drop(item),
+                retryLeft: retryLeft - 1,
+                fallbackError: captchaError
+            )
+        }
+    }
+
+    private func presentCaptchaForRetry(
+        continuation: CaptchaContinuation,
+        retryLeft: Int,
+        fallbackError: Error
+    ) async {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty else {
+            applyCaptchaFailure(fallbackError, continuation: continuation)
+            return
+        }
+        do {
+            if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
+                captchaContinuation = continuation
+                captchaChallenge = challenge
+                showCaptchaSheet = true
+                return
+            }
+            await continueAfterCaptcha(continuation, retryLeft: retryLeft)
+        } catch {
+            applyCaptchaFailure(error, continuation: continuation, fallback: "准备登录验证失败，请稍后重试")
+        }
+    }
+
+    private func continueAfterCaptcha(_ continuation: CaptchaContinuation, retryLeft: Int = 0) async {
+        switch continuation {
+        case .load(let page):
+            await loadCourseSelection(page: page, retryLeft: retryLeft)
+        case .enroll(let item):
+            await performEnroll(item, retryLeft: retryLeft)
+        case .drop(let item):
+            await performDrop(item, retryLeft: retryLeft)
+        }
+    }
+
+    private func applyCaptchaFailure(
+        _ error: Error,
+        continuation: CaptchaContinuation,
+        fallback: String? = nil
+    ) {
+        switch continuation {
+        case .load:
+            bannerError = GokeErrorMapper.map(error, fallback: fallback ?? "加载选课列表失败，请稍后重试")
+        case .enroll:
+            actions.showToast(message: GokeErrorMapper.map(error, fallback: fallback ?? "选课失败，请稍后重试").message)
+        case .drop:
+            actions.showToast(message: GokeErrorMapper.map(error, fallback: fallback ?? "退选失败，请稍后重试").message)
+        }
+    }
+
+    @ViewBuilder
+    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
+        let client = container.jxfwClient
+        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        SliderCaptchaSheet(
+            challenge: challenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+                let continuation = captchaContinuation
+                captchaContinuation = nil
+                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+                guard let continuation else { return }
+                Task { await continueAfterCaptcha(continuation, retryLeft: 0) }
+            },
+            onCancel: {
+                showCaptchaSheet = false
+                captchaChallenge = nil
+                captchaContinuation = nil
+            }
+        )
     }
 
     private func localOccupiedSlots() -> [XkOccupiedSlot] {
