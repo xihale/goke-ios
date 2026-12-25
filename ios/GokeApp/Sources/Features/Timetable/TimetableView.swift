@@ -1344,7 +1344,7 @@ struct TimetableView: View {
                     Text("本学期还没有课程")
                         .font(GokeTypography.bodyMedium.weight(.semibold))
                         .foregroundStyle(theme.ink)
-                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics) / 分享链接导入")
+                    Text("点按空白格添加，或从教务 / 文件 (.xlsx、.wakeup_schedule、.ics、.json) / 分享链接导入")
                         .font(.caption)
                         .foregroundStyle(theme.muted)
                 }
@@ -1659,7 +1659,7 @@ struct TimetableView: View {
         ContentUnavailableView {
             Label("还没有课表", systemImage: "calendar.day.timeline.left")
         } description: {
-            Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics 文件及课表分享链接导入")
+            Text("可登录教务导入、手动新建学期，或从 .xlsx、.wakeup_schedule、.ics、.json 文件及课表分享链接导入")
         } actions: {
             Button("登录教务") { router.push(.jxfw()) }
                 .buttonStyle(.borderedProminent)

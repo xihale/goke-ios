@@ -396,4 +396,171 @@ struct WakeUpAndShareImportTests {
         #expect(addedCourses.count == 1)
         #expect(addedCourses.allSatisfy { $0.semesterId == "wakeup-ref" })
     }
+
+    // MARK: - JsonFileImportDecoder (goke.timetable.v1 file import)
+
+    @Test("JsonFileImportDecoder decodes Android-exported and iOS-exported goke.timetable.v1 JSON files")
+    func jsonFileImportDecoderDecodesAndroidAndIosTimetables() throws {
+        let sem = Self.makeSemester()
+
+        // Android SharedTimetable.toJson emits null for optional fields (code, expiresAt, startTime, endTime)
+        let androidJson = """
+            {
+              "schema": "goke.timetable.v1",
+              "code": null,
+              "name": "Android导出课表",
+              "updatedAt": 1700000000000,
+              "expiresAt": null,
+              "semester": {
+                "name": "2026秋季学期",
+                "week1Monday": "2026-08-31",
+                "totalWeeks": 18,
+                "periods": [
+                  {"index": 1, "start": "08:30", "end": "09:15"},
+                  {"index": 2, "start": "09:20", "end": "10:05"}
+                ]
+              },
+              "courses": [
+                {
+                  "name": "编译原理",
+                  "teacher": "周老师",
+                  "room": "教1-202",
+                  "dayOfWeek": 1,
+                  "startPeriod": 1,
+                  "endPeriod": 2,
+                  "weeks": [1, 2, 3, 4],
+                  "colorIndex": 3,
+                  "kind": "NORMAL",
+                  "note": "带课本",
+                  "startTime": null,
+                  "endTime": null
+                }
+              ],
+              "exceptions": [
+                {
+                  "courseIndex": 0,
+                  "week": 2,
+                  "type": "CANCEL",
+                  "newWeek": null,
+                  "newDayOfWeek": null,
+                  "newStartPeriod": null,
+                  "newEndPeriod": null,
+                  "newRoom": null
+                }
+              ]
+            }
+            """
+
+        let androidResult = JsonFileImportDecoder.decode(text: androidJson, semester: sem, now: 2000)
+        guard case .success(.sharedTimetable(let imported, _)) = androidResult else {
+            Issue.record("Expected sharedTimetable payload for Android JSON")
+            return
+        }
+        #expect(imported.name == "Android导出课表")
+        #expect(imported.semesterName == "2026秋季学期")
+        #expect(imported.courses.count == 1)
+        #expect(imported.courses[0].name == "编译原理")
+        #expect(imported.exceptions.count == 1)
+        #expect(imported.exceptions[0].type == .CANCEL)
+        #expect(imported.exceptions[0].courseId == imported.courses[0].id)
+
+        // Plan through ImportDestinationPlanner for existing, reference, and auto-primary modes
+        let refPlan = ImportDestinationPlanner.planShareImport(
+            snapshot: AppSnapshot(semesters: [sem]),
+            mode: .newReference,
+            existingSemester: sem,
+            baseFallbackSemester: sem,
+            imported: imported,
+            now: 3000,
+            newSemesterId: "sem-ref-json",
+            referenceName: imported.name
+        )
+        #expect(refPlan.addCount == 3) // 1 reference semester + 1 course + 1 exception
+        #expect(refPlan.modifyCount == 0)
+
+        let autoPrimaryPlan = ImportDestinationPlanner.planShareImport(
+            snapshot: AppSnapshot(),
+            mode: .autoPrimary,
+            existingSemester: nil,
+            baseFallbackSemester: nil,
+            imported: imported,
+            now: 3000,
+            newSemesterId: "sem-auto-json",
+            referenceName: imported.name,
+            autoPrimaryName: imported.semesterName
+        )
+        #expect(autoPrimaryPlan.addCount == 3)
+
+        // iOS-exported goke.timetable.v1 JSON round-trip
+        let iosPayload = try SharedTimetable.fromSnapshot(
+            AppSnapshot(semesters: [sem], courses: imported.courses, exceptions: imported.exceptions),
+            displayName: "iOS导出课表",
+            updatedAt: 3000
+        )
+        let iosJson = try SharedTimetable.toJSON(iosPayload)
+        let iosResult = JsonFileImportDecoder.decode(text: iosJson, semester: sem, now: 4000)
+        guard case .success(.sharedTimetable(let iosImported, _)) = iosResult else {
+            Issue.record("Expected sharedTimetable payload for iOS JSON")
+            return
+        }
+        #expect(iosImported.name == "iOS导出课表")
+        #expect(iosImported.courses.count == 1)
+        #expect(iosImported.exceptions.count == 1)
+    }
+
+    @Test("JsonFileImportDecoder preserves ExportBundle and legacy mintcal-web JSON backups")
+    func jsonFileImportDecoderPreservesBackups() throws {
+        let sem = Self.makeSemester()
+        let bundle = ExportBundle(
+            exportedAt: 1_700_000_000_000,
+            snapshot: AppSnapshot(semesters: [sem])
+        )
+        let backupJson = try BackupCodec.encode(bundle)
+        let backupResult = JsonFileImportDecoder.decode(text: backupJson, semester: sem, now: 2000)
+        guard case .success(.backup(let decoded)) = backupResult else {
+            Issue.record("Expected backup payload for ExportBundle JSON")
+            return
+        }
+        #expect(decoded.snapshot.semesters.count == 1)
+
+        let legacyJson = #"{"app":"mintcal-web","exportedAt":1700000000000,"records":[]}"#
+        let legacyResult = JsonFileImportDecoder.decode(text: legacyJson, semester: sem, now: 2000)
+        guard case .success(.backup(let legacyBundle)) = legacyResult else {
+            Issue.record("Expected backup payload for legacy mintcal-web JSON")
+            return
+        }
+        #expect(legacyBundle.app == "mintcal-web")
+    }
+
+    @Test("JsonFileImportDecoder rejects empty courses, unsupported schemas, and malformed JSON")
+    func jsonFileImportDecoderHandlesInvalidInputsWithLocalizedErrors() {
+        let sem = Self.makeSemester()
+
+        let emptyCoursesJson = """
+            {"schema":"goke.timetable.v1","name":"空课表","updatedAt":1,"semester":{"name":"2026秋","week1Monday":"2026-08-31","totalWeeks":18,"periods":[]},"courses":[],"exceptions":[]}
+            """
+        let emptyResult = JsonFileImportDecoder.decode(text: emptyCoursesJson, semester: sem, now: 2000)
+        #expect(emptyResult == .failure(.emptyCourses))
+        let emptyMsg = JsonFileImportError.emptyCourses.localizedDescription
+        #expect(emptyMsg.contains("没有可导入的课程"))
+        #expect(!emptyMsg.contains("DecodingError"))
+
+        let v2Json = """
+            {"schema":"goke.timetable.v2","name":"Future","updatedAt":1,"semester":{"name":"2027","week1Monday":"2027-03-01","totalWeeks":16,"periods":[]},"courses":[],"exceptions":[]}
+            """
+        let v2Result = JsonFileImportDecoder.decode(text: v2Json, semester: sem, now: 2000)
+        #expect(v2Result == .failure(.unsupportedFormat))
+
+        let randomJsonResult = JsonFileImportDecoder.decode(text: #"{"hello":"world"}"#, semester: sem, now: 2000)
+        #expect(randomJsonResult == .failure(.unsupportedFormat))
+
+        let malformedResult = JsonFileImportDecoder.decode(text: "{not valid json", semester: sem, now: 2000)
+        #expect(malformedResult == .failure(.unsupportedFormat))
+
+        let unsupportedMsg = JsonFileImportError.unsupportedFormat.localizedDescription
+        #expect(unsupportedMsg.contains("JSON 课表"))
+        #expect(unsupportedMsg.contains("JSON 备份"))
+        #expect(!unsupportedMsg.contains("DecodingError"))
+        #expect(!unsupportedMsg.contains("couldn't be read"))
+    }
 }
