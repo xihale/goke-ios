@@ -88,7 +88,12 @@ struct WorkStudyView: View {
     @State private var hasSavedCasCredentials = true
     @State private var showPushSheet = false
     @State private var showSettingsSheet = false
+    @State private var showShiftImportSheet = false
     @State private var shiftToCancel: LocalShiftOccurrence?
+
+    private var currentSemester: Semester? {
+        container.liveSnapshot.currentSemester
+    }
 
     private var settings: AppSettings {
         settingsStore.settings
@@ -157,6 +162,13 @@ struct WorkStudyView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    showShiftImportSheet = true
+                } label: {
+                    Label("导入排班", systemImage: "doc.badge.plus")
+                }
+                .disabled(currentSemester == nil)
+
+                Button {
                     Task { await refreshRemote(silent: false) }
                 } label: {
                     if isLoadingRemote {
@@ -197,6 +209,14 @@ struct WorkStudyView: View {
         .sheet(isPresented: $showSettingsSheet) {
             WorkStudySettingsSheet()
                 .gokeSheet(detents: [.medium])
+        }
+        .sheet(isPresented: $showShiftImportSheet) {
+            if let semester = currentSemester {
+                ShiftImportSheet(semester: semester) { session in
+                    router.startTimetableShiftPreview(session)
+                }
+                .gokeSheet(detents: [.medium, .large])
+            }
         }
         .confirmationDialog(
             "取消本次排班",
@@ -525,7 +545,20 @@ struct WorkStudyView: View {
                 ContentUnavailableView {
                     Label("本月暂无排班", systemImage: "calendar.badge.clock")
                 } description: {
-                    Text("在课表页右上角菜单导入排班表（.xlsx / CSV），系统将自动统计本月工时。")
+                    if currentSemester != nil {
+                        Text("导入排班表（.xlsx / CSV），系统将自动统计本月工时。")
+                    } else {
+                        Text("请先在课表页创建或同步当前学期，再导入排班表（.xlsx / CSV）。")
+                    }
+                } actions: {
+                    Button {
+                        showShiftImportSheet = true
+                    } label: {
+                        Label("导入排班", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+                    .disabled(currentSemester == nil)
                 }
                 .listRowBackground(Color.clear)
             } else {
