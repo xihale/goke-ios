@@ -143,6 +143,12 @@ private final class WidgetTimelineBuilder {
                             .event(WidgetTimedEvent(event: event, start: start, end: end))
                         )
                     }
+                case .subscribedEvent(let event, let start, let end, let allDay, _, _):
+                    if !allDay && end > localNow {
+                        remainingSchedule.append(
+                            .event(WidgetTimedEvent(event: event, start: start, end: end))
+                        )
+                    }
                 case .task:
                     break
                 }

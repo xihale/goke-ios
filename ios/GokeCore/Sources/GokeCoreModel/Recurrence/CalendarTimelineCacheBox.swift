@@ -11,6 +11,7 @@ public final class CalendarTimelineCacheBox {
         let dates: [LocalDate]
         let defaultBlockMinutes: Int
         let snapshotRevision: UInt64
+        let subscriptionRevision: UInt64
     }
 
     private struct UnscheduledTasksKey: Equatable {
@@ -52,12 +53,15 @@ public final class CalendarTimelineCacheBox {
         dates: [LocalDate],
         defaultBlockMinutes: Int,
         snapshotRevision: UInt64,
-        snapshot: AppSnapshot
+        snapshot: AppSnapshot,
+        subscriptionRevision: UInt64 = 0,
+        subscribedEvents: [SubscribedEvent] = []
     ) -> [TimelineDayLayout] {
         let key = DayLayoutsKey(
             dates: dates,
             defaultBlockMinutes: defaultBlockMinutes,
-            snapshotRevision: snapshotRevision
+            snapshotRevision: snapshotRevision,
+            subscriptionRevision: subscriptionRevision
         )
         if cachedLayoutsKey == key, let cachedLayouts {
             return cachedLayouts
@@ -69,7 +73,8 @@ public final class CalendarTimelineCacheBox {
                 snapshot: snapshot,
                 from: first,
                 to: last,
-                defaultBlockMinutes: defaultBlockMinutes
+                defaultBlockMinutes: defaultBlockMinutes,
+                subscribedEvents: subscribedEvents
             )
             built = dates.map { date in
                 TimelineLayout.layoutDay(date: date, items: agendaMap[date] ?? [])

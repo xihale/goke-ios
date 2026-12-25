@@ -184,7 +184,8 @@ public enum WidgetTimelineTransitions {
                     boundaryCandidates: &boundaryCandidates,
                     tickCandidates: &tickCandidates
                 )
-            case .event(_, let start, let end, let allDay):
+            case .event(_, let start, let end, let allDay),
+                .subscribedEvent(_, let start, let end, let allDay, _, _):
                 guard !allDay else { continue }
                 appendIntervalTransitions(
                     now: now,

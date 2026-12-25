@@ -29,6 +29,7 @@ private struct TimelineAllDayOverflowTarget: Identifiable, Hashable {
 
 private enum TimelineAllDayOverflowAction {
     case openEvent(Event)
+    case openSubscribedEvent(Event, String)
     case openTask(String)
 }
 
@@ -91,6 +92,7 @@ struct CalendarTimelineView: View {
     let onGotoToday: () -> Void
     let onOpenCourse: (CourseOccurrence) -> Void
     let onOpenEvent: (Event) -> Void
+    let onOpenSubscribedEvent: (Event, String) -> Void
 
     @State private var drawerExpanded: Bool = false
     @State private var filter: UnscheduledTaskFilter = .today
@@ -125,7 +127,9 @@ struct CalendarTimelineView: View {
             dates: dates,
             defaultBlockMinutes: defaultBlockMinutes,
             snapshotRevision: container.snapshotRevision,
-            snapshot: container.liveSnapshot
+            snapshot: container.liveSnapshot,
+            subscriptionRevision: container.calendarSubscriptions.revision,
+            subscribedEvents: container.calendarSubscriptions.enabledOverlayEvents
         )
     }
 
@@ -206,6 +210,8 @@ struct CalendarTimelineView: View {
                     switch action {
                     case .openEvent(let event):
                         onOpenEvent(event)
+                    case .openSubscribedEvent(let event, let title):
+                        onOpenSubscribedEvent(event, title)
                     case .openTask(let taskId):
                         router.present(.todoEdit(taskId: taskId))
                     }
@@ -374,6 +380,24 @@ struct CalendarTimelineView: View {
                     )
             }
             .buttonStyle(.plain)
+        case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+            let pair = theme.courseColor(index: event.colorIndex)
+            Button {
+                onOpenSubscribedEvent(event, subscriptionTitle)
+            } label: {
+                Text(event.title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(pair.foreground)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        pair.background,
+                        in: RoundedRectangle(cornerRadius: GokeRadius.xs, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
         case .task(let task, _, _):
             Button {
                 router.present(.todoEdit(taskId: task.id))
@@ -415,6 +439,27 @@ struct CalendarTimelineView: View {
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
+                            }
+                        }
+                    case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+                        let pair = theme.courseColor(index: event.colorIndex)
+                        Button {
+                            pendingOverflowAction = .openSubscribedEvent(event, subscriptionTitle)
+                            overflowAllDayTarget = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(pair.barColor)
+                                    .frame(width: 8, height: 8)
+                                Text(event.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                Spacer()
+                                Text(subscriptionTitle.isEmpty ? "只读" : subscriptionTitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                         }
                     case .task(let task, _, _):
@@ -770,6 +815,37 @@ struct CalendarTimelineView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
                         .strokeBorder(theme.secondary.opacity(0.45), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+        case .subscribedEvent(let event, _, _, _, _, let subscriptionTitle):
+            let pair = theme.courseColor(index: event.colorIndex)
+            Button {
+                onOpenSubscribedEvent(event, subscriptionTitle)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pair.foreground)
+                        .lineLimit(durationMinutes >= 45 ? 2 : 1)
+                    if !event.location.isEmpty && durationMinutes >= 35 {
+                        Text(event.location)
+                            .font(.caption2)
+                            .foregroundStyle(pair.foreground.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(
+                    pair.background,
+                    in: RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: GokeRadius.control, style: .continuous)
+                        .strokeBorder(pair.barColor.opacity(0.45), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)

@@ -75,14 +75,16 @@ public struct IcsCalendar: Sendable, Hashable {
     public let prodId: String
     public let timeZone: String?
     public let components: [IcsComponent]
+    public let calName: String?
 
     public var events: [IcsComponent] { components.filter { $0.type == "VEVENT" } }
     public var todos: [IcsComponent] { components.filter { $0.type == "VTODO" } }
 
-    public init(prodId: String, timeZone: String?, components: [IcsComponent]) {
+    public init(prodId: String, timeZone: String?, components: [IcsComponent], calName: String? = nil) {
         self.prodId = prodId
         self.timeZone = timeZone
         self.components = components
+        self.calName = calName
     }
 }
 
@@ -172,6 +174,7 @@ public enum ICSCodec {
         let lines = unfold(text)
         var prodId = ""
         var tz: String?
+        var calName: String?
         var comps: [IcsComponent] = []
         var i = 0
         while i < lines.count {
@@ -180,6 +183,11 @@ public enum ICSCodec {
                 prodId = valueOf(line)
             } else if line.hasPrefix("X-WR-TIMEZONE") {
                 tz = valueOf(line)
+            } else if line.hasPrefix("X-WR-CALNAME") {
+                let name = unescape(valueOf(line)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty {
+                    calName = name
+                }
             } else if line == "BEGIN:VEVENT" || line == "BEGIN:VTODO" {
                 let type = String(line.dropFirst("BEGIN:".count))
                 var body: [String] = []
@@ -194,7 +202,10 @@ public enum ICSCodec {
             }
             i += 1
         }
-        return ImportResult(value: IcsCalendar(prodId: prodId, timeZone: tz, components: comps), warnings: warnings)
+        return ImportResult(
+            value: IcsCalendar(prodId: prodId, timeZone: tz, components: comps, calName: calName),
+            warnings: warnings
+        )
     }
 
     private static func parseComponent(

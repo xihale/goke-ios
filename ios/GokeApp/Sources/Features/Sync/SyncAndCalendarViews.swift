@@ -117,6 +117,8 @@ public struct CalendarSyncView: View {
                 )
             }
 
+            CalendarSubscriptionSection()
+
             permissionSection
 
             if authState == .fullAccess {
@@ -132,6 +134,7 @@ public struct CalendarSyncView: View {
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .refreshable {
+            await container.calendarSubscriptions.refreshAll(dueOnly: false)
             await reloadEventKitState()
         }
         .gokeDetailScreen(title: "系统日历同步")
