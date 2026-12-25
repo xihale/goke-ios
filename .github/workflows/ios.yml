@@ -249,7 +249,10 @@ jobs:
         run: python3 scripts/sync_ios_version.py --check
 
       - name: Validate altstore.json
-        run: python3 -m json.tool altstore.json >/dev/null
+        run: python3 scripts/validate_altstore.py altstore.json
+
+      - name: Run Python script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Check Python script syntax
         run: python3 -m py_compile scripts/*.py
