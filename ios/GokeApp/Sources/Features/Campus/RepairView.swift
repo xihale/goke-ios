@@ -193,17 +193,39 @@ public struct RepairView: View {
             }
         }
         .sheet(isPresented: $showLoginSheet) {
-            RepairLoginSheet {
-                isAuthenticatedSession = true
-                let openSubmit = pendingConsentOpenSubmit
-                pendingConsentOpenSubmit = false
-                Task {
-                    await refreshOrders()
-                    if openSubmit && isAuthenticatedSession {
-                        showSubmitSheet = true
+            CampusLoginSheet(
+                navigationTitle: "登录校园报修",
+                footerText:
+                    "提示：后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下登录；凭据加密保存在本机钥匙串中。",
+                successToast: "校园报修登录成功",
+                confirmAlert: CampusLoginSheet.ConfirmAlert(
+                    title: "确认使用明文 HTTP 登录？",
+                    message: "登录请求将通过未加密的 HTTP 发送至 hqgl.gdut.edu.cn。请确认当前网络可信。",
+                    confirmLabel: "继续登录"
+                ),
+                loadCredentials: {
+                    await container.repairCredentials()
+                },
+                authenticate: { account, password in
+                    try await container.repairClient.login(
+                        username: account,
+                        password: password,
+                        allowCleartextLogin: true
+                    )
+                    await container.saveRepairCredentials(account: account, password: password)
+                },
+                onSuccess: {
+                    isAuthenticatedSession = true
+                    let openSubmit = pendingConsentOpenSubmit
+                    pendingConsentOpenSubmit = false
+                    Task {
+                        await refreshOrders()
+                        if openSubmit && isAuthenticatedSession {
+                            showSubmitSheet = true
+                        }
                     }
                 }
-            }
+            )
             .gokeSheet(detents: [.medium, .large])
         }
         .sheet(isPresented: $showSubmitSheet) {
@@ -545,127 +567,6 @@ public struct RepairView: View {
         container.appGroup.userDefaults.removeObject(forKey: RepairStorageKeys.stateCache)
         NotificationCenter.default.post(name: .gokeCampusRepairCacheDidChange, object: nil)
         actions.showToast(message: "已退出校园报修登录")
-    }
-}
-
-// MARK: - RepairLoginSheet
-
-private struct RepairLoginSheet: View {
-    let onSuccess: () -> Void
-
-    @Environment(AppContainer.self) private var container
-    @Environment(ActionDispatcher.self) private var actions
-    @Environment(\.gokeTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var account: String = ""
-    @State private var password: String = ""
-    @State private var isSubmitting: Bool = false
-    @State private var showCleartextConfirm: Bool = false
-    @State private var errorText: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("学号") {
-                        TextField("统一身份认证学号", text: $account)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.asciiCapable)
-                            .textContentType(.username)
-                    }
-                    LabeledContent("密码") {
-                        SecureField("统一身份认证密码", text: $password)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .textContentType(.password)
-                    }
-                } header: {
-                    Text("统一身份认证登录")
-                } footer: {
-                    Text("提示：后勤报修系统（hqgl.gdut.edu.cn）仅支持未加密的 HTTP 连接，登录时将以明文传输统一身份认证密码。请仅在校园网或可信网络下登录；凭据加密保存在本机钥匙串中。")
-                }
-
-                if let errorText {
-                    Section {
-                        Text(errorText)
-                            .font(.subheadline)
-                            .foregroundStyle(theme.error)
-                    }
-                }
-
-                Section {
-                    Button {
-                        showCleartextConfirm = true
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isSubmitting {
-                                ProgressView().controlSize(.small)
-                            }
-                            Text(isSubmitting ? "登录中…" : "登录")
-                                .font(.body.weight(.semibold))
-                            Spacer()
-                        }
-                    }
-                    .disabled(
-                        isSubmitting
-                            || account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || password.isEmpty
-                    )
-                }
-            }
-            .navigationTitle("登录校园报修")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            .alert("确认使用明文 HTTP 登录？", isPresented: $showCleartextConfirm) {
-                Button("继续登录") {
-                    Task { await submitLogin() }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("登录请求将通过未加密的 HTTP 发送至 hqgl.gdut.edu.cn。请确认当前网络可信。")
-            }
-            .task {
-                let creds = await container.repairCredentials()
-                if account.isEmpty, let savedAccount = creds.account {
-                    account = savedAccount
-                }
-                if password.isEmpty, let savedPassword = creds.password {
-                    password = savedPassword
-                }
-            }
-        }
-    }
-
-    private func submitLogin() async {
-        let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedAccount.isEmpty, !password.isEmpty else { return }
-        isSubmitting = true
-        errorText = nil
-        defer { isSubmitting = false }
-        do {
-            try await container.repairClient.login(
-                username: trimmedAccount,
-                password: password,
-                allowCleartextLogin: true
-            )
-            await container.saveRepairCredentials(account: trimmedAccount, password: password)
-            actions.showToast(message: "校园报修登录成功")
-            onSuccess()
-            dismiss()
-        } catch {
-            errorText = CampusHelpers.campusErrorMessage(error)
-        }
     }
 }
 
