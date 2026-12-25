@@ -136,14 +136,18 @@ def resolve_version(
     explicit_tag: str | None = None,
     include_commits_in_build: bool = True,
 ) -> IosVersion:
-    if explicit_tag:
+    if explicit_tag is not None:
         parsed = parse_version_string(
             explicit_tag,
             include_commits=include_commits,
             include_commits_in_build=include_commits_in_build,
         )
-        if parsed is not None:
-            return parsed
+        if parsed is None:
+            raise ValueError(
+                f"Invalid explicit tag {explicit_tag!r}: expected a SemVer tag "
+                "such as 'ios-v0.0.1-beta.1' or 'v0.0.1-beta.1'."
+            )
+        return parsed
 
     # Query ios-v* tags ONLY; fall back to v* ONLY when zero ios-v* tags exist in the repo.
     pattern = "ios-v[0-9]*" if _has_ios_tags(repo_root) else "v[0-9]*"
@@ -248,11 +252,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    ver = resolve_version(
-        include_commits=args.include_commits,
-        explicit_tag=args.tag,
-        include_commits_in_build=not (args.check and not args.include_commits),
-    )
+    try:
+        ver = resolve_version(
+            include_commits=args.include_commits,
+            explicit_tag=args.tag,
+            include_commits_in_build=not (args.check and not args.include_commits),
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
     if args.print_only:
         print(
             json.dumps(
