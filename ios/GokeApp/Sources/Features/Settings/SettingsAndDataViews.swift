@@ -1586,15 +1586,11 @@ public struct ImportFileView: View {
         Form {
             Group {
                 if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(theme.error)
-                        if parsedPayload == nil {
-                            Button("重新选择文件") {
-                                showFileImporter = true
-                            }
-                        }
-                    }
+                    GokeErrorBannerSection(
+                        message: errorMessage,
+                        retryTitle: "重新选择文件",
+                        onRetry: parsedPayload == nil ? { showFileImporter = true } : nil
+                    )
                 }
 
                 if let payload = parsedPayload {
@@ -2455,10 +2451,7 @@ public struct ShareImportView: View {
             }
 
             if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
+                GokeErrorBannerSection(message: errorMessage)
             }
 
             if let imported = fetchedImport {

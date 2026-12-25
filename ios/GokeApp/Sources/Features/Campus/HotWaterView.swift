@@ -103,15 +103,9 @@ public struct HotWaterView: View {
     public var body: some View {
         List {
             if !client.isSupported {
-                Section {
-                    Label(
-                        "当前版本暂不支持智慧热水在线服务，仅支持界面预览；请使用官方安装包",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(theme.error)
-                }
-                .listRowBackground(theme.surface)
+                GokeErrorBannerSection(
+                    message: "当前版本暂不支持智慧热水在线服务，仅支持界面预览；请使用官方安装包"
+                )
             }
             if !state.isBound {
                 bindSection
@@ -785,43 +779,18 @@ public struct HotWaterView: View {
             detail: detail,
             balanceYuan: state.isBound ? state.balanceYuan : nil
         )
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                Label {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(theme.error)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(theme.error)
-                }
-                Spacer(minLength: 4)
-                Button {
-                    dismissedErrorKey = currentErrorKey
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(theme.muted)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("关闭错误提示")
+        let diagnosticDetail: String? =
+            (code == .networkError || code == .bleError)
+            ? "[\(code.rawValue):\(detail)]"
+            : nil
+        return GokeErrorBannerCard(
+            message: message,
+            diagnosticSource: "HotWater",
+            diagnosticDetail: diagnosticDetail,
+            onDismiss: {
+                dismissedErrorKey = currentErrorKey
             }
-            if code == .networkError || code == .bleError {
-                Button {
-                    #if canImport(UIKit)
-                        UIPasteboard.general.string = "\(message) [\(code.rawValue):\(detail)]"
-                    #endif
-                    actions.showToast(message: "已复制报错信息，可粘贴发给开发者")
-                } label: {
-                    Label("复制报错信息", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-        }
+        )
     }
 
     private func sendSmsCode() async {
@@ -1029,16 +998,9 @@ public struct HotWaterBillsView: View {
                     }
 
                     if let err = activeState.error {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(theme.error)
-                                .font(.caption)
-                            Text(HotWaterUIFormat.errorMessage(code: err))
-                                .font(.caption)
-                                .foregroundStyle(theme.error)
-                                .lineLimit(2)
-                            Spacer(minLength: 4)
-                            Button("重试") {
+                        GokeErrorBannerCard(
+                            message: HotWaterUIFormat.errorMessage(code: err),
+                            onRetry: {
                                 Task {
                                     await loadPage(
                                         for: selectedTab,
@@ -1046,11 +1008,9 @@ public struct HotWaterBillsView: View {
                                         append: activeState.hasMore
                                     )
                                 }
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                        }
+                            },
+                            retryDisabled: activeState.loading
+                        )
                     }
 
                     if activeState.hasMore {
