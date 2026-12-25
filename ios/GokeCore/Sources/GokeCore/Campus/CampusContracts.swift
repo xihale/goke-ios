@@ -163,11 +163,29 @@ public protocol JwcwxAdapterClient: Sendable {
     func login(username: String, password: String) async throws
     func resetSession() async
 
+    /// 准备登录会话并按需返回滑块拼图验证码挑战。
+    /// 服务端判定当前账号无需验证码（或适配器不支持验证码）时返回 nil，调用方可直接 login；
+    /// 返回挑战时须先 verifyLoginCaptcha 通过，再调用 login（会复用这里准备好的会话）。
+    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge?
+
+    /// 提交滑块拖动轨迹完成校验；canvasLength / moveLength / tracks 口径同官方脚本。
+    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool
+
     func fetchBuildings() async throws -> [ClassroomBuilding]
     func fetchRooms(buildingCode: String) async throws -> [ClassroomRoom]
     func fetchOccupancy(buildingCode: String, date: LocalDate) async throws -> [ClassroomOccupancy]
     func fetchWeekOccupancy(buildingCode: String, weekStart: LocalDate) async throws -> [LocalDate:
         [ClassroomOccupancy]]
+}
+
+public extension JwcwxAdapterClient {
+    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge? {
+        nil
+    }
+
+    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool {
+        false
+    }
 }
 
 // MARK: - Physical Fitness (`Tzcs`) Adapter Contract
