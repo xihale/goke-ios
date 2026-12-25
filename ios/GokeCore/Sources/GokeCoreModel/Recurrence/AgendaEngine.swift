@@ -1025,4 +1025,37 @@ public enum TodoSearch {
                 || subtasks.contains(where: { $0.title.lowercased().contains(w) })
         }
     }
+
+    /// Collects unique non-empty tags from non-deleted tasks, sorted by usage count then name.
+    public static func workspaceTags(from tasks: [GokeTask]) -> [String] {
+        var counts: [String: Int] = [:]
+        var display: [String: String] = [:]
+        for task in tasks where task.deletedAt == nil {
+            var seenInTask: Set<String> = []
+            for raw in task.tags {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                let key = trimmed.lowercased()
+                if !seenInTask.insert(key).inserted { continue }
+                counts[key, default: 0] += 1
+                if display[key] == nil {
+                    display[key] = trimmed
+                }
+            }
+        }
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            if lhs.key != rhs.key { return lhs.key < rhs.key }
+            return (display[lhs.key] ?? lhs.key) < (display[rhs.key] ?? rhs.key)
+        }.compactMap { display[$0.key] }
+    }
+
+    /// Returns `true` when `task` contains `tag` after trimming whitespace and folding case.
+    public static func matchesTag(task: GokeTask, tag: String) -> Bool {
+        let normalized = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.isEmpty { return true }
+        return task.tags.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+        }
+    }
 }
