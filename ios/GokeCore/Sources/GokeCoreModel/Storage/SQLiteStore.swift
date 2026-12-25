@@ -594,36 +594,7 @@ public actor SQLiteStore {
         let db = try openIfNeeded()
         try Self.execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
         do {
-            if !upserts.isEmpty {
-                let stmt = try cachedStatement(
-                    db: db,
-                    slot: &upsertRecordStmt,
-                    sql:
-                        "INSERT OR REPLACE INTO records (id, kind, json, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?);"
-                )
-                defer {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                }
-                for r in upserts {
-                    let jsonData = try encoder.encode(r)
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    Self.bindText(stmt, 1, r.id)
-                    Self.bindText(stmt, 2, r.syncKind)
-                    Self.bindDataAsText(stmt, 3, jsonData)
-                    sqlite3_bind_int64(stmt, 4, r.updatedAt)
-                    if let d = r.deletedAt {
-                        sqlite3_bind_int64(stmt, 5, d)
-                    } else {
-                        sqlite3_bind_null(stmt, 5)
-                    }
-                    let step = sqlite3_step(stmt)
-                    guard step == SQLITE_DONE else {
-                        throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
-                    }
-                }
-            }
+            try upsertRecordsImpl(db: db, upserts: upserts)
 
             if !deletes.isEmpty {
                 let stmt = try cachedStatement(
@@ -839,6 +810,59 @@ public actor SQLiteStore {
             _ = try? Self.execSQL(db, "ROLLBACK;")
             throw error
         }
+    }
+
+    /// Atomically clears `records` and `oplog` and inserts all replacement records in a single transaction.
+    public func replaceAll(records: [Record]) throws {
+        let db = try openIfNeeded()
+        try Self.execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            try Self.execSQL(db, "DELETE FROM records;")
+            try Self.execSQL(db, "DELETE FROM oplog;")
+            try upsertRecordsImpl(db: db, upserts: records)
+            try Self.execSQL(db, "COMMIT;")
+        } catch {
+            _ = try? Self.execSQL(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func upsertRecordsImpl(db: OpaquePointer, upserts: [Record]) throws {
+        guard !upserts.isEmpty else { return }
+        let stmt = try cachedStatement(
+            db: db,
+            slot: &upsertRecordStmt,
+            sql:
+                "INSERT OR REPLACE INTO records (id, kind, json, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?);"
+        )
+        defer {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        }
+        for r in upserts {
+            let jsonData = try encoder.encode(r)
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+            Self.bindText(stmt, 1, r.id)
+            Self.bindText(stmt, 2, r.syncKind)
+            Self.bindDataAsText(stmt, 3, jsonData)
+            sqlite3_bind_int64(stmt, 4, r.updatedAt)
+            if let d = r.deletedAt {
+                sqlite3_bind_int64(stmt, 5, d)
+            } else {
+                sqlite3_bind_null(stmt, 5)
+            }
+            let step = sqlite3_step(stmt)
+            guard step == SQLITE_DONE else {
+                throw SQLiteError.stepFailed(code: step, message: Self.errorMessage(db))
+            }
+        }
+    }
+
+    /// Internal helper for tests to execute raw SQL (e.g. installing failure triggers).
+    internal func execRawSQL(_ sql: String) throws {
+        let db = try openIfNeeded()
+        try Self.execSQL(db, sql)
     }
 
     public func trimOps(keep: Int = 200) throws {

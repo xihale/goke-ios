@@ -71,6 +71,9 @@ public struct BackupFileMetadata: Identifiable, Hashable, Sendable {
 /// Pure file-level helper for export preparation and backup management so errors are
 /// surfaced explicitly instead of swallowed with `try?`.
 public enum DataExportFileService {
+    public static let preRestorePrefix = "pre-restore-"
+    public static let defaultPreRestoreKeep = 10
+
     /// Encodes `snapshot` as a pretty-printed JSON backup and writes it atomically into `directory`.
     public static func createLocalBackup(
         snapshot: AppSnapshot,
@@ -83,6 +86,69 @@ public enum DataExportFileService {
         let text = try BackupCodec.encode(bundle, pretty: true)
         try Data(text.utf8).write(to: url, options: .atomic)
         return url
+    }
+
+    /// Writes a pre-restore safety snapshot into `directory` with a distinct `pre-restore-` prefix
+    /// and prunes older pre-restore snapshots beyond `keep` without touching regular backups.
+    public static func createPreRestoreSnapshot(
+        snapshot: AppSnapshot,
+        nowMillis: Int64,
+        stamp: String,
+        directory: URL,
+        keep: Int = defaultPreRestoreKeep,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var targetURL = directory.appendingPathComponent("\(preRestorePrefix)\(stamp).json", isDirectory: false)
+        var suffix = 1
+        while fileManager.fileExists(atPath: targetURL.path) {
+            targetURL = directory.appendingPathComponent(
+                "\(preRestorePrefix)\(stamp)-\(suffix).json",
+                isDirectory: false
+            )
+            suffix += 1
+        }
+        let bundle = ExportBundle(exportedAt: nowMillis, snapshot: snapshot)
+        let text = try BackupCodec.encode(bundle, pretty: true)
+        try Data(text.utf8).write(to: targetURL, options: .atomic)
+        pruneFiles(in: directory, prefix: preRestorePrefix, keep: max(1, keep), fileManager: fileManager)
+        return targetURL
+    }
+
+    private static func pruneFiles(
+        in directory: URL,
+        prefix: String,
+        keep: Int,
+        fileManager: FileManager
+    ) {
+        guard
+            let urls = try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return
+        }
+        let matching =
+            urls
+            .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension.lowercased() == "json" }
+            .sorted { lhs, rhs in
+                let lhsDate =
+                    (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                    ?? .distantPast
+                let rhsDate =
+                    (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                    ?? .distantPast
+                if lhsDate != rhsDate {
+                    return lhsDate > rhsDate
+                }
+                return lhs.lastPathComponent > rhs.lastPathComponent
+            }
+        guard matching.count > keep else { return }
+        for stale in matching.dropFirst(keep) {
+            try? fileManager.removeItem(at: stale)
+        }
     }
 
     /// Enumerates non-hidden `.json` backup files in `directory`, sorted newest-first by modification date.

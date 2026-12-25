@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import GokeCore
+@testable import GokeCoreModel
 
 private final class StepClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -534,5 +535,116 @@ struct StorageUndoTests {
         #expect(persistedRecords.contains(where: { $0.id == "t-synced" }))
         #expect(persistedRecords.contains(where: { $0.id == "t-shared" }))
         #expect(try await reopened.ops(limit: 10).map(\.id) == ["op-shared", "op-user"])
+    }
+
+    @Test("SQLiteStore.replaceAll rolls back records and oplog atomically on write failure")
+    func sqliteStoreReplaceAllRollsBackAtomicallyOnWriteFailure() async throws {
+        let path = tempDBPath()
+        defer { try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent()) }
+
+        let store = try SQLiteStore(path: path)
+        let existingTask = GokeTask(id: "keep-1", title: "Existing local task", updatedAt: 100)
+        let existingOp = OpRow(
+            id: "op-1",
+            createdAt: 100,
+            description: "Initial",
+            source: "UI",
+            json: "{}",
+            undoneAt: nil
+        )
+        try await store.write(upserts: [.task(existingTask)], op: existingOp)
+
+        let triggerSQL =
+            "CREATE TRIGGER fail_bad_insert BEFORE INSERT ON records "
+            + "WHEN NEW.id = 'poison-id' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;"
+        try await store.execRawSQL(triggerSQL)
+
+        let replacement: [Record] = [
+            .task(GokeTask(id: "ok-before-fail", title: "Should roll back", updatedAt: 200)),
+            .task(GokeTask(id: "poison-id", title: "Triggers failure", updatedAt: 200)),
+        ]
+        await #expect(throws: Error.self) {
+            try await store.replaceAll(records: replacement)
+        }
+
+        let recordsAfter = try await store.loadRecords()
+        #expect(recordsAfter.map(\.id) == ["keep-1"])
+        let opsAfter = try await store.ops(limit: 10)
+        #expect(opsAfter.map(\.id) == ["op-1"])
+    }
+
+    @Test("RepositoryActor.replaceAll saves pre-restore snapshot and rolls back on failure")
+    func repositoryReplaceAllPreRestoreSnapshotAndAtomicRollback() async throws {
+        let path = tempDBPath()
+        let rootDir = URL(fileURLWithPath: path).deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let clock = StepClock(start: 1_700_000_000_000)
+        let store = try SQLiteStore(path: path)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        _ = try await repo.load()
+
+        let existing = GokeTask(id: "orig-1", title: "Keep me")
+        try await repo.commit(
+            ChangeSet(id: "op-orig", description: "Add original", changes: [.add(after: .task(existing))])
+        )
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-orig"])
+
+        // 1. Pre-restore snapshot failure aborts before touching SQLite or in-memory state.
+        let blockingFile = rootDir.appendingPathComponent("blocked-backups-dir")
+        try Data("occupied".utf8).write(to: blockingFile)
+        let incoming = AppSnapshot(tasks: [GokeTask(id: "new-1", title: "Incoming")])
+
+        await #expect(throws: Error.self) {
+            try await repo.replaceAll(with: incoming) { current in
+                _ = try DataExportFileService.createPreRestoreSnapshot(
+                    snapshot: current,
+                    nowMillis: 1_700_000_100_000,
+                    stamp: "20260302-120000",
+                    directory: blockingFile
+                )
+            }
+        }
+        #expect(await repo.snapshot.find(id: "orig-1") != nil)
+        #expect(await repo.snapshot.find(id: "new-1") == nil)
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-orig"])
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-orig"])
+
+        // 2. SQLite write failure rolls back and preserves in-memory snapshot and history.
+        let repoTriggerSQL =
+            "CREATE TRIGGER fail_repo_replace BEFORE INSERT ON records "
+            + "WHEN NEW.id = 'poison-repo' BEGIN SELECT RAISE(ABORT, 'disk error'); END;"
+        try await store.execRawSQL(repoTriggerSQL)
+        let failingIncoming = AppSnapshot(tasks: [
+            GokeTask(id: "first-ok", title: "First"),
+            GokeTask(id: "poison-repo", title: "Fails"),
+        ])
+        await #expect(throws: Error.self) {
+            try await repo.replaceAll(with: failingIncoming)
+        }
+        #expect(await repo.snapshot.find(id: "orig-1") != nil)
+        #expect(await repo.snapshot.find(id: "first-ok") == nil)
+        #expect(try await repo.undoHistory().ops.map(\.id) == ["op-orig"])
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-orig"])
+
+        // 3. When pre-restore snapshot succeeds and SQLite replace succeeds, pre-restore file is readable and DB is replaced.
+        let backupsDir = rootDir.appendingPathComponent("backups", isDirectory: true)
+        try await repo.replaceAll(with: incoming) { current in
+            _ = try DataExportFileService.createPreRestoreSnapshot(
+                snapshot: current,
+                nowMillis: 1_700_000_200_000,
+                stamp: "20260302-120001",
+                directory: backupsDir
+            )
+        }
+        #expect(await repo.snapshot.find(id: "orig-1") == nil)
+        #expect(await repo.snapshot.find(id: "new-1") != nil)
+        #expect(try await repo.undoHistory().ops.isEmpty)
+
+        let backupFiles = DataExportFileService.listBackupFiles(in: backupsDir)
+        #expect(backupFiles.count == 1)
+        #expect(backupFiles[0].name.hasPrefix(DataExportFileService.preRestorePrefix))
+        let savedBundle = try BackupCodec.decode(try String(contentsOf: backupFiles[0].url, encoding: .utf8))
+        #expect(savedBundle.snapshot.find(id: "orig-1") != nil)
     }
 }
