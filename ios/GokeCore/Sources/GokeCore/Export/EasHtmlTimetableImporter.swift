@@ -192,7 +192,7 @@ public enum EasHtmlTimetableImporter {
                     var outBytesLeft = outBuf.count
 
                     let converted = iconv(cd, &inPtr, &inBytesLeft, &outPtr, &outBytesLeft)
-                    if converted != Int(bitPattern: -1), inBytesLeft == 0 {
+                    if converted != UInt.max, inBytesLeft == 0 {
                         let written = outBuf.count - outBytesLeft
                         result = String(decoding: outBuf[0..<written], as: UTF8.self)
                     }
@@ -922,7 +922,8 @@ public enum EasHtmlTimetableImporter {
         let withBreaks = html.replacing(blockBreakRegex, with: "\n")
         let noTags = withBreaks.replacing(tagRegex, with: "")
         let decoded = decodeEntities(noTags)
-        return decoded
+        return
+            decoded
             .split(separator: "\n")
             .map { $0.replacingOccurrences(of: "\u{00A0}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -996,7 +997,7 @@ public enum EasHtmlTimetableImporter {
                 endPeriod: k.endPeriod,
                 weeks: byKey[k] ?? [],
                 colorIndex: colors[k.name] ?? 0,
-                source: .import,
+                source: .IMPORT,
                 updatedAt: now
             )
         }

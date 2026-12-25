@@ -419,7 +419,7 @@ public enum CourseCsvImporter {
                 endPeriod: k.endPeriod,
                 weeks: byKey[k] ?? [],
                 colorIndex: colors[k.name] ?? 0,
-                source: .import,
+                source: .IMPORT,
                 updatedAt: now
             )
         }
@@ -459,7 +459,7 @@ public enum CourseCsvImporter {
             } else if ch == delimiter {
                 row.append(field)
                 field = ""
-            } else if ch == "\r" || ch == "\n" {
+            } else if ch == "\r\n" || ch == "\r" || ch == "\n" {
                 if ch == "\r" && i + 1 < chars.count && chars[i + 1] == "\n" {
                     i += 1
                 }
