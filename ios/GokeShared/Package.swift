@@ -30,6 +30,16 @@ let package = Package(
                         "-Xllvm", "-enable-machine-outliner",
                     ], .when(configuration: .release)),
             ]
-        )
+        ),
+        .testTarget(
+            name: "GokeSharedTests",
+            dependencies: [
+                "GokeShared",
+                .product(name: "GokeCoreModel", package: "GokeCore"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
     ]
 )

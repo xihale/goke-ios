@@ -65,6 +65,10 @@ public struct TimetableStyleView: View {
     @State private var gestureBaseScale: Double?
     @State private var gestureBaseOffset: CGSize?
     @State private var previewSize: CGSize = .zero
+    #if canImport(UIKit)
+        @State private var thumbnailImage: UIImage?
+        @State private var thumbnailUpdatedAt: Int64 = 0
+    #endif
 
     public init() {}
 
@@ -590,24 +594,59 @@ public struct TimetableStyleView: View {
         }
     }
 
+    #if canImport(UIKit)
+        private var resolvedWallpaperThumbnail: UIImage? {
+            guard draftStyle.hasWallpaper else { return nil }
+            if let cached = TimetableWallpaperStore.cachedImage(
+                updatedAt: draftStyle.wallpaperUpdatedAt,
+                forWidget: true
+            ) {
+                return cached
+            }
+            return thumbnailUpdatedAt == draftStyle.wallpaperUpdatedAt ? thumbnailImage : nil
+        }
+    #endif
+
     @ViewBuilder
     private var wallpaperThumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
         #if canImport(UIKit)
-            if draftStyle.hasWallpaper,
-                let img = TimetableWallpaperStore.loadImageSync(
-                    updatedAt: draftStyle.wallpaperUpdatedAt, forWidget: true)
-            {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 40, height: 40)
-                    .clipShape(shape)
-                    .overlay {
-                        shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
-                    }
-            } else {
-                placeholderThumbnail(shape: shape)
+            Group {
+                if let img = resolvedWallpaperThumbnail {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 40, height: 40)
+                        .clipShape(shape)
+                        .overlay {
+                            shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
+                        }
+                } else {
+                    placeholderThumbnail(shape: shape)
+                }
+            }
+            .task(id: draftStyle.wallpaperUpdatedAt) {
+                guard draftStyle.hasWallpaper else {
+                    thumbnailImage = nil
+                    thumbnailUpdatedAt = 0
+                    return
+                }
+                let targetUpdatedAt = draftStyle.wallpaperUpdatedAt
+                if let cached = TimetableWallpaperStore.cachedImage(
+                    updatedAt: targetUpdatedAt,
+                    forWidget: true
+                ) {
+                    thumbnailImage = cached
+                    thumbnailUpdatedAt = targetUpdatedAt
+                    return
+                }
+                let loaded = await TimetableWallpaperStore.loadImage(
+                    updatedAt: targetUpdatedAt,
+                    forWidget: true
+                )
+                guard !Task.isCancelled else { return }
+                thumbnailImage = loaded
+                thumbnailUpdatedAt = loaded == nil ? 0 : targetUpdatedAt
             }
         #else
             placeholderThumbnail(shape: shape)
