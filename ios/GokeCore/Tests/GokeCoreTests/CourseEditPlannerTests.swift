@@ -372,4 +372,123 @@ struct CourseEditPlannerTests {
         #expect(after.exceptions.first(where: { $0.deletedAt == nil })?.courseId == c1.id)
         #expect(after.tasks.first(where: { $0.id == "t5" })?.courseId == c1.id)
     }
+
+    @Test("initialSlotForScope resolves RESCHEDULE on thisWeek and falls back on other scopes")
+    func initialSlotForScopeResolvesRescheduleOnThisWeekAndFallsBackOnOtherScopes() {
+        let math = baseCourse(room: "教1-101", dow: 2, sp: 3, ep: 4, weeks: Set(1...8))
+        let ex5 = CourseException(
+            id: "ex5",
+            courseId: math.id,
+            week: 5,
+            type: .RESCHEDULE,
+            newWeek: 5,
+            newDayOfWeek: 5,
+            newStartPeriod: 7,
+            newEndPeriod: 8,
+            newRoom: "实验楼-302"
+        )
+        let snap = AppSnapshot(semesters: [sem], courses: [math], exceptions: [ex5])
+
+        #expect(
+            CourseEditPlanner.initialSlotForScope(
+                snapshot: snap,
+                target: math,
+                focusWeek: 5,
+                scope: .thisWeek,
+                periodCount: 12
+            ) == ScopeInitialSlot(dayOfWeek: 5, startPeriod: 7, endPeriod: 8, room: "实验楼-302")
+        )
+        #expect(
+            CourseEditPlanner.initialSlotForScope(
+                snapshot: snap,
+                target: math,
+                focusWeek: 5,
+                scope: .allSimilar,
+                periodCount: 12
+            ) == ScopeInitialSlot(dayOfWeek: 2, startPeriod: 3, endPeriod: 4, room: "教1-101")
+        )
+        #expect(
+            CourseEditPlanner.initialSlotForScope(
+                snapshot: snap,
+                target: math,
+                focusWeek: 5,
+                scope: .thisAndFollowing,
+                periodCount: 12
+            ) == ScopeInitialSlot(dayOfWeek: 2, startPeriod: 3, endPeriod: 4, room: "教1-101")
+        )
+        #expect(
+            CourseEditPlanner.initialSlotForScope(
+                snapshot: snap,
+                target: math,
+                focusWeek: 5,
+                scope: .thisWeek,
+                periodCount: 6
+            ) == ScopeInitialSlot(dayOfWeek: 5, startPeriod: 6, endPeriod: 6, room: "实验楼-302")
+        )
+    }
+
+    @Test("resolveSlotOnScopeSwitch preserves user-edited fields and refreshes unedited fields")
+    func resolveSlotOnScopeSwitchPreservesUserEditedFieldsAndRefreshesUneditedFields() {
+        let current = ScopeInitialSlot(dayOfWeek: 2, startPeriod: 9, endPeriod: 10, room: "教1-101")
+        let rescheduled = ScopeInitialSlot(dayOfWeek: 5, startPeriod: 5, endPeriod: 6, room: "实验楼-302")
+
+        let resolved = CourseEditPlanner.resolveSlotOnScopeSwitch(
+            current: current,
+            nextScopeInitial: rescheduled,
+            dayOfWeekEdited: false,
+            startPeriodEdited: true,
+            endPeriodEdited: true,
+            roomEdited: false
+        )
+        #expect(resolved == ScopeInitialSlot(dayOfWeek: 5, startPeriod: 9, endPeriod: 10, room: "实验楼-302"))
+
+        let back = CourseEditPlanner.resolveSlotOnScopeSwitch(
+            current: ScopeInitialSlot(dayOfWeek: 5, startPeriod: 5, endPeriod: 6, room: "自习室-201"),
+            nextScopeInitial: ScopeInitialSlot(dayOfWeek: 2, startPeriod: 3, endPeriod: 4, room: "教1-101"),
+            dayOfWeekEdited: false,
+            startPeriodEdited: false,
+            endPeriodEdited: false,
+            roomEdited: true
+        )
+        #expect(back == ScopeInitialSlot(dayOfWeek: 2, startPeriod: 3, endPeriod: 4, room: "自习室-201"))
+    }
+
+    @Test("Editing thisWeek with cross-week reschedule places split course in newWeek and consumes exception")
+    func editThisWeekWithCrossWeekReschedulePlacesSplitCourseInNewWeekAndConsumesException() throws {
+        let math = baseCourse(room: "教1-101", dow: 2, sp: 3, ep: 4, weeks: Set(1...8))
+        let crossWeekEx = CourseException(
+            id: "ex5to6",
+            courseId: math.id,
+            week: 5,
+            type: .RESCHEDULE,
+            newWeek: 6,
+            newDayOfWeek: 5,
+            newStartPeriod: 5,
+            newEndPeriod: 6,
+            newRoom: "教5-501"
+        )
+        let snap = AppSnapshot(semesters: [sem], courses: [math], exceptions: [crossWeekEx])
+
+        let changes = CourseEditPlanner.planSave(
+            snapshot: snap,
+            targetId: math.id,
+            focusWeek: 5,
+            scope: .thisWeek,
+            patch: patchOf(math, room: "教6-601", dow: 5, sp: 5, ep: 6),
+            idGenerator: makeSeqIds(prefix: "cw")
+        )
+        let after = snap.applying(ChangeSet(id: "cs-cw", changes: changes), at: 1000)
+
+        #expect(after.exceptions.allSatisfy { $0.deletedAt != nil })
+        let live = after.courses.filter { $0.deletedAt == nil }
+        #expect(live.count == 2)
+        let remaining = try #require(live.first(where: { $0.id == math.id }))
+        let split = try #require(live.first(where: { $0.id == "cw-1" }))
+        #expect(remaining.weeks == Set(1...8).subtracting([5]))
+        #expect(split.weeks == [6])
+        #expect(split.dayOfWeek == 5)
+        #expect(split.startPeriod == 5)
+        #expect(split.endPeriod == 6)
+        #expect(split.room == "教6-601")
+    }
 }
