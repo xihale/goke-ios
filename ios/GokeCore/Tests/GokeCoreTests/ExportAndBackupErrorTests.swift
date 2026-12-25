@@ -133,6 +133,73 @@ struct ExportAndBackupErrorTests {
         #expect(!FileManager.default.fileExists(atPath: backupURL.path))
     }
 
+    @Test("createLocalBackup writes decodable JSON backup off-main-thread and propagates write errors")
+    func createLocalBackupWritesAndPropagatesErrors() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let snapshot = makeSnapshotWithSemester()
+        let url = try await Task.detached(priority: .userInitiated) {
+            try DataExportFileService.createLocalBackup(
+                snapshot: snapshot,
+                nowMillis: 1_700_000_000_000,
+                stamp: "20260302-120000",
+                directory: tempDir
+            )
+        }.value
+
+        #expect(url.lastPathComponent == "goke-backup-20260302-120000.json")
+        let data = try Data(contentsOf: url)
+        let text = try #require(String(data: data, encoding: .utf8))
+        let decoded = try BackupCodec.decode(text)
+        #expect(decoded.exportedAt == 1_700_000_000_000)
+        #expect(decoded.snapshot.semesters.count == 1)
+        #expect(decoded.snapshot.courses.count == 1)
+
+        let blockingFile = tempDir.appendingPathComponent("not-a-directory")
+        try Data("occupied".utf8).write(to: blockingFile)
+        #expect(throws: Error.self) {
+            try DataExportFileService.createLocalBackup(
+                snapshot: snapshot,
+                nowMillis: 1_700_000_000_000,
+                stamp: "20260302-120001",
+                directory: blockingFile
+            )
+        }
+    }
+
+    @Test("listBackupFiles filters non-JSON and hidden files and sorts newest-first")
+    func listBackupFilesFiltersAndSortsNewestFirst() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let olderURL = tempDir.appendingPathComponent("goke-backup-old.json")
+        let newerURL = tempDir.appendingPathComponent("goke-backup-new.json")
+        let ignoredTxtURL = tempDir.appendingPathComponent("notes.txt")
+        let hiddenJSONURL = tempDir.appendingPathComponent(".hidden.json")
+
+        try Data("{\"v\":1}".utf8).write(to: olderURL)
+        try Data("{\"v\":2,\"extra\":true}".utf8).write(to: newerURL)
+        try Data("ignore".utf8).write(to: ignoredTxtURL)
+        try Data("{}".utf8).write(to: hiddenJSONURL)
+
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newDate = Date(timeIntervalSince1970: 1_700_001_000)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: olderURL.path)
+        try FileManager.default.setAttributes([.modificationDate: newDate], ofItemAtPath: newerURL.path)
+
+        let items = await Task.detached(priority: .userInitiated) {
+            DataExportFileService.listBackupFiles(in: tempDir)
+        }.value
+
+        #expect(items.count == 2)
+        #expect(items.map(\.name) == ["goke-backup-new.json", "goke-backup-old.json"])
+        #expect(items[0].sizeBytes > items[1].sizeBytes)
+
+        let missingDir = tempDir.appendingPathComponent("missing-dir", isDirectory: true)
+        #expect(DataExportFileService.listBackupFiles(in: missingDir).isEmpty)
+    }
+
     @Test("Image-only option changes invalidate image export key without invalidating document export key")
     func imageOnlyOptionsDoNotInvalidateDocumentExportKey() {
         let baseImageKey = TimetableImageExportKey(

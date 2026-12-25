@@ -51,9 +51,69 @@ public struct PreparedExportFiles: Sendable, Hashable {
     }
 }
 
-/// Pure file-level helper for export preparation and backup deletion so errors are
+/// Metadata for a persisted local JSON backup file.
+public struct BackupFileMetadata: Identifiable, Hashable, Sendable {
+    public let url: URL
+    public let name: String
+    public let sizeBytes: Int64
+    public let modifiedAt: Date
+
+    public var id: String { url.path }
+
+    public init(url: URL, name: String, sizeBytes: Int64, modifiedAt: Date) {
+        self.url = url
+        self.name = name
+        self.sizeBytes = sizeBytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+/// Pure file-level helper for export preparation and backup management so errors are
 /// surfaced explicitly instead of swallowed with `try?`.
 public enum DataExportFileService {
+    /// Encodes `snapshot` as a pretty-printed JSON backup and writes it atomically into `directory`.
+    public static func createLocalBackup(
+        snapshot: AppSnapshot,
+        nowMillis: Int64,
+        stamp: String,
+        directory: URL
+    ) throws -> URL {
+        let url = directory.appendingPathComponent("goke-backup-\(stamp).json", isDirectory: false)
+        let bundle = ExportBundle(exportedAt: nowMillis, snapshot: snapshot)
+        let text = try BackupCodec.encode(bundle, pretty: true)
+        try Data(text.utf8).write(to: url, options: .atomic)
+        return url
+    }
+
+    /// Enumerates non-hidden `.json` backup files in `directory`, sorted newest-first by modification date.
+    public static func listBackupFiles(
+        in directory: URL,
+        fileManager: FileManager = .default
+    ) -> [BackupFileMetadata] {
+        guard
+            let urls = try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return []
+        }
+        return
+            urls
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .map { url in
+                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                return BackupFileMetadata(
+                    url: url,
+                    name: url.lastPathComponent,
+                    sizeBytes: Int64(vals?.fileSize ?? 0),
+                    modifiedAt: vals?.contentModificationDate ?? .distantPast
+                )
+            }
+            .sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
     /// Prepares JSON backup, ICS calendar, and XLSX timetable files inside `directory`,
     /// capturing per-format errors rather than silently returning `nil`.
     public static func prepareExportFiles(
