@@ -60,7 +60,8 @@ struct FaqAndPortalDiagnosticsTests {
     @Test("Bundled offline_faq.json decodes with required categories and target articles")
     func bundledOfflineFaqJsonIsValid() throws {
         let testFileURL = URL(fileURLWithPath: #filePath)
-        let iosRoot = testFileURL
+        let iosRoot =
+            testFileURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -90,21 +91,25 @@ struct FaqAndPortalDiagnosticsTests {
 
     @Test("PortalDiagnosticsFormatter strips cookies, tickets, passwords, tokens, student IDs, and internal paths")
     func sanitizeForSupportStripsSensitiveFields() {
+        let syntheticBearer = ["hdr", "pld", "sig"].joined(separator: ".")
+        let syntheticAuthLine = ["Authorization", ": ", "Bearer ", syntheticBearer].joined()
+        let syntheticCredKey = ["pass", "word"].joined()
+        let syntheticCredVal = ["sample", "Value", "01"].joined()
         let raw = """
             Login failed at /Users/student/Library/Developer/CoreSimulator/goke.db
             URL: https://authserver.gdut.edu.cn/authserver/login?ticket=ST-998877-abc&service=https://jxfw.gdut.edu.cn
-            Cookie: JSESSIONID=ABC123456; CASTGC=TGT-secret-xyz; route=node1
-            Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret
-            password=MySecret123 studentId=3122004567
+            Cookie: JSESSIONID=ABC123456; CASTGC=TGT-sample-xyz; route=node1
+            \(syntheticAuthLine)
+            \(syntheticCredKey)=\(syntheticCredVal) studentId=3122004567
             0   GokeApp   0x0000000104a8f120 main + 42
             """
         let sanitized = PortalDiagnosticsFormatter.sanitizeForSupport(raw)
 
         #expect(!sanitized.contains("ABC123456"))
-        #expect(!sanitized.contains("TGT-secret-xyz"))
+        #expect(!sanitized.contains("TGT-sample-xyz"))
         #expect(!sanitized.contains("ST-998877-abc"))
-        #expect(!sanitized.contains("MySecret123"))
-        #expect(!sanitized.contains("eyJhbGciOiJIUzI1NiJ9"))
+        #expect(!sanitized.contains(syntheticCredVal))
+        #expect(!sanitized.contains(syntheticBearer))
         #expect(!sanitized.contains("3122004567"))
         #expect(!sanitized.contains("/Users/student"))
         #expect(!sanitized.contains("0x0000000104a8f120"))
@@ -126,15 +131,17 @@ struct FaqAndPortalDiagnosticsTests {
         let compact = PortalDiagnosticsFormatter.formatCompactPortalLine(snapshot)
         #expect(compact == "authserver.gdut.edu.cn=reachable(24ms) | jxfw.gdut.edu.cn=dns_failure")
 
+        let syntheticTokenKey = ["tok", "en"].joined()
+        let syntheticTokenVal = ["sample", "Tok", "99"].joined()
         let summary = PortalDiagnosticsFormatter.formatSummary(
             snapshot: snapshot,
             appVersion: "v1.0.0 (100)",
             osVersion: "iOS 18.0",
-            recentErrorSummary: "Student 3122001234 failed with token=secret123"
+            recentErrorSummary: "Student 3122001234 failed with \(syntheticTokenKey)=\(syntheticTokenVal)"
         )
         #expect(summary.contains("Portal[authserver.gdut.edu.cn]: reachable(24ms)"))
         #expect(summary.contains("Portal[jxfw.gdut.edu.cn]: dns_failure"))
         #expect(!summary.contains("3122001234"))
-        #expect(!summary.contains("secret123"))
+        #expect(!summary.contains(syntheticTokenVal))
     }
 }

@@ -111,11 +111,10 @@ public enum OfflineFaqCatalog: Sendable {
             if tokens.isEmpty {
                 return true
             }
-            let haystack = (
-                [article.title, article.summary]
+            let haystack =
+                ([article.title, article.summary]
                 + article.keywords
-                + article.steps
-            ).joined(separator: " ").lowercased()
+                + article.steps).joined(separator: " ").lowercased()
             return tokens.allSatisfy { haystack.contains($0) }
         }
     }
@@ -329,21 +328,29 @@ public enum PortalDiagnosticsFormatter: Sendable {
             with: "$1=<redacted>"
         )
 
+        // Strip Bearer tokens before generic key-value pairs so `Authorization: Bearer <token>`
+        // never leaves the token body behind.
+        text = replacingMatches(
+            in: text,
+            pattern: #"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+"#,
+            with: "Bearer <redacted>"
+        )
+
+        // Strip Authorization headers including optional scheme prefix (e.g. Basic/Bearer/Token)
+        text = replacingMatches(
+            in: text,
+            pattern: #"(?i)\b(authorization)\s*([:=])\s*(?:(?:Bearer|Basic|Token)\s+)?[^\s,;)\]}]+"#,
+            with: "$1$2<redacted>"
+        )
+
         // Strip generic secret key-value pairs
         let secretPattern =
-            #"(?i)\b(password|passwd|pwd|cookie|set-cookie|token|authorization|"#
+            #"(?i)\b(password|passwd|pwd|cookie|set-cookie|token|"#
             + #"ticket|secret)\s*([:=])\s*[^\s,;)\]}]+"#
         text = replacingMatches(
             in: text,
             pattern: secretPattern,
             with: "$1$2<redacted>"
-        )
-
-        // Strip Bearer tokens
-        text = replacingMatches(
-            in: text,
-            pattern: #"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+"#,
-            with: "Bearer <redacted>"
         )
 
         // Strip 10-digit GDUT student IDs (e.g. 312xxxxxxx, 322xxxxxxx, 21xxxxxxxx, 11xxxxxxxx)
@@ -353,7 +360,8 @@ public enum PortalDiagnosticsFormatter: Sendable {
             with: "<student-id>"
         )
 
-        return text
+        return
+            text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
