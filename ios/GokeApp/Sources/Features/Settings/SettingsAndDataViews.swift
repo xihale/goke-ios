@@ -1524,6 +1524,7 @@ public struct ImportFileView: View {
 
     private enum ParsedPayload: Sendable {
         case backup(ExportBundle, filename: String)
+        case sharedTimetable(SharedTimetableImport, filename: String, warnings: [String])
         case ics(IcsCalendar, filename: String, warnings: [String])
         case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
         case wakeup(WakeUpImport, filename: String, warnings: [String])
@@ -1557,6 +1558,7 @@ public struct ImportFileView: View {
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
     @State private var applyWakeUpSemesterMetadata: Bool = false
+    @State private var applySharedSemesterMetadata: Bool = false
     @State private var isLoadingFile: Bool = false
     @State private var targetMode: ImportTargetMode = .existingSemester
     @State private var selectedSemesterId: String = ""
@@ -1605,6 +1607,8 @@ public struct ImportFileView: View {
                     switch payload {
                     case .backup(let bundle, let filename):
                         backupSections(bundle: bundle, filename: filename)
+                    case .sharedTimetable(let imported, let filename, let warnings):
+                        sharedTimetableSections(imported: imported, filename: filename, warnings: warnings)
                     case .ics(let calendar, let filename, let warnings):
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
                     case .xlsx(let imported, let filename, let warnings, let autoSemester):
@@ -1625,7 +1629,7 @@ public struct ImportFileView: View {
                 ContentUnavailableView {
                     Label("导入文件", systemImage: "square.and.arrow.down")
                 } description: {
-                    Text("支持 .xlsx、.wakeup_schedule、.ics 及 JSON 备份")
+                    Text("支持 .xlsx、.wakeup_schedule、.ics、JSON 课表及 JSON 备份")
                 } actions: {
                     Button("选择文件") {
                         showFileImporter = true
@@ -2034,6 +2038,117 @@ public struct ImportFileView: View {
         }
     }
 
+    @ViewBuilder
+    private func sharedTimetableSections(imported: SharedTimetableImport, filename: String, warnings: [String])
+        -> some View
+    {
+        Section("文件信息") {
+            LabeledContent("文件名", value: filename)
+            LabeledContent("类型", value: "JSON 课表")
+            if !imported.name.isEmpty {
+                LabeledContent("课表名称", value: imported.name)
+            }
+            if !imported.semesterName.isEmpty {
+                LabeledContent("来源学期", value: imported.semesterName)
+            }
+        }
+
+        Section {
+            LabeledContent("解析课程") {
+                Text("\(imported.courses.count) 门")
+                    .monospacedDigit()
+            }
+            if !imported.exceptions.isEmpty {
+                LabeledContent("调停课记录") {
+                    Text("\(imported.exceptions.count) 条")
+                        .monospacedDigit()
+                }
+            }
+            LabeledContent("最大周次") {
+                Text("第 \(imported.maxWeek) 周")
+                    .monospacedDigit()
+            }
+            if let monday = imported.week1Monday {
+                LabeledContent("建议开学周一", value: monday.description)
+            }
+            if let tw = imported.totalWeeks {
+                LabeledContent("建议总周数") {
+                    Text("\(tw) 周")
+                        .monospacedDigit()
+                }
+            }
+            if !imported.periods.isEmpty {
+                LabeledContent("建议节次时间") {
+                    Text("\(imported.periods.count) 节")
+                        .monospacedDigit()
+                }
+            }
+        } header: {
+            Text("解析统计")
+        } footer: {
+            if !warnings.isEmpty {
+                let preview = warnings.prefix(3).joined(separator: "；")
+                Text("提示 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
+            }
+        }
+
+        ImportDestinationFormSection(
+            activeSemesters: activeSemesters,
+            targetMode: $targetMode,
+            selectedSemesterId: $selectedSemesterId,
+            referenceTableName: $referenceTableName,
+            replaceImported: $replaceImported,
+            autoPrimaryName: imported.semesterName.isEmpty ? "默认学期" : imported.semesterName,
+            autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
+        )
+
+        if effectiveTargetMode == .existingSemester,
+            imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
+        {
+            Section("学期设置") {
+                Toggle("同时应用文件中的开学日期、周数与节次时间到目标课表", isOn: $applySharedSemesterMetadata)
+            }
+        }
+
+        if !imported.courses.isEmpty {
+            Section("课程预览（前 \(min(imported.courses.count, 8)) 门）") {
+                ForEach(Array(imported.courses.prefix(8)), id: \.id) { course in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(course.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        let detail = [
+                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
+                            course.room.isEmpty ? nil : course.room,
+                            course.teacher.isEmpty ? nil : course.teacher,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        Text(detail)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+
+        Section {
+            Button {
+                Task { await commitSharedTimetableImport(imported) }
+            } label: {
+                HStack {
+                    Text(isImporting ? "正在导入..." : "确认导入")
+                        .font(.body.weight(.semibold))
+                    if isImporting {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isImporting)
+        }
+    }
+
     private func dayLabel(_ dow: Int) -> String {
         switch dow {
         case 1: "一"
@@ -2050,6 +2165,7 @@ public struct ImportFileView: View {
         errorMessage = nil
         parsedPayload = nil
         applyWakeUpSemesterMetadata = false
+        applySharedSemesterMetadata = false
         isLoadingFile = true
         let semesters = activeSemesters
         let semester = container.liveSnapshot.currentSemester
@@ -2159,13 +2275,23 @@ public struct ImportFileView: View {
                     }
                 }
 
-                do {
-                    let bundle = try BackupCodec.decode(text)
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                let parseSemester =
+                    semester
+                    ?? Semester.autoCreatedForImport(
+                        week1Monday: LocalDate.today().startOfWeekMonday,
+                        now: now
+                    )
+                switch JsonFileImportDecoder.decode(text: text, semester: parseSemester, now: now) {
+                case .success(.sharedTimetable(let imported, let warnings)):
+                    return .success((.sharedTimetable(imported, filename: name, warnings: warnings), nil))
+                case .success(.backup(let bundle)):
                     return .success((.backup(bundle, filename: name), nil))
-                } catch let codecError as BackupCodecError {
-                    return .failure(codecError)
-                } catch {
-                    return .failure(TimetableShareError("无法识别该文件格式：\(error.localizedDescription)"))
+                case .failure(let err):
+                    if let codecError = err as? BackupCodecError {
+                        return .failure(codecError)
+                    }
+                    return .failure(TimetableShareError(err.localizedDescription))
                 }
             }.value
 
@@ -2173,12 +2299,58 @@ public struct ImportFileView: View {
             switch outcome {
             case .success(let (payload, mode)):
                 parsedPayload = payload
+                if case .sharedTimetable(let imported, _, _) = payload {
+                    if !imported.name.isEmpty {
+                        referenceTableName = imported.name
+                    } else if !imported.semesterName.isEmpty {
+                        referenceTableName = imported.semesterName
+                    }
+                }
                 if let mode {
                     icsMode = mode
                 }
             case .failure(let err):
                 errorMessage = err.localizedDescription
             }
+        }
+    }
+
+    private func commitSharedTimetableImport(_ imported: SharedTimetableImport) async {
+        isImporting = true
+        defer { isImporting = false }
+
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName =
+            !imported.name.isEmpty
+            ? imported.name
+            : (!imported.semesterName.isEmpty ? imported.semesterName : "参考课表")
+        let resolvedRefName = trimmedRef.isEmpty ? fallbackName : trimmedRef
+        let autoPrimaryName = imported.semesterName.isEmpty ? "默认学期" : imported.semesterName
+        let cs = ImportDestinationPlanner.planShareImport(
+            snapshot: container.snapshot,
+            mode: effectiveTargetMode,
+            existingSemester: selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            imported: imported,
+            now: now,
+            referenceName: resolvedRefName,
+            autoPrimaryName: autoPrimaryName,
+            fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+            applySemesterMetadata: applySharedSemesterMetadata,
+            replaceImported: replaceImported
+        )
+        guard !cs.isEmpty else {
+            actions.showToast(message: "课表内容与本地一致，无需变更")
+            dismiss()
+            return
+        }
+        let label =
+            effectiveTargetMode == .newReference
+            ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
+            : "已导入 \(imported.courses.count) 门课程"
+        if await actions.commit(cs, label: label) {
+            router.finishTimetableImport()
         }
     }
 
