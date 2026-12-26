@@ -1527,6 +1527,8 @@ public struct ImportFileView: View {
         case sharedTimetable(SharedTimetableImport, filename: String, warnings: [String])
         case ics(IcsCalendar, filename: String, warnings: [String])
         case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
+        case courseCsv(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
+        case easHtml(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
         case wakeup(WakeUpImport, filename: String, warnings: [String])
     }
 
@@ -1553,7 +1555,8 @@ public struct ImportFileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showFileImporter: Bool = false
-    @State private var didAutoPresentFileImporter: Bool = false
+    @State private var templateCSVURL: URL?
+    @State private var templateCSVError: String?
     @State private var parsedPayload: ParsedPayload?
     @State private var icsMode: IcsImportMode = .eventsAndTasks
     @State private var updateWeek1Monday: Bool = false
@@ -1612,11 +1615,34 @@ public struct ImportFileView: View {
                     case .ics(let calendar, let filename, let warnings):
                         icsSections(calendar: calendar, filename: filename, warnings: warnings)
                     case .xlsx(let imported, let filename, let warnings, let autoSemester):
-                        xlsxSections(
-                            imported: imported, filename: filename, warnings: warnings, autoSemester: autoSemester)
+                        timetableSections(
+                            imported: imported,
+                            kindLabel: "Excel 课表 (.xlsx)",
+                            filename: filename,
+                            warnings: warnings,
+                            autoSemester: autoSemester
+                        )
+                    case .courseCsv(let imported, let filename, let warnings, let autoSemester):
+                        timetableSections(
+                            imported: imported,
+                            kindLabel: "CSV 课表 (.csv)",
+                            filename: filename,
+                            warnings: warnings,
+                            autoSemester: autoSemester
+                        )
+                    case .easHtml(let imported, let filename, let warnings, let autoSemester):
+                        timetableSections(
+                            imported: imported,
+                            kindLabel: "教务离线网页 (.html)",
+                            filename: filename,
+                            warnings: warnings,
+                            autoSemester: autoSemester
+                        )
                     case .wakeup(let imported, let filename, let warnings):
                         wakeupSections(imported: imported, filename: filename, warnings: warnings)
                     }
+                } else if !isLoadingFile {
+                    importHubSections
                 }
             }
         }
@@ -1625,22 +1651,6 @@ public struct ImportFileView: View {
         .overlay {
             if isLoadingFile {
                 ProgressView("正在解析文件...")
-            } else if parsedPayload == nil && errorMessage == nil {
-                ContentUnavailableView {
-                    Label("导入文件", systemImage: "square.and.arrow.down")
-                } description: {
-                    Text("支持 .xlsx、.wakeup_schedule、.ics、JSON 课表及 JSON 备份")
-                } actions: {
-                    Button("选择文件") {
-                        showFileImporter = true
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("从分享链接导入") {
-                        router.push(.shareImport(targetSemesterId: targetSemesterId))
-                    }
-                    .buttonStyle(.bordered)
-                }
             }
         }
         .gokeDetailScreen(title: "导入文件")
@@ -1658,6 +1668,8 @@ public struct ImportFileView: View {
                 isPresented: $showFileImporter,
                 allowedContentTypes: [
                     .json,
+                    .commaSeparatedText,
+                    .html,
                     UTType(filenameExtension: "ics") ?? .calendarEvent,
                     UTType(filenameExtension: "xlsx") ?? .data,
                     UTType(filenameExtension: "wakeup_schedule") ?? .data,
@@ -1717,12 +1729,166 @@ public struct ImportFileView: View {
             Text(preRestoreFailedMessage ?? "未能先备份当前数据，已中止恢复以保护本地数据。请检查存储空间后重试或取消。")
         }
         .task {
+            prepareTemplateIfNeeded()
             if let initialURL {
                 loadFile(at: initialURL)
-            } else if !didAutoPresentFileImporter {
-                didAutoPresentFileImporter = true
-                showFileImporter = true
             }
+        }
+    }
+
+    @ViewBuilder
+    private var importHubSections: some View {
+        Section {
+            VStack(alignment: .leading, spacing: GokeSpacing.md) {
+                HStack(alignment: .top, spacing: GokeSpacing.md) {
+                    Image(systemName: "square.and.arrow.down.fill")
+                        .font(.title3)
+                        .foregroundStyle(theme.onAccentContainer)
+                        .frame(width: 40, height: 40)
+                        .background(theme.accentContainer, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("选择课表或备份文件")
+                            .font(.headline)
+                            .foregroundStyle(theme.ink)
+                        Text("支持 .xlsx、.csv、.html、.wakeup_schedule、.ics 及 JSON 格式")
+                            .font(.footnote)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+
+                VStack(spacing: GokeSpacing.sm) {
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("选择文件", systemImage: "folder")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+
+                    Button {
+                        router.push(.shareImport(targetSemesterId: targetSemesterId))
+                    } label: {
+                        Label("从分享链接导入", systemImage: "link")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(theme.surface)
+
+        Section {
+            VStack(alignment: .leading, spacing: GokeSpacing.md) {
+                HStack(alignment: .top, spacing: GokeSpacing.md) {
+                    Image(systemName: "tablecells.badge.ellipsis")
+                        .font(.title3)
+                        .foregroundStyle(theme.onAccentContainer)
+                        .frame(width: 40, height: 40)
+                        .background(theme.accentContainer, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("标准 CSV 课表模板")
+                            .font(.headline)
+                            .foregroundStyle(theme.ink)
+                        Text("兼容 WakeUp 7 列格式，含 UTF-8 BOM 防乱码，可直接用 Excel 或 Numbers 编辑。")
+                            .font(.footnote)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+
+                Text("课程名称 · 星期 · 开始节数 · 结束节数 · 老师 · 地点 · 周数")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 8))
+
+                if let templateCSVURL {
+                    ShareLink(item: templateCSVURL) {
+                        Label("下载 CSV 模板", systemImage: "square.and.arrow.up")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                } else if let templateCSVError {
+                    VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                        Text(templateCSVError)
+                            .font(.caption)
+                            .foregroundStyle(theme.error)
+                        Button("重试生成模板") {
+                            prepareTemplateIfNeeded()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else {
+                    Button {
+                        prepareTemplateIfNeeded()
+                    } label: {
+                        Text("准备模板中...")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(true)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(theme.surface)
+
+        Section {
+            VStack(alignment: .leading, spacing: GokeSpacing.md) {
+                HStack(alignment: .top, spacing: GokeSpacing.md) {
+                    Image(systemName: "doc.richtext")
+                        .font(.title3)
+                        .foregroundStyle(theme.onTertiaryContainer)
+                        .frame(width: 40, height: 40)
+                        .background(theme.tertiaryContainer, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("离线 HTML 课表解析")
+                            .font(.headline)
+                            .foregroundStyle(theme.ink)
+                        Text("教务系统维护或登录异常时，可在电脑或浏览器保存课表网页（.html / .htm）后直接离线导入。")
+                            .font(.footnote)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+
+                Text("支持正方、强智、URP 及广工教务，自动识别 UTF-8 与 GBK 编码")
+                    .font(.caption)
+                    .foregroundStyle(theme.muted)
+
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("选择离线 HTML 网页", systemImage: "doc.badge.plus")
+                        .font(.body.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(theme.surface)
+    }
+
+    private func prepareTemplateIfNeeded() {
+        guard templateCSVURL == nil else { return }
+        do {
+            templateCSVURL = try DataExportFileService.prepareCourseCsvTemplate(
+                in: FileManager.default.temporaryDirectory
+            )
+            templateCSVError = nil
+        } catch {
+            templateCSVError = "无法生成模板：\(error.localizedDescription)"
         }
     }
 
@@ -1863,12 +2029,18 @@ public struct ImportFileView: View {
     }
 
     @ViewBuilder
-    private func xlsxSections(imported: TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
+    private func timetableSections(
+        imported: TimetableImport,
+        kindLabel: String,
+        filename: String,
+        warnings: [String],
+        autoSemester: Semester?
+    )
         -> some View
     {
         Section("文件信息") {
             LabeledContent("文件名", value: filename)
-            LabeledContent("类型", value: "Excel 课表 (.xlsx)")
+            LabeledContent("类型", value: kindLabel)
         }
 
         Section {
@@ -1922,7 +2094,7 @@ public struct ImportFileView: View {
 
         Section {
             Button {
-                Task { await commitXlsxImport(imported, autoSemester: autoSemester) }
+                Task { await commitTimetableImport(imported, autoSemester: autoSemester) }
             } label: {
                 HStack {
                     Text(isImporting ? "正在导入..." : "确认导入")
@@ -2247,7 +2419,75 @@ public struct ImportFileView: View {
                     }
                 }
 
-                let text = String(decoding: data, as: UTF8.self)
+                if ext == "html" || ext == "htm"
+                    || EasHtmlTimetableImporter.looksLikeHtmlData(filename: name, data: data)
+                {
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let existingSemester = semester
+                    let targetSemester =
+                        existingSemester
+                        ?? Semester.autoCreatedForImport(
+                            week1Monday: LocalDate.today().startOfWeekMonday,
+                            now: now
+                        )
+                    let res = EasHtmlTimetableImporter.import(data: data, semester: targetSemester, now: now)
+                    if let imported = res.value {
+                        var autoSemester: Semester?
+                        if existingSemester == nil {
+                            var created = targetSemester
+                            created.totalWeeks = max(20, imported.maxWeek)
+                            autoSemester = created
+                        }
+                        let payload = ParsedPayload.easHtml(
+                            imported,
+                            filename: name,
+                            warnings: res.warnings,
+                            autoSemester: autoSemester
+                        )
+                        return .success((payload, nil))
+                    } else {
+                        let detail = res.error ?? "未识别到课表结构"
+                        return .failure(TimetableShareError("HTML 课表解析失败：\(detail)"))
+                    }
+                }
+
+                let text = EasHtmlTimetableImporter.decodeTextData(data)
+
+                let isCourseCsv = CourseCsvImporter.looksLikeCourseCsv(text)
+                if !isCourseCsv && ShiftScheduleImporter.looksLikeShiftCsv(text) {
+                    return .failure(
+                        TimetableShareError("检测到勤工助学排班 CSV，请前往「勤工助学 → 导入排班」导入。")
+                    )
+                }
+                if isCourseCsv || ext == "csv" {
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    let existingSemester = semester
+                    let targetSemester =
+                        existingSemester
+                        ?? Semester.autoCreatedForImport(
+                            week1Monday: LocalDate.today().startOfWeekMonday,
+                            now: now
+                        )
+                    let res = CourseCsvImporter.import(text: text, semester: targetSemester, now: now)
+                    if let imported = res.value {
+                        var autoSemester: Semester?
+                        if existingSemester == nil {
+                            var created = targetSemester
+                            created.totalWeeks = max(20, imported.maxWeek)
+                            autoSemester = created
+                        }
+                        let payload = ParsedPayload.courseCsv(
+                            imported,
+                            filename: name,
+                            warnings: res.warnings,
+                            autoSemester: autoSemester
+                        )
+                        return .success((payload, nil))
+                    } else {
+                        let detail = res.error ?? "格式不受支持"
+                        return .failure(TimetableShareError("CSV 课表解析失败：\(detail)"))
+                    }
+                }
 
                 if ext == "wakeup_schedule" || WakeUpImporter.looksLikeWakeUp(text) {
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -2391,7 +2631,7 @@ public struct ImportFileView: View {
         }
     }
 
-    private func commitXlsxImport(_ imported: TimetableImport, autoSemester: Semester?) async {
+    private func commitTimetableImport(_ imported: TimetableImport, autoSemester: Semester?) async {
         isImporting = true
         defer { isImporting = false }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
