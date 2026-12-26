@@ -1,0 +1,62 @@
+name: Check Adapters Drift
+
+on:
+  schedule:
+    # Weekly on Monday at 02:00 UTC (10:00 UTC+8)
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-adapters-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate .adapters-ref
+        id: adapters_ref
+        run: |
+          set -euo pipefail
+          RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
+          echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Check private adapters secret
+        id: adapters_secret
+        env:
+          ADAPTERS_SSH_KEY: ${{ secrets.ADAPTERS_SSH_KEY }}
+        run: |
+          if [ -n "$ADAPTERS_SSH_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "ADAPTERS_SSH_KEY is unavailable; skipping private adapters drift check."
+          fi
+
+      - name: Checkout private adapters (read-only)
+        if: steps.adapters_secret.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: xihale/goke-adapters
+          ref: main
+          ssh-key: ${{ secrets.ADAPTERS_SSH_KEY }}
+          path: adapters
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check adapters pin drift against origin/main
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          python3 scripts/check_adapters_drift.py \
+            --adapters-dir adapters \
+            --pinned-sha "${{ steps.adapters_ref.outputs.adapters_sha }}"

@@ -168,7 +168,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.github/workflows/check-adapters-drift.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
                 REPO_CHECKS=true
                 ;;
             esac
@@ -183,20 +183,7 @@ jobs:
         if: steps.scope.outputs.ios == 'true'
         run: |
           set -euo pipefail
-          if [ ! -f .adapters-ref ]; then
-            echo "::error::Missing .adapters-ref at repository root. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref."
-            exit 1
-          fi
-          NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
-          if [ "$NON_EMPTY_LINES" -ne 1 ]; then
-            echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
-            exit 1
-          fi
-          RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Invalid adapters commit SHA in .adapters-ref: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
-            exit 1
-          fi
+          RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
           echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
           echo "Resolved xihale/goke-adapters SHA from .adapters-ref: ${RAW_SHA}"
           {
@@ -268,6 +255,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate .adapters-ref
+        run: python3 scripts/check_adapters_ref.py
+
       - name: Check iOS version sync
         run: python3 scripts/sync_ios_version.py --check
 
@@ -324,6 +314,13 @@ jobs:
           path: adapters
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check adapters pin drift (non-blocking)
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          python3 scripts/check_adapters_drift.py \
+            --adapters-dir adapters \
+            --pinned-sha "${{ needs.gate.outputs.adapters_sha }}"
 
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
