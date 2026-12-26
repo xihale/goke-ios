@@ -192,6 +192,57 @@ public enum SyncCrypto {
         return header.isEncryptedSyncEnvelope
     }
 
+    /// Encrypts a raw attachment binary using `SyncEnvelope` (PBKDF2-HMAC-SHA256 + AES-256-GCM).
+    /// Wire-compatible with Android `SyncCrypto.encodeAttachmentBlob`. Never allows empty passphrases
+    /// or payloads exceeding `Attachment.maxAttachmentBytes` (20 MB).
+    public static func encodeAttachmentBlob(
+        _ plaintext: Data,
+        passphrase: String?,
+        iterations: Int = SyncEnvelope.defaultIterations
+    ) throws -> Data {
+        guard let passphrase, !passphrase.isEmpty else {
+            throw SyncCryptoError.passphraseRequired
+        }
+        guard plaintext.count <= Attachment.maxAttachmentBytes else {
+            throw SyncCryptoError.invalidPayload
+        }
+        let salt = randomBytes(count: SyncEnvelope.saltBytes)
+        let nonce = randomBytes(count: SyncEnvelope.nonceBytes)
+        let envelope = try encryptBytes(
+            plaintext: plaintext,
+            passphrase: passphrase,
+            salt: salt,
+            nonce: nonce,
+            iterations: iterations
+        )
+        return try MintJSON.makeEncoder().encode(envelope)
+    }
+
+    /// Decrypts a `SyncEnvelope`-wrapped attachment binary. Always requires a non-empty passphrase.
+    public static func decodeAttachmentBlob(
+        _ payload: Data,
+        passphrase: String?,
+        maxPlainBytes: Int = Attachment.maxAttachmentBytes
+    ) throws -> Data {
+        guard let passphrase, !passphrase.isEmpty else {
+            throw SyncCryptoError.passphraseRequired
+        }
+        let envelope: SyncEnvelope
+        do {
+            envelope = try MintJSON.makeDecoder().decode(SyncEnvelope.self, from: payload)
+        } catch {
+            throw SyncCryptoError.invalidPayload
+        }
+        guard envelope.format == SyncEnvelope.formatName, envelope.encrypted else {
+            throw SyncCryptoError.invalidPayload
+        }
+        let plainData = try decryptBytes(envelope: envelope, passphrase: passphrase)
+        guard plainData.count <= maxPlainBytes else {
+            throw SyncCryptoError.invalidPayload
+        }
+        return plainData
+    }
+
     public static func encryptBytes(
         plaintext: Data,
         passphrase: String,

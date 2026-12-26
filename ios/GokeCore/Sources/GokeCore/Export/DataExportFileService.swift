@@ -178,7 +178,10 @@ public enum DataExportFileService {
         }
         return
             urls
-            .filter { $0.pathExtension.lowercased() == "json" }
+            .filter {
+                let ext = $0.pathExtension.lowercased()
+                return ext == "json" || ext == "zip"
+            }
             .map { url in
                 let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 return BackupFileMetadata(
@@ -199,15 +202,29 @@ public enum DataExportFileService {
         includeTeacher: Bool,
         nowMillis: Int64,
         dateStamp: String,
-        directory: URL = FileManager.default.temporaryDirectory
+        directory: URL = FileManager.default.temporaryDirectory,
+        attachmentsDirectory: URL? = nil
     ) -> PreparedExportFiles {
         let jsonOutcome: ExportFileOutcome
         do {
             let bundle = ExportBundle(exportedAt: nowMillis, snapshot: fullSnapshot)
-            let encoded = try BackupCodec.encode(bundle, pretty: true)
-            let url = directory.appendingPathComponent("goke-backup-\(dateStamp).json", isDirectory: false)
-            try Data(encoded.utf8).write(to: url, options: .atomic)
-            jsonOutcome = .ready(url)
+            let referenced = AttachmentRefs.referencedFileNames(in: fullSnapshot, includeDeleted: false)
+            if let attachmentsDir = attachmentsDirectory,
+                referenced.contains(where: { AttachmentFileStore.fileExists(fileName: $0, in: attachmentsDir) })
+            {
+                let zipData = try BackupArchive.writeZip(
+                    bundle: bundle,
+                    readAttachment: { AttachmentFileStore.readData(fileName: $0, in: attachmentsDir) }
+                )
+                let url = directory.appendingPathComponent("goke-backup-\(dateStamp).zip", isDirectory: false)
+                try zipData.write(to: url, options: .atomic)
+                jsonOutcome = .ready(url)
+            } else {
+                let encoded = try BackupCodec.encode(bundle, pretty: true)
+                let url = directory.appendingPathComponent("goke-backup-\(dateStamp).json", isDirectory: false)
+                try Data(encoded.utf8).write(to: url, options: .atomic)
+                jsonOutcome = .ready(url)
+            }
         } catch {
             jsonOutcome = .failed(error.localizedDescription)
         }

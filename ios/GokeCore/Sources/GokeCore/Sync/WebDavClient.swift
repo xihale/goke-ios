@@ -112,17 +112,20 @@ public struct WebDavHttpRequest: Sendable, Equatable {
     public var url: String
     public var headers: [String: String]
     public var body: Data?
+    public var maxResponseBytes: Int?
 
     public init(
         method: String,
         url: String,
         headers: [String: String] = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        maxResponseBytes: Int? = nil
     ) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
+        self.maxResponseBytes = maxResponseBytes
     }
 }
 
@@ -158,6 +161,25 @@ public struct RemoteBackupInfo: Sendable, Hashable, Identifiable {
     public init(fileName: String, url: String) {
         self.fileName = fileName
         self.url = url
+    }
+}
+
+public struct AttachmentSyncSummary: Sendable, Equatable {
+    public let uploaded: Int
+    public let downloaded: Int
+    public let deletedRemote: Int
+    public let skippedOversized: Int
+
+    public init(
+        uploaded: Int = 0,
+        downloaded: Int = 0,
+        deletedRemote: Int = 0,
+        skippedOversized: Int = 0
+    ) {
+        self.uploaded = uploaded
+        self.downloaded = downloaded
+        self.deletedRemote = deletedRemote
+        self.skippedOversized = skippedOversized
     }
 }
 
@@ -306,6 +328,7 @@ private final class WebDavSessionDelegate: NSObject, URLSessionDataDelegate, @un
 /// Standard `URLSession` WebDAV transport that blocks HTTP redirects and enforces a response body size cap.
 public final class URLSessionWebDavTransport: WebDavTransport, @unchecked Sendable {
     public static let defaultMaxResponseBytes: Int = 16 * 1024 * 1024
+    public static let attachmentMaxResponseBytes: Int = 32 * 1024 * 1024
     public static let defaultRequestTimeoutSeconds: TimeInterval = 30
     public static let defaultResourceTimeoutSeconds: TimeInterval = 60
     public static let backgroundRequestTimeoutSeconds: TimeInterval = 15
@@ -426,7 +449,7 @@ public final class URLSessionWebDavTransport: WebDavTransport, @unchecked Sendab
         let box = TaskBox()
         let session = self.session
         let delegate = self.delegate
-        let maxBytes = self.maxResponseBytes
+        let maxBytes = request.maxResponseBytes ?? self.maxResponseBytes
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -449,6 +472,8 @@ public final class URLSessionWebDavTransport: WebDavTransport, @unchecked Sendab
 public final class WebDavClient: Sendable {
     public static let syncFileName = "goke-sync.json"
     public static let backupsDirName = "backups"
+    public static let attachmentsDirName = "attachments"
+    public static let attachmentBlobSuffix = ".enc"
     public static let maxConflictRetries = 3
     private static let probeFileName = ".goke-probe"
 
@@ -722,6 +747,235 @@ public final class WebDavClient: Sendable {
         } catch let cryptoErr as SyncCryptoError {
             throw WebDavError.cryptoError(cryptoErr)
         }
+    }
+
+    public func listRemoteAttachments(_ config: WebDavConfig) async throws -> Set<String> {
+        let folderUrl = try resolveFolderUrl(config)
+        let attachmentsUrl = "\(folderUrl)\(Self.attachmentsDirName)/"
+        var headers = authHeaders(config)
+        headers["Depth"] = "1"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(method: "PROPFIND", url: attachmentsUrl, headers: headers)
+        )
+        if resp.statusCode == 404 {
+            return []
+        }
+        guard (200...299).contains(resp.statusCode) else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+        let xml = String(data: resp.body, encoding: .utf8) ?? ""
+        return Self.extractRemoteAttachmentNames(from: xml)
+    }
+
+    public func uploadAttachment(
+        _ config: WebDavConfig,
+        fileName: String,
+        plainData: Data
+    ) async throws {
+        guard Attachment.isSafeFileName(fileName) else {
+            throw WebDavError.invalidUrl
+        }
+        guard let passphrase = config.passphrase, !passphrase.isEmpty else {
+            throw WebDavError.cryptoError(.passphraseRequired)
+        }
+        let folderUrl = try resolveFolderUrl(config)
+        let attachmentsUrl = "\(folderUrl)\(Self.attachmentsDirName)/"
+        try await ensureCollection(config, collectionUrl: folderUrl)
+        try await ensureCollection(config, collectionUrl: attachmentsUrl)
+        let encryptedPayload: Data
+        do {
+            encryptedPayload = try SyncCrypto.encodeAttachmentBlob(plainData, passphrase: passphrase)
+        } catch let cryptoErr as SyncCryptoError {
+            throw WebDavError.cryptoError(cryptoErr)
+        }
+        let encodedName = Self.encodePathSegment("\(fileName)\(Self.attachmentBlobSuffix)")
+        var headers = authHeaders(config)
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        let putResp = try await transport.execute(
+            WebDavHttpRequest(
+                method: "PUT",
+                url: "\(attachmentsUrl)\(encodedName)",
+                headers: headers,
+                body: encryptedPayload
+            )
+        )
+        try checkWriteStatus(putResp)
+    }
+
+    public func downloadAttachment(
+        _ config: WebDavConfig,
+        fileName: String
+    ) async throws -> Data? {
+        guard Attachment.isSafeFileName(fileName) else {
+            throw WebDavError.invalidUrl
+        }
+        guard let passphrase = config.passphrase, !passphrase.isEmpty else {
+            throw WebDavError.cryptoError(.passphraseRequired)
+        }
+        let folderUrl = try resolveFolderUrl(config)
+        let encodedName = Self.encodePathSegment("\(fileName)\(Self.attachmentBlobSuffix)")
+        let url = "\(folderUrl)\(Self.attachmentsDirName)/\(encodedName)"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(
+                method: "GET",
+                url: url,
+                headers: authHeaders(config),
+                maxResponseBytes: URLSessionWebDavTransport.attachmentMaxResponseBytes
+            )
+        )
+        if resp.statusCode == 404 {
+            return nil
+        }
+        guard resp.statusCode == 200 else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+        do {
+            return try SyncCrypto.decodeAttachmentBlob(resp.body, passphrase: passphrase)
+        } catch let cryptoErr as SyncCryptoError {
+            throw WebDavError.cryptoError(cryptoErr)
+        }
+    }
+
+    public func deleteRemoteAttachment(
+        _ config: WebDavConfig,
+        fileName: String
+    ) async throws {
+        guard Attachment.isSafeFileName(fileName) else {
+            throw WebDavError.invalidUrl
+        }
+        let folderUrl = try resolveFolderUrl(config)
+        let encodedName = Self.encodePathSegment("\(fileName)\(Self.attachmentBlobSuffix)")
+        let url = "\(folderUrl)\(Self.attachmentsDirName)/\(encodedName)"
+        let resp = try await transport.execute(
+            WebDavHttpRequest(method: "DELETE", url: url, headers: authHeaders(config))
+        )
+        if resp.statusCode == 404 {
+            return
+        }
+        guard (200...299).contains(resp.statusCode) else {
+            throw mapErrorStatus(resp.statusCode)
+        }
+    }
+
+    /// Synchronizes encrypted attachment binaries referenced by active courses and tasks:
+    /// - Skips cleanly when no encryption passphrase is configured (never uploads plaintext student files).
+    /// - Uploads local files missing on WebDAV (capped at `Attachment.maxAttachmentBytes`).
+    /// - Downloads remote files missing locally.
+    /// - Removes remote orphan blobs only when unreferenced by all `Course` and `GokeTask` records.
+    public func syncAttachments(
+        _ config: WebDavConfig,
+        snapshot: AppSnapshot,
+        hasLocal: @Sendable (String) -> Bool,
+        readLocal: @Sendable (String) -> Data?,
+        writeLocal: @Sendable (String, Data) -> Bool,
+        deleteRemoteOrphans: Bool = true
+    ) async throws -> AttachmentSyncSummary {
+        guard let passphrase = config.passphrase, !passphrase.isEmpty else {
+            return AttachmentSyncSummary()
+        }
+        let referenced = AttachmentRefs.referencedFileNames(in: snapshot, includeDeleted: false)
+        let remoteFiles = try await listRemoteAttachments(config)
+        let folderUrl = try resolveFolderUrl(config)
+        let attachmentsUrl = "\(folderUrl)\(Self.attachmentsDirName)/"
+        var collectionEnsured = !remoteFiles.isEmpty
+
+        var uploaded = 0
+        var downloaded = 0
+        var deletedRemote = 0
+        var skippedOversized = 0
+
+        for fileName in referenced.sorted() {
+            if remoteFiles.contains(fileName) { continue }
+            guard hasLocal(fileName), let plain = readLocal(fileName), !plain.isEmpty else { continue }
+            if plain.count > Attachment.maxAttachmentBytes {
+                skippedOversized += 1
+                continue
+            }
+            if !collectionEnsured {
+                try await ensureCollection(config, collectionUrl: folderUrl)
+                try await ensureCollection(config, collectionUrl: attachmentsUrl)
+                collectionEnsured = true
+            }
+            guard let encryptedPayload = try? SyncCrypto.encodeAttachmentBlob(plain, passphrase: passphrase) else {
+                continue
+            }
+            let encodedName = Self.encodePathSegment("\(fileName)\(Self.attachmentBlobSuffix)")
+            var headers = authHeaders(config)
+            headers["Content-Type"] = "application/json; charset=utf-8"
+            let putResp = try await transport.execute(
+                WebDavHttpRequest(
+                    method: "PUT",
+                    url: "\(attachmentsUrl)\(encodedName)",
+                    headers: headers,
+                    body: encryptedPayload
+                )
+            )
+            if (200...299).contains(putResp.statusCode) {
+                uploaded += 1
+            }
+        }
+
+        for fileName in referenced.sorted() {
+            if hasLocal(fileName) || !remoteFiles.contains(fileName) { continue }
+            guard let plain = try? await downloadAttachment(config, fileName: fileName), !plain.isEmpty else {
+                continue
+            }
+            if writeLocal(fileName, plain) {
+                downloaded += 1
+            }
+        }
+
+        if deleteRemoteOrphans && !remoteFiles.isEmpty {
+            let orphans = AttachmentRefs.orphanFileNames(
+                storedFiles: remoteFiles,
+                snapshot: snapshot,
+                includeDeleted: false
+            )
+            for orphan in orphans {
+                if (try? await deleteRemoteAttachment(config, fileName: orphan)) != nil {
+                    deletedRemote += 1
+                }
+            }
+        }
+
+        return AttachmentSyncSummary(
+            uploaded: uploaded,
+            downloaded: downloaded,
+            deletedRemote: deletedRemote,
+            skippedOversized: skippedOversized
+        )
+    }
+
+    private static func extractRemoteAttachmentNames(from xml: String) -> Set<String> {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"<(?:[a-zA-Z0-9_-]+:)?href[^>]*>([^<]+)</(?:[a-zA-Z0-9_-]+:)?href>"#,
+            options: [.caseInsensitive]
+        ) else {
+            return []
+        }
+        let nsXml = xml as NSString
+        let matches = regex.matches(in: xml, range: NSRange(location: 0, length: nsXml.length))
+        var result = Set<String>()
+        for match in matches where match.numberOfRanges >= 2 {
+            let rawHref = nsXml.substring(with: match.range(at: 1))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = rawHref.hasSuffix("/") ? String(rawHref.dropLast()) : rawHref
+            let lastSegment = trimmed.split(separator: "/").last.map(String.init) ?? ""
+            guard !lastSegment.isEmpty else { continue }
+            let decoded = lastSegment.removingPercentEncoding ?? lastSegment
+            guard decoded.hasSuffix(attachmentBlobSuffix) else { continue }
+            let baseName = String(decoded.dropLast(attachmentBlobSuffix.count))
+            if Attachment.isSafeFileName(baseName) {
+                result.insert(baseName)
+            }
+        }
+        return result
+    }
+
+    private static func encodePathSegment(_ segment: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
     }
 
     public func pushSnapshotDirect(_ config: WebDavConfig, snapshot: AppSnapshot) async throws -> String? {
