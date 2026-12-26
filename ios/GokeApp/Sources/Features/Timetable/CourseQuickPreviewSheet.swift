@@ -487,6 +487,7 @@ struct CourseQuickPreviewSheet: View {
         } message: {
             Text("将移除该课程本时段全部同类周次及调停课记录，可通过撤销恢复。")
         }
+        // swiftlint:disable:next no_raw_editor_toolbar - 只读课程预览页（关闭/进入编辑），非表单编辑器
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 previewCloseButton
@@ -602,6 +603,7 @@ struct CourseQuickPreviewSheet: View {
         .searchable(text: $bindSearchText, prompt: "搜索待办标题…")
         .navigationTitle("关联已有待办")
         .navigationBarTitleDisplayMode(.inline)
+        // swiftlint:disable:next no_raw_editor_toolbar - 即时生效的待办关联选择器，非表单编辑器
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("返回") {
