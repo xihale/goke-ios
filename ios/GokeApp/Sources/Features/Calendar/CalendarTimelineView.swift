@@ -4,7 +4,7 @@ import SwiftUI
 
 // MARK: - Timeline Drag State Models
 
-fileprivate struct TimelineDrawerDragSession: Equatable {
+private struct TimelineDrawerDragSession: Equatable {
     let task: GokeTask
     let durationMinutes: Int
     var rootLocation: CGPoint
@@ -12,7 +12,7 @@ fileprivate struct TimelineDrawerDragSession: Equatable {
     var snappedMinute: Int?
 }
 
-fileprivate struct TimelineBlockMoveSession: Equatable {
+private struct TimelineBlockMoveSession: Equatable {
     let task: GokeTask
     let sourceDate: LocalDate
     let originalStartMinute: Int
@@ -33,14 +33,14 @@ private enum TimelineAllDayOverflowAction {
     case openTask(String)
 }
 
-fileprivate struct TimelineBlockResizeSession: Equatable {
+private struct TimelineBlockResizeSession: Equatable {
     let task: GokeTask
     let startMinute: Int
     let originalDurationMinutes: Int
     var snappedDurationMinutes: Int
 }
 
-fileprivate struct TimelineViewportBoundsKey: PreferenceKey {
+private struct TimelineViewportBoundsKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
@@ -48,7 +48,7 @@ fileprivate struct TimelineViewportBoundsKey: PreferenceKey {
     }
 }
 
-fileprivate struct TimelineColumnsBoundsKey: PreferenceKey {
+private struct TimelineColumnsBoundsKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
@@ -56,7 +56,7 @@ fileprivate struct TimelineColumnsBoundsKey: PreferenceKey {
     }
 }
 
-fileprivate struct TimelineScrollOffsetKey: PreferenceKey {
+private struct TimelineScrollOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat? = nil
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
         if let next = nextValue() { value = next }
