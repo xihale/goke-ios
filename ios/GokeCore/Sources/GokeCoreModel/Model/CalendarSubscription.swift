@@ -30,6 +30,65 @@ public enum SubscriptionRefreshInterval: String, Codable, Sendable, Hashable, Ca
     }
 }
 
+/// Pure, deterministic exponential failure backoff and Low Power Mode interval scaling
+/// helpers for ICS calendar subscription refreshes.
+public enum CalendarSubscriptionBackoff: Sendable {
+    public static let baseFailureBackoffMillis: Int64 = 15 * 60 * 1000
+    public static let maxFailureBackoffMillis: Int64 = 24 * 60 * 60 * 1000
+    public static let lowPowerMaxFailureBackoffMillis: Int64 = 48 * 60 * 60 * 1000
+
+    /// Returns the effective polling interval in milliseconds (1x normal, 2x in Low Power Mode).
+    public static func effectiveIntervalMillis(
+        baseIntervalMillis: Int64,
+        isLowPowerMode: Bool
+    ) -> Int64 {
+        guard isLowPowerMode else { return baseIntervalMillis }
+        let doubled = baseIntervalMillis.multipliedReportingOverflow(by: 2)
+        return doubled.overflow ? Int64.max : doubled.partialValue
+    }
+
+    /// Computes bounded exponential backoff duration in milliseconds:
+    /// - Normal mode: 15m -> 30m -> 1h -> 2h -> 4h -> 8h -> 16h -> 24h cap
+    /// - Low Power Mode: 15m -> 30m -> 1h -> 2h -> 4h -> 8h -> 16h -> 32h -> 48h cap
+    public static func failureBackoffMillis(
+        consecutiveFailures: Int,
+        isLowPowerMode: Bool = false
+    ) -> Int64 {
+        guard consecutiveFailures > 0 else { return 0 }
+        let capMillis = isLowPowerMode ? lowPowerMaxFailureBackoffMillis : maxFailureBackoffMillis
+        let shift = min(consecutiveFailures - 1, 20)
+        let scaled = baseFailureBackoffMillis.multipliedReportingOverflow(by: Int64(1) << shift)
+        if scaled.overflow {
+            return capMillis
+        }
+        return min(scaled.partialValue, capMillis)
+    }
+
+    /// Computes the epoch millisecond timestamp until which automatic refreshes should wait after a failure.
+    public static func nextFailureRetryAtMillis(
+        nowMillis: Int64,
+        consecutiveFailures: Int,
+        isLowPowerMode: Bool = false
+    ) -> Int64 {
+        let backoff = failureBackoffMillis(
+            consecutiveFailures: consecutiveFailures,
+            isLowPowerMode: isLowPowerMode
+        )
+        let sum = nowMillis.addingReportingOverflow(backoff)
+        return sum.overflow ? Int64.max : sum.partialValue
+    }
+
+    /// Returns `true` when an automatic refresh should be skipped due to an active failure backoff window.
+    public static func isInFailureBackoff(
+        nowMillis: Int64,
+        retryAfterMillis: Int64?,
+        bypass: Bool = false
+    ) -> Bool {
+        guard !bypass, let retryAfterMillis, retryAfterMillis > 0 else { return false }
+        return nowMillis < retryAfterMillis
+    }
+}
+
 /// Persisted metadata for a remote read-only ICS calendar subscription.
 /// Stored in a dedicated local JSON store separate from editable `AppSnapshot.events`.
 public struct CalendarSubscription: Codable, Sendable, Hashable, Identifiable {
@@ -46,6 +105,26 @@ public struct CalendarSubscription: Codable, Sendable, Hashable, Identifiable {
     public var lastCheckedAt: Int64?
     public var lastError: String?
     public var eventCount: Int
+    public var consecutiveFailures: Int
+    public var retryAfterMillis: Int64?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case url
+        case title
+        case colorIndex
+        case enabled
+        case refreshInterval
+        case allowInsecureHttp
+        case etag
+        case lastModified
+        case lastSyncedAt
+        case lastCheckedAt
+        case lastError
+        case eventCount
+        case consecutiveFailures
+        case retryAfterMillis
+    }
 
     public init(
         id: String,
@@ -60,7 +139,9 @@ public struct CalendarSubscription: Codable, Sendable, Hashable, Identifiable {
         lastSyncedAt: Int64? = nil,
         lastCheckedAt: Int64? = nil,
         lastError: String? = nil,
-        eventCount: Int = 0
+        eventCount: Int = 0,
+        consecutiveFailures: Int = 0,
+        retryAfterMillis: Int64? = nil
     ) {
         self.id = id
         self.url = url
@@ -75,12 +156,43 @@ public struct CalendarSubscription: Codable, Sendable, Hashable, Identifiable {
         self.lastCheckedAt = lastCheckedAt
         self.lastError = lastError
         self.eventCount = eventCount
+        self.consecutiveFailures = consecutiveFailures
+        self.retryAfterMillis = retryAfterMillis
     }
 
-    public func isDue(nowMillis: Int64) -> Bool {
-        guard enabled, let interval = refreshInterval.intervalMillis else { return false }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.url = try container.decode(String.self, forKey: .url)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.colorIndex = try container.decode(Int.self, forKey: .colorIndex)
+        self.enabled = try container.decode(Bool.self, forKey: .enabled)
+        self.refreshInterval = try container.decode(SubscriptionRefreshInterval.self, forKey: .refreshInterval)
+        self.allowInsecureHttp = try container.decode(Bool.self, forKey: .allowInsecureHttp)
+        self.etag = try container.decodeIfPresent(String.self, forKey: .etag)
+        self.lastModified = try container.decodeIfPresent(String.self, forKey: .lastModified)
+        self.lastSyncedAt = try container.decodeIfPresent(Int64.self, forKey: .lastSyncedAt)
+        self.lastCheckedAt = try container.decodeIfPresent(Int64.self, forKey: .lastCheckedAt)
+        self.lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        self.eventCount = try container.decode(Int.self, forKey: .eventCount)
+        self.consecutiveFailures = try container.decodeIfPresent(Int.self, forKey: .consecutiveFailures) ?? 0
+        self.retryAfterMillis = try container.decodeIfPresent(Int64.self, forKey: .retryAfterMillis)
+    }
+
+    public func isDue(nowMillis: Int64, isLowPowerMode: Bool = false) -> Bool {
+        guard enabled, let baseInterval = refreshInterval.intervalMillis else { return false }
+        if CalendarSubscriptionBackoff.isInFailureBackoff(
+            nowMillis: nowMillis,
+            retryAfterMillis: retryAfterMillis
+        ) {
+            return false
+        }
         guard let checked = lastCheckedAt ?? lastSyncedAt else { return true }
-        return nowMillis - checked >= interval
+        let effectiveInterval = CalendarSubscriptionBackoff.effectiveIntervalMillis(
+            baseIntervalMillis: baseInterval,
+            isLowPowerMode: isLowPowerMode
+        )
+        return nowMillis - checked >= effectiveInterval
     }
 }
 
