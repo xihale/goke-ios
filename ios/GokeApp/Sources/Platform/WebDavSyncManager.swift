@@ -342,6 +342,14 @@ public final class WebDavSyncManager {
         await performSync(trigger: manual ? .manual : .automaticForeground)
     }
 
+    private func setApplyingRemote(_ value: Bool) {
+        applyingRemote = value
+    }
+
+    private func notifyRemoteApplied(_ snapshot: AppSnapshot) {
+        onRemoteApplied?(snapshot)
+    }
+
     private func performSync(trigger: WebDavSyncTrigger) async -> WebDavSyncOutcome? {
         let manual = trigger == .manual
         guard !isSyncing else { return nil }
@@ -398,11 +406,10 @@ public final class WebDavSyncManager {
                     return (snap, purged)
                 },
                 onApplyRemote: { [weak self] merge in
-                    await MainActor.run {
-                        self?.applyingRemote = true
-                    }
+                    guard let self else { return }
+                    await self.setApplyingRemote(true)
                     defer {
-                        Task { @MainActor in
+                        Task { @MainActor [weak self] in
                             self?.applyingRemote = false
                         }
                     }
@@ -413,9 +420,7 @@ public final class WebDavSyncManager {
                         _ = try await repo.applyRemote(merge.toApplyLocally)
                     }
                     let updated = await repo.snapshot
-                    await MainActor.run {
-                        self?.onRemoteApplied?(updated)
-                    }
+                    await self.notifyRemoteApplied(updated)
                 },
                 shouldWriteRemoteBackup: shouldWriteBackup,
                 knownEtag: preferences.lastRemoteEtag,
