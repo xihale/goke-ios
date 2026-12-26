@@ -165,10 +165,13 @@ public final class CalendarSubscriptionManager {
     /// Monotonic revision incremented on any subscription or cached-event mutation so Calendar/Today caches invalidate cleanly.
     public private(set) var revision: UInt64 = 0
 
-    @ObservationIgnored private let store: CalendarSubscriptionStore?
+    @ObservationIgnored private let persistenceQueue: CalendarSubscriptionPersistenceQueue?
     @ObservationIgnored private let fetcher: any IcsFeedFetching
     @ObservationIgnored private let clock: @Sendable () -> Int64
-    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var isLoaded = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingToggleBeforeLoad: [String: Bool] = [:]
+    @ObservationIgnored private var pendingDeletedIdsBeforeLoad: Set<String> = []
 
     public var enabledOverlayEvents: [SubscribedEvent] {
         var result: [SubscribedEvent] = []
@@ -193,24 +196,92 @@ public final class CalendarSubscriptionManager {
         subscriptions.contains { $0.enabled && $0.refreshInterval.isAutomatic }
     }
 
-    public init(
+    public convenience init(
         store: CalendarSubscriptionStore?,
         fetcher: any IcsFeedFetching = URLSessionIcsFeedFetcher(),
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
-        self.store = store
+        self.init(storage: store, fetcher: fetcher, clock: clock)
+    }
+
+    public init(
+        storage: (any CalendarSubscriptionStoring)?,
+        fetcher: any IcsFeedFetching = URLSessionIcsFeedFetcher(),
+        clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    ) {
+        self.persistenceQueue = storage.map(CalendarSubscriptionPersistenceQueue.init(store:))
         self.fetcher = fetcher
         self.clock = clock
     }
 
+    /// Non-blocking entry point for `.onAppear` / `.task` callers that starts a deduplicated
+    /// background load off `@MainActor` if not yet loaded.
     public func ensureLoaded() {
-        guard !loaded else { return }
-        loaded = true
-        guard let store else { return }
-        let payload = store.load()
-        self.subscriptions = payload.subscriptions
-        self.eventsBySubscription = payload.eventsBySubscription
-        self.revision &+= 1
+        guard !isLoaded, loadTask == nil else { return }
+        guard let queue = persistenceQueue else {
+            isLoaded = true
+            return
+        }
+        loadTask = Task { @MainActor [weak self] in
+            let payload = await queue.loadAsync()
+            guard let self else { return }
+            self.applyLoadedPayload(payload)
+            self.isLoaded = true
+            self.loadTask = nil
+        }
+    }
+
+    /// Awaits the deduplicated off-main-actor load before reading or mutating subscription state.
+    public func loadIfNeeded() async {
+        guard !isLoaded else { return }
+        ensureLoaded()
+        if let task = loadTask {
+            await task.value
+        }
+    }
+
+    /// Awaits completion of any in-flight load and all pending serialized background disk writes.
+    public func flushPendingPersist() async {
+        if let task = loadTask {
+            await task.value
+        }
+        await persistenceQueue?.flush()
+    }
+
+    private func applyLoadedPayload(_ payload: CalendarSubscriptionPayload) {
+        var loadedSubs = payload.subscriptions
+        var loadedEvents = payload.eventsBySubscription
+        var appliedPreLoadMutation = false
+
+        if !pendingDeletedIdsBeforeLoad.isEmpty {
+            let beforeCount = loadedSubs.count
+            loadedSubs.removeAll { pendingDeletedIdsBeforeLoad.contains($0.id) }
+            if loadedSubs.count != beforeCount {
+                appliedPreLoadMutation = true
+            }
+            for id in pendingDeletedIdsBeforeLoad where loadedEvents.removeValue(forKey: id) != nil {
+                appliedPreLoadMutation = true
+            }
+            pendingDeletedIdsBeforeLoad.removeAll()
+        }
+
+        if !pendingToggleBeforeLoad.isEmpty {
+            for (id, enabled) in pendingToggleBeforeLoad {
+                if let idx = loadedSubs.firstIndex(where: { $0.id == id }) {
+                    loadedSubs[idx].enabled = enabled
+                    appliedPreLoadMutation = true
+                }
+            }
+            pendingToggleBeforeLoad.removeAll()
+        }
+
+        self.subscriptions = loadedSubs
+        self.eventsBySubscription = loadedEvents
+        if appliedPreLoadMutation {
+            persist()
+        } else {
+            self.revision &+= 1
+        }
     }
 
     public func addSubscription(
@@ -220,7 +291,7 @@ public final class CalendarSubscriptionManager {
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Bool
     ) async -> Result<CalendarSubscription, SubscriptionError> {
-        ensureLoaded()
+        await loadIfNeeded()
         let validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp: allowInsecureHttp)
         let normalizedUrl: String
         let isHttp: Bool
@@ -258,7 +329,7 @@ public final class CalendarSubscriptionManager {
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Bool
     ) async -> Result<CalendarSubscription, SubscriptionError> {
-        ensureLoaded()
+        await loadIfNeeded()
         let validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp: allowInsecureHttp)
         let normalizedUrl: String
         let isHttp: Bool
@@ -307,6 +378,12 @@ public final class CalendarSubscriptionManager {
 
     public func toggleEnabled(id: String, enabled: Bool) {
         ensureLoaded()
+        guard isLoaded else {
+            if !pendingDeletedIdsBeforeLoad.contains(id) {
+                pendingToggleBeforeLoad[id] = enabled
+            }
+            return
+        }
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return }
         subscriptions[idx].enabled = enabled
         persist()
@@ -314,6 +391,11 @@ public final class CalendarSubscriptionManager {
 
     public func deleteSubscription(id: String) {
         ensureLoaded()
+        guard isLoaded else {
+            pendingDeletedIdsBeforeLoad.insert(id)
+            pendingToggleBeforeLoad.removeValue(forKey: id)
+            return
+        }
         subscriptions.removeAll { $0.id == id }
         eventsBySubscription.removeValue(forKey: id)
         persist()
@@ -321,13 +403,13 @@ public final class CalendarSubscriptionManager {
 
     @discardableResult
     public func refreshOne(id: String) async -> CalendarSubscription? {
-        ensureLoaded()
+        await loadIfNeeded()
         return await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
     }
 
     @discardableResult
     public func refreshAll(dueOnly: Bool = false) async -> SubscriptionRefreshSummary {
-        ensureLoaded()
+        await loadIfNeeded()
         let now = clock()
         let targets = subscriptions.filter { sub in
             dueOnly ? sub.isDue(nowMillis: now) : sub.enabled
@@ -341,13 +423,20 @@ public final class CalendarSubscriptionManager {
         var notModified = 0
         var failed = 0
         for sub in targets {
-            let outcome = await refreshOneWithOutcome(id: sub.id, adoptFeedTitleIfEmpty: false)
+            let outcome = await refreshOneWithOutcome(
+                id: sub.id,
+                adoptFeedTitleIfEmpty: false,
+                shouldPersist: false
+            )
             switch outcome {
             case .updated: refreshed += 1
             case .notModified: notModified += 1
             case .failed: failed += 1
             case .missing: break
             }
+        }
+        if refreshed + notModified + failed > 0 {
+            persist()
         }
         return SubscriptionRefreshSummary(
             refreshedCount: refreshed,
@@ -368,7 +457,11 @@ public final class CalendarSubscriptionManager {
         return subscriptions.first { $0.id == id }
     }
 
-    private func refreshOneWithOutcome(id: String, adoptFeedTitleIfEmpty: Bool) async -> InternalRefreshOutcome {
+    private func refreshOneWithOutcome(
+        id: String,
+        adoptFeedTitleIfEmpty: Bool,
+        shouldPersist: Bool = true
+    ) async -> InternalRefreshOutcome {
         guard let target = subscriptions.first(where: { $0.id == id }) else { return .missing }
         refreshingIds.insert(id)
         defer { refreshingIds.remove(id) }
@@ -390,26 +483,35 @@ public final class CalendarSubscriptionManager {
             updated.lastCheckedAt = now
             updated.lastError = nil
             subscriptions[idx] = updated
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .notModified
 
         case .updated(let body, let etag, let lastModified):
-            let parsed = IcsSubscriptionParser.parse(
-                icsText: body,
-                subscriptionId: id,
-                colorIndex: subscriptions[idx].colorIndex,
-                nowMillis: now,
-                zone: .current
-            )
+            let colorIndex = subscriptions[idx].colorIndex
+            let zone = TimeZone.current
+            let parsed = await Task.detached(priority: .utility) {
+                IcsSubscriptionParser.parse(
+                    icsText: body,
+                    subscriptionId: id,
+                    colorIndex: colorIndex,
+                    nowMillis: now,
+                    zone: zone
+                )
+            }.value
+            guard let currentIdx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
             guard let feed = parsed.value else {
-                var failedSub = subscriptions[idx]
+                var failedSub = subscriptions[currentIdx]
                 failedSub.lastCheckedAt = now
                 failedSub.lastError = "文件不是有效的 ICS 日历格式"
-                subscriptions[idx] = failedSub
-                persist()
+                subscriptions[currentIdx] = failedSub
+                if shouldPersist {
+                    persist()
+                }
                 return .failed
             }
-            var updated = subscriptions[idx]
+            var updated = subscriptions[currentIdx]
             if adoptFeedTitleIfEmpty, let calName = feed.calName, !calName.isEmpty {
                 updated.title = calName
             }
@@ -419,9 +521,11 @@ public final class CalendarSubscriptionManager {
             updated.lastCheckedAt = now
             updated.lastError = nil
             updated.eventCount = feed.events.count
-            subscriptions[idx] = updated
+            subscriptions[currentIdx] = updated
             eventsBySubscription[id] = feed.events
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .updated
 
         case .failed(let message):
@@ -430,19 +534,21 @@ public final class CalendarSubscriptionManager {
             failedSub.lastCheckedAt = now
             failedSub.lastError = message
             subscriptions[idx] = failedSub
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .failed
         }
     }
 
     private func persist() {
         revision &+= 1
-        guard let store else { return }
+        guard let persistenceQueue else { return }
         let payload = CalendarSubscriptionPayload(
             subscriptions: subscriptions,
             eventsBySubscription: eventsBySubscription
         )
-        try? store.save(payload)
+        persistenceQueue.enqueue(payload)
     }
 
     public static func validationMessage(_ reason: SubscriptionUrlInvalidReason) -> String {

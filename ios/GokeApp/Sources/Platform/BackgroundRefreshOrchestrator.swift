@@ -398,6 +398,7 @@ actor BackgroundRefreshOrchestrator {
 
             if !Task.isCancelled, let subs = calendarSubscriptions {
                 _ = await subs.refreshAll(dueOnly: true)
+                await subs.flushPendingPersist()
             }
 
             resetConsecutiveFailures()
