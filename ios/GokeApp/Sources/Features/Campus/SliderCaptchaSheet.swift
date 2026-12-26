@@ -384,6 +384,146 @@ public struct SliderCaptchaSheet: View {
     }
 }
 
+// MARK: - Campus Login Captcha Sheet Modifier
+
+private struct CampusLoginCaptchaSheetModifier<Continuation>: ViewModifier {
+    @Binding var isPresented: Bool
+    let alsoDismiss: Binding<Bool>?
+    @Binding var challenge: JxfwSliderChallenge?
+    let continuation: Binding<Continuation?>?
+    let client: any CampusLoginCaptchaClient
+    let resolveUsername: (Continuation?) -> String
+    let onSolved: (Continuation?) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $isPresented) {
+                if let activeChallenge = challenge {
+                    if let continuation {
+                        if let activeContinuation = continuation.wrappedValue {
+                            sheetContent(challenge: activeChallenge, activeContinuation: activeContinuation)
+                                .gokeSheet(detents: [.medium, .large])
+                        }
+                    } else {
+                        sheetContent(challenge: activeChallenge, activeContinuation: nil)
+                            .gokeSheet(detents: [.medium, .large])
+                    }
+                }
+            }
+    }
+
+    @MainActor
+    private func sheetContent(
+        challenge activeChallenge: JxfwSliderChallenge,
+        activeContinuation: Continuation?
+    ) -> some View {
+        let client = self.client
+        let loginUser = resolveUsername(activeContinuation)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return SliderCaptchaSheet(
+            challenge: activeChallenge,
+            onVerify: { canvasLength, moveLength, tracks in
+                try await client.verifyLoginCaptcha(
+                    canvasLength: canvasLength,
+                    moveLength: moveLength,
+                    tracks: tracks
+                )
+            },
+            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
+            onSolved: {
+                let pending = clearCaptchaState()
+                onSolved(pending)
+            },
+            onCancel: {
+                _ = clearCaptchaState()
+            }
+        )
+    }
+
+    @MainActor
+    private func clearCaptchaState() -> Continuation? {
+        isPresented = false
+        alsoDismiss?.wrappedValue = false
+        challenge = nil
+        let pending = continuation?.wrappedValue
+        continuation?.wrappedValue = nil
+        return pending
+    }
+}
+
+public extension View {
+    /// 呈现校园登录滑块验证码抽屉，并在通过或取消时统一清理展示与挑战状态。
+    func campusLoginCaptchaSheet(
+        isPresented: Binding<Bool>,
+        alsoDismiss: Binding<Bool>? = nil,
+        challenge: Binding<JxfwSliderChallenge?>,
+        client: any CampusLoginCaptchaClient,
+        username: String,
+        onSolved: @escaping () -> Void
+    ) -> some View {
+        modifier(
+            CampusLoginCaptchaSheetModifier<Never>(
+                isPresented: isPresented,
+                alsoDismiss: alsoDismiss,
+                challenge: challenge,
+                continuation: nil,
+                client: client,
+                resolveUsername: { _ in username },
+                onSolved: { _ in onSolved() }
+            )
+        )
+    }
+
+    /// 呈现带续传状态的校园登录滑块验证码抽屉，并在通过或取消时统一清理展示、挑战与续传状态。
+    func campusLoginCaptchaSheet<Continuation>(
+        isPresented: Binding<Bool>,
+        alsoDismiss: Binding<Bool>? = nil,
+        challenge: Binding<JxfwSliderChallenge?>,
+        continuation: Binding<Continuation?>,
+        client: any CampusLoginCaptchaClient,
+        username: @escaping (Continuation) -> String,
+        onSolved: @escaping (Continuation) -> Void
+    ) -> some View {
+        modifier(
+            CampusLoginCaptchaSheetModifier(
+                isPresented: isPresented,
+                alsoDismiss: alsoDismiss,
+                challenge: challenge,
+                continuation: continuation,
+                client: client,
+                resolveUsername: { pending in
+                    pending.map(username) ?? ""
+                },
+                onSolved: { pending in
+                    guard let pending else { return }
+                    onSolved(pending)
+                }
+            )
+        )
+    }
+
+    /// 呈现带续传状态的校园登录滑块验证码抽屉（使用固定账号字符串重拉挑战）。
+    func campusLoginCaptchaSheet<Continuation>(
+        isPresented: Binding<Bool>,
+        alsoDismiss: Binding<Bool>? = nil,
+        challenge: Binding<JxfwSliderChallenge?>,
+        continuation: Binding<Continuation?>,
+        client: any CampusLoginCaptchaClient,
+        username: String,
+        onSolved: @escaping (Continuation) -> Void
+    ) -> some View {
+        campusLoginCaptchaSheet(
+            isPresented: isPresented,
+            alsoDismiss: alsoDismiss,
+            challenge: challenge,
+            continuation: continuation,
+            client: client,
+            username: { _ in username },
+            onSolved: onSolved
+        )
+    }
+}
+
 // MARK: - Decoded Images
 
 /// 解码后的验证码图片与按官方口径换算出的拼图块绘制宽度。

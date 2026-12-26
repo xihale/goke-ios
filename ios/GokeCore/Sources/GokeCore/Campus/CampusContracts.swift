@@ -34,10 +34,23 @@ public struct JxfwError: Error, Sendable, Hashable, LocalizedError {
     public var errorDescription: String? { message }
 }
 
+// MARK: - Campus Login Captcha Contract
+
+/// Shared login slider captcha contract for campus portal adapters (`Jxfw`, `Jwcwx`, etc.).
+public protocol CampusLoginCaptchaClient: Sendable {
+    /// 准备登录会话并按需返回滑块拼图验证码挑战。
+    /// 服务端判定当前账号无需验证码（或适配器不支持验证码）时返回 nil，调用方可直接 login；
+    /// 返回挑战时须先 verifyLoginCaptcha 通过，再调用 login（会复用这里准备好的会话）。
+    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge?
+
+    /// 提交滑块拖动轨迹完成校验；canvasLength / moveLength / tracks 口径同官方脚本。
+    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool
+}
+
 // MARK: - Academic Portal (`Jxfw`) Adapter Contract
 
 /// Academic portal client contract (timetable, exams, grades, and course selection).
-public protocol JxfwAdapterClient: Sendable {
+public protocol JxfwAdapterClient: CampusLoginCaptchaClient {
     var isSupported: Bool { get }
     var portalHost: String { get }
     var isAuthenticated: Bool { get async }
@@ -57,14 +70,6 @@ public protocol JxfwAdapterClient: Sendable {
     /// 每次调用都会在教务生成一条申请实例（只发起、不提交），因此只能在用户明确点击时调用。
     /// 返回的 JxfwGrade 已按教务学期代码口径归一化（`term` 是 6 位数字代码）。
     func fetchGradesViaTranscript(username: String, password: String) async throws -> [JxfwGrade]
-
-    /// 准备登录会话并按需返回滑块拼图验证码挑战。
-    /// 服务端判定当前账号无需验证码时返回 nil，调用方可直接 login；
-    /// 返回挑战时须先 verifyLoginCaptcha 通过，再调用 login（会复用这里准备好的会话）。
-    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge?
-
-    /// 提交滑块拖动轨迹完成校验；canvasLength / moveLength / tracks 口径同官方脚本。
-    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool
 
     /// 拉取待评/已评教师课程列表（对应 `xswjxx!getTeaDataList.action`）。
     func loadEvaluations() async throws -> [EvalItem]
@@ -156,20 +161,12 @@ public extension JxfwNoticesAdapterClient {
 // MARK: - Empty Classroom (`Jwcwx`) Adapter Contract
 
 /// Campus classroom occupancy client contract.
-public protocol JwcwxAdapterClient: Sendable {
+public protocol JwcwxAdapterClient: CampusLoginCaptchaClient {
     var isSupported: Bool { get }
     var isAuthenticated: Bool { get async }
 
     func login(username: String, password: String) async throws
     func resetSession() async
-
-    /// 准备登录会话并按需返回滑块拼图验证码挑战。
-    /// 服务端判定当前账号无需验证码（或适配器不支持验证码）时返回 nil，调用方可直接 login；
-    /// 返回挑战时须先 verifyLoginCaptcha 通过，再调用 login（会复用这里准备好的会话）。
-    func prepareLoginCaptcha(username: String) async throws -> JxfwSliderChallenge?
-
-    /// 提交滑块拖动轨迹完成校验；canvasLength / moveLength / tracks 口径同官方脚本。
-    func verifyLoginCaptcha(canvasLength: Int, moveLength: Int, tracks: [JxfwSliderTrack]) async throws -> Bool
 
     func fetchBuildings() async throws -> [ClassroomBuilding]
     func fetchRooms(buildingCode: String) async throws -> [ClassroomRoom]

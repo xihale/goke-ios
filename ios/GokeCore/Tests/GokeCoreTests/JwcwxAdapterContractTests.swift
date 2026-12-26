@@ -73,4 +73,31 @@ struct JwcwxAdapterContractTests {
             ) == true
         )
     }
+
+    @Test("JxfwAdapterClient and JwcwxAdapterClient conform to CampusLoginCaptchaClient")
+    func sharedCaptchaClientProtocolConformance() async throws {
+        let expected = JxfwSliderChallenge(
+            background: Data([0x0A, 0x0B]),
+            piece: Data([0x0C, 0x0D]),
+            canvasLength: 280,
+            canvasHeight: 155
+        )
+        let defaultJwcwx: any CampusLoginCaptchaClient = MinimalJwcwxClient()
+        let captchaJwcwx: any CampusLoginCaptchaClient = CaptchaEnabledJwcwxClient(challenge: expected)
+        let unavailableJxfw: any CampusLoginCaptchaClient = UnavailableJxfwAdapterClient()
+
+        #expect(try await defaultJwcwx.prepareLoginCaptcha(username: "3120000001") == nil)
+        #expect(try await defaultJwcwx.verifyLoginCaptcha(canvasLength: 280, moveLength: 80, tracks: []) == false)
+        #expect(try await captchaJwcwx.prepareLoginCaptcha(username: "3120000001") == expected)
+        #expect(
+            try await captchaJwcwx.verifyLoginCaptcha(
+                canvasLength: 280,
+                moveLength: 80,
+                tracks: [JxfwSliderTrack(dx: 8, dy: 0, dt: 20)]
+            ) == true
+        )
+        await #expect(throws: JxfwError.self) {
+            _ = try await unavailableJxfw.prepareLoginCaptcha(username: "3120000001")
+        }
+    }
 }

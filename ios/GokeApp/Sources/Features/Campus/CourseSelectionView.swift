@@ -279,11 +279,15 @@ public struct CourseSelectionView: View {
                 .accessibilityLabel(isLoading ? "正在刷新选课" : "刷新选课")
             }
         }
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            continuation: $captchaContinuation,
+            client: container.jxfwClient,
+            username: username
+        ) { continuation in
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await continueAfterCaptcha(continuation, retryLeft: 0) }
         }
         .sheet(
             item: $inspectedCourse,
@@ -1082,37 +1086,6 @@ public struct CourseSelectionView: View {
         case .drop:
             actions.showToast(message: GokeErrorMapper.map(error, fallback: fallback ?? "退选失败，请稍后重试").message)
         }
-    }
-
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
-        let client = container.jxfwClient
-        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                let continuation = captchaContinuation
-                captchaContinuation = nil
-                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                guard let continuation else { return }
-                Task { await continueAfterCaptcha(continuation, retryLeft: 0) }
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                captchaContinuation = nil
-            }
-        )
     }
 
     private func localOccupiedSlots() -> [XkOccupiedSlot] {
