@@ -17,7 +17,8 @@
 2. **无 ViewModel & 统一 `ChangeSet` 提交链**：经 `@MainActor @Observable`（`.environment`）下传状态，写操作统一走 `ActionDispatcher.commit(_:)` -> `RepositoryActor`。
 3. **路由与文案**：统一经 `AppRouter`（`GokeRoute` / `GokeSheet` + 每 Tab 独立 `NavigationPath`）分发；用户可见文案直接内联简体中文。
 4. **安全与私仓隔离**：敏感凭据仅存 `KeychainStore`；逆向校园协议实现仅放私仓 `adapters/ios/GokeAdapters/`，公仓通过 `.adapters-ref` 锁定私有适配器提交。
-5. **发版门禁**：发版 tag 使用 `ios-v*`，打 tag 前运行 `python3 scripts/sync_ios_version.py --write --tag ios-v<semver>` 同步 `Info.plist` 与 `project.yml`，并确认根目录 `.adapters-ref` 指向目标 `xihale/goke-adapters` 提交 SHA（重建无 `.adapters-ref` 的历史 tag 时可在 `workflow_dispatch` 传入 `adapters_ref`）。
+5. **PR 与 `main` CI 门禁**：`.github/workflows/ios.yml` 在针对 `main` 的 `pull_request` 和 `main` 分支 `push` 时自动运行，由 `gate` 按改动范围分发 `lint`、`repo-checks`、`swift-tests`、`xcode-build`，并由始终运行的 `ios-ci-status` 汇总结果作为 `main` 分支合入必需状态检查（branch protection / ruleset 门禁）。
+6. **发版门禁**：发版 tag 使用 `ios-v*`，打 tag 前运行 `python3 scripts/sync_ios_version.py --write --tag ios-v<semver>` 同步 `Info.plist` 与 `project.yml`，并确认根目录 `.adapters-ref` 指向目标 `xihale/goke-adapters` 提交 SHA（重建无 `.adapters-ref` 的历史 tag 时可在 `workflow_dispatch` 传入 `adapters_ref`）。
 
 ## 3. 常用命令
 
