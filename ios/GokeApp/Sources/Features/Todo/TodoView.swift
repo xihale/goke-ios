@@ -1894,9 +1894,10 @@ private struct TodoTaskRow: View {
                                 .background(theme.tertiaryFill, in: Capsule())
                             }
                             if focusedMinutes > 0 {
-                                let label = task.estimateMinutes.flatMap {
-                                    $0 > 0 ? "专注 \(focusedMinutes)/\($0)m" : nil
-                                } ?? "专注 \(focusedMinutes)m"
+                                let label =
+                                    task.estimateMinutes.flatMap {
+                                        $0 > 0 ? "专注 \(focusedMinutes)/\($0)m" : nil
+                                    } ?? "专注 \(focusedMinutes)m"
                                 Text(label)
                                     .font(.caption2.weight(.medium))
                                     .monospacedDigit()

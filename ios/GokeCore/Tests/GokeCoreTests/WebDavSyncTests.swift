@@ -843,7 +843,7 @@ struct WebDavSyncTests {
             isThermallyThrottled: false,
             policy: policy
         )
-        #expect(fgTooSoon == .deferCooldown(remainingMillis: 4 * 60 * 1000))
+        #expect(fgTooSoon == .deferCooldown(remainingMillis: Int64(4 * 60 * 1000)))
         #expect(!fgTooSoon.isAllowed)
 
         let fgReady = WebDavSyncGate.evaluate(
@@ -866,7 +866,7 @@ struct WebDavSyncTests {
             isThermallyThrottled: false,
             policy: policy
         )
-        #expect(bgTooSoon == .deferCooldown(remainingMillis: 5 * 60 * 1000))
+        #expect(bgTooSoon == .deferCooldown(remainingMillis: Int64(5 * 60 * 1000)))
 
         let bgReady = WebDavSyncGate.evaluate(
             trigger: .automaticBackground,
