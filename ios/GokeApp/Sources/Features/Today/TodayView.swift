@@ -414,6 +414,7 @@ struct GokeEventDetailSheet: View {
     let onOpenConvertedTask: (String) -> Void
     var readOnly: Bool = false
     var subscriptionTitle: String?
+    var onManageSubscriptions: (() -> Void)?
 
     @Environment(ActionDispatcher.self) private var actions
     @Environment(\.gokeTheme) private var theme
@@ -514,6 +515,13 @@ struct GokeEventDetailSheet: View {
                         Text("此日程来自外部 ICS 订阅，为只读展示，将在下次刷新时自动同步更新。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        if let onManageSubscriptions {
+                            Button {
+                                onManageSubscriptions()
+                            } label: {
+                                Label("管理日历订阅", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
                     }
                 } else {
                     Section {

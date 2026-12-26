@@ -286,6 +286,7 @@ private enum CalendarPendingDismissAction {
     case openEvent(Event)
     case openSubscribedEvent(Event, subscriptionTitle: String)
     case presentSheet(GokeSheet)
+    case pushRoute(GokeRoute)
 }
 
 private enum CalendarActiveSheet: Identifiable {
@@ -535,6 +536,8 @@ struct CalendarView: View {
                     activeSheet = .subscribedEventDetail(event, subscriptionTitle: subscriptionTitle)
                 case .presentSheet(let sheet):
                     router.present(sheet)
+                case .pushRoute(let route):
+                    router.push(route)
                 }
             }
         ) { sheet in
@@ -638,7 +641,11 @@ struct CalendarView: View {
                     onEdit: nil,
                     onOpenConvertedTask: { _ in },
                     readOnly: true,
-                    subscriptionTitle: subscriptionTitle
+                    subscriptionTitle: subscriptionTitle,
+                    onManageSubscriptions: {
+                        pendingDismissAction = .pushRoute(.calendarSync)
+                        activeSheet = nil
+                    }
                 )
                 .gokeSheet(detents: [.medium, .large])
 
@@ -712,6 +719,12 @@ struct CalendarView: View {
             Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
             Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
         }
+        Divider()
+        Button {
+            router.push(.calendarSync)
+        } label: {
+            Label("日历订阅与同步", systemImage: "arrow.triangle.2.circlepath")
+        }
     }
 
     private var previousPeriodLabel: String {
@@ -741,6 +754,12 @@ struct CalendarView: View {
                     Label("周视图", systemImage: "calendar.day.timeline.left").tag(CalendarDisplayMode.week)
                     Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
                     Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
+                }
+                Divider()
+                Button {
+                    router.push(.calendarSync)
+                } label: {
+                    Label("日历订阅与同步", systemImage: "arrow.triangle.2.circlepath")
                 }
             } label: {
                 Label(mode.shortLabel, systemImage: mode.systemImage)
