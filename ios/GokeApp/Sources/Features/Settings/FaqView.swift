@@ -65,40 +65,43 @@ public struct FaqView: View {
         }
     }
 
+    private enum CategoryFilterID: Hashable {
+        case all
+        case category(String)
+    }
+
+    private var categoryFilterItems: [GokeInlineFilterItem<CategoryFilterID>] {
+        var items: [GokeInlineFilterItem<CategoryFilterID>] = [
+            GokeInlineFilterItem(id: .all, title: "全部")
+        ]
+        items.append(
+            contentsOf: bundle.categories.map {
+                GokeInlineFilterItem(id: .category($0.id), title: $0.title)
+            }
+        )
+        return items
+    }
+
     @ViewBuilder
     private var categoryFilterSection: some View {
         if !bundle.categories.isEmpty {
+            let selectedFilterID: CategoryFilterID = selectedCategoryId.map(CategoryFilterID.category) ?? .all
             Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        categoryChip(title: "全部", categoryId: nil)
-                        ForEach(bundle.categories) { category in
-                            categoryChip(title: category.title, categoryId: category.id)
-                        }
+                GokeInlineFilterStrip(
+                    items: categoryFilterItems,
+                    selectedID: selectedFilterID
+                ) { selection in
+                    switch selection {
+                    case .all:
+                        selectedCategoryId = nil
+                    case .category(let id):
+                        selectedCategoryId = (selectedCategoryId == id) ? nil : id
                     }
-                    .padding(.vertical, 2)
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
+            .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12))
+            .listRowBackground(Color.clear)
         }
-    }
-
-    private func categoryChip(title: String, categoryId: String?) -> some View {
-        let isSelected = selectedCategoryId == categoryId
-        return Button {
-            selectedCategoryId = (selectedCategoryId == categoryId) ? nil : categoryId
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? .white : .primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isSelected ? theme.accent : Color.secondary.opacity(0.14))
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     private var portalShortcutSection: some View {
