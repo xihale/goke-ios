@@ -553,10 +553,14 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
 struct WidgetSnapshotProvider: TimelineProvider, Sendable {
     typealias Entry = GokeWidgetEntry
 
-    let scope: WidgetTimelineScope
+    private let scopeProvider: @Sendable (WidgetFamily) -> WidgetTimelineScope
 
     init(scope: WidgetTimelineScope = .all) {
-        self.scope = scope
+        self.scopeProvider = { _ in scope }
+    }
+
+    init(scopeProvider: @escaping @Sendable (WidgetFamily) -> WidgetTimelineScope) {
+        self.scopeProvider = scopeProvider
     }
 
     func placeholder(in context: Context) -> GokeWidgetEntry {
@@ -565,6 +569,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
     func getSnapshot(in context: Context, completion: @escaping (GokeWidgetEntry) -> Void) {
         let now = Date()
+        let activeScope = scopeProvider(context.family)
         let appGroup = AppGroupContainer.shared
         let autoDeferredExamKeys = appGroup.readAutoDeferredExamKeys()
         if let payload = Self.loadPayload(appGroup: appGroup) {
@@ -575,7 +580,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                     payload: payload,
                     settingsOverride: liveSettings,
                     autoDeferredExamKeys: autoDeferredExamKeys,
-                    scope: scope,
+                    scope: activeScope,
                     isPlaceholder: false
                 )
             )
@@ -589,7 +594,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
                     payload: nil,
                     settingsOverride: liveSettings,
                     autoDeferredExamKeys: autoDeferredExamKeys,
-                    scope: scope,
+                    scope: activeScope,
                     isPlaceholder: false
                 )
             )
@@ -598,6 +603,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<GokeWidgetEntry>) -> Void) {
         let now = Date()
+        let activeScope = scopeProvider(context.family)
         let appGroup = AppGroupContainer.shared
         let payload = Self.loadPayload(appGroup: appGroup)
         let liveSettings = appGroup.readAppSettings(fallback: payload?.settings ?? .default)
@@ -606,7 +612,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             payload: payload,
             settingsOverride: liveSettings,
             autoDeferredExamKeys: autoDeferredExamKeys,
-            scope: scope
+            scope: activeScope
         )
 
         // When both widget-snapshot.json and LaunchTimetableCache are absent (e.g. cold install race),
@@ -622,7 +628,7 @@ struct WidgetSnapshotProvider: TimelineProvider, Sendable {
             liveSnapshot: builder.liveSnapshot,
             settings: builder.settings,
             autoDeferredExamKeys: autoDeferredExamKeys,
-            scope: scope,
+            scope: activeScope,
             courseIndex: builder.courseIndex
         )
 

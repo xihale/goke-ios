@@ -18,8 +18,8 @@ struct WidgetTimelineTransitionsTests {
         )
     }
 
-    @Test("WeeklyTimetableWidget scope [.weekLayout, .intraDayTicks] emits ticks, boundaries, and midnight")
-    func weeklyTimetableScopeEmitsBoundariesOngoingTicksAndMidnight() {
+    @Test("Boundary-only scope [.weekLayout, .intraDayBoundaries] emits exact boundaries and midnight without ticks")
+    func boundaryOnlyScopeEmitsExactBoundariesAndMidnight() {
         let sem = makeSemester()
         let morningCourse = Course(
             id: "c-1",
@@ -53,7 +53,59 @@ struct WidgetTimelineTransitionsTests {
             now: now,
             liveSnapshot: snapshot,
             settings: .default,
-            scope: [.weekLayout, .intraDayTicks],
+            scope: [.weekLayout, .intraDayBoundaries],
+            timeZone: utc
+        )
+
+        let expected: [Date] = [
+            // Morning class end boundary
+            monday.atTime(LocalTime(hour: 10, minute: 5)).toDate(in: utc),
+            // Afternoon class start & end boundaries
+            monday.atTime(LocalTime(hour: 14, minute: 0)).toDate(in: utc),
+            monday.atTime(LocalTime(hour: 15, minute: 35)).toDate(in: utc),
+            // Midnight rollover
+            monday.addingDays(1).atStartOfDay().toDate(in: utc),
+        ]
+
+        #expect(transitions == expected)
+    }
+
+    @Test("Combined scope [.nextUp, .intraDayBoundaries, .ongoingProgressTicks] emits ticks, boundaries, and midnight")
+    func combinedScopeEmitsBoundariesOngoingTicksAndMidnight() {
+        let sem = makeSemester()
+        let morningCourse = Course(
+            id: "c-1",
+            semesterId: sem.id,
+            name: "Algorithms",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            startTime: "08:30",
+            endTime: "10:05"
+        )
+        let afternoonCourse = Course(
+            id: "c-2",
+            semesterId: sem.id,
+            name: "Operating Systems",
+            dayOfWeek: 1,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [1],
+            startTime: "14:00",
+            endTime: "15:35"
+        )
+        let snapshot = AppSnapshot(semesters: [sem], courses: [morningCourse, afternoonCourse])
+
+        // 08:45 is 15 minutes into morningCourse (08:30–10:05).
+        let nowLocal = monday.atTime(LocalTime(hour: 8, minute: 45))
+        let now = nowLocal.toDate(in: utc)
+
+        let transitions = WidgetTimelineTransitions.compute(
+            now: now,
+            liveSnapshot: snapshot,
+            settings: .default,
+            scope: [.nextUp, .intraDayBoundaries, .ongoingProgressTicks],
             timeZone: utc
         )
 
@@ -73,6 +125,8 @@ struct WidgetTimelineTransitionsTests {
         ]
 
         #expect(transitions == expected)
+        #expect(WidgetTimelineScope.all.contains(.intraDayBoundaries))
+        #expect(WidgetTimelineScope.all.contains(.ongoingProgressTicks))
 
         // Verify CourseProgress.phase advances across ticks and flips to .finished at the class end boundary.
         let courseStart = monday.atTime(LocalTime(hour: 8, minute: 30))
@@ -97,8 +151,55 @@ struct WidgetTimelineTransitionsTests {
         #expect(phaseAtEnd.isFinished)
     }
 
-    @Test("Scope without .intraDayTicks short-circuits to midnight rollover only")
-    func weekLayoutWithoutIntraDayTicksReturnsOnlyMidnight() {
+    @Test("Standalone .ongoingProgressTicks without .intraDayBoundaries emits only ongoing ticks and midnight")
+    func ongoingProgressTicksAloneEmitsTicksAndMidnightOnly() {
+        let sem = makeSemester()
+        let morningCourse = Course(
+            id: "c-1",
+            semesterId: sem.id,
+            name: "Algorithms",
+            dayOfWeek: 1,
+            startPeriod: 1,
+            endPeriod: 2,
+            weeks: [1],
+            startTime: "08:30",
+            endTime: "10:05"
+        )
+        let afternoonCourse = Course(
+            id: "c-2",
+            semesterId: sem.id,
+            name: "Operating Systems",
+            dayOfWeek: 1,
+            startPeriod: 5,
+            endPeriod: 6,
+            weeks: [1],
+            startTime: "14:00",
+            endTime: "15:35"
+        )
+        let snapshot = AppSnapshot(semesters: [sem], courses: [morningCourse, afternoonCourse])
+        let now = monday.atTime(LocalTime(hour: 8, minute: 45)).toDate(in: utc)
+
+        let transitions = WidgetTimelineTransitions.compute(
+            now: now,
+            liveSnapshot: snapshot,
+            settings: .default,
+            scope: [.ongoingProgressTicks],
+            timeZone: utc
+        )
+
+        let expected: [Date] = [
+            monday.atTime(LocalTime(hour: 9, minute: 0)).toDate(in: utc),
+            monday.atTime(LocalTime(hour: 9, minute: 15)).toDate(in: utc),
+            monday.atTime(LocalTime(hour: 9, minute: 30)).toDate(in: utc),
+            monday.atTime(LocalTime(hour: 9, minute: 45)).toDate(in: utc),
+            monday.addingDays(1).atStartOfDay().toDate(in: utc),
+        ]
+
+        #expect(transitions == expected)
+    }
+
+    @Test("Scope without intraday boundaries or ticks short-circuits to midnight rollover only")
+    func weekLayoutWithoutIntraDayTransitionsReturnsOnlyMidnight() {
         let sem = makeSemester()
         let course = Course(
             id: "c-1",
@@ -168,7 +269,7 @@ struct WidgetTimelineTransitionsTests {
             now: now,
             liveSnapshot: snapshot,
             settings: .default,
-            scope: [.weekLayout, .intraDayTicks],
+            scope: [.nextUp, .intraDayBoundaries, .ongoingProgressTicks],
             timeZone: utc
         )
 
