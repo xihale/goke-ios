@@ -252,6 +252,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public var dailyDigest: Bool
     public var digestHour: Int
     public var digestMinute: Int
+    public var eveningDigest: Bool
+    public var eveningDigestHour: Int
+    public var eveningDigestMinute: Int
     public var swapSwipe: Bool
     public var hapticFeedback: Bool
     public var soundFeedback: Bool
@@ -291,7 +294,7 @@ public struct AppSettings: Sendable, Hashable, Codable {
     public static let defaultWorkStudyHourlyWage: Double = 23.7
 
     public var hasAnyReminderEnabled: Bool {
-        remindCourse || remindExam || remindTask || remindEvent || dailyDigest
+        remindCourse || remindExam || remindTask || remindEvent || dailyDigest || eveningDigest
     }
 
     public var effectiveCourseRemindMinutes: [Int] {
@@ -342,6 +345,9 @@ public struct AppSettings: Sendable, Hashable, Codable {
         dailyDigest: Bool = false,
         digestHour: Int = 7,
         digestMinute: Int = 30,
+        eveningDigest: Bool = false,
+        eveningDigestHour: Int = 21,
+        eveningDigestMinute: Int = 0,
         swapSwipe: Bool = false,
         hapticFeedback: Bool = true,
         soundFeedback: Bool = true,
@@ -396,8 +402,11 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.remindTask = remindTask
         self.remindEvent = remindEvent
         self.dailyDigest = dailyDigest
-        self.digestHour = digestHour
-        self.digestMinute = digestMinute
+        self.digestHour = min(max(digestHour, 0), 23)
+        self.digestMinute = min(max(digestMinute, 0), 59)
+        self.eveningDigest = eveningDigest
+        self.eveningDigestHour = min(max(eveningDigestHour, 0), 23)
+        self.eveningDigestMinute = min(max(eveningDigestMinute, 0), 59)
         self.swapSwipe = swapSwipe
         self.hapticFeedback = hapticFeedback
         self.soundFeedback = soundFeedback
@@ -446,7 +455,8 @@ public struct AppSettings: Sendable, Hashable, Codable {
         case remindCourse, courseRemindMinutes, courseRemindMinutesList
         case remindExam, examRemindMinutesList, examRemindPersistent
         case remindTask, remindEvent
-        case dailyDigest, digestHour, digestMinute, swapSwipe, hapticFeedback, soundFeedback, autoBackup, backupKeep
+        case dailyDigest, digestHour, digestMinute, eveningDigest, eveningDigestHour, eveningDigestMinute
+        case swapSwipe, hapticFeedback, soundFeedback, autoBackup, backupKeep
         case parcelEnabled, parcelWindowStart, parcelWindowEnd, weekStartsMonday, unifiedTasks
         case updateInterval, lastUpdateCheckAt, pendingUpdateVersion, pendingUpdateUrl, pendingUpdateNotes,
             dismissedUpdateVersion
@@ -487,8 +497,20 @@ public struct AppSettings: Sendable, Hashable, Codable {
         self.remindTask = try c.decodeIfPresent(Bool.self, forKey: .remindTask) ?? defaults.remindTask
         self.remindEvent = try c.decodeIfPresent(Bool.self, forKey: .remindEvent) ?? defaults.remindEvent
         self.dailyDigest = try c.decodeIfPresent(Bool.self, forKey: .dailyDigest) ?? defaults.dailyDigest
-        self.digestHour = try c.decodeIfPresent(Int.self, forKey: .digestHour) ?? defaults.digestHour
-        self.digestMinute = try c.decodeIfPresent(Int.self, forKey: .digestMinute) ?? defaults.digestMinute
+        self.digestHour = min(max(try c.decodeIfPresent(Int.self, forKey: .digestHour) ?? defaults.digestHour, 0), 23)
+        self.digestMinute = min(
+            max(try c.decodeIfPresent(Int.self, forKey: .digestMinute) ?? defaults.digestMinute, 0),
+            59
+        )
+        self.eveningDigest = try c.decodeIfPresent(Bool.self, forKey: .eveningDigest) ?? defaults.eveningDigest
+        self.eveningDigestHour = min(
+            max(try c.decodeIfPresent(Int.self, forKey: .eveningDigestHour) ?? defaults.eveningDigestHour, 0),
+            23
+        )
+        self.eveningDigestMinute = min(
+            max(try c.decodeIfPresent(Int.self, forKey: .eveningDigestMinute) ?? defaults.eveningDigestMinute, 0),
+            59
+        )
         self.swapSwipe = try c.decodeIfPresent(Bool.self, forKey: .swapSwipe) ?? defaults.swapSwipe
         self.hapticFeedback = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedback) ?? defaults.hapticFeedback
         self.soundFeedback = try c.decodeIfPresent(Bool.self, forKey: .soundFeedback) ?? defaults.soundFeedback

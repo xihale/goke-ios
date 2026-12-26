@@ -1,5 +1,5 @@
 import Foundation
-import GokeCore
+import GokeCoreModel
 import Observation
 
 public struct SubscriptionRefreshSummary: Sendable, Hashable {
@@ -30,6 +30,7 @@ public final class CalendarSubscriptionManager {
     @ObservationIgnored private let fetcher: any IcsFeedFetching
     @ObservationIgnored private let clock: @Sendable () -> Int64
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var activeRefreshBatchId: UUID?
 
     public var enabledOverlayEvents: [SubscribedEvent] {
         var result: [SubscribedEvent] = []
@@ -186,6 +187,21 @@ public final class CalendarSubscriptionManager {
         return await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
     }
 
+    private static let maxConcurrentFetches = 4
+
+    private struct FeedFetchTarget: Sendable {
+        let id: String
+        let url: String
+        let etag: String?
+        let lastModified: String?
+        let allowInsecureHttp: Bool
+    }
+
+    private struct FeedFetchResult: Sendable {
+        let id: String
+        let outcome: IcsFetchOutcome
+    }
+
     @discardableResult
     public func refreshAll(dueOnly: Bool = false) async -> SubscriptionRefreshSummary {
         ensureLoaded()
@@ -196,25 +212,130 @@ public final class CalendarSubscriptionManager {
         guard !targets.isEmpty else {
             return SubscriptionRefreshSummary(refreshedCount: 0, notModifiedCount: 0, failedCount: 0)
         }
+        let fetchTargets = targets.map { sub in
+            FeedFetchTarget(
+                id: sub.id,
+                url: sub.url,
+                etag: sub.etag,
+                lastModified: sub.lastModified,
+                allowInsecureHttp: sub.allowInsecureHttp
+            )
+        }
+        let fetcher = self.fetcher
+        let targetIds = fetchTargets.map(\.id)
+        let batchId = UUID()
+
+        activeRefreshBatchId = batchId
         isRefreshingAll = true
-        defer { isRefreshingAll = false }
+        for id in targetIds {
+            refreshingIds.insert(id)
+        }
+        defer {
+            if activeRefreshBatchId == batchId {
+                activeRefreshBatchId = nil
+            }
+            isRefreshingAll = false
+            for id in targetIds {
+                refreshingIds.remove(id)
+            }
+        }
+
+        let results = await Self.fetchFeedsBounded(
+            targets: fetchTargets,
+            fetcher: fetcher,
+            maxConcurrent: Self.maxConcurrentFetches,
+            onFeedCompleted: { [weak self] completedId in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeRefreshBatchId == batchId else { return }
+                    self.refreshingIds.remove(completedId)
+                }
+            }
+        )
+
         var refreshed = 0
         var notModified = 0
         var failed = 0
-        for sub in targets {
-            let outcome = await refreshOneWithOutcome(id: sub.id, adoptFeedTitleIfEmpty: false)
+        var mutatedAny = false
+
+        for result in results {
+            refreshingIds.remove(result.id)
+            let outcome = applyFetchResult(
+                id: result.id,
+                result: result.outcome,
+                adoptFeedTitleIfEmpty: false,
+                shouldPersist: false
+            )
             switch outcome {
-            case .updated: refreshed += 1
-            case .notModified: notModified += 1
-            case .failed: failed += 1
-            case .missing: break
+            case .updated:
+                refreshed += 1
+                mutatedAny = true
+            case .notModified:
+                notModified += 1
+                mutatedAny = true
+            case .failed:
+                failed += 1
+                mutatedAny = true
+            case .missing:
+                break
             }
         }
+
+        if mutatedAny {
+            persist()
+        }
+
         return SubscriptionRefreshSummary(
             refreshedCount: refreshed,
             notModifiedCount: notModified,
             failedCount: failed
         )
+    }
+
+    private nonisolated static func fetchFeedsBounded(
+        targets: [FeedFetchTarget],
+        fetcher: any IcsFeedFetching,
+        maxConcurrent: Int,
+        onFeedCompleted: @escaping @Sendable (String) -> Void
+    ) async -> [FeedFetchResult] {
+        await withTaskGroup(of: FeedFetchResult.self) { group in
+            var nextIndex = 0
+            let initialCount = min(maxConcurrent, targets.count)
+            while nextIndex < initialCount {
+                let target = targets[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let outcome = await fetcher.fetch(
+                        url: target.url,
+                        etag: target.etag,
+                        lastModified: target.lastModified,
+                        allowInsecureHttp: target.allowInsecureHttp
+                    )
+                    return FeedFetchResult(id: target.id, outcome: outcome)
+                }
+            }
+
+            var results: [FeedFetchResult] = []
+            results.reserveCapacity(targets.count)
+            while let result = await group.next() {
+                results.append(result)
+                onFeedCompleted(result.id)
+
+                if nextIndex < targets.count {
+                    let target = targets[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        let outcome = await fetcher.fetch(
+                            url: target.url,
+                            etag: target.etag,
+                            lastModified: target.lastModified,
+                            allowInsecureHttp: target.allowInsecureHttp
+                        )
+                        return FeedFetchResult(id: target.id, outcome: outcome)
+                    }
+                }
+            }
+            return results
+        }
     }
 
     private enum InternalRefreshOutcome {
@@ -240,6 +361,20 @@ public final class CalendarSubscriptionManager {
             lastModified: target.lastModified,
             allowInsecureHttp: target.allowInsecureHttp
         )
+        return applyFetchResult(
+            id: id,
+            result: result,
+            adoptFeedTitleIfEmpty: adoptFeedTitleIfEmpty,
+            shouldPersist: true
+        )
+    }
+
+    private func applyFetchResult(
+        id: String,
+        result: IcsFetchOutcome,
+        adoptFeedTitleIfEmpty: Bool,
+        shouldPersist: Bool
+    ) -> InternalRefreshOutcome {
         let now = clock()
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
 
@@ -251,7 +386,9 @@ public final class CalendarSubscriptionManager {
             updated.lastCheckedAt = now
             updated.lastError = nil
             subscriptions[idx] = updated
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .notModified
 
         case .updated(let body, let etag, let lastModified):
@@ -267,7 +404,9 @@ public final class CalendarSubscriptionManager {
                 failedSub.lastCheckedAt = now
                 failedSub.lastError = "文件不是有效的 ICS 日历格式"
                 subscriptions[idx] = failedSub
-                persist()
+                if shouldPersist {
+                    persist()
+                }
                 return .failed
             }
             var updated = subscriptions[idx]
@@ -282,7 +421,9 @@ public final class CalendarSubscriptionManager {
             updated.eventCount = feed.events.count
             subscriptions[idx] = updated
             eventsBySubscription[id] = feed.events
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .updated
 
         case .failed(let message):
@@ -291,7 +432,9 @@ public final class CalendarSubscriptionManager {
             failedSub.lastCheckedAt = now
             failedSub.lastError = message
             subscriptions[idx] = failedSub
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .failed
         }
     }

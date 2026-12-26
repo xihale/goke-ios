@@ -50,6 +50,7 @@ public final class AppContainer {
     @ObservationIgnored let telemetryClient: TelemetryClient
     @ObservationIgnored let router: AppRouter
     @ObservationIgnored let actions: ActionDispatcher
+    @ObservationIgnored let focusTimer = FocusTimerManager()
     @ObservationIgnored let examScheduleCache = ExamScheduleCacheBox()
 
     private(set) var snapshot: AppSnapshot = AppSnapshot()
@@ -211,6 +212,7 @@ public final class AppContainer {
             liveActivityManager: liveActivityManager
         )
         self.actions = dispatcher
+        self.focusTimer.attach(actions: dispatcher)
 
         dispatcher.onSyncRequested = { [weak self] in
             self?.webDavSync.scheduleDebouncedSync()

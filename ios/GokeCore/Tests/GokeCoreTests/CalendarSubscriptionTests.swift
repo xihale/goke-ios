@@ -130,6 +130,319 @@ struct CalendarSubscriptionTests {
         #expect(reloaded.subscriptions == [sub])
         #expect(reloaded.eventsBySubscription["sub-1"]?.count == 1)
     }
+
+    // MARK: - Parallel Refresh, Session Pool Lifecycle, and Persistence Coalescing
+
+    private static let sampleIcsBody = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        PRODID:-//Goke Test//EN
+        BEGIN:VEVENT
+        UID:evt-1@test
+        SUMMARY:Campus Lecture
+        DTSTART:20261005T090000
+        DTEND:20261005T100000
+        END:VEVENT
+        END:VCALENDAR
+        """
+
+    private final class AtomicCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current = 0
+        private var peak = 0
+        private var total = 0
+        private var firstStart: ContinuousClock.Instant?
+        private var lastEnd: ContinuousClock.Instant?
+
+        func enter() {
+            let now = ContinuousClock.now
+            lock.lock()
+            if firstStart == nil {
+                firstStart = now
+            }
+            current += 1
+            total += 1
+            if current > peak {
+                peak = current
+            }
+            lock.unlock()
+        }
+
+        func leave() {
+            let now = ContinuousClock.now
+            lock.lock()
+            current -= 1
+            lastEnd = now
+            lock.unlock()
+        }
+
+        func increment() {
+            lock.lock()
+            total += 1
+            lock.unlock()
+        }
+
+        func reset() {
+            lock.lock()
+            current = 0
+            peak = 0
+            total = 0
+            firstStart = nil
+            lastEnd = nil
+            lock.unlock()
+        }
+
+        var maxConcurrent: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return peak
+        }
+
+        var totalCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return total
+        }
+
+        var elapsedMilliseconds: Double {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let firstStart, let lastEnd else { return 0 }
+            let elapsed = lastEnd - firstStart
+            return Double(elapsed.components.seconds) * 1000.0
+                + Double(elapsed.components.attoseconds) / 1e15
+        }
+    }
+
+    private final class MockIcsFeedFetcher: IcsFeedFetching, @unchecked Sendable {
+        let counter = AtomicCounter()
+        private let handler: @Sendable (String, String?, String?, Bool) async -> IcsFetchOutcome
+
+        init(handler: @escaping @Sendable (String, String?, String?, Bool) async -> IcsFetchOutcome) {
+            self.handler = handler
+        }
+
+        func fetch(
+            url: String,
+            etag: String?,
+            lastModified: String?,
+            allowInsecureHttp: Bool
+        ) async -> IcsFetchOutcome {
+            counter.enter()
+            defer { counter.leave() }
+            return await handler(url, etag, lastModified, allowInsecureHttp)
+        }
+    }
+
+    private static func makeSubscription(index: Int, enabled: Bool = true) -> CalendarSubscription {
+        CalendarSubscription(
+            id: "sub-\(index)",
+            url: "https://calendar.example.edu/feed-\(index).ics",
+            title: "Feed \(index)",
+            colorIndex: index % 8,
+            enabled: enabled,
+            refreshInterval: .HOURS_12
+        )
+    }
+
+    @Test("refreshAll fetches 6 feeds with bounded concurrency 4 under 550ms")
+    @MainActor
+    func refreshAllBoundedConcurrencyBenchmark() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-bench-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let subs = (1...6).map { Self.makeSubscription(index: $0) }
+        try store.save(CalendarSubscriptionPayload(subscriptions: subs, eventsBySubscription: [:]))
+
+        let ics = Self.sampleIcsBody
+        let fetcher = MockIcsFeedFetcher { url, _, _, _ in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            return .updated(body: ics, etag: "\"etag-\(url)\"", lastModified: nil)
+        }
+
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+        manager.ensureLoaded()
+
+        let summary = await manager.refreshAll(dueOnly: false)
+        let elapsedMs = fetcher.counter.elapsedMilliseconds
+
+        #expect(summary == SubscriptionRefreshSummary(refreshedCount: 6, notModifiedCount: 0, failedCount: 0))
+        #expect(fetcher.counter.totalCount == 6)
+        #expect(fetcher.counter.maxConcurrent <= 4)
+        #expect(fetcher.counter.maxConcurrent == 4)
+        #expect(elapsedMs < 550.0)
+        #expect(!manager.isRefreshingAll)
+        #expect(manager.refreshingIds.isEmpty)
+    }
+
+    @Test("refreshAll executes concurrently rather than sequentially for 4+ targets")
+    @MainActor
+    func refreshAllRegressionAgainstSequentialExecution() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-seq-reg-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let subs = (1...5).map { Self.makeSubscription(index: $0) }
+        try store.save(CalendarSubscriptionPayload(subscriptions: subs, eventsBySubscription: [:]))
+
+        let fetcher = MockIcsFeedFetcher { _, _, _, _ in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            return .notModified(etag: nil, lastModified: nil)
+        }
+
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+        manager.ensureLoaded()
+
+        let summary = await manager.refreshAll(dueOnly: false)
+        #expect(summary == SubscriptionRefreshSummary(refreshedCount: 0, notModifiedCount: 5, failedCount: 0))
+        // Fails if refreshAll reverts to sequential execution (maxConcurrent == 1).
+        #expect(fetcher.counter.maxConcurrent > 1)
+        #expect(fetcher.counter.maxConcurrent <= 4)
+    }
+
+    @Test("deleting a subscription while refreshAll is in flight does not re-insert it or crash")
+    @MainActor
+    func deletingSubscriptionDuringRefreshAllIsSafe() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-delete-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let subs = (1...4).map { Self.makeSubscription(index: $0) }
+        try store.save(CalendarSubscriptionPayload(subscriptions: subs, eventsBySubscription: [:]))
+
+        let ics = Self.sampleIcsBody
+        let fetcher = MockIcsFeedFetcher { url, _, _, _ in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            return .updated(body: ics, etag: "\"\(url)\"", lastModified: nil)
+        }
+
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+        manager.ensureLoaded()
+
+        let refreshTask = Task { @MainActor in
+            await manager.refreshAll(dueOnly: false)
+        }
+
+        // Wait briefly so all 4 fetches are in flight, then delete sub-2.
+        try await Task.sleep(nanoseconds: 40_000_000)
+        manager.deleteSubscription(id: "sub-2")
+
+        let summary = await refreshTask.value
+        #expect(summary == SubscriptionRefreshSummary(refreshedCount: 3, notModifiedCount: 0, failedCount: 0))
+        #expect(!manager.subscriptions.contains(where: { $0.id == "sub-2" }))
+        #expect(manager.subscriptions.count == 3)
+        #expect(manager.eventsBySubscription["sub-2"] == nil)
+        #expect(manager.refreshingIds.isEmpty)
+        #expect(!manager.isRefreshingAll)
+    }
+
+    @Test("URLSessionIcsFeedFetcher.invalidate() is idempotent and releases both delegates after deinit")
+    func fetcherInvalidateAndDeinitReleaseDelegatesWithoutRetainCycles() async throws {
+        weak var weakFetcher: URLSessionIcsFeedFetcher?
+        weak var weakHttpsDelegate: AnyObject?
+        weak var weakHttpDelegate: AnyObject?
+
+        do {
+            let fetcher = URLSessionIcsFeedFetcher()
+            weakFetcher = fetcher
+            weakHttpsDelegate = fetcher.debugHttpsOnlyDelegate
+            weakHttpDelegate = fetcher.debugHttpAllowedDelegate
+
+            #expect(
+                ObjectIdentifier(fetcher.debugHttpsOnlySession) != ObjectIdentifier(fetcher.debugHttpAllowedSession)
+            )
+            #expect(
+                ObjectIdentifier(fetcher.debugHttpsOnlyDelegate) != ObjectIdentifier(fetcher.debugHttpAllowedDelegate)
+            )
+            #expect(!fetcher.isInvalidated)
+
+            fetcher.invalidate()
+            #expect(fetcher.isInvalidated)
+            // Idempotent second call
+            fetcher.invalidate()
+            #expect(fetcher.isInvalidated)
+        }
+
+        #expect(weakFetcher == nil)
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while (weakHttpsDelegate != nil || weakHttpDelegate != nil) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(weakHttpsDelegate == nil)
+        #expect(weakHttpDelegate == nil)
+    }
+
+    @Test("URLSessionIcsFeedFetcher deinit invalidates both sessions and releases delegates automatically")
+    func fetcherDeinitInvalidatesBothSessionsAutomatically() async throws {
+        weak var weakFetcher: URLSessionIcsFeedFetcher?
+        weak var weakHttpsDelegate: AnyObject?
+        weak var weakHttpDelegate: AnyObject?
+
+        do {
+            let fetcher = URLSessionIcsFeedFetcher()
+            weakFetcher = fetcher
+            weakHttpsDelegate = fetcher.debugHttpsOnlyDelegate
+            weakHttpDelegate = fetcher.debugHttpAllowedDelegate
+            #expect(!fetcher.isInvalidated)
+        }
+
+        #expect(weakFetcher == nil)
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while (weakHttpsDelegate != nil || weakHttpDelegate != nil) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(weakHttpsDelegate == nil)
+        #expect(weakHttpDelegate == nil)
+    }
+
+    @Test("refreshAll coalesces CalendarSubscriptionStore.save to one write and one revision bump per batch")
+    @MainActor
+    func refreshAllCoalescesPersistenceWrites() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-persist-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let saveCounter = AtomicCounter()
+        let store = CalendarSubscriptionStore(fileURL: tmp) {
+            saveCounter.increment()
+        }
+        let subs = (1...4).map { Self.makeSubscription(index: $0) }
+        try store.save(CalendarSubscriptionPayload(subscriptions: subs, eventsBySubscription: [:]))
+        saveCounter.reset()
+
+        let ics = Self.sampleIcsBody
+        let fetcher = MockIcsFeedFetcher { url, _, _, _ in
+            if url.hasSuffix("feed-1.ics") || url.hasSuffix("feed-2.ics") {
+                return .updated(body: ics, etag: "\"v2\"", lastModified: nil)
+            }
+            if url.hasSuffix("feed-3.ics") {
+                return .notModified(etag: "\"v1\"", lastModified: nil)
+            }
+            return .failed(message: "服务器返回 HTTP 500")
+        }
+
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+        manager.ensureLoaded()
+        let revisionBefore = manager.revision
+
+        let summary = await manager.refreshAll(dueOnly: false)
+
+        #expect(summary == SubscriptionRefreshSummary(refreshedCount: 2, notModifiedCount: 1, failedCount: 1))
+        #expect(saveCounter.totalCount == 1)
+        #expect(manager.revision == revisionBefore + 1)
+
+        let reloaded = store.load()
+        #expect(reloaded.subscriptions.count == 4)
+        #expect(reloaded.eventsBySubscription["sub-1"]?.count == 1)
+        #expect(reloaded.eventsBySubscription["sub-2"]?.count == 1)
+        #expect(reloaded.subscriptions.first(where: { $0.id == "sub-4" })?.lastError == "服务器返回 HTTP 500")
+    }
 }
 
 private struct StubIcsResponse: Sendable {

@@ -208,6 +208,7 @@ public actor SQLiteStore {
         var events: [Event] = []
         var tasks: [GokeTask] = []
         var lists: [TaskList] = []
+        var focusSessions: [FocusSession] = []
         courses.reserveCapacity(32)
         events.reserveCapacity(16)
         tasks.reserveCapacity(32)
@@ -259,6 +260,12 @@ public actor SQLiteStore {
                     {
                         if let v = try? decoder.decode(GokeTask.self, from: data) { tasks.append(v) }
                         continue
+                    } else if (b0 == 70 || b0 == 102) && kindLen == 12
+                        && strncmp(
+                            UnsafeRawPointer(kindPtr).assumingMemoryBound(to: CChar.self) + 1, "ocusSession", 11) == 0
+                    {
+                        if let v = try? decoder.decode(FocusSession.self, from: data) { focusSessions.append(v) }
+                        continue
                     }
                 }
                 if let record = try? decoder.decode(Record.self, from: data) {
@@ -269,6 +276,7 @@ public actor SQLiteStore {
                     case .event(let v): events.append(v)
                     case .taskList(let v): lists.append(v)
                     case .task(let v): tasks.append(v)
+                    case .focusSession(let v): focusSessions.append(v)
                     }
                 }
             } else if step == SQLITE_DONE {
@@ -284,7 +292,8 @@ public actor SQLiteStore {
             exceptions: exceptions,
             events: events,
             tasks: tasks,
-            lists: lists
+            lists: lists,
+            focusSessions: focusSessions
         )
     }
 
@@ -578,6 +587,7 @@ public actor SQLiteStore {
         case .EVENT: return ("Event", "event")
         case .TASK: return ("Task", "task")
         case .LIST: return ("TaskList", "taskList")
+        case .FOCUS_SESSION: return ("FocusSession", "focusSession")
         }
     }
 

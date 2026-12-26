@@ -78,24 +78,35 @@ jobs:
           TRIMMED_INPUT="$(printf '%s' "$INPUT_ADAPTERS_REF" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           if [ -n "$TRIMMED_INPUT" ]; then
             SOURCE="workflow_dispatch input (adapters_ref)"
-            RAW_SHA="$TRIMMED_INPUT"
+            if [ -f scripts/check_adapters_ref.py ]; then
+              RAW_SHA="$(python3 scripts/check_adapters_ref.py --sha "$TRIMMED_INPUT" --print-sha)"
+            else
+              RAW_SHA="$TRIMMED_INPUT"
+              if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::Invalid adapters commit SHA from ${SOURCE}: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+                exit 1
+              fi
+            fi
           else
             SOURCE=".adapters-ref"
-            if [ ! -f .adapters-ref ]; then
-              echo "::error::Missing .adapters-ref at checked-out ref. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref or supply the adapters_ref workflow_dispatch input."
-              exit 1
+            if [ -f scripts/check_adapters_ref.py ]; then
+              RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
+            else
+              if [ ! -f .adapters-ref ]; then
+                echo "::error::Missing .adapters-ref at checked-out ref. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref or supply the adapters_ref workflow_dispatch input."
+                exit 1
+              fi
+              NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
+              if [ "$NON_EMPTY_LINES" -ne 1 ]; then
+                echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
+                exit 1
+              fi
+              RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+              if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::Invalid adapters commit SHA from ${SOURCE}: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
+                exit 1
+              fi
             fi
-            NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
-            if [ "$NON_EMPTY_LINES" -ne 1 ]; then
-              echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
-              exit 1
-            fi
-            RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          fi
-
-          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Invalid adapters commit SHA from ${SOURCE}: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
-            exit 1
           fi
 
           echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
@@ -112,6 +123,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
       SWIFTLINT_VERSION: "0.65.1"
       SWIFTLINT_SHA256: "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d"
     steps:
@@ -165,6 +177,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      SWIFT_VERSION: "6.2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,7 +190,7 @@ jobs:
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
-          swift-version: "6.2"
+          swift-version: ${{ env.SWIFT_VERSION }}
 
       - name: Install SQLite development headers
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
@@ -206,6 +221,32 @@ jobs:
             exit 1
           fi
 
+      - name: Check adapters pin drift (non-blocking)
+        env:
+          PINNED_SHA: ${{ needs.resolve-adapters.outputs.adapters_sha }}
+        run: |
+          set -euo pipefail
+          if [ -f scripts/check_adapters_drift.py ]; then
+            python3 scripts/check_adapters_drift.py \
+              --adapters-dir adapters \
+              --pinned-sha "$PINNED_SHA"
+          elif git -C adapters rev-parse --verify "origin/main^{commit}" >/dev/null 2>&1; then
+            TARGET_SHA="$(git -C adapters rev-parse --verify "origin/main^{commit}")"
+            TOTAL_BEHIND="$(git -C adapters rev-list --count "${PINNED_SHA}..${TARGET_SHA}" 2>/dev/null || echo 0)"
+            IOS_BEHIND="$(git -C adapters rev-list --count "${PINNED_SHA}..${TARGET_SHA}" -- ios/ 2>/dev/null || echo 0)"
+            if [ "$TOTAL_BEHIND" -gt 0 ]; then
+              echo "::warning::goke-ios .adapters-ref (${PINNED_SHA:0:7}) lags ${TOTAL_BEHIND} commit(s) behind xihale/goke-adapters origin/main (${TARGET_SHA:0:7}), including ${IOS_BEHIND} ios/ commit(s)."
+              {
+                echo "### Adapters Pin Drift Warning"
+                echo "- Repository: \`xihale/goke-adapters\`"
+                echo "- Pinned SHA: \`${PINNED_SHA}\`"
+                echo "- \`origin/main\` SHA: \`${TARGET_SHA}\`"
+                echo "- Total commits behind: \`${TOTAL_BEHIND}\`"
+                echo "- \`ios/\` commits behind: \`${IOS_BEHIND}\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
           python3 scripts/restore_git_mtime.py --repo . ios/GokeCore ios/GokeAdapterLoader
@@ -218,9 +259,9 @@ jobs:
             ios/GokeCore/.build
             ios/GokeAdapterLoader/.build
             adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
+          key: ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-true-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
           restore-keys: |
-            ${{ runner.os }}-spm-
+            ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-true-
 
       - name: Run SwiftPM tests
         run: |
@@ -296,9 +337,57 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/Goke-Release
-          key: ${{ runner.os }}-dd-release-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          key: ${{ runner.os }}-dd-release-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-dd-release-
+
+      - name: Run GokeShared iOS Simulator tests
+        working-directory: ios/GokeShared
+        run: |
+          set -euo pipefail
+          LOG_FILE="$RUNNER_TEMP/xcodebuild-gokeshared-tests.log"
+          SIMULATOR_INFO="$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              match = re.search(r"(?:SimRuntime\.iOS-|iOS )(\d+(?:[.-]\d+)*)$", runtime)
+              if not match:
+                  continue
+              version = tuple(int(part) for part in re.split(r"[.-]", match.group(1)))
+              for device in devices:
+                  if not device.get("isAvailable", False):
+                      continue
+                  name = device.get("name", "")
+                  udid = device.get("udid", "")
+                  if not name.startswith("iPhone") or not udid:
+                      continue
+                  booted = 1 if device.get("state") == "Booted" else 0
+                  candidates.append((version, booted, name, udid))
+          if not candidates:
+              sys.exit("No available iPhone simulator found")
+          candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+          _, _, name, udid = candidates[0]
+          print(f"{udid}\t{name}")
+          ')"
+          IFS=$'\t' read -r SIMULATOR_UDID SIMULATOR_NAME <<< "$SIMULATOR_INFO"
+          if [ -z "$SIMULATOR_UDID" ]; then
+            echo "::error::Failed to resolve an available iPhone simulator UDID."
+            exit 1
+          fi
+          echo "Running GokeSharedTests on ${SIMULATOR_NAME} (${SIMULATOR_UDID})..."
+          if ! xcodebuild test \
+            -scheme GokeShared \
+            -destination "platform=iOS Simulator,id=${SIMULATOR_UDID}" \
+            -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/GokeShared-Tests" \
+            -jobs "$(sysctl -n hw.ncpu)" > "$LOG_FILE" 2>&1; then
+            echo "::error::GokeShared iOS Simulator tests failed; extracted diagnostics:"
+            grep -E '(error:|fatal error:|ld: |Undefined symbols|Test Case .* failed|Expectation failed|Issue recorded|✘ |TEST FAILED|\*\* )' "$LOG_FILE" | tail -n 80 || true
+            echo "--- Last 60 lines of $LOG_FILE ---"
+            tail -n 60 "$LOG_FILE" || true
+            exit 1
+          fi
+          echo "GokeShared iOS Simulator tests succeeded."
 
       - name: Archive unsigned .ipa
         working-directory: ios

@@ -286,6 +286,7 @@ private enum CalendarPendingDismissAction {
     case openEvent(Event)
     case openSubscribedEvent(Event, subscriptionTitle: String)
     case presentSheet(GokeSheet)
+    case pushRoute(GokeRoute)
 }
 
 private enum CalendarActiveSheet: Identifiable {
@@ -332,6 +333,7 @@ struct CalendarView: View {
     @State private var gridCache = CalendarGridCacheBox()
     @State private var activeSheet: CalendarActiveSheet?
     @State private var pendingDismissAction: CalendarPendingDismissAction?
+    @State private var isTimelineDragging: Bool = false
 
     init() {}
 
@@ -393,6 +395,11 @@ struct CalendarView: View {
         }
     }
 
+    private func timelineDates(forPageOffset offset: Int, dayCount: Int) -> [LocalDate] {
+        let start = anchorDate(forPageOffset: offset, mode: mode)
+        return (0..<dayCount).map { start.addingDays($0) }
+    }
+
     private func resolvedGrid(for offset: Int) -> CalendarGridData {
         gridCache.grid(
             for: offset,
@@ -423,25 +430,19 @@ struct CalendarView: View {
 
         Group {
             if mode.isTimeline {
-                let start = anchorDate(forPageOffset: pageOffset, mode: mode)
                 let count = mode == .threeDay ? 3 : 1
-                let timelineDates = (0..<count).map { start.addingDays($0) }
-                let isLiveTimelineVisible =
+                let activeDates = timelineDates(forPageOffset: pageOffset, dayCount: count)
+                let isLiveTimelineActive =
                     scenePhase == .active
                     && router.selectedTab == .calendar
                     && mode.isTimeline
-                    && timelineDates.contains(today)
-                CalendarTimelineClockHost(
-                    isVisible: isLiveTimelineVisible,
-                    shouldTick: shouldTickLiveTimelineClock,
-                    refreshNow: now,
-                    dates: timelineDates,
+                CalendarTimelineView(
+                    dates: activeDates,
                     selectedDate: selectedDate,
                     today: today,
+                    now: now,
                     simplifyMotion: simplifyMotion,
-                    onDayChanged: { nextDay in
-                        handleDayRolloverIfNeeded(currentToday: nextDay)
-                    },
+                    isDragging: $isTimelineDragging,
                     onSelectDate: { goto($0) },
                     onStepPage: { stepPage(by: $0) },
                     onGotoToday: { goto(today) },
@@ -450,7 +451,38 @@ struct CalendarView: View {
                     onOpenSubscribedEvent: { event, title in
                         activeSheet = .subscribedEventDetail(event, subscriptionTitle: title)
                     }
-                )
+                ) { renderPage in
+                    GokeHorizontalPager(
+                        selection: $pageOffset,
+                        bounds: nil,
+                        preloadNeighbors: true,
+                        isScrollEnabled: !isTimelineDragging,
+                        reloadToken: CalendarPagerReloadToken(
+                            base: gridBaseKey,
+                            selectedDate: selectedDate,
+                            simplifyMotion: simplifyMotion
+                        )
+                    ) { offset in
+                        let pageDates = timelineDates(forPageOffset: offset, dayCount: count)
+                        let isActivePage = offset == pageOffset
+                        if pageDates.contains(today) {
+                            CalendarTimelineClockHost(
+                                isVisible: isLiveTimelineActive && isActivePage,
+                                shouldTick: shouldTickLiveTimelineClock,
+                                refreshNow: now,
+                                today: today,
+                                onDayChanged: { nextDay in
+                                    handleDayRolloverIfNeeded(currentToday: nextDay)
+                                }
+                            ) { liveNow in
+                                renderPage(pageDates, liveNow, isActivePage)
+                            }
+                        } else {
+                            renderPage(pageDates, now, isActivePage)
+                        }
+                    }
+                    .id(mode)
+                }
             } else {
                 VStack(spacing: 0) {
                     calendarGridCard(activeGrid: grid)
@@ -510,6 +542,7 @@ struct CalendarView: View {
         }
         .onChange(of: mode) { _, _ in
             refreshClockAndToday()
+            isTimelineDragging = false
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -535,6 +568,8 @@ struct CalendarView: View {
                     activeSheet = .subscribedEventDetail(event, subscriptionTitle: subscriptionTitle)
                 case .presentSheet(let sheet):
                     router.present(sheet)
+                case .pushRoute(let route):
+                    router.push(route)
                 }
             }
         ) { sheet in
@@ -638,7 +673,11 @@ struct CalendarView: View {
                     onEdit: nil,
                     onOpenConvertedTask: { _ in },
                     readOnly: true,
-                    subscriptionTitle: subscriptionTitle
+                    subscriptionTitle: subscriptionTitle,
+                    onManageSubscriptions: {
+                        pendingDismissAction = .pushRoute(.calendarSync)
+                        activeSheet = nil
+                    }
                 )
                 .gokeSheet(detents: [.medium, .large])
 
@@ -712,6 +751,12 @@ struct CalendarView: View {
             Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
             Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
         }
+        Divider()
+        Button {
+            router.push(.calendarSync)
+        } label: {
+            Label("日历订阅与同步", systemImage: "arrow.triangle.2.circlepath")
+        }
     }
 
     private var previousPeriodLabel: String {
@@ -741,6 +786,12 @@ struct CalendarView: View {
                     Label("周视图", systemImage: "calendar.day.timeline.left").tag(CalendarDisplayMode.week)
                     Label("3日视图", systemImage: "rectangle.split.3x1").tag(CalendarDisplayMode.threeDay)
                     Label("日视图", systemImage: "calendar.day.timeline.leading").tag(CalendarDisplayMode.day)
+                }
+                Divider()
+                Button {
+                    router.push(.calendarSync)
+                } label: {
+                    Label("日历订阅与同步", systemImage: "arrow.triangle.2.circlepath")
                 }
             } label: {
                 Label(mode.shortLabel, systemImage: mode.systemImage)
@@ -1072,24 +1123,16 @@ struct CalendarView: View {
 
 // MARK: - Scoped Timeline Live Clock Host
 
-/// Scopes the 60-second live `now` tick exclusively to `CalendarTimelineView` when `.day` or
-/// `.threeDay` mode displays `today`, so `CalendarView.body` never rebuilds on minute ticks in
-/// `.month`/`.week` modes or when cosmetic timers are paused by `GokePerformancePolicy`.
-private struct CalendarTimelineClockHost: View {
+/// Scopes the 60-second live `now` tick exclusively to the timeline page displaying `today`,
+/// so `CalendarView.body` never rebuilds on minute ticks in `.month`/`.week` modes, on
+/// non-today timeline pages, or when cosmetic timers are paused by `GokePerformancePolicy`.
+private struct CalendarTimelineClockHost<Content: View>: View {
     let isVisible: Bool
     let shouldTick: Bool
     let refreshNow: LocalDateTime
-    let dates: [LocalDate]
-    let selectedDate: LocalDate
     let today: LocalDate
-    let simplifyMotion: Bool
     let onDayChanged: (LocalDate) -> Void
-    let onSelectDate: (LocalDate) -> Void
-    let onStepPage: (Int) -> Void
-    let onGotoToday: () -> Void
-    let onOpenCourse: (CourseOccurrence) -> Void
-    let onOpenEvent: (Event) -> Void
-    let onOpenSubscribedEvent: (Event, String) -> Void
+    let content: @MainActor (LocalDateTime) -> Content
 
     @State private var currentNow: LocalDateTime
 
@@ -1097,32 +1140,16 @@ private struct CalendarTimelineClockHost: View {
         isVisible: Bool,
         shouldTick: Bool,
         refreshNow: LocalDateTime,
-        dates: [LocalDate],
-        selectedDate: LocalDate,
         today: LocalDate,
-        simplifyMotion: Bool,
         onDayChanged: @escaping (LocalDate) -> Void,
-        onSelectDate: @escaping (LocalDate) -> Void,
-        onStepPage: @escaping (Int) -> Void,
-        onGotoToday: @escaping () -> Void,
-        onOpenCourse: @escaping (CourseOccurrence) -> Void,
-        onOpenEvent: @escaping (Event) -> Void,
-        onOpenSubscribedEvent: @escaping (Event, String) -> Void
+        @ViewBuilder content: @escaping @MainActor (LocalDateTime) -> Content
     ) {
         self.isVisible = isVisible
         self.shouldTick = shouldTick
         self.refreshNow = refreshNow
-        self.dates = dates
-        self.selectedDate = selectedDate
         self.today = today
-        self.simplifyMotion = simplifyMotion
         self.onDayChanged = onDayChanged
-        self.onSelectDate = onSelectDate
-        self.onStepPage = onStepPage
-        self.onGotoToday = onGotoToday
-        self.onOpenCourse = onOpenCourse
-        self.onOpenEvent = onOpenEvent
-        self.onOpenSubscribedEvent = onOpenSubscribedEvent
+        self.content = content
         self._currentNow = State(initialValue: refreshNow)
     }
 
@@ -1131,34 +1158,22 @@ private struct CalendarTimelineClockHost: View {
     }
 
     var body: some View {
-        CalendarTimelineView(
-            dates: dates,
-            selectedDate: selectedDate,
-            today: today,
-            now: currentNow,
-            simplifyMotion: simplifyMotion,
-            onSelectDate: onSelectDate,
-            onStepPage: onStepPage,
-            onGotoToday: onGotoToday,
-            onOpenCourse: onOpenCourse,
-            onOpenEvent: onOpenEvent,
-            onOpenSubscribedEvent: onOpenSubscribedEvent
-        )
-        .task(id: clockKey) {
-            await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
-                if freshNow != currentNow {
-                    currentNow = freshNow
-                }
-                if freshNow.date != today {
-                    onDayChanged(freshNow.date)
+        content(currentNow)
+            .task(id: clockKey) {
+                await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
+                    if freshNow != currentNow {
+                        currentNow = freshNow
+                    }
+                    if freshNow.date != today {
+                        onDayChanged(freshNow.date)
+                    }
                 }
             }
-        }
-        .onChange(of: refreshNow) { _, newNow in
-            if newNow != currentNow {
-                currentNow = newNow
+            .onChange(of: refreshNow) { _, newNow in
+                if newNow != currentNow {
+                    currentNow = newNow
+                }
             }
-        }
     }
 }
 

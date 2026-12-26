@@ -20,9 +20,15 @@ public struct CalendarSubscriptionPayload: Codable, Sendable, Hashable {
 /// Atomic JSON file store for remote ICS calendar subscriptions.
 public struct CalendarSubscriptionStore: Sendable {
     public let fileURL: URL
+    private let onSave: (@Sendable () -> Void)?
 
     public init(fileURL: URL) {
+        self.init(fileURL: fileURL, onSave: nil)
+    }
+
+    internal init(fileURL: URL, onSave: (@Sendable () -> Void)?) {
         self.fileURL = fileURL
+        self.onSave = onSave
     }
 
     public func load() -> CalendarSubscriptionPayload {
@@ -44,6 +50,7 @@ public struct CalendarSubscriptionStore: Sendable {
         let encoder = JSONEncoder()
         let data = try encoder.encode(payload)
         try data.write(to: fileURL, options: .atomic)
+        onSave?()
     }
 }
 

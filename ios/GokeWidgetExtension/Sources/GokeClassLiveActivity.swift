@@ -480,24 +480,37 @@ struct GokeClassLiveActivity: Widget {
     }
 
     @ViewBuilder
+    private static func timerOrStaticTimeText(
+        _ targetDate: Date,
+        isLuminanceReduced: Bool
+    ) -> some View {
+        if isLuminanceReduced {
+            Text(targetDate, format: .dateTime.hour().minute())
+        } else {
+            Text(targetDate, style: .timer)
+        }
+    }
+
+    @ViewBuilder
     static func countdownText(
         state: GokeClassActivityState,
         phase: ClassActivityPhase,
         isExam: Bool = false,
+        isLuminanceReduced: Bool = false,
         now: Date = Date.now
     ) -> some View {
         switch phase {
         case .upcoming, .breakBetweenClasses:
             if state.courseStartDate > now {
-                Text(state.courseStartDate, style: .timer)
+                Self.timerOrStaticTimeText(state.courseStartDate, isLuminanceReduced: isLuminanceReduced)
             } else if state.courseEndDate > state.courseStartDate {
-                Text(state.courseEndDate, style: .timer)
+                Self.timerOrStaticTimeText(state.courseEndDate, isLuminanceReduced: isLuminanceReduced)
             } else {
                 Text("即将开始")
             }
         case .inProgress:
             if state.courseEndDate > now {
-                Text(state.courseEndDate, style: .timer)
+                Self.timerOrStaticTimeText(state.courseEndDate, isLuminanceReduced: isLuminanceReduced)
             } else {
                 Text("进行中")
             }
@@ -572,6 +585,7 @@ private struct ClassLiveActivityCompactSmallView: View {
         let phase = GokeClassLiveActivity.effectivePhase(state: state)
         let isExam = GokeClassLiveActivity.isExam(state)
         let pair = GokeClassLiveActivity.coursePair(for: state.colorIndex, isExam: isExam)
+        let venueText = GokeClassLiveActivity.formattedRoom(state.room, isExam: isExam)
         let accentColor: Color = colorScheme == .dark ? pair.darkBarColor : pair.barColor
         let activeInterval = GokeClassLiveActivity.activeInterval(state: state, phase: phase)
 
@@ -586,17 +600,23 @@ private struct ClassLiveActivityCompactSmallView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
-                GokeClassLiveActivity.countdownText(state: state, phase: phase, isExam: isExam)
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(minWidth: 46, maxWidth: 80, alignment: .trailing)
-                    .layoutPriority(1)
+                GokeClassLiveActivity.countdownText(
+                    state: state,
+                    phase: phase,
+                    isExam: isExam,
+                    isLuminanceReduced: isLuminanceReduced
+                )
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(minWidth: 46, maxWidth: 80, alignment: .trailing)
+                .layoutPriority(1)
             }
 
-            if phase == .inProgress || phase == .breakBetweenClasses,
+            if !isLuminanceReduced,
+                phase == .inProgress || phase == .breakBetweenClasses,
                 let interval = activeInterval
             {
                 ProgressView(timerInterval: interval, countsDown: false) {
@@ -604,9 +624,9 @@ private struct ClassLiveActivityCompactSmallView: View {
                 } currentValueLabel: {
                     EmptyView()
                 }
-                .tint(isLuminanceReduced ? Color.secondary : accentColor)
-            } else if !state.room.isEmpty {
-                Text(GokeClassLiveActivity.formattedRoom(state.room, isExam: isExam))
+                .tint(accentColor)
+            } else if !venueText.isEmpty {
+                Text(venueText)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -653,15 +673,20 @@ private struct ClassLiveActivityLockScreenView: View {
 
                 Spacer(minLength: 6)
 
-                GokeClassLiveActivity.countdownText(state: state, phase: phase, isExam: isExam)
-                    .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(minWidth: 56, maxWidth: 96, alignment: .trailing)
-                    .layoutPriority(2)
+                GokeClassLiveActivity.countdownText(
+                    state: state,
+                    phase: phase,
+                    isExam: isExam,
+                    isLuminanceReduced: isLuminanceReduced
+                )
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundStyle(isLuminanceReduced ? Color.primary : accentColor)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(minWidth: 56, maxWidth: 96, alignment: .trailing)
+                .layoutPriority(2)
             }
 
             // Row 2: bold course title + clean trailing venue
@@ -684,8 +709,9 @@ private struct ClassLiveActivityLockScreenView: View {
                 }
             }
 
-            // Row 3: native live progress bar while ongoing or during inter-class break
-            if phase == .inProgress || phase == .breakBetweenClasses,
+            // Row 3: native live progress bar while ongoing or during inter-class break (hidden in AOD)
+            if !isLuminanceReduced,
+                phase == .inProgress || phase == .breakBetweenClasses,
                 let interval = activeInterval
             {
                 ProgressView(
@@ -696,7 +722,7 @@ private struct ClassLiveActivityLockScreenView: View {
                 } currentValueLabel: {
                     EmptyView()
                 }
-                .tint(isLuminanceReduced ? Color.secondary : accentColor)
+                .tint(accentColor)
             }
 
             // Row 4: quiet footer with next class, pending task pill, and subtle AOD-hidden controls
@@ -753,3 +779,167 @@ private struct ClassLiveActivityLockScreenView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+#if DEBUG
+    private enum ClassLiveActivityPreviewFixtures {
+        static let attributes = GokeClassActivityAttributes(
+            sessionDate: "2026-09-14",
+            weekNumber: 3
+        )
+
+        static func state(
+            for phase: ClassActivityPhase,
+            room: String = "教一 201",
+            now: Date = Date.now
+        ) -> GokeClassActivityState {
+            switch phase {
+            case .upcoming:
+                let start = now.addingTimeInterval(20 * 60)
+                let end = start.addingTimeInterval(95 * 60)
+                return GokeClassActivityState(
+                    phase: .upcoming,
+                    courseId: "preview-upcoming",
+                    courseName: "高等数学",
+                    teacher: "张明",
+                    room: room,
+                    colorIndex: 0,
+                    periodRangeText: "第 1-2 节",
+                    startDate: now.addingTimeInterval(-25 * 60),
+                    endDate: start,
+                    courseStartDate: start,
+                    courseEndDate: end,
+                    nextCourseName: "大学物理",
+                    nextCourseRoom: "教二 105",
+                    pendingTaskCount: 2
+                )
+            case .inProgress:
+                let start = now.addingTimeInterval(-35 * 60)
+                let end = now.addingTimeInterval(60 * 60)
+                return GokeClassActivityState(
+                    phase: .inProgress,
+                    courseId: "preview-in-progress",
+                    courseName: "高等数学",
+                    teacher: "张明",
+                    room: room,
+                    colorIndex: 1,
+                    periodRangeText: "第 1-2 节",
+                    startDate: start,
+                    endDate: end,
+                    courseStartDate: start,
+                    courseEndDate: end,
+                    nextCourseName: "大学物理",
+                    nextCourseRoom: "教二 105",
+                    pendingTaskCount: 1
+                )
+            case .breakBetweenClasses:
+                let prevEnd = now.addingTimeInterval(-5 * 60)
+                let nextStart = now.addingTimeInterval(15 * 60)
+                let nextEnd = nextStart.addingTimeInterval(95 * 60)
+                return GokeClassActivityState(
+                    phase: .breakBetweenClasses,
+                    courseId: "preview-break",
+                    courseName: "大学物理",
+                    teacher: "李华",
+                    room: room,
+                    colorIndex: 3,
+                    periodRangeText: "第 3-4 节",
+                    startDate: prevEnd,
+                    endDate: nextStart,
+                    courseStartDate: nextStart,
+                    courseEndDate: nextEnd,
+                    nextCourseTimeText: "10:10"
+                )
+            case .ended:
+                let start = now.addingTimeInterval(-120 * 60)
+                let end = now.addingTimeInterval(-25 * 60)
+                return GokeClassActivityState(
+                    phase: .ended,
+                    courseId: "preview-ended",
+                    courseName: "大学物理",
+                    teacher: "李华",
+                    room: room,
+                    colorIndex: 4,
+                    periodRangeText: "第 3-4 节",
+                    startDate: start,
+                    endDate: end,
+                    courseStartDate: start,
+                    courseEndDate: end
+                )
+            }
+        }
+    }
+
+    #Preview("Lock Screen · Awake") {
+        VStack(spacing: 12) {
+            ForEach(
+                [ClassActivityPhase.upcoming, .inProgress, .breakBetweenClasses, .ended],
+                id: \.self
+            ) { phase in
+                ClassLiveActivityLockScreenView(
+                    attributes: ClassLiveActivityPreviewFixtures.attributes,
+                    state: ClassLiveActivityPreviewFixtures.state(for: phase),
+                    isStale: false
+                )
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+        .padding()
+        .environment(\.isLuminanceReduced, false)
+    }
+
+    #Preview("Lock Screen · AOD") {
+        VStack(spacing: 12) {
+            ForEach(
+                [ClassActivityPhase.upcoming, .inProgress, .breakBetweenClasses, .ended],
+                id: \.self
+            ) { phase in
+                ClassLiveActivityLockScreenView(
+                    attributes: ClassLiveActivityPreviewFixtures.attributes,
+                    state: ClassLiveActivityPreviewFixtures.state(for: phase),
+                    isStale: false
+                )
+                .background(.black, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+        .padding()
+        .environment(\.colorScheme, .dark)
+        .environment(\.isLuminanceReduced, true)
+    }
+
+    #Preview("Watch Small · Awake") {
+        if #available(iOS 18.0, *) {
+            VStack(spacing: 10) {
+                ForEach(
+                    [ClassActivityPhase.upcoming, .inProgress, .breakBetweenClasses, .ended],
+                    id: \.self
+                ) { phase in
+                    ClassLiveActivityCompactSmallView(
+                        state: ClassLiveActivityPreviewFixtures.state(for: phase)
+                    )
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .padding()
+            .environment(\.isLuminanceReduced, false)
+        }
+    }
+
+    #Preview("Watch Small · AOD") {
+        if #available(iOS 18.0, *) {
+            VStack(spacing: 10) {
+                ForEach(
+                    [ClassActivityPhase.upcoming, .inProgress, .breakBetweenClasses, .ended],
+                    id: \.self
+                ) { phase in
+                    ClassLiveActivityCompactSmallView(
+                        state: ClassLiveActivityPreviewFixtures.state(for: phase)
+                    )
+                    .background(.black, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .padding()
+            .environment(\.colorScheme, .dark)
+            .environment(\.isLuminanceReduced, true)
+        }
+    }
+#endif

@@ -140,6 +140,10 @@ struct GokeRouteDestinationView: View {
             FaqView(initialArticleId: initialArticleId, initialCategory: initialCategory)
         case .about:
             AboutView()
+        case .focusTimer(let taskId):
+            FocusTimerView(initialTaskId: taskId)
+        case .focusStats:
+            FocusStatsView()
         }
     }
 }

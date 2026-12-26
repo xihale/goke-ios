@@ -186,6 +186,7 @@ public enum SnapshotMerger {
             && local.events.isEmpty
             && local.tasks.isEmpty
             && local.lists.isEmpty
+            && local.focusSessions.isEmpty
             && local.semesters.count <= 1
     }
 
@@ -196,6 +197,7 @@ public enum SnapshotMerger {
         var events: [Event] = []
         var tasks: [GokeTask] = []
         var lists: [TaskList] = []
+        var focusSessions: [FocusSession] = []
         for rec in records {
             switch rec {
             case .semester(let v): semesters.append(v)
@@ -204,6 +206,7 @@ public enum SnapshotMerger {
             case .event(let v): events.append(v)
             case .task(let v): tasks.append(v)
             case .taskList(let v): lists.append(v)
+            case .focusSession(let v): focusSessions.append(v)
             }
         }
         return AppSnapshot(
@@ -212,7 +215,8 @@ public enum SnapshotMerger {
             exceptions: exceptions,
             events: events,
             tasks: tasks,
-            lists: lists
+            lists: lists,
+            focusSessions: focusSessions
         )
     }
 }

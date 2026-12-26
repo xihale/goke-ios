@@ -10,6 +10,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: check-adapters-ref
+        name: Validate .adapters-ref
+        entry: python3 scripts/check_adapters_ref.py
+        language: system
+        files: ^\.adapters-ref$
+        pass_filenames: false
+
       - id: swift-format-lint
         name: swift format lint (ios/)
         entry: swift format lint --strict --configuration .swift-format

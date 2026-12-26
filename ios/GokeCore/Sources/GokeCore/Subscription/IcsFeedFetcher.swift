@@ -24,23 +24,47 @@ internal enum RedirectRejection: Sendable, Equatable {
     case policyBlocked
 }
 
+private final class TaskCancelToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+
+    func register(_ task: URLSessionDataTask) {
+        let shouldCancel: Bool = lock.withLock {
+            self.task = task
+            return cancelled
+        }
+        if shouldCancel {
+            task.cancel()
+        }
+    }
+
+    func cancel() {
+        let taskToCancel: URLSessionDataTask? = lock.withLock {
+            cancelled = true
+            return task
+        }
+        taskToCancel?.cancel()
+    }
+}
+
 internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct TaskState {
+        var redirectCount: Int = 0
+        var redirectRejection: RedirectRejection?
+        var httpResponse: HTTPURLResponse?
+        var buffer = Data()
+        var exceededMaxBytes: Bool = false
+        var earlyOutcome: IcsFetchOutcome?
+        var continuation: CheckedContinuation<IcsFetchOutcome, Never>?
+    }
+
     let allowInsecureHttp: Bool
     let maxRedirects: Int
     let maxBytes: Int
 
     private let lock = NSLock()
-    private var redirectCount: Int = 0
-    private var redirectRejection: RedirectRejection?
-    private var httpResponse: HTTPURLResponse?
-    private var buffer = Data()
-    private var exceededMaxBytes: Bool = false
-    private var earlyOutcome: IcsFetchOutcome?
-    private var continuation: CheckedContinuation<IcsFetchOutcome, Never>?
-    private var completed: Bool = false
-    private var activeTask: URLSessionDataTask?
-    private var taskStarted: Bool = false
-    private var externallyCancelled: Bool = false
+    private var tasks: [Int: TaskState] = [:]
 
     init(
         allowInsecureHttp: Bool,
@@ -57,27 +81,8 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
         continuation: CheckedContinuation<IcsFetchOutcome, Never>
     ) {
         lock.withLock {
-            self.activeTask = task
-            self.continuation = continuation
+            tasks[task.taskIdentifier] = TaskState(continuation: continuation)
         }
-    }
-
-    func markTaskStarted() {
-        let taskToCancel: URLSessionDataTask? = lock.withLock {
-            taskStarted = true
-            guard externallyCancelled, !completed else { return nil }
-            return activeTask
-        }
-        taskToCancel?.cancel()
-    }
-
-    func cancelTask() {
-        let taskToCancel: URLSessionDataTask? = lock.withLock {
-            externallyCancelled = true
-            guard taskStarted, !completed else { return nil }
-            return activeTask
-        }
-        taskToCancel?.cancel()
     }
 
     func urlSession(
@@ -88,29 +93,31 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         let rejection: RedirectRejection? = lock.withLock {
-            redirectCount += 1
-            if redirectCount > maxRedirects {
-                redirectRejection = .tooManyRedirects
-                return .tooManyRedirects
+            var state = tasks[task.taskIdentifier] ?? TaskState()
+            state.redirectCount += 1
+            let reason: RedirectRejection?
+            if state.redirectCount > maxRedirects {
+                reason = .tooManyRedirects
+            } else if let nextURL = request.url, let nextScheme = nextURL.scheme?.lowercased() {
+                if let prevScheme = response.url?.scheme?.lowercased(),
+                    prevScheme == "https",
+                    nextScheme == "http",
+                    !allowInsecureHttp
+                {
+                    reason = .insecureHttp
+                } else if nextScheme == "https" || (nextScheme == "http" && allowInsecureHttp) {
+                    reason = nil
+                } else {
+                    reason = nextScheme == "http" ? .insecureHttp : .policyBlocked
+                }
+            } else {
+                reason = .policyBlocked
             }
-            guard let nextURL = request.url, let nextScheme = nextURL.scheme?.lowercased() else {
-                redirectRejection = .policyBlocked
-                return .policyBlocked
+            if let reason {
+                state.redirectRejection = reason
             }
-            if let prevScheme = response.url?.scheme?.lowercased(),
-                prevScheme == "https",
-                nextScheme == "http",
-                !allowInsecureHttp
-            {
-                redirectRejection = .insecureHttp
-                return .insecureHttp
-            }
-            guard nextScheme == "https" || (nextScheme == "http" && allowInsecureHttp) else {
-                let reason: RedirectRejection = nextScheme == "http" ? .insecureHttp : .policyBlocked
-                redirectRejection = reason
-                return reason
-            }
-            return nil
+            tasks[task.taskIdentifier] = state
+            return reason
         }
 
         if rejection != nil {
@@ -128,45 +135,48 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         let disposition: URLSession.ResponseDisposition = lock.withLock {
-            if let rejection = redirectRejection {
-                earlyOutcome = Self.outcome(for: rejection, maxRedirects: maxRedirects)
+            var state = tasks[dataTask.taskIdentifier] ?? TaskState()
+            defer { tasks[dataTask.taskIdentifier] = state }
+
+            if let rejection = state.redirectRejection {
+                state.earlyOutcome = Self.outcome(for: rejection, maxRedirects: maxRedirects)
                 return .cancel
             }
             guard let http = response as? HTTPURLResponse else {
-                earlyOutcome = .failed(message: "无法解析服务器响应")
+                state.earlyOutcome = .failed(message: "无法解析服务器响应")
                 return .cancel
             }
             if let finalScheme = http.url?.scheme?.lowercased(),
                 finalScheme == "http",
                 !allowInsecureHttp
             {
-                earlyOutcome = .failed(message: "链接被重定向至不安全的 http://，已拦截")
+                state.earlyOutcome = .failed(message: "链接被重定向至不安全的 http://，已拦截")
                 return .cancel
             }
             let respEtag = http.value(forHTTPHeaderField: "ETag")
             let respLastModified = http.value(forHTTPHeaderField: "Last-Modified")
 
             if http.statusCode == 304 {
-                earlyOutcome = .notModified(etag: respEtag, lastModified: respLastModified)
+                state.earlyOutcome = .notModified(etag: respEtag, lastModified: respLastModified)
                 return .cancel
             }
             if (300..<400).contains(http.statusCode) {
-                earlyOutcome = .failed(message: "链接重定向被安全策略拦截")
+                state.earlyOutcome = .failed(message: "链接重定向被安全策略拦截")
                 return .cancel
             }
             guard (200..<300).contains(http.statusCode) else {
-                earlyOutcome = .failed(message: "服务器返回 HTTP \(http.statusCode)")
+                state.earlyOutcome = .failed(message: "服务器返回 HTTP \(http.statusCode)")
                 return .cancel
             }
             if http.expectedContentLength > Int64(maxBytes) {
-                exceededMaxBytes = true
-                earlyOutcome = .failed(message: "订阅文件超过 5 MB 上限")
+                state.exceededMaxBytes = true
+                state.earlyOutcome = .failed(message: "订阅文件超过 5 MB 上限")
                 return .cancel
             }
-            self.httpResponse = http
+            state.httpResponse = http
             if http.expectedContentLength > 0 {
                 let reserve = Int(min(http.expectedContentLength, Int64(maxBytes)))
-                buffer.reserveCapacity(reserve)
+                state.buffer.reserveCapacity(reserve)
             }
             return .allow
         }
@@ -179,15 +189,18 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
         didReceive data: Data
     ) {
         let shouldCancel: Bool = lock.withLock {
-            if exceededMaxBytes || earlyOutcome != nil {
+            guard var state = tasks[dataTask.taskIdentifier] else { return false }
+            if state.exceededMaxBytes || state.earlyOutcome != nil {
                 return false
             }
-            if buffer.count + data.count > maxBytes {
-                exceededMaxBytes = true
-                buffer.removeAll(keepingCapacity: false)
+            if state.buffer.count + data.count > maxBytes {
+                state.exceededMaxBytes = true
+                state.buffer.removeAll(keepingCapacity: false)
+                tasks[dataTask.taskIdentifier] = state
                 return true
             }
-            buffer.append(data)
+            state.buffer.append(data)
+            tasks[dataTask.taskIdentifier] = state
             return false
         }
         if shouldCancel {
@@ -201,26 +214,24 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
         didCompleteWithError error: (any Error)?
     ) {
         let result: (CheckedContinuation<IcsFetchOutcome, Never>, IcsFetchOutcome)? = lock.withLock {
-            guard !completed else { return nil }
-            completed = true
-            let cont = continuation
-            continuation = nil
-            activeTask = nil
+            guard var state = tasks.removeValue(forKey: task.taskIdentifier) else { return nil }
+            let cont = state.continuation
+            state.continuation = nil
 
             let resolved: IcsFetchOutcome
-            if let earlyOutcome {
+            if let earlyOutcome = state.earlyOutcome {
                 resolved = earlyOutcome
-            } else if exceededMaxBytes {
+            } else if state.exceededMaxBytes {
                 resolved = .failed(message: "订阅文件超过 5 MB 上限")
-            } else if let redirectRejection {
+            } else if let redirectRejection = state.redirectRejection {
                 resolved = Self.outcome(for: redirectRejection, maxRedirects: maxRedirects)
             } else if let error {
                 resolved = Self.mapError(error)
-            } else if let http = httpResponse {
+            } else if let http = state.httpResponse {
                 let respEtag = http.value(forHTTPHeaderField: "ETag")
                 let respLastModified = http.value(forHTTPHeaderField: "Last-Modified")
-                if let body = String(data: buffer, encoding: .utf8)
-                    ?? String(data: buffer, encoding: .isoLatin1)
+                if let body = String(data: state.buffer, encoding: .utf8)
+                    ?? String(data: state.buffer, encoding: .isoLatin1)
                 {
                     resolved = .updated(
                         body: body,
@@ -234,7 +245,7 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
                 resolved = .failed(message: "无法解析服务器响应")
             }
 
-            buffer.removeAll(keepingCapacity: false)
+            state.buffer.removeAll(keepingCapacity: false)
             guard let cont else { return nil }
             return (cont, resolved)
         }
@@ -273,8 +284,8 @@ internal final class SafeRedirectDelegate: NSObject, URLSessionDataDelegate, @un
 }
 
 /// Default `URLSession` ICS feed fetcher with 15s timeout, streaming 5 MB cap, conditional headers,
-/// 304 Not Modified handling, and safe redirect protection (up to 5 hops).
-public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
+/// 304 Not Modified handling, reusable dual-session connection pooling, and safe redirect protection (up to 5 hops).
+public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendable {
     public static let defaultTimeoutSeconds: TimeInterval = 15
     public static let maxResponseBytes: Int = 5 * 1024 * 1024
     public static let defaultMaxRedirects: Int = 5
@@ -283,30 +294,88 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
     public let maxBytes: Int
     public let maxRedirects: Int
 
-    private let makeConfiguration: @Sendable () -> URLSessionConfiguration
+    private let httpsOnlySession: URLSession
+    private let httpAllowedSession: URLSession
+    private let httpsOnlyDelegate: SafeRedirectDelegate
+    private let httpAllowedDelegate: SafeRedirectDelegate
+    private let lifecycleLock = NSLock()
+    private var invalidated = false
 
-    public init(
+    public convenience init(
         timeoutSeconds: TimeInterval = defaultTimeoutSeconds,
         maxBytes: Int = maxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects
     ) {
-        self.timeoutSeconds = timeoutSeconds
-        self.maxBytes = maxBytes
-        self.maxRedirects = maxRedirects
-        self.makeConfiguration = { URLSessionConfiguration.ephemeral }
+        self.init(
+            timeoutSeconds: timeoutSeconds,
+            maxBytes: maxBytes,
+            maxRedirects: maxRedirects,
+            makeConfiguration: { URLSessionConfiguration.ephemeral }
+        )
     }
 
     internal init(
         timeoutSeconds: TimeInterval = defaultTimeoutSeconds,
         maxBytes: Int = maxResponseBytes,
         maxRedirects: Int = defaultMaxRedirects,
-        makeConfiguration: @escaping @Sendable () -> URLSessionConfiguration
+        makeConfiguration: () -> URLSessionConfiguration
     ) {
         self.timeoutSeconds = timeoutSeconds
         self.maxBytes = maxBytes
         self.maxRedirects = maxRedirects
-        self.makeConfiguration = makeConfiguration
+
+        let httpsConfig = makeConfiguration()
+        httpsConfig.timeoutIntervalForRequest = timeoutSeconds
+        httpsConfig.timeoutIntervalForResource = timeoutSeconds
+        httpsConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let httpsDel = SafeRedirectDelegate(
+            allowInsecureHttp: false,
+            maxRedirects: maxRedirects,
+            maxBytes: maxBytes
+        )
+        self.httpsOnlyDelegate = httpsDel
+        self.httpsOnlySession = URLSession(configuration: httpsConfig, delegate: httpsDel, delegateQueue: nil)
+
+        let httpConfig = makeConfiguration()
+        httpConfig.timeoutIntervalForRequest = timeoutSeconds
+        httpConfig.timeoutIntervalForResource = timeoutSeconds
+        httpConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let httpDel = SafeRedirectDelegate(
+            allowInsecureHttp: true,
+            maxRedirects: maxRedirects,
+            maxBytes: maxBytes
+        )
+        self.httpAllowedDelegate = httpDel
+        self.httpAllowedSession = URLSession(configuration: httpConfig, delegate: httpDel, delegateQueue: nil)
     }
+
+    deinit {
+        invalidate()
+    }
+
+    /// Invalidates both internal `URLSession` instances, allowing in-flight tasks to finish
+    /// while breaking session-to-delegate retention so resources are released deterministically.
+    public func invalidate() {
+        lifecycleLock.lock()
+        let shouldInvalidate = !invalidated
+        invalidated = true
+        lifecycleLock.unlock()
+
+        guard shouldInvalidate else { return }
+        httpsOnlySession.finishTasksAndInvalidate()
+        httpAllowedSession.finishTasksAndInvalidate()
+    }
+
+    internal var isInvalidated: Bool {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return invalidated
+    }
+
+    internal var debugHttpsOnlySession: URLSession { httpsOnlySession }
+    internal var debugHttpAllowedSession: URLSession { httpAllowedSession }
+    internal var debugHttpsOnlyDelegate: AnyObject { httpsOnlyDelegate }
+    internal var debugHttpAllowedDelegate: AnyObject { httpAllowedDelegate }
 
     public func fetch(
         url: String,
@@ -317,17 +386,11 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
         guard let targetURL = URL(string: url) else {
             return .failed(message: "订阅链接格式无效")
         }
-        let config = makeConfiguration()
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let delegate = SafeRedirectDelegate(
-            allowInsecureHttp: allowInsecureHttp,
-            maxRedirects: maxRedirects,
-            maxBytes: maxBytes
-        )
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        guard !isInvalidated else {
+            return .failed(message: "网络请求失败，请稍后重试")
+        }
+        let session = allowInsecureHttp ? httpAllowedSession : httpsOnlySession
+        let delegate = allowInsecureHttp ? httpAllowedDelegate : httpsOnlyDelegate
 
         var request = URLRequest(url: targetURL, timeoutInterval: timeoutSeconds)
         request.httpMethod = "GET"
@@ -340,15 +403,16 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
             request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
         }
 
+        let cancelToken = TaskCancelToken()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let task = session.dataTask(with: request)
                 delegate.attach(task: task, continuation: continuation)
                 task.resume()
-                delegate.markTaskStarted()
+                cancelToken.register(task)
             }
         } onCancel: {
-            delegate.cancelTask()
+            cancelToken.cancel()
         }
     }
 }

@@ -660,7 +660,22 @@ struct TodoEditView: View {
         )
         .gokeKeyboardDoneToolbar()
         .toolbar {
-            if existingTask != nil {
+            if let existing = existingTask {
+                if !existing.done && !existing.dropped && existing.source != .PARCEL {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            let targetId = existing.id
+                            if isSheet {
+                                dismiss()
+                            }
+                            router.selectTab(.todo, popToRoot: false)
+                            router.push(.focusTimer(taskId: targetId), in: .todo)
+                        } label: {
+                            Image(systemName: "timer")
+                        }
+                        .accessibilityLabel("开始专注")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {

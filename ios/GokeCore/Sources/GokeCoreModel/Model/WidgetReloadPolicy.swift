@@ -74,6 +74,8 @@ public enum GokeWidgetKind: String, CaseIterable, Sendable, Hashable {
                 kinds.insert(.weeklyTimetable)
             }
             return kinds
+        case .focusSession:
+            return []
         }
     }
 

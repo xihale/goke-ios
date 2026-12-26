@@ -12,7 +12,11 @@ struct NextClassWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(
             kind: Self.kind,
-            provider: WidgetSnapshotProvider(scope: [.nextUp, .intraDayTicks])
+            provider: WidgetSnapshotProvider { family in
+                family == .accessoryCircular
+                    ? [.nextUp, .intraDayBoundaries, .ongoingProgressTicks]
+                    : [.nextUp, .intraDayBoundaries]
+            }
         ) { entry in
             NextClassWidgetView(entry: entry)
                 .containerBackground(for: .widget) {

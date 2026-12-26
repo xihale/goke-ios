@@ -109,6 +109,7 @@ struct MeView: View {
         if s.remindTask { count += 1 }
         if s.remindEvent { count += 1 }
         if s.dailyDigest { count += 1 }
+        if s.eveningDigest { count += 1 }
         return count
     }
 
@@ -125,7 +126,8 @@ struct MeView: View {
 
     private var calendarSyncStatusText: String {
         let webDavEnabled = container.webDavSync.preferences.enabled
-        let calText: String? =
+        let activeSubCount = container.calendarSubscriptions.subscriptions.filter(\.enabled).count
+        let calPart: String? =
             switch calendarAuthState {
             case .fullAccess:
                 if !calendarSyncEnabled {
@@ -137,16 +139,28 @@ struct MeView: View {
                 }
             case .writeOnly:
                 "仅写入"
-            case .denied, .restricted:
-                nil
-            case .notDetermined, .unavailable:
+            case .denied, .restricted, .notDetermined, .unavailable:
                 nil
             }
+
+        var parts: [String] = []
         if webDavEnabled {
-            if let calText {
-                return "WebDAV · \(calText)"
-            }
+            parts.append("WebDAV")
+        }
+        if activeSubCount > 0 {
+            parts.append("订阅 \(activeSubCount)")
+        }
+        if let calPart {
+            parts.append(calPart)
+        }
+        if parts.count > 1 {
+            return parts.joined(separator: " · ")
+        }
+        if webDavEnabled {
             return "WebDAV 已开启"
+        }
+        if activeSubCount > 0 {
+            return "订阅 \(activeSubCount) 个"
         }
         switch calendarAuthState {
         case .fullAccess:
@@ -634,6 +648,7 @@ struct MeView: View {
     // MARK: - Live Status Refresh
 
     private func refreshLiveStatuses() async {
+        container.calendarSubscriptions.ensureLoaded()
         let defaults = container.appGroup.userDefaults
         let gradesData = defaults.data(forKey: Self.gradesCacheKey)
         let tzcsData = defaults.data(forKey: Self.tzcsCacheKey)
@@ -1068,10 +1083,11 @@ private enum MeSettingsSearchCatalog {
             id: "calendarSync",
             title: "同步与日历",
             section: "数据与连接",
-            subtitle: "WebDAV 加密同步与 Apple 日历",
+            subtitle: "WebDAV 同步、日历订阅与 Apple 日历",
             keywords: [
                 "webdav", "同步", "云同步", "加密", "端到端", "坚果云", "nextcloud", "快照", "回滚",
                 "日历", "apple", "eventkit", "系统日历", "写入日历",
+                "订阅", "ics", "webcal", "url", "校历",
             ],
             systemImage: "arrow.triangle.2.circlepath",
             route: .calendarSync,
@@ -1223,8 +1239,8 @@ private enum MeSettingsSearchCatalog {
             id: "sub.dailyDigest",
             title: "每日摘要",
             section: "提醒与通知",
-            subtitle: "定时推送当日安排",
-            keywords: ["每日摘要", "早间简报", "每日简报", "digest"],
+            subtitle: "晨间摘要与晚间明日预告",
+            keywords: ["每日摘要", "晨间今日摘要", "晚间明日预告", "明日预告", "早间简报", "每日简报", "digest", "evening"],
             systemImage: "sun.horizon",
             route: .reminders,
             isTopLevel: false

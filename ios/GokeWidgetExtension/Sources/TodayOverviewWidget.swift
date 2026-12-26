@@ -12,7 +12,7 @@ struct TodayOverviewWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(
             kind: Self.kind,
-            provider: WidgetSnapshotProvider(scope: [.nextUp, .todayAgenda, .intraDayTicks])
+            provider: WidgetSnapshotProvider(scope: [.nextUp, .todayAgenda, .intraDayBoundaries])
         ) { entry in
             TodayOverviewWidgetView(entry: entry)
                 .containerBackground(for: .widget) {

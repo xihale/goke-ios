@@ -146,7 +146,7 @@ enum GokeIntentRepositoryHelper {
                 return true
             case .task(let t):
                 return t.blockStart != nil
-            case .taskList:
+            case .taskList, .focusSession:
                 return false
             }
         }

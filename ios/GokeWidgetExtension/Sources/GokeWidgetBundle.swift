@@ -25,6 +25,7 @@ struct GokeWidgetBundleIOS18: WidgetBundle {
         HotWaterWidget()
         QuickAddControlWidget()
         GokeClassLiveActivitySupplemental()
+        GokeFocusLiveActivity()
     }
 }
 
@@ -37,5 +38,6 @@ struct GokeWidgetBundle: WidgetBundle {
         ExamCountdownWidget()
         HotWaterWidget()
         GokeClassLiveActivity()
+        GokeFocusLiveActivity()
     }
 }

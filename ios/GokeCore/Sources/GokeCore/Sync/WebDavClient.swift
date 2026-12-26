@@ -147,15 +147,155 @@ public struct WebDavSyncOutcome: Sendable, Equatable {
     }
 }
 
-/// Standard `URLSession` WebDAV transport.
-public final class URLSessionWebDavTransport: WebDavTransport {
-    private let session: URLSession
+private final class WebDavSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class TaskState {
+        var continuation: CheckedContinuation<WebDavHttpResponse, Error>?
+        var response: HTTPURLResponse?
+        var data = Data()
+        var overrideError: WebDavError?
+        let maxResponseBytes: Int
 
-    public init(timeoutSeconds: TimeInterval = 30) {
+        init(
+            continuation: CheckedContinuation<WebDavHttpResponse, Error>,
+            maxResponseBytes: Int
+        ) {
+            self.continuation = continuation
+            self.maxResponseBytes = maxResponseBytes
+        }
+    }
+
+    private let lock = NSLock()
+    private var states: [Int: TaskState] = [:]
+
+    func register(
+        taskIdentifier: Int,
+        continuation: CheckedContinuation<WebDavHttpResponse, Error>,
+        maxResponseBytes: Int
+    ) {
+        lock.lock()
+        states[taskIdentifier] = TaskState(continuation: continuation, maxResponseBytes: maxResponseBytes)
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        lock.lock()
+        if let state = states[task.taskIdentifier], state.response == nil {
+            state.response = response
+        }
+        lock.unlock()
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        var shouldCancel = false
+        lock.lock()
+        if let state = states[dataTask.taskIdentifier] {
+            if let http = response as? HTTPURLResponse {
+                state.response = http
+                if http.expectedContentLength > Int64(state.maxResponseBytes) {
+                    state.overrideError = WebDavError.networkError(
+                        "WebDAV response exceeds maximum allowed size (\(state.maxResponseBytes) bytes)"
+                    )
+                    shouldCancel = true
+                }
+            } else {
+                state.overrideError = WebDavError.networkError("Non-HTTP response")
+                shouldCancel = true
+            }
+        }
+        lock.unlock()
+        completionHandler(shouldCancel ? .cancel : .allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        var shouldCancel = false
+        lock.lock()
+        if let state = states[dataTask.taskIdentifier], state.overrideError == nil {
+            if state.data.count + data.count > state.maxResponseBytes {
+                state.overrideError = WebDavError.networkError(
+                    "WebDAV response exceeds maximum allowed size (\(state.maxResponseBytes) bytes)"
+                )
+                state.data.removeAll(keepingCapacity: false)
+                shouldCancel = true
+            } else {
+                state.data.append(data)
+            }
+        }
+        lock.unlock()
+        if shouldCancel {
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let state = states.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+
+        guard let state, let continuation = state.continuation else { return }
+        state.continuation = nil
+
+        if let overrideError = state.overrideError {
+            continuation.resume(throwing: overrideError)
+            return
+        }
+        if let error {
+            continuation.resume(throwing: WebDavError.networkError(error.localizedDescription))
+            return
+        }
+        guard let http = state.response ?? (task.response as? HTTPURLResponse) else {
+            continuation.resume(throwing: WebDavError.networkError("Non-HTTP response"))
+            return
+        }
+        var headers: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            if let key = k as? String, let val = v as? String {
+                headers[key] = val
+            }
+        }
+        continuation.resume(
+            returning: WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: state.data)
+        )
+    }
+}
+
+/// Standard `URLSession` WebDAV transport that blocks HTTP redirects and enforces a response body size cap.
+public final class URLSessionWebDavTransport: WebDavTransport {
+    public static let defaultMaxResponseBytes: Int = 16 * 1024 * 1024
+
+    private let session: URLSession
+    private let delegate: WebDavSessionDelegate
+    private let maxResponseBytes: Int
+
+    internal var debugDelegate: AnyObject { delegate }
+
+    public init(
+        timeoutSeconds: TimeInterval = 30,
+        maxResponseBytes: Int = URLSessionWebDavTransport.defaultMaxResponseBytes
+    ) {
+        precondition(maxResponseBytes > 0, "maxResponseBytes must be positive")
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeoutSeconds
         config.timeoutIntervalForResource = timeoutSeconds * 2
-        self.session = URLSession(configuration: config)
+        let sessionDelegate = WebDavSessionDelegate()
+        self.delegate = sessionDelegate
+        self.maxResponseBytes = maxResponseBytes
+        self.session = URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     public func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
@@ -168,22 +308,49 @@ public final class URLSessionWebDavTransport: WebDavTransport {
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
-        do {
-            let (data, response) = try await session.data(for: urlRequest)
-            guard let http = response as? HTTPURLResponse else {
-                throw WebDavError.networkError("Non-HTTP response")
-            }
-            var headers: [String: String] = [:]
-            for (k, v) in http.allHeaderFields {
-                if let key = k as? String, let val = v as? String {
-                    headers[key] = val
+
+        final class TaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var task: URLSessionDataTask?
+            private var cancelled = false
+
+            func store(_ task: URLSessionDataTask) {
+                lock.lock()
+                let shouldCancel = cancelled
+                self.task = task
+                lock.unlock()
+                if shouldCancel {
+                    task.cancel()
                 }
             }
-            return WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: data)
-        } catch let err as WebDavError {
-            throw err
-        } catch {
-            throw WebDavError.networkError(error.localizedDescription)
+
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let current = task
+                lock.unlock()
+                current?.cancel()
+            }
+        }
+
+        let box = TaskBox()
+        let session = self.session
+        let delegate = self.delegate
+        let maxBytes = self.maxResponseBytes
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: urlRequest)
+                delegate.register(
+                    taskIdentifier: task.taskIdentifier,
+                    continuation: continuation,
+                    maxResponseBytes: maxBytes
+                )
+                box.store(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }
@@ -258,47 +425,102 @@ public final class WebDavClient: Sendable {
         localProvider: @Sendable () async throws -> (AppSnapshot, [Record]),
         onApplyRemote: @Sendable (MergeResult) async throws -> Void,
         shouldWriteRemoteBackup: Bool = false,
-        maxConflictRetries: Int = WebDavClient.maxConflictRetries
+        maxConflictRetries: Int = WebDavClient.maxConflictRetries,
+        knownEtag: String? = nil,
+        localHasChanges: Bool = true
     ) async throws -> WebDavSyncOutcome {
         let folderUrl = try resolveFolderUrl(config)
-        try await ensureCollection(config, collectionUrl: folderUrl)
+        var conditionalEtag = Self.normalizedEtag(knownEtag)
+        var collectionEnsured = false
+        if conditionalEtag == nil {
+            try await ensureCollection(config, collectionUrl: folderUrl)
+            collectionEnsured = true
+        }
         let syncFileUrl = "\(folderUrl)\(Self.syncFileName)"
 
         var attempt = 0
         while true {
             attempt += 1
+            var getHeaders = authHeaders(config)
+            if let conditionalEtag {
+                getHeaders["If-None-Match"] = conditionalEtag
+            }
             let getResp = try await transport.execute(
                 WebDavHttpRequest(
                     method: "GET",
                     url: syncFileUrl,
-                    headers: authHeaders(config)
+                    headers: getHeaders
                 )
             )
 
             let remoteBundle: ExportBundle?
             let remoteEtag: String?
+            let remoteUnchanged: Bool
             switch getResp.statusCode {
+            case 304:
+                remoteBundle = nil
+                remoteEtag = Self.normalizedEtag(getResp.header("ETag")) ?? conditionalEtag
+                remoteUnchanged = true
             case 200:
-                do {
-                    remoteBundle = try SyncCrypto.decodeBundle(getResp.body, passphrase: config.passphrase)
-                } catch let cryptoErr as SyncCryptoError {
-                    throw WebDavError.cryptoError(cryptoErr)
+                let responseEtag = Self.normalizedEtag(getResp.header("ETag"))
+                if let conditionalEtag, let responseEtag, responseEtag == conditionalEtag {
+                    remoteBundle = nil
+                    remoteEtag = responseEtag
+                    remoteUnchanged = true
+                } else {
+                    do {
+                        remoteBundle = try SyncCrypto.decodeBundle(getResp.body, passphrase: config.passphrase)
+                    } catch let cryptoErr as SyncCryptoError {
+                        throw WebDavError.cryptoError(cryptoErr)
+                    }
+                    remoteEtag = responseEtag
+                    remoteUnchanged = false
                 }
-                remoteEtag = getResp.header("ETag")
             case 404:
+                if !collectionEnsured {
+                    try await ensureCollection(config, collectionUrl: folderUrl)
+                    collectionEnsured = true
+                }
                 remoteBundle = nil
                 remoteEtag = nil
+                remoteUnchanged = false
             default:
                 throw mapErrorStatus(getResp.statusCode)
             }
 
             let (localSnapshot, localPurged) = try await localProvider()
-            let mergeResult = SnapshotMerger.merge(
-                local: localSnapshot,
-                remote: remoteBundle?.snapshot,
-                localPurged: localPurged
-            )
             let now = clock()
+
+            let mergeResult: MergeResult
+            if remoteUnchanged {
+                if !localHasChanges && localPurged.isEmpty {
+                    let noOpMerge = MergeResult(
+                        mergedSnapshot: localSnapshot,
+                        toApplyLocally: [],
+                        pulledCount: 0,
+                        pushedCount: 0,
+                        conflictCount: 0,
+                        remoteNeedsUpdate: false
+                    )
+                    return WebDavSyncOutcome(
+                        mergeResult: noOpMerge,
+                        etag: remoteEtag,
+                        syncedAt: now,
+                        remoteBackupCreated: false
+                    )
+                }
+                mergeResult = SnapshotMerger.merge(
+                    local: localSnapshot,
+                    remote: nil,
+                    localPurged: localPurged
+                )
+            } else {
+                mergeResult = SnapshotMerger.merge(
+                    local: localSnapshot,
+                    remote: remoteBundle?.snapshot,
+                    localPurged: localPurged
+                )
+            }
 
             if !mergeResult.remoteNeedsUpdate {
                 if !mergeResult.toApplyLocally.isEmpty || mergeResult.discardPristineLocal {
@@ -324,7 +546,7 @@ public final class WebDavClient: Sendable {
             putHeaders["Content-Type"] = "application/json; charset=utf-8"
             if let remoteEtag, !remoteEtag.isEmpty {
                 putHeaders["If-Match"] = remoteEtag
-            } else if remoteBundle == nil {
+            } else if !remoteUnchanged && remoteBundle == nil {
                 putHeaders["If-None-Match"] = "*"
             }
 
@@ -338,6 +560,7 @@ public final class WebDavClient: Sendable {
             )
 
             if putResp.statusCode == 412 || putResp.statusCode == 409 {
+                conditionalEtag = nil
                 if attempt <= maxConflictRetries {
                     continue
                 }
@@ -366,7 +589,7 @@ public final class WebDavClient: Sendable {
 
             return WebDavSyncOutcome(
                 mergeResult: mergeResult,
-                etag: putResp.header("ETag") ?? remoteEtag,
+                etag: Self.normalizedEtag(putResp.header("ETag")),
                 syncedAt: now,
                 remoteBackupCreated: backupCreated
             )
@@ -431,7 +654,7 @@ public final class WebDavClient: Sendable {
             WebDavHttpRequest(method: "PUT", url: syncFileUrl, headers: headers, body: payload)
         )
         try checkWriteStatus(resp)
-        return resp.header("ETag")
+        return Self.normalizedEtag(resp.header("ETag"))
     }
 
     private func writeRollingBackup(
@@ -548,5 +771,12 @@ public final class WebDavClient: Sendable {
     private static func isValidBackupFileName(_ name: String) -> Bool {
         let pattern = #"^backup-[0-9]{8}-[0-9]{6}\.json$"#
         return name.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func normalizedEtag(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

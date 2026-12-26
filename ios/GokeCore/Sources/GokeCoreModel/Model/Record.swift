@@ -34,6 +34,98 @@ public enum EntityType: String, Sendable, Hashable, Codable, CaseIterable {
     case EVENT
     case TASK
     case LIST
+    case FOCUS_SESSION
+}
+
+public enum FocusMode: String, Sendable, Hashable, Codable, CaseIterable {
+    case POMODORO
+    case STOPWATCH
+}
+
+public enum FocusSessionStatus: String, Sendable, Hashable, Codable, CaseIterable {
+    case COMPLETED
+    case CANCELLED
+}
+
+public struct FocusSession: Sendable, Hashable, Codable, Identifiable {
+    public var id: String
+    public var taskId: String
+    public var courseId: String?
+    public var mode: FocusMode
+    public var startedAt: Int64
+    public var endedAt: Int64
+    public var focusedMinutes: Int
+    public var status: FocusSessionStatus
+    public var updatedAt: Int64
+    public var deletedAt: Int64?
+    public var userId: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        taskId: String,
+        courseId: String? = nil,
+        mode: FocusMode = .POMODORO,
+        startedAt: Int64,
+        endedAt: Int64,
+        focusedMinutes: Int,
+        status: FocusSessionStatus = .COMPLETED,
+        updatedAt: Int64 = 0,
+        deletedAt: Int64? = nil,
+        userId: String? = nil
+    ) {
+        self.id = id
+        self.taskId = taskId
+        self.courseId = courseId
+        self.mode = mode
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.focusedMinutes = focusedMinutes
+        self.status = status
+        self.updatedAt = updatedAt
+        self.deletedAt = deletedAt
+        self.userId = userId
+    }
+
+    public func withMeta(updatedAt: Int64, deletedAt: Int64?) -> FocusSession {
+        var copy = self
+        copy.updatedAt = updatedAt
+        copy.deletedAt = deletedAt
+        return copy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, taskId, courseId, mode, startedAt, endedAt, focusedMinutes, status, updatedAt, deletedAt, userId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.taskId = try c.decode(String.self, forKey: .taskId)
+        self.courseId = try c.decodeIfPresent(String.self, forKey: .courseId)
+        self.mode = try c.decodeIfPresent(FocusMode.self, forKey: .mode) ?? .POMODORO
+        self.startedAt = try c.decode(Int64.self, forKey: .startedAt)
+        self.endedAt = try c.decode(Int64.self, forKey: .endedAt)
+        self.focusedMinutes = try c.decodeIfPresent(Int.self, forKey: .focusedMinutes) ?? 0
+        self.status = try c.decodeIfPresent(FocusSessionStatus.self, forKey: .status) ?? .COMPLETED
+        self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+        self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
+        self.userId = try c.decodeIfPresent(String.self, forKey: .userId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(taskId, forKey: .taskId)
+        try c.encode(courseId, forKey: .courseId)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(startedAt, forKey: .startedAt)
+        try c.encode(endedAt, forKey: .endedAt)
+        try c.encode(focusedMinutes, forKey: .focusedMinutes)
+        try c.encode(status, forKey: .status)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(deletedAt, forKey: .deletedAt)
+        try c.encode(userId, forKey: .userId)
+    }
 }
 
 /// Normalizes reminder lead offsets (in minutes): merges legacy `primary` with `list`,
@@ -952,6 +1044,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
     case event(Event)
     case taskList(TaskList)
     case task(GokeTask)
+    case focusSession(FocusSession)
 
     public var id: String {
         switch self {
@@ -961,6 +1054,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return v.id
         case .taskList(let v): return v.id
         case .task(let v): return v.id
+        case .focusSession(let v): return v.id
         }
     }
 
@@ -972,6 +1066,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return v.updatedAt
         case .taskList(let v): return v.updatedAt
         case .task(let v): return v.updatedAt
+        case .focusSession(let v): return v.updatedAt
         }
     }
 
@@ -983,6 +1078,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return v.deletedAt
         case .taskList(let v): return v.deletedAt
         case .task(let v): return v.deletedAt
+        case .focusSession(let v): return v.deletedAt
         }
     }
 
@@ -994,6 +1090,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return v.userId
         case .taskList(let v): return v.userId
         case .task(let v): return v.userId
+        case .focusSession(let v): return v.userId
         }
     }
 
@@ -1006,6 +1103,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event: return "event"
         case .taskList: return "taskList"
         case .task: return "task"
+        case .focusSession: return "focusSession"
         }
     }
 
@@ -1018,6 +1116,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event: return "Event"
         case .taskList: return "TaskList"
         case .task: return "Task"
+        case .focusSession: return "FocusSession"
         }
     }
 
@@ -1029,6 +1128,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event: return .EVENT
         case .taskList: return .LIST
         case .task: return .TASK
+        case .focusSession: return .FOCUS_SESSION
         }
     }
 
@@ -1040,6 +1140,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return v.title
         case .taskList(let v): return v.name
         case .task(let v): return v.title
+        case .focusSession(let v): return "\(v.focusedMinutes)m"
         }
     }
 
@@ -1051,6 +1152,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): return .event(v.withMeta(updatedAt: updatedAt, deletedAt: deletedAt))
         case .taskList(let v): return .taskList(v.withMeta(updatedAt: updatedAt, deletedAt: deletedAt))
         case .task(let v): return .task(v.withMeta(updatedAt: updatedAt, deletedAt: deletedAt))
+        case .focusSession(let v): return .focusSession(v.withMeta(updatedAt: updatedAt, deletedAt: deletedAt))
         }
     }
 
@@ -1079,6 +1181,8 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
             self = .taskList(try TaskList(from: decoder))
         case "task":
             self = .task(try GokeTask(from: decoder))
+        case "focusSession":
+            self = .focusSession(try FocusSession(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -1098,6 +1202,7 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
         case .event(let v): try v.encode(to: encoder)
         case .taskList(let v): try v.encode(to: encoder)
         case .task(let v): try v.encode(to: encoder)
+        case .focusSession(let v): try v.encode(to: encoder)
         }
     }
 
@@ -1121,6 +1226,8 @@ public enum Record: Sendable, Hashable, Codable, Identifiable {
             return .taskList(try decoder.decode(TaskList.self, from: data))
         case "Task", "task":
             return .task(try decoder.decode(GokeTask.self, from: data))
+        case "FocusSession", "focusSession":
+            return .focusSession(try decoder.decode(FocusSession.self, from: data))
         default:
             return try decoder.decode(Record.self, from: data)
         }
