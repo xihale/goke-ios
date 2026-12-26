@@ -352,6 +352,7 @@ public final class WebDavSyncManager {
             return
         }
         isLoadingBackups = true
+        lastError = nil
         defer { isLoadingBackups = false }
         do {
             remoteBackups = try await client.listRemoteBackups(config)
