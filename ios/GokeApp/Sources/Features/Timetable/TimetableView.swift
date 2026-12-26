@@ -524,6 +524,7 @@ struct TimetableView: View {
 
             case .importHub:
                 TimetableImportHubSheet(
+                    showJxfwImport: !isViewingReference,
                     showShiftImport: isViewingPrimary,
                     onImportJxfw: {
                         pendingSheetAction = .openJxfw
@@ -962,25 +963,18 @@ struct TimetableView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    activeSheet = .importHub
+                    activeSheet = .quickSettings
                 } label: {
-                    Label("导入课表", systemImage: "square.and.arrow.down")
+                    Label("课表设置", systemImage: "slider.horizontal.3")
                 }
-                .accessibilityLabel("导入课表")
+                .accessibilityLabel("课表设置")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        activeSheet = .quickSettings
+                        activeSheet = .importHub
                     } label: {
-                        Label("课表设置", systemImage: "slider.horizontal.3")
-                    }
-                    if isViewingPrimary {
-                        Button {
-                            activeSheet = .importShift
-                        } label: {
-                            Label("导入排班表", systemImage: "person.badge.clock")
-                        }
+                        Label("导入课表", systemImage: "square.and.arrow.down")
                     }
                     Button {
                         activeSheet = .export
@@ -4864,7 +4858,7 @@ private struct TimetableImportHubContent: View {
     @Environment(\.gokeTheme) private var theme
 
     let showsHeader: Bool
-    let onImportJxfw: () -> Void
+    let onImportJxfw: (() -> Void)?
     let onImportShare: () -> Void
     let onImportFile: () -> Void
     let onCreateSemester: (() -> Void)?
@@ -4897,40 +4891,42 @@ private struct TimetableImportHubContent: View {
                 .padding(.bottom, GokeSpacing.sm)
             }
 
-            Button(action: onImportJxfw) {
-                HStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
-                        .fill(theme.onAccentDynamic.opacity(0.18))
-                        .frame(width: 40, height: 40)
-                        .overlay {
-                            Image(systemName: "graduationcap.fill")
-                                .font(.body.weight(.semibold))
+            if let onImportJxfw {
+                Button(action: onImportJxfw) {
+                    HStack(spacing: 14) {
+                        RoundedRectangle(cornerRadius: GokeRadius.grouped, style: .continuous)
+                            .fill(theme.onAccentDynamic.opacity(0.18))
+                            .frame(width: 40, height: 40)
+                            .overlay {
+                                Image(systemName: "graduationcap.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(theme.onAccentDynamic)
+                            }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("登录教务导入")
+                                .font(GokeTypography.bodyLarge.weight(.semibold))
                                 .foregroundStyle(theme.onAccentDynamic)
+                            Text("自动同步学校教务系统课表")
+                                .font(GokeTypography.caption)
+                                .foregroundStyle(theme.onAccentDynamic.opacity(0.88))
                         }
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("登录教务导入")
-                            .font(GokeTypography.bodyLarge.weight(.semibold))
-                            .foregroundStyle(theme.onAccentDynamic)
-                        Text("自动同步学校教务系统课表")
-                            .font(GokeTypography.caption)
-                            .foregroundStyle(theme.onAccentDynamic.opacity(0.88))
+                        Spacer(minLength: 8)
+
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.onAccentDynamic.opacity(0.9))
                     }
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.onAccentDynamic.opacity(0.9))
+                    .padding(GokeSpacing.md)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
+                            .fill(theme.accent)
+                    )
                 }
-                .padding(GokeSpacing.md)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: GokeRadius.md, style: .continuous)
-                        .fill(theme.accent)
-                )
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             VStack(spacing: 0) {
                 importHubRow(
@@ -4945,7 +4941,7 @@ private struct TimetableImportHubContent: View {
 
                 importHubRow(
                     title: "导入课表文件",
-                    subtitle: "支持 .wakeup_schedule、.xlsx、.ics 迁移",
+                    subtitle: "支持 .wakeup_schedule、.xlsx、.ics、.json 迁移",
                     systemImage: "doc.badge.arrow.up",
                     action: onImportFile
                 )
@@ -5030,6 +5026,7 @@ private struct TimetableImportHubSheet: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
+    let showJxfwImport: Bool
     let showShiftImport: Bool
     let onImportJxfw: () -> Void
     let onImportShare: () -> Void
@@ -5042,7 +5039,7 @@ private struct TimetableImportHubSheet: View {
             ScrollView {
                 TimetableImportHubContent(
                     showsHeader: false,
-                    onImportJxfw: onImportJxfw,
+                    onImportJxfw: showJxfwImport ? onImportJxfw : nil,
                     onImportShare: onImportShare,
                     onImportFile: onImportFile,
                     onCreateSemester: onCreateSemester,
