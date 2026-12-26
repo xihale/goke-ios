@@ -168,7 +168,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
+              ios/*|.adapters-ref|scripts/*|altstore.json|.github/workflows/ios*.yml|.github/workflows/check-adapters-drift.yml|.swiftlint.yml|.swift-format|ruff.toml|.pre-commit-config.yaml)
                 REPO_CHECKS=true
                 ;;
             esac
@@ -183,20 +183,7 @@ jobs:
         if: steps.scope.outputs.ios == 'true'
         run: |
           set -euo pipefail
-          if [ ! -f .adapters-ref ]; then
-            echo "::error::Missing .adapters-ref at repository root. Commit a 40-character lowercase hex xihale/goke-adapters commit SHA in .adapters-ref."
-            exit 1
-          fi
-          NON_EMPTY_LINES="$(grep -cve '^[[:space:]]*$' .adapters-ref || true)"
-          if [ "$NON_EMPTY_LINES" -ne 1 ]; then
-            echo "::error::Invalid .adapters-ref: expected exactly one 40-character lowercase hex commit SHA."
-            exit 1
-          fi
-          RAW_SHA="$(tr -d '\r' < .adapters-ref | sed -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          if [[ ! "$RAW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Invalid adapters commit SHA in .adapters-ref: expected a strict 40-character lowercase hex SHA (^[0-9a-f]{40}$)."
-            exit 1
-          fi
+          RAW_SHA="$(python3 scripts/check_adapters_ref.py --print-sha)"
           echo "adapters_sha=${RAW_SHA}" >> "$GITHUB_OUTPUT"
           echo "Resolved xihale/goke-adapters SHA from .adapters-ref: ${RAW_SHA}"
           {
@@ -268,6 +255,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate .adapters-ref
+        run: python3 scripts/check_adapters_ref.py
+
       - name: Check iOS version sync
         run: python3 scripts/sync_ios_version.py --check
 
@@ -288,6 +278,7 @@ jobs:
     # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      SWIFT_VERSION: "6.2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,7 +288,7 @@ jobs:
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
-          swift-version: "6.2"
+          swift-version: ${{ env.SWIFT_VERSION }}
 
       - name: Install SQLite development headers
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
@@ -324,6 +315,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check adapters pin drift (non-blocking)
+        if: steps.adapters_secret.outputs.available == 'true'
+        run: |
+          python3 scripts/check_adapters_drift.py \
+            --adapters-dir adapters \
+            --pinned-sha "${{ needs.gate.outputs.adapters_sha }}"
+
       - name: Restore git mtime for incremental SwiftPM cache
         run: |
           python3 scripts/restore_git_mtime.py --repo . ios/GokeCore ios/GokeAdapterLoader
@@ -338,9 +336,9 @@ jobs:
             ios/GokeCore/.build
             ios/GokeAdapterLoader/.build
             adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
+          key: ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
           restore-keys: |
-            ${{ runner.os }}-spm-
+            ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-${{ steps.adapters_secret.outputs.available }}-
 
       - name: Run SwiftPM tests
         run: |
@@ -422,7 +420,7 @@ jobs:
           # resolved package graph flips when adapters/ios/GokeAdapters is
           # checked out, and restoring DerivedData across that boundary fails
           # with "Missing package product 'GokeAdapters' (in target 'GokeApp')".
-          key: ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          key: ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-
 
