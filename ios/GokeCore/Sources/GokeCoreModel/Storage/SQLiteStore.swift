@@ -870,7 +870,7 @@ public actor SQLiteStore {
     }
 
     /// Internal helper for tests to execute raw SQL (e.g. installing failure triggers).
-    internal func execRawSQL(_ sql: String) throws {
+    package func execRawSQL(_ sql: String) throws {
         let db = try openIfNeeded()
         try Self.execSQL(db, sql)
     }

@@ -1095,6 +1095,299 @@ struct WebDavSyncTests {
         }
         #expect(weakTransport == nil)
     }
+
+    @Test("restoreRemoteBackup aborts before remote push or local write when pre-restore snapshot fails")
+    func restoreRemoteBackupPreRestoreFailureAbortsCleanly() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-webdav-rollback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let dbPath = rootDir.appendingPathComponent("goke.sqlite").path
+        let store = try SQLiteStore(path: dbPath)
+        let clock = ClockBox(initial: 1_700_000_000_000)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        _ = try await repo.load()
+
+        let localTask = Self.makeSampleTask(id: "local-keep", title: "本地重要待办", updatedAt: 2000)
+        try await repo.commit(
+            ChangeSet(id: "op-local", description: "Add local", changes: [.add(after: .task(localTask))])
+        )
+
+        let backupTask = Self.makeSampleTask(id: "backup-1", title: "历史备份待办", updatedAt: 1000)
+        let backupBundle = ExportBundle(
+            exportedAt: 1000,
+            snapshot: AppSnapshot(tasks: [backupTask])
+        )
+        let backupPayload = try SyncCrypto.encodeBundle(backupBundle, passphrase: nil)
+
+        let server = InMemoryWebDavServer()
+        let backupName = "backup-20260302-100000.json"
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/backups/\(backupName)",
+            body: backupPayload,
+            etag: "\"b1\""
+        )
+
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync"
+        )
+        let client = WebDavClient(transport: server, clock: { clock.next() })
+
+        // Passing a regular file path as backupsDirectory causes pre-restore snapshot creation to fail.
+        let blockedDir = rootDir.appendingPathComponent("blocked-backups-dir")
+        try Data("occupied".utf8).write(to: blockedDir)
+
+        do {
+            _ = try await client.restoreRemoteBackup(
+                config,
+                fileName: backupName,
+                repository: repo,
+                backupsDirectory: blockedDir
+            )
+            Issue.record("Expected preRestoreSnapshotFailed error")
+        } catch let error as WebDavRollbackError {
+            if case .preRestoreSnapshotFailed = error {
+                // Expected.
+            } else {
+                Issue.record("Unexpected WebDavRollbackError: \(error)")
+            }
+        }
+
+        let metrics = await server.metrics()
+        #expect(metrics.putCount == 0)
+        #expect(await repo.snapshot.find(id: "local-keep") != nil)
+        #expect(await repo.snapshot.find(id: "backup-1") == nil)
+        #expect(try await store.loadRecords().contains(where: { $0.id == "local-keep" }))
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-local"])
+    }
+
+    @Test("restoreRemoteBackup aborts before local replaceAll when pushSnapshotDirect fails")
+    func restoreRemoteBackupRemotePushFailurePreservesLocalData() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-webdav-rollback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let dbPath = rootDir.appendingPathComponent("goke.sqlite").path
+        let store = try SQLiteStore(path: dbPath)
+        let clock = ClockBox(initial: 1_700_000_000_000)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        _ = try await repo.load()
+
+        let localTask = Self.makeSampleTask(id: "local-keep", title: "本地重要待办", updatedAt: 2000)
+        try await repo.commit(
+            ChangeSet(id: "op-local", description: "Add local", changes: [.add(after: .task(localTask))])
+        )
+
+        let staleRemoteTask = Self.makeSampleTask(id: "remote-current", title: "远端当前", updatedAt: 1500)
+        let staleRemotePayload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1500, snapshot: AppSnapshot(tasks: [staleRemoteTask])),
+            passphrase: nil
+        )
+        let backupTask = Self.makeSampleTask(id: "backup-1", title: "历史备份待办", updatedAt: 1000)
+        let backupPayload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: AppSnapshot(tasks: [backupTask])),
+            passphrase: nil
+        )
+
+        let server = InMemoryWebDavServer()
+        let syncUrl = "https://dav.example.com/goke-sync/goke-sync.json"
+        let backupName = "backup-20260302-100000.json"
+        await server.seedFile(url: syncUrl, body: staleRemotePayload, etag: "\"v1\"")
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/backups/\(backupName)",
+            body: backupPayload,
+            etag: "\"b1\""
+        )
+        await server.setFailPutStatus(500)
+
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync"
+        )
+        let client = WebDavClient(transport: server, clock: { clock.next() })
+        let backupsDir = rootDir.appendingPathComponent("backups", isDirectory: true)
+        let hookBox = RollbackHookBox()
+
+        await #expect(throws: WebDavError.serverError(500)) {
+            _ = try await client.restoreRemoteBackup(
+                config,
+                fileName: backupName,
+                repository: repo,
+                backupsDirectory: backupsDir,
+                onReplacingLocal: { replace in
+                    await hookBox.markEntered()
+                    try await replace()
+                }
+            )
+        }
+
+        #expect(!(await hookBox.entered))
+        #expect(await repo.snapshot.find(id: "local-keep") != nil)
+        #expect(await repo.snapshot.find(id: "backup-1") == nil)
+        #expect(try await store.loadRecords().contains(where: { $0.id == "local-keep" }))
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-local"])
+        #expect(await server.fileBody(url: syncUrl) == staleRemotePayload)
+    }
+
+    @Test("restoreRemoteBackup rolls back SQLite transaction and preserves local records on write failure")
+    func restoreRemoteBackupLocalReplaceFailureRollsBackAtomically() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-webdav-rollback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let dbPath = rootDir.appendingPathComponent("goke.sqlite").path
+        let store = try SQLiteStore(path: dbPath)
+        let clock = ClockBox(initial: 1_700_000_000_000)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        _ = try await repo.load()
+
+        let localTask = Self.makeSampleTask(id: "local-keep", title: "本地重要待办", updatedAt: 2000)
+        try await repo.commit(
+            ChangeSet(id: "op-local", description: "Add local", changes: [.add(after: .task(localTask))])
+        )
+
+        let triggerSQL =
+            "CREATE TRIGGER fail_webdav_rollback BEFORE INSERT ON records "
+            + "WHEN NEW.id = 'poison-backup' BEGIN SELECT RAISE(ABORT, 'disk error'); END;"
+        try await store.execRawSQL(triggerSQL)
+
+        let backupSnapshot = AppSnapshot(tasks: [
+            Self.makeSampleTask(id: "backup-ok", title: "正常备份", updatedAt: 1000),
+            Self.makeSampleTask(id: "poison-backup", title: "触发失败", updatedAt: 1000),
+        ])
+        let backupPayload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: backupSnapshot),
+            passphrase: nil
+        )
+
+        let server = InMemoryWebDavServer()
+        let backupName = "backup-20260302-100000.json"
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/backups/\(backupName)",
+            body: backupPayload,
+            etag: "\"b1\""
+        )
+
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync"
+        )
+        let client = WebDavClient(transport: server, clock: { clock.next() })
+        let backupsDir = rootDir.appendingPathComponent("backups", isDirectory: true)
+
+        await #expect(throws: Error.self) {
+            _ = try await client.restoreRemoteBackup(
+                config,
+                fileName: backupName,
+                repository: repo,
+                backupsDirectory: backupsDir
+            )
+        }
+
+        #expect(await repo.snapshot.find(id: "local-keep") != nil)
+        #expect(await repo.snapshot.find(id: "backup-ok") == nil)
+        #expect(try await store.loadRecords().contains(where: { $0.id == "local-keep" }))
+        #expect(try await store.loadRecords().allSatisfy { $0.id != "backup-ok" })
+        #expect(try await store.ops(limit: 10).map(\.id) == ["op-local"])
+    }
+
+    @Test("restoreRemoteBackup saves pre-restore snapshot, updates remote, and atomically replaces local data")
+    func restoreRemoteBackupEndToEndSuccess() async throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-webdav-rollback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let dbPath = rootDir.appendingPathComponent("goke.sqlite").path
+        let store = try SQLiteStore(path: dbPath)
+        let clock = ClockBox(initial: 1_700_000_000_000)
+        let repo = RepositoryActor(store: store, clock: { clock.next() })
+        _ = try await repo.load()
+
+        let localTask = Self.makeSampleTask(id: "local-before", title: "回滚前待办", updatedAt: 2000)
+        try await repo.commit(
+            ChangeSet(id: "op-local", description: "Add local", changes: [.add(after: .task(localTask))])
+        )
+
+        let backupSem = Self.makeSampleSemester(id: "backup-sem", name: "历史学期", updatedAt: 1000)
+        let backupTask = Self.makeSampleTask(id: "backup-task", title: "历史待办", updatedAt: 1000)
+        let backupSnapshot = AppSnapshot(semesters: [backupSem], tasks: [backupTask])
+        let backupPayload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: backupSnapshot),
+            passphrase: "rollback-passphrase"
+        )
+
+        let server = InMemoryWebDavServer()
+        let syncUrl = "https://dav.example.com/goke-sync/goke-sync.json"
+        let backupName = "backup-20260302-100000.json"
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/backups/\(backupName)",
+            body: backupPayload,
+            etag: "\"b1\""
+        )
+
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: "rollback-passphrase"
+        )
+        let client = WebDavClient(transport: server, clock: { clock.next() })
+        let backupsDir = rootDir.appendingPathComponent("backups", isDirectory: true)
+        let hookBox = RollbackHookBox()
+
+        let outcome = try await client.restoreRemoteBackup(
+            config,
+            fileName: backupName,
+            repository: repo,
+            backupsDirectory: backupsDir,
+            onReplacingLocal: { replace in
+                await hookBox.markEntered()
+                try await replace()
+                await hookBox.markCompleted()
+            }
+        )
+
+        #expect(await hookBox.entered)
+        #expect(await hookBox.completed)
+        #expect(outcome.restoredRecordCount == 2)
+        #expect(outcome.pushedEtag != nil)
+        #expect(outcome.snapshot.find(id: "backup-task") != nil)
+        #expect(outcome.snapshot.find(id: "local-before") == nil)
+
+        // Local SQLite is atomically replaced and oplog cleared.
+        #expect(await repo.snapshot.find(id: "backup-task") != nil)
+        #expect(await repo.snapshot.find(id: "local-before") == nil)
+        #expect(try await store.loadRecords().map(\.id).sorted() == ["backup-sem", "backup-task"])
+        #expect(try await store.ops(limit: 10).isEmpty)
+
+        // Pre-restore snapshot exists in backupsDir and contains the previous local state.
+        let backupFiles = DataExportFileService.listBackupFiles(in: backupsDir)
+        #expect(backupFiles.count == 1)
+        #expect(backupFiles[0].name.hasPrefix(DataExportFileService.preRestorePrefix))
+        #expect(backupFiles[0].url == outcome.preRestoreSnapshotURL)
+        let preRestoreBundle = try BackupCodec.decode(
+            try String(contentsOf: outcome.preRestoreSnapshotURL, encoding: .utf8)
+        )
+        #expect(preRestoreBundle.snapshot.find(id: "local-before") != nil)
+
+        // Remote goke-sync.json was updated with the rolled-back snapshot.
+        let remoteBody = try #require(await server.fileBody(url: syncUrl))
+        let remoteBundle = try SyncCrypto.decodeBundle(remoteBody, passphrase: "rollback-passphrase")
+        #expect(remoteBundle.snapshot.find(id: "backup-task") != nil)
+        #expect(remoteBundle.snapshot.find(id: "local-before") == nil)
+    }
 }
 
 // MARK: - Test Doubles
@@ -1104,6 +1397,19 @@ private struct StaticPropfindTransport: WebDavTransport {
 
     func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
         WebDavHttpResponse(statusCode: 207, body: Data(xmlBody.utf8))
+    }
+}
+
+private actor RollbackHookBox {
+    var entered = false
+    var completed = false
+
+    func markEntered() {
+        entered = true
+    }
+
+    func markCompleted() {
+        completed = true
     }
 }
 
@@ -1153,6 +1459,7 @@ private actor InMemoryWebDavServer: WebDavTransport {
     private var pendingConflict: (url: String, body: Data, etag: String)?
     private var ignoreIfNoneMatch = false
     private var omitPutEtag = false
+    private var failPutStatus: Int?
     private var recordedMetrics = Metrics()
 
     func seedFile(url: String, body: Data, etag: String) {
@@ -1174,6 +1481,10 @@ private actor InMemoryWebDavServer: WebDavTransport {
 
     func setOmitPutEtag(_ omit: Bool) {
         omitPutEtag = omit
+    }
+
+    func setFailPutStatus(_ statusCode: Int?) {
+        failPutStatus = statusCode
     }
 
     func resetMetrics() {
@@ -1234,6 +1545,9 @@ private actor InMemoryWebDavServer: WebDavTransport {
             recordedMetrics.putCount += 1
             recordedMetrics.bytesUploaded += request.body?.count ?? 0
             recordedMetrics.lastPutIfMatch = request.headers["If-Match"]
+            if let failStatus = failPutStatus {
+                return WebDavHttpResponse(statusCode: failStatus)
+            }
             if let conflict = pendingConflict, conflict.url == request.url {
                 pendingConflict = nil
                 files[request.url] = StoredFile(body: conflict.body, etag: conflict.etag)

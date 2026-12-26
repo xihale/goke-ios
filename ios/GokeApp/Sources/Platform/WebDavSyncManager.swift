@@ -352,7 +352,7 @@ public final class WebDavSyncManager {
 
     private func performSync(trigger: WebDavSyncTrigger) async -> WebDavSyncOutcome? {
         let manual = trigger == .manual
-        guard !isSyncing else { return nil }
+        guard !isSyncing, !isRestoringBackup else { return nil }
         refreshPreferencesFromStorage()
         guard preferences.enabled else { return nil }
 
@@ -493,42 +493,50 @@ public final class WebDavSyncManager {
     @discardableResult
     public func restoreRemoteBackup(_ backup: RemoteBackupInfo) async -> Bool {
         guard !isRestoringBackup, !isSyncing else { return false }
-        guard let config = await buildActiveConfig() else { return false }
+        guard let config = await buildActiveConfig() else {
+            lastError = MappedGokeError(
+                message: "请先填写完整的 WebDAV 服务器地址、账号与密码",
+                diagnosticDetail: "Missing WebDAV credentials in Keychain"
+            )
+            return false
+        }
+        debounceTask?.cancel()
+        debounceTask = nil
         isRestoringBackup = true
         lastError = nil
         defer { isRestoringBackup = false }
 
         do {
-            let bundle = try await client.fetchRemoteBackup(config, fileName: backup.fileName)
-            applyingRemote = true
-            defer { applyingRemote = false }
-
-            try await repository.discardAllLocal()
-            let records = bundle.snapshot.allRecords()
-            if !records.isEmpty {
-                _ = try await repository.applyRemote(records)
-            }
-            let updated = await repository.snapshot
-            onRemoteApplied?(updated)
-
             let externalMutationAtRestore = appGroup.externalMutationMillis()
-            let pushedEtag: String?
-            let pushSucceeded: Bool
-            do {
-                pushedEtag = try await client.pushSnapshotDirect(config, snapshot: updated)
-                pushSucceeded = true
-            } catch {
-                pushedEtag = nil
-                pushSucceeded = false
-            }
+            let outcome = try await client.restoreRemoteBackup(
+                config,
+                fileName: backup.fileName,
+                repository: repository,
+                backupsDirectory: appGroup.backupsDirectoryURL,
+                onReplacingLocal: { [weak self] replace in
+                    guard let self else {
+                        try await replace()
+                        return
+                    }
+                    await self.setApplyingRemote(true)
+                    do {
+                        try await replace()
+                        await self.setApplyingRemote(false)
+                    } catch {
+                        await self.setApplyingRemote(false)
+                        throw error
+                    }
+                }
+            )
+            onRemoteApplied?(outcome.snapshot)
 
             var next = preferences
-            next.lastSyncedAtMillis = Int64(Date().timeIntervalSince1970 * 1000)
-            next.lastPulledCount = records.count
+            next.lastSyncedAtMillis = outcome.restoredAt
+            next.lastPulledCount = outcome.restoredRecordCount
             next.lastPushedCount = 0
             next.lastConflictCount = 0
-            next.lastRemoteEtag = pushedEtag
-            next.hasLocalChangesSinceSync = !pushSucceeded
+            next.lastRemoteEtag = outcome.pushedEtag
+            next.hasLocalChangesSinceSync = false
             next.lastSyncedExternalMutationMillis = max(
                 next.lastSyncedExternalMutationMillis,
                 externalMutationAtRestore
@@ -702,6 +710,12 @@ public final class WebDavSyncManager {
     }
 
     private static func mapError(_ error: any Error) -> MappedGokeError {
+        if let rollbackError = error as? WebDavRollbackError {
+            return MappedGokeError(
+                message: rollbackError.localizedDescription,
+                diagnosticDetail: String(describing: rollbackError)
+            )
+        }
         if let webDavError = error as? WebDavError {
             return MappedGokeError(
                 message: webDavError.localizedDescription,
