@@ -221,6 +221,21 @@ struct GokeAddToolbarMenu<MenuContent: View>: ToolbarContent {
 struct GokeInlineFilterItem<ID: Hashable>: Identifiable {
     let id: ID
     let title: String
+    let systemImage: String?
+
+    init(id: ID, title: String, systemImage: String? = nil) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+    }
+}
+
+/// Layout distribution mode for `GokeInlineFilterStrip`.
+enum GokeInlineFilterDistribution: Sendable, Equatable {
+    /// Horizontally scrollable intrinsic-width items with auto-centering on selection.
+    case scrollable
+    /// Equal-width items filling the available horizontal width without scrolling.
+    case equalWidth
 }
 
 /// Borderless horizontal filter strip following `DESIGN.md` (`InlineTabStrip`).
@@ -231,6 +246,7 @@ struct GokeInlineFilterStrip<ID: Hashable>: View {
     let items: [GokeInlineFilterItem<ID>]
     let selectedID: ID?
     let font: Font
+    let distribution: GokeInlineFilterDistribution
     let onSelect: (ID) -> Void
 
     @Environment(\.gokeTheme) private var theme
@@ -242,11 +258,13 @@ struct GokeInlineFilterStrip<ID: Hashable>: View {
         items: [GokeInlineFilterItem<ID>],
         selectedID: ID?,
         font: Font = .subheadline,
+        distribution: GokeInlineFilterDistribution = .scrollable,
         onSelect: @escaping (ID) -> Void
     ) {
         self.items = items
         self.selectedID = selectedID
         self.font = font
+        self.distribution = distribution
         self.onSelect = onSelect
     }
 
@@ -255,44 +273,66 @@ struct GokeInlineFilterStrip<ID: Hashable>: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: GokeSpacing.md) {
-                    ForEach(items) { item in
-                        let isSelected = item.id == selectedID
-                        Button {
-                            onSelect(item.id)
-                        } label: {
-                            VStack(spacing: GokeSpacing.xs) {
-                                Text(item.title)
-                                    .font(font.weight(isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? theme.accent : theme.muted)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-
-                                indicatorView(isSelected: isSelected)
-                            }
-                            .padding(.horizontal, GokeSpacing.xs)
-                            .gokeMinTapTarget(44)
+        switch distribution {
+        case .scrollable:
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GokeSpacing.md) {
+                        ForEach(items) { item in
+                            itemButton(item, equalWidth: false)
                         }
-                        .buttonStyle(.plain)
-                        .id(item.id)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedID)
                 }
-                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedID)
-            }
-            .onChange(of: selectedID) { _, newValue in
-                guard let newValue else { return }
-                if simplifyMotion {
-                    proxy.scrollTo(newValue, anchor: .center)
-                } else {
-                    withAnimation(GokeMotion.snappy(reduceMotion: false)) {
+                .onChange(of: selectedID) { _, newValue in
+                    guard let newValue else { return }
+                    if simplifyMotion {
                         proxy.scrollTo(newValue, anchor: .center)
+                    } else {
+                        withAnimation(GokeMotion.snappy(reduceMotion: false)) {
+                            proxy.scrollTo(newValue, anchor: .center)
+                        }
                     }
                 }
             }
+        case .equalWidth:
+            HStack(spacing: GokeSpacing.xs) {
+                ForEach(items) { item in
+                    itemButton(item, equalWidth: true)
+                }
+            }
+            .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedID)
         }
+    }
+
+    private func itemButton(_ item: GokeInlineFilterItem<ID>, equalWidth: Bool) -> some View {
+        let isSelected = item.id == selectedID
+        return Button {
+            onSelect(item.id)
+        } label: {
+            VStack(spacing: GokeSpacing.xs) {
+                HStack(spacing: GokeSpacing.xs) {
+                    if let systemImage = item.systemImage {
+                        Image(systemName: systemImage)
+                            .font(font.weight(isSelected ? .semibold : .regular))
+                            .accessibilityHidden(true)
+                    }
+                    Text(item.title)
+                        .font(font.weight(isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: !equalWidth, vertical: false)
+                }
+                .foregroundStyle(isSelected ? theme.accent : theme.muted)
+
+                indicatorView(isSelected: isSelected)
+            }
+            .padding(.horizontal, GokeSpacing.xs)
+            .frame(maxWidth: equalWidth ? .infinity : nil)
+            .gokeMinTapTarget(44)
+        }
+        .buttonStyle(.plain)
+        .id(item.id)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder

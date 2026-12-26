@@ -77,6 +77,7 @@ public struct TimetableDiffView: View {
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
+            // swiftlint:disable:next no_raw_editor_toolbar - 只读课表变更预览与导入确认，非表单编辑器
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

@@ -461,20 +461,6 @@ public struct EventEditView: View {
             ?? CourseColorPair.botanical[0]
     }
 
-    private static func localizedColorName(for pair: CourseColorPair) -> String {
-        switch pair.name {
-        case "Sky": "天蓝"
-        case "Mint": "薄荷"
-        case "Iris": "鸢尾"
-        case "Wheat": "麦穗"
-        case "Peach": "蜜桃"
-        case "Sage": "鼠尾草"
-        case "Rose": "玫瑰"
-        case "Mist": "雾蓝"
-        default: pair.name
-        }
-    }
-
     private var colorPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -484,42 +470,12 @@ public struct EventEditView: View {
                     Circle()
                         .fill(selectedColorPair.foreground)
                         .frame(width: 10, height: 10)
-                    Text(Self.localizedColorName(for: selectedColorPair))
+                    Text(selectedColorPair.displayName)
                         .foregroundStyle(.secondary)
                 }
                 .font(.subheadline)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 6) {
-                ForEach(theme.courseColors, id: \.index) { pair in
-                    let selected = colorIndex == pair.index
-                    Button {
-                        colorIndex = pair.index
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(pair.background)
-                                .frame(width: 30, height: 30)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(
-                                            selected ? pair.foreground : pair.foreground.opacity(0.35),
-                                            lineWidth: selected ? 2.5 : 1
-                                        )
-                                )
-                            if selected {
-                                Image(systemName: "checkmark")
-                                    .font(GokeTypography.caption.weight(.bold))
-                                    .foregroundStyle(pair.foreground)
-                            }
-                        }
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("配色 \(Self.localizedColorName(for: pair))")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
+            GokeColorSwatchPicker(selection: $colorIndex)
         }
         .padding(.vertical, 2)
     }

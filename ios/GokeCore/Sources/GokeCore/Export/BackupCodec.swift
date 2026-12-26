@@ -96,13 +96,22 @@ public enum BackupCodec {
 
     private static func sanitize(_ bundle: ExportBundle) -> ExportBundle {
         var sanitized = bundle
-        var changed = false
+        var coursesChanged = false
+        var courses = sanitized.snapshot.courses
+        for idx in courses.indices where courses[idx].attachments.contains(where: { !$0.hasSafeFileName }) {
+            courses[idx].attachments = courses[idx].attachments.filter(\.hasSafeFileName)
+            coursesChanged = true
+        }
+        if coursesChanged {
+            sanitized.snapshot.courses = courses
+        }
+        var tasksChanged = false
         var tasks = sanitized.snapshot.tasks
         for idx in tasks.indices where tasks[idx].attachments.contains(where: { !$0.hasSafeFileName }) {
             tasks[idx].attachments = tasks[idx].attachments.filter(\.hasSafeFileName)
-            changed = true
+            tasksChanged = true
         }
-        if changed {
+        if tasksChanged {
             sanitized.snapshot.tasks = tasks
         }
         return sanitized

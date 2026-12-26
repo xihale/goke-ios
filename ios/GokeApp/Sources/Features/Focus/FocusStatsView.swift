@@ -6,6 +6,7 @@ import SwiftUI
 
 struct FocusStatsView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.gokeTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.gokePerformance) private var performance
 
@@ -20,78 +21,93 @@ struct FocusStatsView: View {
         let summary = FocusAnalytics.summarize(snapshot: live, today: .today(), days: 7)
         let taskById = Dictionary(uniqueKeysWithValues: live.tasks.map { ($0.id, $0) })
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                summaryCards(summary: summary)
-                dailyTrendSection(points: summary.dailyTrend)
+        List {
+            summarySection(summary: summary)
+            dailyTrendSection(points: summary.dailyTrend)
 
-                if summary.totalSessions == 0 {
+            if summary.totalSessions == 0 {
+                Section {
                     ContentUnavailableView(
                         "暂无专注记录",
                         systemImage: "timer",
                         description: Text("点击待办任务旁的播放按钮即可开始专注，完成后会自动同步统计。")
                     )
-                    .padding(.vertical, 24)
-                } else {
+                    .padding(.vertical, GokeSpacing.lg)
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                if !summary.taskStats.isEmpty {
                     taskBreakdownSection(stats: summary.taskStats)
+                }
+                if !summary.courseStats.isEmpty {
                     courseBreakdownSection(stats: summary.courseStats, totalMinutes: summary.totalMinutes)
+                }
+                if !summary.timeline.isEmpty {
                     timelineSection(sessions: Array(summary.timeline.prefix(20)), taskById: taskById)
                 }
             }
-            .padding(16)
         }
-        .navigationTitle("专注统计")
-        .navigationBarTitleDisplayMode(.inline)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .gokeRootScreen(background: .grouped)
+        .gokeDetailScreen(title: "专注统计")
     }
 
-    private func summaryCards(summary: FocusSummary) -> some View {
-        HStack(spacing: 10) {
-            metricTile(title: "累计专注", value: "\(summary.totalMinutes)m")
-            metricTile(title: "专注次数", value: "\(summary.totalSessions)次")
-            metricTile(title: "近 7 天", value: "\(summary.weekMinutes)m")
+    private func summarySection(summary: FocusSummary) -> some View {
+        Section {
+            HStack(spacing: GokeSpacing.sm) {
+                metricTile(title: "累计专注", value: "\(summary.totalMinutes)m")
+                Divider()
+                metricTile(title: "专注次数", value: "\(summary.totalSessions)次")
+                Divider()
+                metricTile(title: "近 7 天", value: "\(summary.weekMinutes)m")
+            }
+            .padding(.vertical, GokeSpacing.xs)
         }
     }
 
     private func metricTile(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: GokeSpacing.xs) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondaryLabel)
+                .lineLimit(1)
             Text(value)
                 .font(.title3.weight(.bold).monospacedDigit())
-                .foregroundStyle(.tint)
+                .foregroundStyle(theme.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func dailyTrendSection(points: [DailyFocusPoint]) -> some View {
         let maxMinutes = max(1, points.map(\.focusedMinutes).max() ?? 1)
         let showBars = simplifyMotion || hasAppearedBars
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("近 7 天趋势")
-                .font(.headline)
-            HStack(alignment: .bottom, spacing: 8) {
+        return Section("近 7 天趋势") {
+            HStack(alignment: .bottom, spacing: GokeSpacing.sm) {
                 ForEach(points) { pt in
                     let ratio = CGFloat(pt.focusedMinutes) / CGFloat(maxMinutes)
                     let targetHeight = max(6, ratio * 72)
-                    VStack(spacing: 6) {
+                    VStack(spacing: GokeSpacing.xs) {
                         Text("\(pt.focusedMinutes)m")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(pt.focusedMinutes > 0 ? Color.accentColor : Color.secondary.opacity(0.2))
+                            .foregroundStyle(theme.secondaryLabel)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        RoundedRectangle(cornerRadius: GokeRadius.xs)
+                            .fill(pt.focusedMinutes > 0 ? theme.accent : theme.tertiaryFill)
                             .frame(height: showBars ? targetHeight : 6)
                         Text("\(pt.date.month)/\(pt.date.day)")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryLabel)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
-            .padding(12)
-            .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+            .padding(.vertical, GokeSpacing.xs)
             .onAppear {
                 guard !hasAppearedBars else { return }
                 if simplifyMotion {
@@ -107,92 +123,82 @@ struct FocusStatsView: View {
 
     private func taskBreakdownSection(stats: [TaskFocusStat]) -> some View {
         let maxFocused = max(1, stats.first?.focusedMinutes ?? 1)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("任务专注统计（实际 vs 预计）")
-                .font(.headline)
-            VStack(spacing: 8) {
-                ForEach(stats) { stat in
-                    let denom = Double(max(stat.estimateMinutes ?? maxFocused, stat.focusedMinutes, 1))
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(stat.taskTitle)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            if let est = stat.estimateMinutes, est > 0 {
-                                Text("\(stat.focusedMinutes) / \(est) 分钟")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("\(stat.focusedMinutes) 分钟 · \(stat.sessionCount) 次")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+        return Section("任务专注统计（实际 vs 预计）") {
+            ForEach(stats) { stat in
+                let denom = Double(max(stat.estimateMinutes ?? maxFocused, stat.focusedMinutes, 1))
+                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text(stat.taskTitle)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.primaryLabel)
+                            .lineLimit(1)
+                        Spacer(minLength: GokeSpacing.sm)
+                        if let est = stat.estimateMinutes, est > 0 {
+                            Text("\(stat.focusedMinutes) / \(est) 分钟")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(theme.secondaryLabel)
+                        } else {
+                            Text("\(stat.focusedMinutes) 分钟 · \(stat.sessionCount) 次")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(theme.secondaryLabel)
                         }
-                        ProgressView(value: Double(stat.focusedMinutes), total: denom)
                     }
-                    .padding(12)
-                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    ProgressView(value: Double(stat.focusedMinutes), total: denom)
+                        .tint(theme.accent)
                 }
+                .padding(.vertical, GokeSpacing.xs)
             }
         }
     }
 
     private func courseBreakdownSection(stats: [CourseFocusStat], totalMinutes: Int) -> some View {
         let denom = Double(max(1, totalMinutes))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("课程分布")
-                .font(.headline)
-            VStack(spacing: 8) {
-                ForEach(stats) { stat in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(stat.courseName)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("\(stat.focusedMinutes) 分钟 · \(stat.sessionCount) 次")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: Double(stat.focusedMinutes), total: denom)
+        return Section("课程分布") {
+            ForEach(stats) { stat in
+                VStack(alignment: .leading, spacing: GokeSpacing.sm) {
+                    HStack(spacing: GokeSpacing.sm) {
+                        Text(stat.courseName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.primaryLabel)
+                            .lineLimit(1)
+                        Spacer(minLength: GokeSpacing.sm)
+                        Text("\(stat.focusedMinutes) 分钟 · \(stat.sessionCount) 次")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(theme.secondaryLabel)
                     }
-                    .padding(12)
-                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    ProgressView(value: Double(stat.focusedMinutes), total: denom)
+                        .tint(theme.accent)
                 }
+                .padding(.vertical, GokeSpacing.xs)
             }
         }
     }
 
     private func timelineSection(sessions: [FocusSession], taskById: [String: GokeTask]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("最近专注记录")
-                .font(.headline)
-            VStack(spacing: 8) {
-                ForEach(sessions) { session in
-                    let title = taskById[session.taskId]?.title ?? "已删除任务"
-                    let date = Date(timeIntervalSince1970: Double(session.startedAt) / 1000.0)
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(title)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Text(
-                                "\(date.formatted(date: .abbreviated, time: .shortened)) · \(session.mode == .POMODORO ? "番茄钟" : "正计时")"
-                            )
+        Section("最近专注记录") {
+            ForEach(sessions) { session in
+                let title = taskById[session.taskId]?.title ?? "已删除任务"
+                let date = Date(timeIntervalSince1970: Double(session.startedAt) / 1000.0)
+                let modeLabel = session.mode == .POMODORO ? "番茄钟" : "正计时"
+                HStack(spacing: GokeSpacing.sm) {
+                    VStack(alignment: .leading, spacing: GokeSpacing.xs) {
+                        Text(title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.primaryLabel)
+                            .lineLimit(1)
+                        Text("\(date.formatted(date: .abbreviated, time: .shortened)) · \(modeLabel)")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Text("\(session.focusedMinutes) 分钟")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(.tint.opacity(0.14), in: Capsule())
+                            .foregroundStyle(theme.secondaryLabel)
                     }
-                    .padding(12)
-                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    Spacer(minLength: GokeSpacing.sm)
+                    Text("\(session.focusedMinutes) 分钟")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(theme.onAccentContainer)
+                        .padding(.horizontal, GokeSpacing.sm)
+                        .padding(.vertical, GokeSpacing.xs)
+                        .background(theme.accentContainer, in: Capsule())
                 }
+                .padding(.vertical, GokeSpacing.xs)
             }
         }
     }

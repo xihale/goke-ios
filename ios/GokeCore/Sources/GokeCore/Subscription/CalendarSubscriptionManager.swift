@@ -324,24 +324,28 @@ public final class CalendarSubscriptionManager {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingToggleBeforeLoad: [String: Bool] = [:]
     @ObservationIgnored private var pendingDeletedIdsBeforeLoad: Set<String> = []
+    @ObservationIgnored private let overlayCache = CalendarSubscriptionOverlayCache()
+    @ObservationIgnored private var overlayRevision: UInt64 = 0
+
+    internal var overlayRebuildCount: Int {
+        overlayCache.rebuildCount
+    }
+
+    internal var hasCachedOverlayEvents: Bool {
+        overlayCache.hasCachedEvents
+    }
 
     public var enabledOverlayEvents: [SubscribedEvent] {
-        var result: [SubscribedEvent] = []
-        for sub in subscriptions where sub.enabled {
-            let events = eventsBySubscription[sub.id] ?? []
-            for ev in events {
-                var tinted = ev
-                tinted.colorIndex = sub.colorIndex
-                result.append(
-                    SubscribedEvent(
-                        subscriptionId: sub.id,
-                        subscriptionTitle: sub.title,
-                        event: tinted
-                    )
-                )
-            }
-        }
-        return result
+        overlayCache.events(
+            revision: overlayRevision,
+            subscriptions: subscriptions,
+            eventsBySubscription: eventsBySubscription
+        )
+    }
+
+    private func invalidateOverlayCache() {
+        overlayRevision &+= 1
+        overlayCache.clear()
     }
 
     public var hasAutomaticSchedule: Bool {
@@ -429,6 +433,7 @@ public final class CalendarSubscriptionManager {
 
         self.subscriptions = loadedSubs
         self.eventsBySubscription = loadedEvents
+        invalidateOverlayCache()
         if appliedPreLoadMutation {
             persist()
         } else {
@@ -468,6 +473,7 @@ public final class CalendarSubscriptionManager {
             allowInsecureHttp: isHttp
         )
         subscriptions.append(newSub)
+        invalidateOverlayCache()
         persist()
         let refreshed = await refreshOneInternal(id: newSub.id, adoptFeedTitleIfEmpty: trimmedTitle.isEmpty)
         return .success(refreshed ?? newSub)
@@ -522,6 +528,7 @@ public final class CalendarSubscriptionManager {
             }
             eventsBySubscription[id] = existingEvents
         }
+        invalidateOverlayCache()
         persist()
         if urlChanged {
             let refreshed = await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
@@ -540,6 +547,7 @@ public final class CalendarSubscriptionManager {
         }
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return }
         subscriptions[idx].enabled = enabled
+        invalidateOverlayCache()
         persist()
     }
 
@@ -552,6 +560,7 @@ public final class CalendarSubscriptionManager {
         }
         subscriptions.removeAll { $0.id == id }
         eventsBySubscription.removeValue(forKey: id)
+        invalidateOverlayCache()
         persist()
     }
 
@@ -837,6 +846,7 @@ public final class CalendarSubscriptionManager {
             updated.eventCount = feed.events.count
             subscriptions[currentIdx] = updated
             eventsBySubscription[id] = feed.events
+            invalidateOverlayCache()
             if shouldPersist {
                 persist()
             }
