@@ -39,15 +39,10 @@ struct CalendarSubscriptionSection: View {
                 Button {
                     Task {
                         let summary = await manager.refreshAll(dueOnly: false)
-                        if summary.failedCount > 0 {
-                            actions.showToast(
-                                message: "已更新 \(summary.refreshedCount) 个，\(summary.failedCount) 个失败"
-                            )
-                        } else {
-                            actions.showToast(
-                                message: "已更新 \(summary.refreshedCount) 个，\(summary.notModifiedCount) 个无变更"
-                            )
+                        if !summary.hasFailures {
+                            GokeFeedback.play(.success)
                         }
+                        actions.showToast(message: summary.toastMessage)
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -102,13 +97,22 @@ struct CalendarSubscriptionSection: View {
             CalendarSubscriptionEditorSheet(
                 initial: nil,
                 onSave: { url, title, colorIndex, interval, allowHttp in
-                    await manager.addSubscription(
+                    let result = await manager.addSubscription(
                         rawUrl: url,
                         title: title,
                         colorIndex: colorIndex,
                         refreshInterval: interval,
                         allowInsecureHttp: allowHttp
                     )
+                    if case .success(let outcome) = result {
+                        if let err = outcome.refreshError {
+                            actions.showToast(message: "已添加订阅，但首次拉取失败：\(err)")
+                        } else {
+                            GokeFeedback.play(.success)
+                            actions.showToast(message: "已添加订阅并完成拉取")
+                        }
+                    }
+                    return result
                 },
                 onDelete: nil,
                 onRefreshNow: nil
@@ -119,7 +123,7 @@ struct CalendarSubscriptionSection: View {
             CalendarSubscriptionEditorSheet(
                 initial: sub,
                 onSave: { url, title, colorIndex, interval, allowHttp in
-                    await manager.updateSubscription(
+                    let result = await manager.updateSubscription(
                         id: sub.id,
                         rawUrl: url,
                         title: title,
@@ -127,13 +131,22 @@ struct CalendarSubscriptionSection: View {
                         refreshInterval: interval,
                         allowInsecureHttp: allowHttp
                     )
+                    if case .success(let outcome) = result {
+                        if let err = outcome.refreshError {
+                            actions.showToast(message: "已保存订阅，但拉取失败：\(err)")
+                        } else {
+                            GokeFeedback.play(.success)
+                            actions.showToast(message: "已保存订阅设置")
+                        }
+                    }
+                    return result
                 },
                 onDelete: {
                     manager.deleteSubscription(id: sub.id)
                     actions.showToast(message: "已取消订阅「\(sub.title)」")
                 },
                 onRefreshNow: {
-                    _ = await manager.refreshOne(id: sub.id)
+                    await manager.refreshOne(id: sub.id)
                 }
             )
             .gokeSheet(detents: [.medium, .large])
@@ -193,7 +206,15 @@ struct CalendarSubscriptionSection: View {
                         .lineLimit(2)
                     Spacer(minLength: 4)
                     Button("重试") {
-                        Task { _ = await manager.refreshOne(id: sub.id) }
+                        Task {
+                            let outcome = await manager.refreshOne(id: sub.id)
+                            switch outcome {
+                            case .updated, .notModified:
+                                GokeFeedback.play(.success)
+                            case .failed, .missing:
+                                break
+                            }
+                        }
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.accent)
@@ -236,10 +257,10 @@ private struct CalendarSubscriptionEditorSheet: View {
     let initial: CalendarSubscription?
     let onSave:
         (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
-            CalendarSubscription, SubscriptionError
+            SubscriptionSaveOutcome, SubscriptionError
         >
     let onDelete: (() -> Void)?
-    let onRefreshNow: (() async -> Void)?
+    let onRefreshNow: (() async -> SubscriptionRefreshOutcome)?
 
     @State private var url: String
     @State private var title: String
@@ -247,17 +268,23 @@ private struct CalendarSubscriptionEditorSheet: View {
     @State private var refreshInterval: SubscriptionRefreshInterval
     @State private var allowInsecureHttp: Bool
     @State private var validationError: String?
+    @State private var refreshFeedback: (message: String, isError: Bool)?
     @State private var isSaving: Bool = false
+    @State private var isRefreshing: Bool = false
     @State private var showDeleteConfirm: Bool = false
+
+    private var isBusy: Bool {
+        isSaving || isRefreshing
+    }
 
     init(
         initial: CalendarSubscription?,
         onSave:
             @escaping (String, String, Int, SubscriptionRefreshInterval, Bool) async -> Result<
-                CalendarSubscription, SubscriptionError
+                SubscriptionSaveOutcome, SubscriptionError
             >,
         onDelete: (() -> Void)?,
-        onRefreshNow: (() async -> Void)?
+        onRefreshNow: (() async -> SubscriptionRefreshOutcome)?
     ) {
         self.initial = initial
         self.onSave = onSave
@@ -284,6 +311,7 @@ private struct CalendarSubscriptionEditorSheet: View {
                         .autocorrectionDisabled()
                         .onChange(of: url) { _, newValue in
                             validationError = nil
+                            refreshFeedback = nil
                             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(
                                 "http://")
                             {
@@ -348,15 +376,41 @@ private struct CalendarSubscriptionEditorSheet: View {
                         if let onRefreshNow {
                             Button {
                                 Task {
-                                    isSaving = true
-                                    await onRefreshNow()
-                                    isSaving = false
-                                    dismiss()
+                                    isRefreshing = true
+                                    refreshFeedback = nil
+                                    let outcome = await onRefreshNow()
+                                    isRefreshing = false
+                                    switch outcome {
+                                    case .updated(let sub):
+                                        GokeFeedback.play(.success)
+                                        refreshFeedback = ("刷新成功，已同步 \(sub.eventCount) 条日程", false)
+                                    case .notModified:
+                                        GokeFeedback.play(.success)
+                                        refreshFeedback = ("已是最新，暂无变更", false)
+                                    case .failed(_, let message):
+                                        refreshFeedback = (message, true)
+                                    case .missing:
+                                        refreshFeedback = ("未找到该订阅", true)
+                                    }
                                 }
                             } label: {
-                                Label("立即刷新", systemImage: "arrow.triangle.2.circlepath")
+                                HStack(spacing: 8) {
+                                    if isRefreshing {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    } else {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                    }
+                                    Text(isRefreshing ? "正在刷新…" : "立即刷新")
+                                }
                             }
-                            .disabled(isSaving)
+                            .disabled(isBusy)
+
+                            if let feedback = refreshFeedback {
+                                Text(feedback.message)
+                                    .font(.caption)
+                                    .foregroundStyle(feedback.isError ? theme.error : theme.success)
+                            }
                         }
                         if onDelete != nil {
                             Button(role: .destructive) {
@@ -364,7 +418,7 @@ private struct CalendarSubscriptionEditorSheet: View {
                             } label: {
                                 Label("取消订阅", systemImage: "trash")
                             }
-                            .disabled(isSaving)
+                            .disabled(isBusy)
                         }
                     }
                     .listRowBackground(theme.surface)
@@ -377,7 +431,7 @@ private struct CalendarSubscriptionEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .disabled(isSaving)
+                        .disabled(isBusy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "保存中…" : "保存") {
@@ -393,7 +447,7 @@ private struct CalendarSubscriptionEditorSheet: View {
                             }
                         }
                     }
-                    .disabled(isSaving)
+                    .disabled(isBusy)
                 }
             }
             .confirmationDialog("取消订阅？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {

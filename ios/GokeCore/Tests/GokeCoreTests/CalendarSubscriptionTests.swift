@@ -789,6 +789,212 @@ struct CalendarSubscriptionTests {
         #expect(sub.isDue(nowMillis: t0 + 6 * hour, isLowPowerMode: false))
     }
 
+    @Test("addSubscription persists subscription and propagates failed initial fetch outcome")
+    @MainActor
+    func addSubscriptionPropagatesFailedInitialFetch() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-add-fail-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let fetcher = MockIcsFeedFetcher { _, _, _, _ in
+            .failed(message: "请求超时（超过 15 秒）")
+        }
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+
+        let result = await manager.addSubscription(
+            rawUrl: "https://calendar.example.edu/offline.ics",
+            title: "Campus Feed",
+            colorIndex: 1,
+            refreshInterval: .HOURS_12,
+            allowInsecureHttp: false
+        )
+
+        guard case .success(let saveOutcome) = result else {
+            Issue.record("Expected persist-first .success with failed refresh outcome")
+            return
+        }
+        #expect(saveOutcome.refreshError == "请求超时（超过 15 秒）")
+        #expect(saveOutcome.subscription.lastError == "请求超时（超过 15 秒）")
+        if case .failed(let failedSub, let message) = saveOutcome.refreshOutcome {
+            #expect(failedSub.id == saveOutcome.subscription.id)
+            #expect(message == "请求超时（超过 15 秒）")
+        } else {
+            Issue.record("Expected .failed refresh outcome")
+        }
+        #expect(manager.subscriptions.count == 1)
+        #expect(manager.subscriptions.first?.id == saveOutcome.subscription.id)
+    }
+
+    @Test("updateSubscription propagates failed URL-change fetch and retains cached events")
+    @MainActor
+    func updateSubscriptionPropagatesFailedUrlChangeFetch() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-update-fail-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let ics = Self.sampleIcsBody
+        let fetcher = MockIcsFeedFetcher { url, _, _, _ in
+            if url.hasSuffix("broken.ics") {
+                return .failed(message: "服务器返回 HTTP 502")
+            }
+            return .updated(body: ics, etag: "\"v1\"", lastModified: nil)
+        }
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+
+        let addResult = await manager.addSubscription(
+            rawUrl: "https://calendar.example.edu/initial.ics",
+            title: "Initial",
+            colorIndex: 2,
+            refreshInterval: .HOURS_12,
+            allowInsecureHttp: false
+        )
+        guard case .success(let addedOutcome) = addResult else {
+            Issue.record("Expected initial add to succeed")
+            return
+        }
+        let subId = addedOutcome.subscription.id
+        #expect(manager.enabledOverlayEvents.count == 1)
+
+        // Non-URL update does not fetch and yields refreshOutcome == nil.
+        let metaResult = await manager.updateSubscription(
+            id: subId,
+            rawUrl: addedOutcome.subscription.url,
+            title: "Renamed",
+            colorIndex: 3,
+            refreshInterval: .HOURS_6,
+            allowInsecureHttp: false
+        )
+        guard case .success(let metaOutcome) = metaResult else {
+            Issue.record("Expected metadata update to succeed")
+            return
+        }
+        #expect(metaOutcome.refreshOutcome == nil)
+        #expect(metaOutcome.refreshError == nil)
+        #expect(metaOutcome.subscription.title == "Renamed")
+
+        // URL change with failing fetch persists new URL, retains cached events, and propagates failure.
+        let urlResult = await manager.updateSubscription(
+            id: subId,
+            rawUrl: "https://calendar.example.edu/broken.ics",
+            title: "Renamed",
+            colorIndex: 3,
+            refreshInterval: .HOURS_6,
+            allowInsecureHttp: false
+        )
+        guard case .success(let urlOutcome) = urlResult else {
+            Issue.record("Expected persist-first URL update to return .success with failed outcome")
+            return
+        }
+        #expect(urlOutcome.subscription.url == "https://calendar.example.edu/broken.ics")
+        #expect(urlOutcome.refreshError == "服务器返回 HTTP 502")
+        #expect(urlOutcome.subscription.lastError == "服务器返回 HTTP 502")
+        #expect(manager.enabledOverlayEvents.count == 1)
+
+        // Updating a missing subscription returns .failure with exact message.
+        let missingResult = await manager.updateSubscription(
+            id: "does-not-exist",
+            rawUrl: "https://calendar.example.edu/initial.ics",
+            title: "Ghost",
+            colorIndex: 0,
+            refreshInterval: .HOURS_12,
+            allowInsecureHttp: false
+        )
+        if case .failure(let err) = missingResult {
+            #expect(err.message == "未找到该订阅")
+        } else {
+            Issue.record("Expected .failure when updating missing subscription")
+        }
+    }
+
+    @Test("refreshOne returns typed updated, notModified, failed, and missing outcomes")
+    @MainActor
+    func refreshOneReturnsTypedOutcomes() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-sub-refresh-one-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let modeLock = NSLock()
+        nonisolated(unsafe) var mode = 0
+        let ics = Self.sampleIcsBody
+        let fetcher = MockIcsFeedFetcher { _, _, _, _ in
+            let current = modeLock.withLock { mode }
+            switch current {
+            case 0:
+                return .updated(body: ics, etag: "\"v1\"", lastModified: nil)
+            case 1:
+                return .notModified(etag: "\"v1\"", lastModified: nil)
+            case 2:
+                return .updated(body: ics, etag: "\"v2\"", lastModified: nil)
+            default:
+                return .failed(message: "网络不可用，已保留上次缓存")
+            }
+        }
+        let manager = CalendarSubscriptionManager(store: store, fetcher: fetcher, clock: { 1_760_000_000_000 })
+
+        let missingOutcome = await manager.refreshOne(id: "missing-id")
+        #expect(missingOutcome == .missing)
+
+        let addResult = await manager.addSubscription(
+            rawUrl: "https://calendar.example.edu/feed.ics",
+            title: "Feed",
+            colorIndex: 0,
+            refreshInterval: .HOURS_12,
+            allowInsecureHttp: false
+        )
+        guard case .success(let added) = addResult else {
+            Issue.record("Expected add to succeed")
+            return
+        }
+        let subId = added.subscription.id
+
+        modeLock.withLock { mode = 1 }
+        let notMod = await manager.refreshOne(id: subId)
+        if case .notModified(let sub) = notMod {
+            #expect(sub.lastError == nil)
+        } else {
+            Issue.record("Expected .notModified outcome")
+        }
+
+        modeLock.withLock { mode = 2 }
+        let updated = await manager.refreshOne(id: subId)
+        if case .updated(let sub) = updated {
+            #expect(sub.etag == "\"v2\"")
+            #expect(sub.eventCount == 1)
+        } else {
+            Issue.record("Expected .updated outcome")
+        }
+
+        modeLock.withLock { mode = 3 }
+        let failed = await manager.refreshOne(id: subId)
+        if case .failed(let sub, let message) = failed {
+            #expect(message == "网络不可用，已保留上次缓存")
+            #expect(sub.lastError == "网络不可用，已保留上次缓存")
+            #expect(manager.enabledOverlayEvents.count == 1)
+        } else {
+            Issue.record("Expected .failed outcome")
+        }
+    }
+
+    @Test("SubscriptionRefreshSummary suppresses success feedback and formats error toast when failedCount > 0")
+    func refreshSummaryHandlesNonZeroFailedCount() {
+        let clean = SubscriptionRefreshSummary(refreshedCount: 2, notModifiedCount: 1, failedCount: 0)
+        #expect(!clean.hasFailures)
+        #expect(clean.shouldPlaySuccessFeedback)
+        #expect(clean.toastMessage == "已更新 2 个，1 个无变更")
+
+        let empty = SubscriptionRefreshSummary(refreshedCount: 0, notModifiedCount: 0, failedCount: 0)
+        #expect(!empty.hasFailures)
+        #expect(!empty.shouldPlaySuccessFeedback)
+
+        let partialFailure = SubscriptionRefreshSummary(refreshedCount: 1, notModifiedCount: 0, failedCount: 2)
+        #expect(partialFailure.hasFailures)
+        #expect(!partialFailure.shouldPlaySuccessFeedback)
+        #expect(partialFailure.toastMessage == "已更新 1 个，2 个失败")
+    }
+
     private static func makeEvent(subscriptionId: String, index: Int) -> Event {
         Event(
             id: "sub:\(subscriptionId):ev-\(index)",

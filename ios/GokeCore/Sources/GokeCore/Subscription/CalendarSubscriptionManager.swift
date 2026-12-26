@@ -44,10 +44,61 @@ public struct SubscriptionRefreshSummary: Sendable, Hashable {
     public let notModifiedCount: Int
     public let failedCount: Int
 
+    public var hasFailures: Bool {
+        failedCount > 0
+    }
+
+    public var shouldPlaySuccessFeedback: Bool {
+        failedCount == 0 && (refreshedCount > 0 || notModifiedCount > 0)
+    }
+
+    public var toastMessage: String {
+        if failedCount > 0 {
+            return "已更新 \(refreshedCount) 个，\(failedCount) 个失败"
+        }
+        return "已更新 \(refreshedCount) 个，\(notModifiedCount) 个无变更"
+    }
+
     public init(refreshedCount: Int, notModifiedCount: Int, failedCount: Int) {
         self.refreshedCount = refreshedCount
         self.notModifiedCount = notModifiedCount
         self.failedCount = failedCount
+    }
+}
+
+public enum SubscriptionRefreshOutcome: Sendable, Equatable {
+    case updated(CalendarSubscription)
+    case notModified(CalendarSubscription)
+    case failed(subscription: CalendarSubscription, message: String)
+    case missing
+
+    public var subscription: CalendarSubscription? {
+        switch self {
+        case .updated(let sub), .notModified(let sub), .failed(let sub, _):
+            return sub
+        case .missing:
+            return nil
+        }
+    }
+}
+
+public struct SubscriptionSaveOutcome: Sendable, Equatable {
+    public let subscription: CalendarSubscription
+    public let refreshOutcome: SubscriptionRefreshOutcome?
+
+    public var refreshError: String? {
+        if case .failed(_, let message) = refreshOutcome {
+            return message
+        }
+        return nil
+    }
+
+    public init(
+        subscription: CalendarSubscription,
+        refreshOutcome: SubscriptionRefreshOutcome? = nil
+    ) {
+        self.subscription = subscription
+        self.refreshOutcome = refreshOutcome
     }
 }
 
@@ -442,7 +493,7 @@ public final class CalendarSubscriptionManager {
         colorIndex: Int,
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Bool
-    ) async -> Result<CalendarSubscription, SubscriptionError> {
+    ) async -> Result<SubscriptionSaveOutcome, SubscriptionError> {
         await loadIfNeeded()
         let validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp: allowInsecureHttp)
         let normalizedUrl: String
@@ -469,8 +520,14 @@ public final class CalendarSubscriptionManager {
         )
         subscriptions.append(newSub)
         persist()
-        let refreshed = await refreshOneInternal(id: newSub.id, adoptFeedTitleIfEmpty: trimmedTitle.isEmpty)
-        return .success(refreshed ?? newSub)
+        let outcome = await refreshOneWithOutcome(
+            id: newSub.id,
+            adoptFeedTitleIfEmpty: trimmedTitle.isEmpty,
+            allowsConstrainedNetworkAccess: true,
+            isLowPowerMode: false
+        )
+        let latest = outcome.subscription ?? subscriptions.first { $0.id == newSub.id } ?? newSub
+        return .success(SubscriptionSaveOutcome(subscription: latest, refreshOutcome: outcome))
     }
 
     public func updateSubscription(
@@ -480,7 +537,7 @@ public final class CalendarSubscriptionManager {
         colorIndex: Int,
         refreshInterval: SubscriptionRefreshInterval,
         allowInsecureHttp: Bool
-    ) async -> Result<CalendarSubscription, SubscriptionError> {
+    ) async -> Result<SubscriptionSaveOutcome, SubscriptionError> {
         await loadIfNeeded()
         let validation = SubscriptionUrlValidator.validate(rawUrl, allowInsecureHttp: allowInsecureHttp)
         let normalizedUrl: String
@@ -524,10 +581,16 @@ public final class CalendarSubscriptionManager {
         }
         persist()
         if urlChanged {
-            let refreshed = await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
-            return .success(refreshed ?? updated)
+            let outcome = await refreshOneWithOutcome(
+                id: id,
+                adoptFeedTitleIfEmpty: false,
+                allowsConstrainedNetworkAccess: true,
+                isLowPowerMode: false
+            )
+            let latest = outcome.subscription ?? subscriptions.first { $0.id == id } ?? updated
+            return .success(SubscriptionSaveOutcome(subscription: latest, refreshOutcome: outcome))
         }
-        return .success(updated)
+        return .success(SubscriptionSaveOutcome(subscription: updated, refreshOutcome: nil))
     }
 
     public func toggleEnabled(id: String, enabled: Bool) {
@@ -556,9 +619,14 @@ public final class CalendarSubscriptionManager {
     }
 
     @discardableResult
-    public func refreshOne(id: String) async -> CalendarSubscription? {
+    public func refreshOne(id: String) async -> SubscriptionRefreshOutcome {
         await loadIfNeeded()
-        return await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
+        return await refreshOneWithOutcome(
+            id: id,
+            adoptFeedTitleIfEmpty: false,
+            allowsConstrainedNetworkAccess: true,
+            isLowPowerMode: false
+        )
     }
 
     private static let maxConcurrentFetches = 4
@@ -719,35 +787,13 @@ public final class CalendarSubscriptionManager {
         }
     }
 
-    private enum InternalRefreshOutcome {
-        case updated
-        case notModified
-        case failed
-        case missing
-    }
-
-    private func refreshOneInternal(
-        id: String,
-        adoptFeedTitleIfEmpty: Bool,
-        allowsConstrainedNetworkAccess: Bool = true,
-        isLowPowerMode: Bool = false
-    ) async -> CalendarSubscription? {
-        _ = await refreshOneWithOutcome(
-            id: id,
-            adoptFeedTitleIfEmpty: adoptFeedTitleIfEmpty,
-            allowsConstrainedNetworkAccess: allowsConstrainedNetworkAccess,
-            isLowPowerMode: isLowPowerMode
-        )
-        return subscriptions.first { $0.id == id }
-    }
-
     private func refreshOneWithOutcome(
         id: String,
         adoptFeedTitleIfEmpty: Bool,
         allowsConstrainedNetworkAccess: Bool,
         isLowPowerMode: Bool,
         shouldPersist: Bool = true
-    ) async -> InternalRefreshOutcome {
+    ) async -> SubscriptionRefreshOutcome {
         guard let target = subscriptions.first(where: { $0.id == id }) else { return .missing }
         refreshingIds.insert(id)
         defer { refreshingIds.remove(id) }
@@ -774,7 +820,7 @@ public final class CalendarSubscriptionManager {
         adoptFeedTitleIfEmpty: Bool,
         shouldPersist: Bool,
         isLowPowerMode: Bool = false
-    ) async -> InternalRefreshOutcome {
+    ) async -> SubscriptionRefreshOutcome {
         let now = clock()
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
 
@@ -791,7 +837,7 @@ public final class CalendarSubscriptionManager {
             if shouldPersist {
                 persist()
             }
-            return .notModified
+            return .notModified(updated)
 
         case .updated(let body, let etag, let lastModified):
             let colorIndex = subscriptions[idx].colorIndex
@@ -807,10 +853,11 @@ public final class CalendarSubscriptionManager {
             }.value
             guard let currentIdx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
             guard let feed = parsed.value else {
+                let errorMessage = "文件不是有效的 ICS 日历格式"
                 var failedSub = subscriptions[currentIdx]
                 let nextFailures = failedSub.consecutiveFailures + 1
                 failedSub.lastCheckedAt = now
-                failedSub.lastError = "文件不是有效的 ICS 日历格式"
+                failedSub.lastError = errorMessage
                 failedSub.consecutiveFailures = nextFailures
                 failedSub.retryAfterMillis = CalendarSubscriptionBackoff.nextFailureRetryAtMillis(
                     nowMillis: now,
@@ -821,7 +868,7 @@ public final class CalendarSubscriptionManager {
                 if shouldPersist {
                     persist()
                 }
-                return .failed
+                return .failed(subscription: failedSub, message: errorMessage)
             }
             var updated = subscriptions[currentIdx]
             if adoptFeedTitleIfEmpty, let calName = feed.calName, !calName.isEmpty {
@@ -840,7 +887,7 @@ public final class CalendarSubscriptionManager {
             if shouldPersist {
                 persist()
             }
-            return .updated
+            return .updated(updated)
 
         case .failed(let message):
             // Retain previously cached events and record non-blocking error.
@@ -858,7 +905,7 @@ public final class CalendarSubscriptionManager {
             if shouldPersist {
                 persist()
             }
-            return .failed
+            return .failed(subscription: failedSub, message: message)
         }
     }
 

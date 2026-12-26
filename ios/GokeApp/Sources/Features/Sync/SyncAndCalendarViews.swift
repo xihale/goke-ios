@@ -188,11 +188,17 @@ public struct CalendarSyncView: View {
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
         .refreshable {
-            await container.calendarSubscriptions.refreshAll(dueOnly: false)
+            let subSummary = await container.calendarSubscriptions.refreshAll(dueOnly: false)
             await reloadEventKitState()
             if container.webDavSync.preferences.enabled {
                 lastFailedWebDavAction = .sync
                 _ = await container.webDavSync.syncNow(manual: true)
+            }
+            if subSummary.hasFailures {
+                actions.showToast(message: subSummary.toastMessage)
+            } else if subSummary.shouldPlaySuccessFeedback {
+                GokeFeedback.play(.success)
+                actions.showToast(message: subSummary.toastMessage)
             }
         }
         .gokeDetailScreen(title: "同步与日历")
