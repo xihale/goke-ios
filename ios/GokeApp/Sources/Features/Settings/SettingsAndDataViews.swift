@@ -401,6 +401,26 @@ public struct ReminderSettingsView: View {
         )
     }
 
+    private var eveningDigestTimeBinding: Binding<Date> {
+        Binding(
+            get: {
+                LocalDate.today()
+                    .atTime(
+                        hour: settingsStore.settings.eveningDigestHour,
+                        minute: settingsStore.settings.eveningDigestMinute
+                    )
+                    .toDate()
+            },
+            set: { newDate in
+                let ldt = LocalDateTime.fromDate(newDate)
+                settingsStore.update {
+                    $0.eveningDigestHour = ldt.hour
+                    $0.eveningDigestMinute = ldt.minute
+                }
+            }
+        )
+    }
+
     public var body: some View {
         Form {
             permissionSection
@@ -798,10 +818,24 @@ public struct ReminderSettingsView: View {
         }
     }
 
+    private var eveningPreviewBody: String {
+        let tomorrow = LocalDate.today().addingDays(1)
+        let items = AgendaEngine.forDay(
+            snapshot: container.liveSnapshot,
+            date: tomorrow,
+            defaultBlockMinutes: settingsStore.settings.defaultBlockMinutes,
+            includeDoneTasks: false
+        )
+        return DigestPlanner.formatBody(items: items, kind: .evening) ?? DigestPlanner.sampleEveningPreviewBody
+    }
+
     private var dailyDigestSection: some View {
-        Section("每日摘要") {
+        let eveningTimeLabel = DigestPlanner.formatTime(
+            hour: settingsStore.settings.eveningDigestHour,
+            minute: settingsStore.settings.eveningDigestMinute
+        )
+        return Section("每日摘要") {
             Toggle(
-                "开启每日摘要",
                 isOn: Binding(
                     get: { settingsStore.settings.dailyDigest },
                     set: { val in
@@ -809,10 +843,72 @@ public struct ReminderSettingsView: View {
                         ensureNotificationPermissionIfNeeded(enabled: val)
                     }
                 )
-            )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("晨间今日摘要")
+                    Text("每天早上汇总当天课程与待办")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             if settingsStore.settings.dailyDigest {
                 DatePicker("摘要时间", selection: digestTimeBinding, displayedComponents: .hourAndMinute)
+            }
+
+            Toggle(
+                isOn: Binding(
+                    get: { settingsStore.settings.eveningDigest },
+                    set: { val in
+                        settingsStore.update { $0.eveningDigest = val }
+                        ensureNotificationPermissionIfNeeded(enabled: val)
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("晚间明日预告")
+                    Text("每晚提前预告次日首节课时间与教室")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if settingsStore.settings.eveningDigest {
+                DatePicker("预告时间", selection: eveningDigestTimeBinding, displayedComponents: .hourAndMinute)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("通知预览")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(DigestKind.evening.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(eveningTimeLabel)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(eveningPreviewBody)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(.secondarySystemGroupedBackground))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color(.separator).opacity(0.35), lineWidth: 0.5)
+                    )
+                }
+                .padding(.vertical, 4)
             }
         }
     }
