@@ -7,6 +7,14 @@ import SwiftUI
 struct FocusStatsView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.gokeTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gokePerformance) private var performance
+
+    @State private var hasAppearedBars = false
+
+    private var simplifyMotion: Bool {
+        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
+    }
 
     var body: some View {
         let live = container.liveSnapshot
@@ -75,10 +83,12 @@ struct FocusStatsView: View {
 
     private func dailyTrendSection(points: [DailyFocusPoint]) -> some View {
         let maxMinutes = max(1, points.map(\.focusedMinutes).max() ?? 1)
+        let showBars = simplifyMotion || hasAppearedBars
         return Section("近 7 天趋势") {
             HStack(alignment: .bottom, spacing: GokeSpacing.sm) {
                 ForEach(points) { pt in
                     let ratio = CGFloat(pt.focusedMinutes) / CGFloat(maxMinutes)
+                    let targetHeight = max(6, ratio * 72)
                     VStack(spacing: GokeSpacing.xs) {
                         Text("\(pt.focusedMinutes)m")
                             .font(.caption2.monospacedDigit())
@@ -87,7 +97,7 @@ struct FocusStatsView: View {
                             .minimumScaleFactor(0.75)
                         RoundedRectangle(cornerRadius: GokeRadius.xs)
                             .fill(pt.focusedMinutes > 0 ? theme.accent : theme.tertiaryFill)
-                            .frame(height: max(6, ratio * 72))
+                            .frame(height: showBars ? targetHeight : 6)
                         Text("\(pt.date.month)/\(pt.date.day)")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(theme.secondaryLabel)
@@ -98,6 +108,16 @@ struct FocusStatsView: View {
                 }
             }
             .padding(.vertical, GokeSpacing.xs)
+            .onAppear {
+                guard !hasAppearedBars else { return }
+                if simplifyMotion {
+                    hasAppearedBars = true
+                } else {
+                    withAnimation(GokeMotion.gentle(reduceMotion: simplifyMotion)) {
+                        hasAppearedBars = true
+                    }
+                }
+            }
         }
     }
 

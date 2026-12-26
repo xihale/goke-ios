@@ -11,6 +11,8 @@ struct FocusTimerView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.gokeTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gokePerformance) private var performance
 
     @ScaledMetric(relativeTo: .subheadline) private var presetMinWidth: CGFloat = 68
     @ScaledMetric(relativeTo: .largeTitle) private var clockFontSize: CGFloat = 56
@@ -24,6 +26,10 @@ struct FocusTimerView: View {
 
     private let workPresets = [15, 25, 45, 60]
     private let breakPresets = [5, 10, 15]
+
+    private var simplifyMotion: Bool {
+        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
+    }
 
     private var presetColumns: [GridItem] {
         [GridItem(.adaptive(minimum: presetMinWidth), spacing: GokeSpacing.sm)]
@@ -40,6 +46,7 @@ struct FocusTimerView: View {
         List {
             if let banner = manager.completedBanner {
                 completedBannerSection(banner: banner, live: live, manager: manager)
+                    .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
             taskHeaderSection(
@@ -51,10 +58,13 @@ struct FocusTimerView: View {
 
             if manager.active == nil {
                 modeAndPresetSection
+                    .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
             clockSection(manager: manager, selectedTask: selectedTask, course: course)
         }
+        .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.completedBanner)
+        .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.active != nil)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .gokeRootScreen(background: .grouped)
@@ -255,6 +265,7 @@ struct FocusTimerView: View {
                 }
             }
         }
+        .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedMode)
     }
 
     private func presetGroup(
@@ -274,6 +285,7 @@ struct FocusTimerView: View {
                         onSelect(mins)
                     }
                 }
+                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, GokeSpacing.xs)
@@ -336,6 +348,10 @@ struct FocusTimerView: View {
                 : "自由正计时 · 随时结束保存"
         }()
 
+        let activeMode = manager.active?.mode ?? selectedMode
+        let countsDown = activeMode == .POMODORO
+        let clockText = FocusTimerManager.formatClock(ms: displayMs)
+
         Section {
             VStack(spacing: GokeSpacing.lg) {
                 Text(statusText)
@@ -344,12 +360,15 @@ struct FocusTimerView: View {
                     .padding(.horizontal, GokeSpacing.md)
                     .padding(.vertical, GokeSpacing.xs)
                     .background(theme.accentContainer, in: Capsule())
+                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: statusText)
 
-                Text(FocusTimerManager.formatClock(ms: displayMs))
+                Text(clockText)
                     .font(.system(size: clockFontSize, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(theme.primaryLabel)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                    .contentTransition(simplifyMotion ? .identity : .numericText(countsDown: countsDown))
+                    .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: clockText)
 
                 if let active = manager.active {
                     ViewThatFits(in: .horizontal) {
@@ -360,6 +379,7 @@ struct FocusTimerView: View {
                             activeTimerControls(active: active, manager: manager, expandFullWidth: true)
                         }
                     }
+                    .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 } else {
                     Button {
                         guard let task = selectedTask else { return }
@@ -380,10 +400,12 @@ struct FocusTimerView: View {
                     .tint(theme.accent)
                     .controlSize(.large)
                     .disabled(selectedTask == nil)
+                    .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, GokeSpacing.lg)
+            .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.active != nil)
         }
     }
 
