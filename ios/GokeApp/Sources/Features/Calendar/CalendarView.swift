@@ -292,17 +292,13 @@ private enum CalendarPendingDismissAction {
 private enum CalendarActiveSheet: Identifiable {
     case datePicker
     case dayPreview(CalendarPreviewDate)
-    case eventDetail(Event)
-    case subscribedEventDetail(Event, subscriptionTitle: String)
-    case coursePreview(CourseOccurrence)
+    case detail(AgendaDetailSheet)
 
     var id: String {
         switch self {
         case .datePicker: "datePicker"
         case .dayPreview(let wrapper): "dayPreview:\(wrapper.id)"
-        case .eventDetail(let event): "eventDetail:\(event.id)"
-        case .subscribedEventDetail(let event, _): "subscribedEventDetail:\(event.id)"
-        case .coursePreview(let occ): "coursePreview:\(occ.id)"
+        case .detail(let detail): detail.id
         }
     }
 }
@@ -446,10 +442,10 @@ struct CalendarView: View {
                     onSelectDate: { goto($0) },
                     onStepPage: { stepPage(by: $0) },
                     onGotoToday: { goto(today) },
-                    onOpenCourse: { occ in activeSheet = .coursePreview(occ) },
-                    onOpenEvent: { event in activeSheet = .eventDetail(event) },
+                    onOpenCourse: { occ in activeSheet = .detail(.coursePreview(occ)) },
+                    onOpenEvent: { event in activeSheet = .detail(.eventDetail(event)) },
                     onOpenSubscribedEvent: { event, title in
-                        activeSheet = .subscribedEventDetail(event, subscriptionTitle: title)
+                        activeSheet = .detail(.subscribedEventDetail(event, subscriptionTitle: title))
                     }
                 ) { renderPage in
                     GokeHorizontalPager(
@@ -561,11 +557,11 @@ struct CalendarView: View {
                 pendingDismissAction = nil
                 switch pending {
                 case .openCourse(let occ):
-                    activeSheet = .coursePreview(occ)
+                    activeSheet = .detail(.coursePreview(occ))
                 case .openEvent(let event):
-                    activeSheet = .eventDetail(event)
+                    activeSheet = .detail(.eventDetail(event))
                 case .openSubscribedEvent(let event, let subscriptionTitle):
-                    activeSheet = .subscribedEventDetail(event, subscriptionTitle: subscriptionTitle)
+                    activeSheet = .detail(.subscribedEventDetail(event, subscriptionTitle: subscriptionTitle))
                 case .presentSheet(let sheet):
                     router.present(sheet)
                 case .pushRoute(let route):
@@ -651,69 +647,16 @@ struct CalendarView: View {
                 )
                 .gokeSheet(detents: [.medium, .large])
 
-            case .eventDetail(let event):
-                GokeEventDetailSheet(
-                    event: event,
-                    snapshot: container.liveSnapshot,
+            case .detail(let detail):
+                AgendaDetailSheetContent(
+                    sheet: detail,
                     onDismiss: { activeSheet = nil },
-                    onEdit: {
-                        pendingDismissAction = .presentSheet(.eventEdit(eventId: event.id))
-                    },
-                    onOpenConvertedTask: { taskId in
-                        pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
-                    }
-                )
-                .gokeSheet(detents: [.medium, .large])
-
-            case .subscribedEventDetail(let event, let subscriptionTitle):
-                GokeEventDetailSheet(
-                    event: event,
-                    snapshot: container.liveSnapshot,
-                    onDismiss: { activeSheet = nil },
-                    onEdit: nil,
-                    onOpenConvertedTask: { _ in },
-                    readOnly: true,
-                    subscriptionTitle: subscriptionTitle,
+                    onQueueSheet: { pendingDismissAction = .presentSheet($0) },
                     onManageSubscriptions: {
                         pendingDismissAction = .pushRoute(.calendarSync)
                         activeSheet = nil
                     }
                 )
-                .gokeSheet(detents: [.medium, .large])
-
-            case .coursePreview(let occ):
-                CourseQuickPreviewSheet(
-                    occurrence: occ,
-                    semester: CourseOccurrenceActions.semester(for: occ, in: container.liveSnapshot),
-                    onCancelWeek: { targetOcc in
-                        activeSheet = nil
-                        CourseOccurrenceActions.cancelSingleWeek(
-                            targetOcc,
-                            snapshot: container.liveSnapshot,
-                            actions: actions
-                        )
-                    },
-                    onStartReschedule: { targetOcc in
-                        activeSheet = nil
-                        router.startTimetableReschedulePicking(
-                            courseId: targetOcc.course.id,
-                            preferredSourceWeek: targetOcc.originalWeek
-                        )
-                    },
-                    onRestoreOriginal: { targetOcc in
-                        activeSheet = nil
-                        CourseOccurrenceActions.restoreOriginalOccurrence(
-                            targetOcc,
-                            snapshot: container.liveSnapshot,
-                            actions: actions
-                        )
-                    },
-                    onOpenTask: { taskId in
-                        pendingDismissAction = .presentSheet(.todoEdit(taskId: taskId))
-                        activeSheet = nil
-                    }
-                )
-                .gokeSheet(detents: [.medium, .large])
             }
         }
     }
@@ -932,16 +875,20 @@ struct CalendarView: View {
                         showTeacher: settingsStore.settings.showTeacher,
                         listColors: listColors,
                         onOpenCourse: { occ in
-                            activeSheet = .coursePreview(occ)
+                            activeSheet = .detail(.coursePreview(occ))
                         },
                         onOpenEvent: { eventId in
                             if let event = container.liveSnapshot.events.first(where: { $0.id == eventId }) {
-                                activeSheet = .eventDetail(event)
+                                activeSheet = .detail(.eventDetail(event))
                             } else if let sub = container.calendarSubscriptions.enabledOverlayEvents.first(where: {
                                 $0.event.id == eventId
                             }) {
-                                activeSheet = .subscribedEventDetail(
-                                    sub.event, subscriptionTitle: sub.subscriptionTitle)
+                                activeSheet = .detail(
+                                    .subscribedEventDetail(
+                                        sub.event,
+                                        subscriptionTitle: sub.subscriptionTitle
+                                    )
+                                )
                             }
                         },
                         onEditEvent: { eventId in
@@ -1132,48 +1079,17 @@ private struct CalendarTimelineClockHost<Content: View>: View {
     let refreshNow: LocalDateTime
     let today: LocalDate
     let onDayChanged: (LocalDate) -> Void
-    let content: @MainActor (LocalDateTime) -> Content
-
-    @State private var currentNow: LocalDateTime
-
-    init(
-        isVisible: Bool,
-        shouldTick: Bool,
-        refreshNow: LocalDateTime,
-        today: LocalDate,
-        onDayChanged: @escaping (LocalDate) -> Void,
-        @ViewBuilder content: @escaping @MainActor (LocalDateTime) -> Content
-    ) {
-        self.isVisible = isVisible
-        self.shouldTick = shouldTick
-        self.refreshNow = refreshNow
-        self.today = today
-        self.onDayChanged = onDayChanged
-        self.content = content
-        self._currentNow = State(initialValue: refreshNow)
-    }
-
-    private var clockKey: GokeForegroundClockKey {
-        GokeForegroundClockKey(isVisible: isVisible, shouldTick: shouldTick)
-    }
+    @ViewBuilder let content: @MainActor (LocalDateTime) -> Content
 
     var body: some View {
-        content(currentNow)
-            .task(id: clockKey) {
-                await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
-                    if freshNow != currentNow {
-                        currentNow = freshNow
-                    }
-                    if freshNow.date != today {
-                        onDayChanged(freshNow.date)
-                    }
-                }
-            }
-            .onChange(of: refreshNow) { _, newNow in
-                if newNow != currentNow {
-                    currentNow = newNow
-                }
-            }
+        GokeForegroundMinuteClockHost(
+            isVisible: isVisible,
+            shouldTick: shouldTick,
+            refreshNow: refreshNow,
+            today: today,
+            onDayChanged: onDayChanged,
+            content: content
+        )
     }
 }
 

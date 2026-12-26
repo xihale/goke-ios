@@ -1101,21 +1101,7 @@ struct TodayView: View {
     @State private var pageOffset: Int = 0
     @State private var pageCache = TodayPageCacheBox()
     @State private var expandedDoneDates: Set<LocalDate> = []
-    private enum TodayActiveSheet: Identifiable {
-        case eventDetail(Event)
-        case subscribedEventDetail(Event, subscriptionTitle: String)
-        case coursePreview(CourseOccurrence)
-
-        var id: String {
-            switch self {
-            case .eventDetail(let event): "eventDetail:\(event.id)"
-            case .subscribedEventDetail(let event, _): "subscribedEventDetail:\(event.id)"
-            case .coursePreview(let occ): "coursePreview:\(occ.id)"
-            }
-        }
-    }
-
-    @State private var activeSheet: TodayActiveSheet?
+    @State private var activeSheet: AgendaDetailSheet?
     @State private var pendingSheetAfterDismiss: GokeSheet?
     @State private var scrollToTopToken: Int = 0
     @State private var scrollToTopTargetOffset: Int = 0
@@ -1240,6 +1226,7 @@ struct TodayView: View {
             scrollToTopTargetOffset = pageOffset
             scrollToTopToken += 1
         }
+        // swiftlint:disable:next no_bare_sheet
         .sheet(
             item: $activeSheet,
             onDismiss: {
@@ -1249,67 +1236,11 @@ struct TodayView: View {
                 }
             }
         ) { sheet in
-            switch sheet {
-            case .eventDetail(let event):
-                GokeEventDetailSheet(
-                    event: event,
-                    snapshot: container.liveSnapshot,
-                    onDismiss: { activeSheet = nil },
-                    onEdit: {
-                        pendingSheetAfterDismiss = .eventEdit(eventId: event.id)
-                    },
-                    onOpenConvertedTask: { taskId in
-                        pendingSheetAfterDismiss = .todoEdit(taskId: taskId)
-                    }
-                )
-                .gokeSheet(detents: [.medium, .large])
-
-            case .subscribedEventDetail(let event, let subscriptionTitle):
-                GokeEventDetailSheet(
-                    event: event,
-                    snapshot: container.liveSnapshot,
-                    onDismiss: { activeSheet = nil },
-                    onEdit: nil,
-                    onOpenConvertedTask: { _ in },
-                    readOnly: true,
-                    subscriptionTitle: subscriptionTitle
-                )
-                .gokeSheet(detents: [.medium, .large])
-
-            case .coursePreview(let occ):
-                CourseQuickPreviewSheet(
-                    occurrence: occ,
-                    semester: CourseOccurrenceActions.semester(for: occ, in: container.liveSnapshot),
-                    onCancelWeek: { targetOcc in
-                        activeSheet = nil
-                        CourseOccurrenceActions.cancelSingleWeek(
-                            targetOcc,
-                            snapshot: container.liveSnapshot,
-                            actions: actions
-                        )
-                    },
-                    onStartReschedule: { targetOcc in
-                        activeSheet = nil
-                        router.startTimetableReschedulePicking(
-                            courseId: targetOcc.course.id,
-                            preferredSourceWeek: targetOcc.originalWeek
-                        )
-                    },
-                    onRestoreOriginal: { targetOcc in
-                        activeSheet = nil
-                        CourseOccurrenceActions.restoreOriginalOccurrence(
-                            targetOcc,
-                            snapshot: container.liveSnapshot,
-                            actions: actions
-                        )
-                    },
-                    onOpenTask: { taskId in
-                        pendingSheetAfterDismiss = .todoEdit(taskId: taskId)
-                        activeSheet = nil
-                    }
-                )
-                .gokeSheet(detents: [.medium, .large])
-            }
+            AgendaDetailSheetContent(
+                sheet: sheet,
+                onDismiss: { activeSheet = nil },
+                onQueueSheet: { pendingSheetAfterDismiss = $0 }
+            )
         }
     }
 
@@ -1904,61 +1835,23 @@ private struct TodayLivePageHost<Content: View>: View {
     let onDayChanged: (LocalDate) -> Void
     @ViewBuilder let content: (TodayDisplaySnapshot) -> Content
 
-    @State private var currentNow: LocalDateTime
-
-    init(
-        isVisible: Bool,
-        shouldTick: Bool,
-        refreshNow: LocalDateTime,
-        pageDate: LocalDate,
-        today: LocalDate,
-        liveSnapshot: AppSnapshot,
-        subscribedEvents: [SubscribedEvent],
-        defaultBlockMinutes: Int,
-        onDayChanged: @escaping (LocalDate) -> Void,
-        @ViewBuilder content: @escaping (TodayDisplaySnapshot) -> Content
-    ) {
-        self.isVisible = isVisible
-        self.shouldTick = shouldTick
-        self.refreshNow = refreshNow
-        self.pageDate = pageDate
-        self.today = today
-        self.liveSnapshot = liveSnapshot
-        self.subscribedEvents = subscribedEvents
-        self.defaultBlockMinutes = defaultBlockMinutes
-        self.onDayChanged = onDayChanged
-        self.content = content
-        self._currentNow = State(initialValue: refreshNow)
-    }
-
-    private var clockKey: GokeForegroundClockKey {
-        GokeForegroundClockKey(isVisible: isVisible, shouldTick: shouldTick)
-    }
-
     var body: some View {
-        let liveData = TodayDisplaySnapshot.build(
-            liveSnapshot: liveSnapshot,
-            defaultBlockMinutes: defaultBlockMinutes,
-            now: currentNow,
-            dayOffset: currentNow.date.daysUntil(pageDate),
-            subscribedEvents: subscribedEvents
-        )
-        content(liveData)
-            .task(id: clockKey) {
-                await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
-                    if freshNow != currentNow {
-                        currentNow = freshNow
-                    }
-                    if freshNow.date != today {
-                        onDayChanged(freshNow.date)
-                    }
-                }
-            }
-            .onChange(of: refreshNow) { _, newNow in
-                if newNow != currentNow {
-                    currentNow = newNow
-                }
-            }
+        GokeForegroundMinuteClockHost(
+            isVisible: isVisible,
+            shouldTick: shouldTick,
+            refreshNow: refreshNow,
+            today: today,
+            onDayChanged: onDayChanged
+        ) { currentNow in
+            let liveData = TodayDisplaySnapshot.build(
+                liveSnapshot: liveSnapshot,
+                defaultBlockMinutes: defaultBlockMinutes,
+                now: currentNow,
+                dayOffset: currentNow.date.daysUntil(pageDate),
+                subscribedEvents: subscribedEvents
+            )
+            content(liveData)
+        }
     }
 }
 
