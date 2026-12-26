@@ -109,6 +109,7 @@ struct MeView: View {
         if s.remindTask { count += 1 }
         if s.remindEvent { count += 1 }
         if s.dailyDigest { count += 1 }
+        if s.eveningDigest { count += 1 }
         return count
     }
 
@@ -1223,8 +1224,8 @@ private enum MeSettingsSearchCatalog {
             id: "sub.dailyDigest",
             title: "每日摘要",
             section: "提醒与通知",
-            subtitle: "定时推送当日安排",
-            keywords: ["每日摘要", "早间简报", "每日简报", "digest"],
+            subtitle: "晨间摘要与晚间明日预告",
+            keywords: ["每日摘要", "晨间今日摘要", "晚间明日预告", "明日预告", "早间简报", "每日简报", "digest", "evening"],
             systemImage: "sun.horizon",
             route: .reminders,
             isTopLevel: false

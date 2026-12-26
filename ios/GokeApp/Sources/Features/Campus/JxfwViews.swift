@@ -208,6 +208,8 @@ public struct JxfwImportView: View {
                         startFetchAndPreview()
                     },
                     retryDisabled: isBusy || isPreparingCaptcha,
+                    secondaryTitle: !returnToCaller ? "离线导入 HTML / CSV" : nil,
+                    onSecondaryAction: !returnToCaller ? { router.push(.importFile()) } : nil,
                     suggestsPortalSelfCheck: bannerError.suggestsPortalSelfCheck,
                     diagnosticSource: "Jxfw.import",
                     diagnosticDetail: bannerError.diagnosticDetail

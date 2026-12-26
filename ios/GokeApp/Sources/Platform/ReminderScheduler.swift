@@ -292,6 +292,7 @@ actor ReminderScheduler {
     static let maxScheduledSlots = 60
     static let managedPrefix = "goke.rem."
     static let snoozePrefix = "goke.snooze."
+    /// Legacy repeating digest identifier kept for documentation; automatically purged via `managedPrefix` diffing.
     static let dailyDigestIdentifier = "goke.rem.daily_digest"
     /// Matches Android `EXAM_PERSISTENT_MAX_MINUTES`: only exam reminders within 2 hours use time-sensitive alerts.
     static let examPersistentMaxMinutes = 120
@@ -301,7 +302,6 @@ actor ReminderScheduler {
     private var lastScheduledItems: [String: PlannedReminder] = [:]
     private var lastScheduledChime: ReminderChime?
     private var lastScheduledTimeZoneId: String?
-    private var lastDailyDigestSignature: Int?
     private var lastClosedTaskIds: Set<String> = []
 
     init(horizonDays: Int = 7) {
@@ -680,19 +680,42 @@ actor ReminderScheduler {
             }
         }
 
+        // 4. Rolling per-date morning & evening next-day preview digests (non-repeating)
+        let digestEntries = DigestPlanner.planRollingDigests(
+            snapshot: live,
+            settings: settings,
+            now: now,
+            horizonDays: horizonDays
+        )
+        for entry in digestEntries {
+            candidates.append(
+                PlannedReminder(
+                    identifier: "\(Self.managedPrefix)digest.\(entry.kind.rawValue).\(entry.fireDate.description)",
+                    category: .dailyDigest,
+                    entityId: "\(entry.kind.rawValue)_digest.\(entry.fireDate.description)",
+                    fireAt: entry.fireAt,
+                    title: entry.title,
+                    subtitle: "",
+                    body: entry.body,
+                    timeSensitive: false,
+                    deepLink: entry.deepLink
+                )
+            )
+        }
+
         let sorted = candidates.sorted { lhs, rhs in
             if lhs.fireAt != rhs.fireAt { return lhs.fireAt < rhs.fireAt }
             return lhs.identifier < rhs.identifier
         }
-        let budget = max(0, maxSlots - (settings.dailyDigest ? 1 : 0))
-        if sorted.count <= budget {
-            return sorted
-        }
-        // Prioritize exam and time-sensitive important reminders over ordinary reminders when hitting iOS's 60-slot cap.
-        let priorityItems = sorted.filter { $0.category == .exam || $0.timeSensitive }
-        let remaining = max(0, budget - priorityItems.count)
-        let otherItems = sorted.filter { $0.category != .exam && !$0.timeSensitive }.prefix(remaining)
-        return (Array(priorityItems.prefix(budget)) + otherItems).sorted { lhs, rhs in
+        // Prioritize exam and time-sensitive reminders over ordinary reminders, and ordinary over rolling digests,
+        // so total managed notifications never exceed `maxSlots` (60).
+        let prioritized = DigestPlanner.prioritizeCandidates(
+            sorted,
+            maxSlots: maxSlots,
+            isHighPriority: { $0.category == .exam || $0.timeSensitive },
+            isDigest: { $0.category == .dailyDigest }
+        )
+        return prioritized.sorted { lhs, rhs in
             if lhs.fireAt != rhs.fireAt { return lhs.fireAt < rhs.fireAt }
             return lhs.identifier < rhs.identifier
         }
@@ -746,7 +769,7 @@ actor ReminderScheduler {
                     }
                 }
             #endif
-            return planned.count + (settings.dailyDigest ? 1 : 0)
+            return planned.count
         }
 
         #if canImport(UserNotifications)
@@ -782,14 +805,8 @@ actor ReminderScheduler {
                 let plannedById = Dictionary(
                     planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
                 var idsToRemove: [String] = []
-                for id in managedIds {
-                    if id == Self.dailyDigestIdentifier {
-                        if !settings.dailyDigest {
-                            idsToRemove.append(id)
-                        }
-                    } else if plannedById[id] == nil {
-                        idsToRemove.append(id)
-                    }
+                for id in managedIds where plannedById[id] == nil {
+                    idsToRemove.append(id)
                 }
                 if !idsToRemove.isEmpty {
                     center.removePendingNotificationRequests(withIdentifiers: idsToRemove)
@@ -836,39 +853,6 @@ actor ReminderScheduler {
                 }
             }
 
-            if settings.dailyDigest {
-                let digestSpec = Self.buildDailyDigestSpec(
-                    snapshot: snapshot,
-                    settings: settings,
-                    today: now.date,
-                    chime: chime,
-                    timeZone: timeZone
-                )
-                if canDiff,
-                    pendingIdSet.contains(Self.dailyDigestIdentifier),
-                    lastDailyDigestSignature == digestSpec.signature
-                {
-                    scheduledCount += 1
-                } else {
-                    let digestRequest = Self.buildDailyDigestRequest(
-                        body: digestSpec.body,
-                        settings: settings,
-                        sound: sound,
-                        calendar: gregorian,
-                        timeZone: timeZone
-                    )
-                    do {
-                        try await center.add(digestRequest)
-                        lastDailyDigestSignature = digestSpec.signature
-                        scheduledCount += 1
-                    } catch {
-                        // Keep remaining scheduled reminders intact.
-                    }
-                }
-            } else {
-                lastDailyDigestSignature = nil
-            }
-
             lastScheduleSignature = signature
             lastScheduledItems = scheduledItems
             lastScheduledChime = chime
@@ -880,7 +864,7 @@ actor ReminderScheduler {
                 planned.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
             lastScheduledChime = chime
             lastScheduledTimeZoneId = timeZone.identifier
-            return planned.count + (settings.dailyDigest ? 1 : 0)
+            return planned.count
         #endif
     }
 
@@ -931,7 +915,6 @@ actor ReminderScheduler {
         lastScheduledItems = [:]
         lastScheduledChime = nil
         lastScheduledTimeZoneId = nil
-        lastDailyDigestSignature = nil
         lastClosedTaskIds = []
         #if canImport(UserNotifications)
             let center = UNUserNotificationCenter.current()
@@ -995,6 +978,13 @@ actor ReminderScheduler {
         if settings.dailyDigest {
             hasher.combine(settings.digestHour)
             hasher.combine(settings.digestMinute)
+        }
+        hasher.combine(settings.eveningDigest)
+        if settings.eveningDigest {
+            hasher.combine(settings.eveningDigestHour)
+            hasher.combine(settings.eveningDigestMinute)
+        }
+        if settings.dailyDigest || settings.eveningDigest {
             hasher.combine(today)
         }
         hasher.combine(chime)
@@ -1041,75 +1031,6 @@ actor ReminderScheduler {
 
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
             return UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
-        }
-
-        private struct DailyDigestSpec {
-            let body: String
-            let signature: Int
-        }
-
-        private static func buildDailyDigestSpec(
-            snapshot: AppSnapshot,
-            settings: AppSettings,
-            today: LocalDate,
-            chime: ReminderChime,
-            timeZone: TimeZone
-        ) -> DailyDigestSpec {
-            let items = AgendaEngine.forDay(
-                snapshot: snapshot,
-                date: today,
-                defaultBlockMinutes: settings.defaultBlockMinutes,
-                includeDoneTasks: false
-            )
-            let courseCount = items.filter {
-                if case .course = $0 { return true }; return false
-            }.count
-            let taskCount = items.filter {
-                switch $0 {
-                case .task, .block: return true
-                default: return false
-                }
-            }.count
-            let body =
-                (courseCount == 0 && taskCount == 0)
-                ? "打开 Goke 查看今日课程与待办安排。"
-                : "今日安排：\(courseCount) 节课程 · \(taskCount) 项待办。"
-            var hasher = Hasher()
-            hasher.combine(body)
-            hasher.combine(settings.digestHour)
-            hasher.combine(settings.digestMinute)
-            hasher.combine(chime)
-            hasher.combine(timeZone.identifier)
-            return DailyDigestSpec(body: body, signature: hasher.finalize())
-        }
-
-        private static func buildDailyDigestRequest(
-            body: String,
-            settings: AppSettings,
-            sound: UNNotificationSound?,
-            calendar: Calendar,
-            timeZone: TimeZone
-        ) -> UNNotificationRequest {
-            let content = UNMutableNotificationContent()
-            content.title = "今日工课简报"
-            content.body = body
-            content.sound = sound
-            content.categoryIdentifier = ReminderCategory.dailyDigest.rawValue
-            content.interruptionLevel = .active
-            content.userInfo = [
-                "entityId": "daily_digest",
-                "category": ReminderCategory.dailyDigest.rawValue,
-                "deepLink": "goke://today",
-            ]
-
-            var comps = DateComponents()
-            comps.calendar = calendar
-            comps.timeZone = timeZone
-            comps.hour = settings.digestHour
-            comps.minute = settings.digestMinute
-
-            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-            return UNNotificationRequest(identifier: Self.dailyDigestIdentifier, content: content, trigger: trigger)
         }
     #endif
 }
