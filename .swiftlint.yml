@@ -59,6 +59,12 @@ custom_rules:
     regex: '^([ \t]*)\.sheet\((?:[^\n]*\)[ \t]*\{(?![^\n]*\.gokeSheet\b)[^\n]*\}[ \t]*$|(?:(?!\.gokeSheet\b)(?!\n\1\})[\s\S])*?\n\1\})'
     message: "功能页 .sheet 弹窗内容必须应用 NativeKit 的 .gokeSheet(...) 修饰符以统一抓手与 detent 外观。"
     severity: error
+  no_capsule_filter_strip:
+    included: "ios/GokeApp/Sources/Features/.*\\.swift"
+    name: "Use GokeInlineFilterStrip Instead of Capsule Filter Buttons"
+    regex: '(?:^([ \t]*)(?:Lazy)?HStack\b[^\n]*\{(?:(?!\n\1\}[ \t]*$)(?!\bMenu\b)[\s\S])*?\bForEach\b(?:(?!\n\1\}[ \t]*$)[\s\S])*?^([ \t]*)(?:return[ \t]+)?Button\b(?:(?!\n\2\}[ \t]*$)[\s\S])*?\.background\b(?:(?!\n\2\}[ \t]*$)[\s\S])*?\bCapsule\(|^([ \t]*)(?:return[ \t]+)?Button\b(?:(?!\n\3\}[ \t]*$)[\s\S])*?\.background\b(?:(?!\n\3\}[ \t]*$)[\s\S])*?(?:\bisSelected\b(?:(?!\n\3\}[ \t]*$)[\s\S])*?\bCapsule\(|\bCapsule\((?:(?!\n\3\}[ \t]*$)[\s\S])*?\bisSelected\b))'
+    message: "功能页横向筛选/标签条禁止使用填充 Capsule 按钮，请改用 NativeKit 的 GokeInlineFilterStrip（非筛选状态徽章可加 // swiftlint:disable:next no_capsule_filter_strip）。"
+    severity: error
   no_raw_editor_toolbar:
     included: "ios/GokeApp/Sources/Features/.*\\.swift"
     name: "Use .gokeEditorToolbar Instead of Raw Cancel/Confirm Toolbar"

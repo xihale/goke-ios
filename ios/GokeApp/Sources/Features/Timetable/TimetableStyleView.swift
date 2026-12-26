@@ -340,44 +340,25 @@ public struct TimetableStyleView: View {
                     .fill(theme.muted.opacity(0.4))
                     .frame(width: 36, height: 4)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-                    .contentShape(Rectangle())
+                    .gokeMinTapTarget(44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(panelExpanded ? "收起调节面板" : "展开调节面板")
 
             // 4-tab switcher
-            HStack(spacing: 6) {
-                ForEach(StudioTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    Button {
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            selectedTab = tab
-                            if !panelExpanded {
-                                panelExpanded = true
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: tab.systemImage)
-                                .font(GokeTypography.caption.weight(isSelected ? .semibold : .medium))
-                            Text(tab.title)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isSelected ? theme.onAccentDynamic : theme.muted)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 36)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(theme.accent)
-                            }
-                        }
-                        .contentShape(Capsule())
+            GokeInlineFilterStrip(
+                items: StudioTab.allCases.map {
+                    GokeInlineFilterItem(id: $0, title: $0.title, systemImage: $0.systemImage)
+                },
+                selectedID: selectedTab,
+                font: .caption,
+                distribution: .equalWidth
+            ) { tab in
+                withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                    selectedTab = tab
+                    if !panelExpanded {
+                        panelExpanded = true
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 12)

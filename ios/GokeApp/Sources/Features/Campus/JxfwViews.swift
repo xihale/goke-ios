@@ -1489,32 +1489,20 @@ public struct GradesView: View {
                             )
                         #endif
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(points) { point in
-                                    let isSelected = selectedTerm == point.term
-                                    Button {
-                                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                                            selectedTerm = isSelected ? nil : point.term
-                                        }
-                                    } label: {
-                                        Text(
-                                            "\(compactTrendTermLabel(point.term)) · \(formatScaleValue(point.termGpa, scale: scale))"
-                                        )
-                                        .font(.caption2.weight(isSelected ? .semibold : .regular))
-                                        .monospacedDigit()
-                                        .foregroundStyle(isSelected ? Color.white : theme.ink)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(
-                                            isSelected ? theme.accent : theme.surfaceHighest,
-                                            in: Capsule()
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        GokeInlineFilterStrip(
+                            items: points.map { point in
+                                let label = compactTrendTermLabel(point.term)
+                                let value = formatScaleValue(point.termGpa, scale: scale)
+                                return GokeInlineFilterItem(id: point.term, title: "\(label) · \(value)")
+                            },
+                            selectedID: selectedTerm,
+                            font: .caption2
+                        ) { term in
+                            withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                                selectedTerm = (selectedTerm == term) ? nil : term
                             }
                         }
+                        .monospacedDigit()
                     }
                     .padding(.vertical, 4)
                 } label: {
