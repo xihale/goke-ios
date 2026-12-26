@@ -148,17 +148,82 @@ public struct WebDavSyncOutcome: Sendable, Equatable {
 }
 
 /// Standard `URLSession` WebDAV transport.
-public final class URLSessionWebDavTransport: WebDavTransport {
-    private let session: URLSession
+public final class URLSessionWebDavTransport: WebDavTransport, @unchecked Sendable {
+    public static let defaultRequestTimeoutSeconds: TimeInterval = 30
+    public static let defaultResourceTimeoutSeconds: TimeInterval = 60
+    public static let backgroundRequestTimeoutSeconds: TimeInterval = 15
+    public static let backgroundResourceTimeoutSeconds: TimeInterval = 30
 
-    public init(timeoutSeconds: TimeInterval = 30) {
+    private let session: URLSession
+    private let lifecycleLock = NSLock()
+    private var invalidated = false
+
+    public let requestTimeoutSeconds: TimeInterval
+    public let resourceTimeoutSeconds: TimeInterval
+    public let allowsConstrainedNetworkAccess: Bool
+
+    public init(
+        timeoutSeconds: TimeInterval = URLSessionWebDavTransport.defaultRequestTimeoutSeconds,
+        resourceTimeoutSeconds: TimeInterval? = nil,
+        allowsConstrainedNetworkAccess: Bool = true
+    ) {
+        let resolvedResourceTimeout = resourceTimeoutSeconds ?? (timeoutSeconds * 2)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds * 2
+        config.timeoutIntervalForResource = resolvedResourceTimeout
+        #if !os(Linux)
+            config.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
+        #endif
+        self.requestTimeoutSeconds = timeoutSeconds
+        self.resourceTimeoutSeconds = resolvedResourceTimeout
+        self.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
         self.session = URLSession(configuration: config)
     }
 
+    /// Creates a transport tuned for automatic background sync with shorter timeouts
+    /// and `allowsConstrainedNetworkAccess = false`.
+    public static func background(
+        requestTimeoutSeconds: TimeInterval = URLSessionWebDavTransport.backgroundRequestTimeoutSeconds,
+        resourceTimeoutSeconds: TimeInterval = URLSessionWebDavTransport.backgroundResourceTimeoutSeconds
+    ) -> URLSessionWebDavTransport {
+        URLSessionWebDavTransport(
+            timeoutSeconds: requestTimeoutSeconds,
+            resourceTimeoutSeconds: resourceTimeoutSeconds,
+            allowsConstrainedNetworkAccess: false
+        )
+    }
+
+    deinit {
+        invalidate()
+    }
+
+    /// Finishes in-flight tasks and invalidates the underlying `URLSession`.
+    public func invalidate() {
+        lifecycleLock.lock()
+        let shouldInvalidate = !invalidated
+        invalidated = true
+        lifecycleLock.unlock()
+
+        guard shouldInvalidate else { return }
+        session.finishTasksAndInvalidate()
+    }
+
+    /// Closes the transport by finishing in-flight tasks and invalidating the underlying `URLSession`.
+    public func close() {
+        invalidate()
+    }
+
+    /// Whether `invalidate()` or `close()` has already been called.
+    public var isInvalidated: Bool {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return invalidated
+    }
+
     public func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
+        guard !isInvalidated else {
+            throw WebDavError.networkError("WebDAV transport has been invalidated")
+        }
         guard let url = URL(string: request.url) else {
             throw WebDavError.invalidUrl
         }
@@ -180,6 +245,10 @@ public final class URLSessionWebDavTransport: WebDavTransport {
                 }
             }
             return WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: data)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch let err as WebDavError {
             throw err
         } catch {

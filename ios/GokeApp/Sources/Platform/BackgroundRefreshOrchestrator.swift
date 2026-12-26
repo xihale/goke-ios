@@ -387,13 +387,21 @@ actor BackgroundRefreshOrchestrator {
                 )
             }
 
-            if !Task.isCancelled {
-                _ = await WebDavSyncManager.runBackgroundSync(
+            let perf = GokePerformancePolicy.current()
+            if !Task.isCancelled, !perf.isLowPowerModeEnabled, !perf.isThermallyThrottled {
+                let webDavSynced = await WebDavSyncManager.runBackgroundSync(
                     repository: repository,
                     keychain: keychain,
                     appGroup: appGroup,
                     errorLog: errorLog
                 )
+                if !webDavSynced {
+                    await errorLog.record(
+                        source: "BackgroundRefreshOrchestrator.WebDavSync",
+                        summary: "Background WebDAV sync did not complete",
+                        detail: "taskCancelled=\(Task.isCancelled)"
+                    )
+                }
             }
 
             if !Task.isCancelled, let subs = calendarSubscriptions {
@@ -464,15 +472,6 @@ actor BackgroundRefreshOrchestrator {
             if Task.isCancelled { return false }
             if capabilities.eventKitCourseSyncEnabled {
                 await exportEventKitCourses(snapshot: loaded, live: live)
-            }
-
-            if !Task.isCancelled {
-                _ = await WebDavSyncManager.runBackgroundSync(
-                    repository: repository,
-                    keychain: keychain,
-                    appGroup: appGroup,
-                    errorLog: errorLog
-                )
             }
 
             recordLastMaintenance()
