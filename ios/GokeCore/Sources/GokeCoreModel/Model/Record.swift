@@ -205,6 +205,8 @@ public struct Recurrence: Sendable, Hashable, Codable {
 }
 
 public struct Attachment: Sendable, Hashable, Codable {
+    public static let maxAttachmentBytes: Int = 20 * 1024 * 1024
+
     public var name: String
     public var mime: String
     public var file: String
@@ -365,6 +367,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
     /// Optional custom end clock (`"HH:mm"`).
     public var endTime: String?
     public var note: String
+    public var attachments: [Attachment]
     public var source: Source
     public var updatedAt: Int64
     public var deletedAt: Int64?
@@ -406,6 +409,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         colorIndex: Int = 0,
         remindMinutes: Int? = nil,
         note: String = "",
+        attachments: [Attachment] = [],
         source: Source = .MANUAL,
         updatedAt: Int64 = 0,
         deletedAt: Int64? = nil,
@@ -434,6 +438,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         self.startTime = startTime
         self.endTime = endTime
         self.note = note
+        self.attachments = attachments
         self.source = source
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
@@ -451,7 +456,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, semesterId, name, teacher, room, dayOfWeek, startPeriod, endPeriod, weeks
         case colorIndex, remindMinutes, remindMinutesList, kind, remindPersistent, startTime, endTime
-        case note, source, updatedAt, deletedAt, userId, userModified
+        case note, attachments, source, updatedAt, deletedAt, userId, userModified
     }
 
     public init(from decoder: Decoder) throws {
@@ -478,6 +483,7 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         self.startTime = try c.decodeIfPresent(String.self, forKey: .startTime)
         self.endTime = try c.decodeIfPresent(String.self, forKey: .endTime)
         self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        self.attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         self.source = try c.decodeIfPresent(Source.self, forKey: .source) ?? .MANUAL
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
@@ -504,6 +510,9 @@ public struct Course: Sendable, Hashable, Codable, Identifiable {
         try c.encodeIfPresent(startTime, forKey: .startTime)
         try c.encodeIfPresent(endTime, forKey: .endTime)
         try c.encode(note, forKey: .note)
+        if !attachments.isEmpty {
+            try c.encode(attachments, forKey: .attachments)
+        }
         try c.encode(source, forKey: .source)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deletedAt, forKey: .deletedAt)

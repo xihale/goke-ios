@@ -133,6 +133,30 @@ enum TodoAttachmentStore {
         await AttachmentFileStore.existingFilesAsync(for: attachments, in: cachedDirectoryURL)
     }
 
+    static func fileExists(fileName: String) -> Bool {
+        AttachmentFileStore.fileExists(fileName: fileName, in: cachedDirectoryURL)
+    }
+
+    static func readData(fileName: String) -> Data? {
+        AttachmentFileStore.readData(fileName: fileName, in: cachedDirectoryURL)
+    }
+
+    @discardableResult
+    static func writeData(_ data: Data, fileName: String) -> Bool {
+        AttachmentFileStore.writeData(data, fileName: fileName, in: cachedDirectoryURL)
+    }
+
+    @discardableResult
+    static func pruneOrphansAsync(
+        snapshot: AppSnapshot,
+        extraKeep: Set<String> = []
+    ) async -> Int {
+        let dir = cachedDirectoryURL
+        return await Task.detached(priority: .utility) {
+            AttachmentFileStore.pruneOrphans(in: dir, snapshot: snapshot, extraKeep: extraKeep)
+        }.value
+    }
+
     /// O(1) memory-only aspect-ratio lookup (never hits disk; safe in SwiftUI `body`).
     static func cachedAspectRatio(for attachment: Attachment) -> CGFloat? {
         TodoAttachmentMemoryCache.shared.aspectRatio(for: attachment.file)

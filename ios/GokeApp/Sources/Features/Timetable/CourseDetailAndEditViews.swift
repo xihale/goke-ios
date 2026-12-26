@@ -239,6 +239,17 @@ struct CourseDetailView: View {
                 }
             }
 
+            if !course.attachments.isEmpty {
+                Section("附件") {
+                    TodoAttachmentEditorView(
+                        attachments: .constant(course.attachments),
+                        allowEditing: false,
+                        showPrimaryPickers: false
+                    )
+                    .padding(.vertical, 4)
+                }
+            }
+
             Section("单周调停课") {
                 ForEach(exceptions) { ex in
                     HStack(spacing: GokeSpacing.md) {
@@ -499,7 +510,11 @@ struct CourseDetailView: View {
         )
         Task {
             let ok = await actions.commit(cs, label: "已删除「\(course.name)」")
-            if ok { dismiss() }
+            if ok {
+                let latestSnapshot = container.snapshot
+                Task { _ = await TodoAttachmentStore.pruneOrphansAsync(snapshot: latestSnapshot) }
+                dismiss()
+            }
         }
     }
 
@@ -750,6 +765,7 @@ struct CourseEditView: View {
     @State private var kind: EventKind = .NORMAL
     @State private var remindPersistent: Bool = false
     @State private var note: String = ""
+    @State private var attachments: [Attachment] = []
     @State private var slots: [SlotDraft] = []
     @State private var activeSlotIndex: Int = 0
     @State private var originalSiblings: [Course] = []
@@ -823,13 +839,15 @@ struct CourseEditView: View {
         var kind: EventKind
         var remindPersistent: Bool
         var note: String
+        var attachments: [Attachment]
         var slots: [SlotDraft]
     }
 
     private var currentDraft: DraftSnapshot {
         DraftSnapshot(
             name: name, teacher: teacher, colorIndex: colorIndex,
-            kind: kind, remindPersistent: remindPersistent, note: note, slots: slots
+            kind: kind, remindPersistent: remindPersistent, note: note,
+            attachments: attachments, slots: slots
         )
     }
 
@@ -1047,6 +1065,11 @@ struct CourseEditView: View {
                     .lineLimit(3...6)
             }
 
+            Section("附件") {
+                TodoAttachmentEditorView(attachments: $attachments)
+                    .padding(.vertical, 4)
+            }
+
             if existingCourse != nil {
                 Section {
                     Button("删除课程", role: .destructive) {
@@ -1215,6 +1238,14 @@ struct CourseEditView: View {
             kind = existing.kind
             remindPersistent = existing.remindPersistent
             note = existing.note
+            var seenFiles = Set<String>()
+            var mergedAttachments: [Attachment] = []
+            for sibling in effectiveSiblings {
+                for attachment in sibling.attachments where seenFiles.insert(attachment.file).inserted {
+                    mergedAttachments.append(attachment)
+                }
+            }
+            attachments = mergedAttachments
             slots = effectiveSiblings.map { c in
                 SlotDraft(
                     id: c.id,
@@ -1335,6 +1366,7 @@ struct CourseEditView: View {
                 updated.startTime = draft.startTime
                 updated.endTime = draft.endTime
                 updated.note = trimmedNote
+                updated.attachments = attachments
                 if base.source == .IMPORT && JxfwSyncMapper.hasAcademicFieldDiff(before: base, after: updated) {
                     updated.userModified = true
                 }
@@ -1354,6 +1386,7 @@ struct CourseEditView: View {
                     colorIndex: colorIndex,
                     remindMinutes: savedRemindMinutes,
                     note: trimmedNote,
+                    attachments: attachments,
                     source: .MANUAL,
                     updatedAt: nowMillis,
                     remindMinutesList: normalizedReminds,
@@ -1375,7 +1408,11 @@ struct CourseEditView: View {
         )
         Task {
             let ok = await actions.commit(cs, label: toastLabel)
-            if ok { dismiss() }
+            if ok {
+                let latestSnapshot = container.snapshot
+                Task { _ = await TodoAttachmentStore.pruneOrphansAsync(snapshot: latestSnapshot) }
+                dismiss()
+            }
         }
     }
 
@@ -1397,7 +1434,11 @@ struct CourseEditView: View {
         )
         Task {
             let ok = await actions.commit(cs, label: "已删除「\(title)」")
-            if ok { dismiss() }
+            if ok {
+                let latestSnapshot = container.snapshot
+                Task { _ = await TodoAttachmentStore.pruneOrphansAsync(snapshot: latestSnapshot) }
+                dismiss()
+            }
         }
     }
 }
@@ -2365,45 +2406,7 @@ struct SemesterFormSheet: View {
                         Text("标识色")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button {
-                                accentColorIndex = nil
-                            } label: {
-                                Circle()
-                                    .strokeBorder(theme.outline, lineWidth: 1.5)
-                                    .background(Circle().fill(theme.surfaceHigh))
-                                    .overlay {
-                                        if accentColorIndex == nil {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(theme.ink)
-                                        }
-                                    }
-                                    .frame(width: 26, height: 26)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("默认标识色")
-
-                            ForEach(0..<8, id: \.self) { idx in
-                                let pair = theme.courseColor(index: idx)
-                                Button {
-                                    accentColorIndex = idx
-                                } label: {
-                                    Circle()
-                                        .fill(pair.foreground)
-                                        .overlay {
-                                            if accentColorIndex == idx {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(theme.onAccent)
-                                            }
-                                        }
-                                        .frame(width: 26, height: 26)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("标识色 \(idx + 1)")
-                            }
-                        }
+                        GokeColorSwatchPicker(selection: $accentColorIndex)
                     }
                     .padding(.vertical, 2)
                 }

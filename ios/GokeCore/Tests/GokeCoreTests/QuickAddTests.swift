@@ -924,4 +924,197 @@ struct QuickAddTokenSpanAndRewriteTests {
         #expect(cn.blockMinutes == nil)
         #expect(cn.tokens.isEmpty)
     }
+
+    @Test("Reminder regex cache compiles once per normalized keyword and caps custom entries")
+    func reminderRegexCacheCompilesOncePerNormalizedKeywordAndCapsEntries() {
+        let defaultCfg = QuickAddConfig.default
+        let paddedDefaultCfg = QuickAddConfig(remindKeyword: " 提醒 ")
+        let blankCfg = QuickAddConfig(remindKeyword: "   ")
+        let alarmCfg = QuickAddConfig(remindKeyword: "闹钟")
+        let paddedAlarmCfg = QuickAddConfig(remindKeyword: " 闹钟\n")
+        let bellCfg = QuickAddConfig(remindKeyword: "铃声")
+
+        let steps = QuickAddParser.reminderRegexCompileStepsForTesting(
+            parsing: [
+                ("明天下午3点 开会 提醒", defaultCfg),
+                ("提前15分钟提醒! 交作业", paddedDefaultCfg),
+                ("交作业 提醒", blankCfg),
+                ("交作业 闹钟30分钟", alarmCfg),
+                ("提前半小时闹钟! 交作业", paddedAlarmCfg),
+                ("开会 铃声", bellCfg),
+                ("开会 闹钟", alarmCfg),
+            ],
+            now: now
+        )
+
+        #expect(steps.count == 7)
+
+        // Default keyword uses the static entry without custom compilation.
+        #expect(steps[0].result.title == "开会")
+        #expect(steps[0].result.remindMinutesList == [0, 15])
+        #expect(steps[0].defaultCompiles == 1)
+        #expect(steps[0].customCompiles == 0)
+        #expect(steps[0].customCacheCount == 0)
+
+        // Normalized default keyword reuses the same static entry.
+        #expect(steps[1].result.title == "交作业")
+        #expect(steps[1].result.remindMinutesList == [15])
+        #expect(steps[1].result.remindPersistent)
+        #expect(steps[1].defaultCompiles == 1)
+        #expect(steps[1].customCompiles == 0)
+        #expect(steps[1].customCacheCount == 0)
+
+        // Blank keyword returns early before any cache lookup.
+        #expect(steps[2].result.title == "交作业 提醒")
+        #expect(steps[2].result.remindMinutesList.isEmpty)
+        #expect(steps[2].customCompiles == 0)
+        #expect(steps[2].customCacheCount == 0)
+
+        // First custom keyword compiles once.
+        #expect(steps[3].result.title == "交作业")
+        #expect(steps[3].result.remindMinutesList == [30])
+        #expect(steps[3].customCompiles == 1)
+        #expect(steps[3].customCacheCount == 1)
+
+        // Repeated parse with the same normalized custom keyword reuses the cached entry.
+        #expect(steps[4].result.title == "交作业")
+        #expect(steps[4].result.remindMinutesList == [30])
+        #expect(steps[4].result.remindPersistent)
+        #expect(steps[4].customCompiles == 1)
+        #expect(steps[4].customCacheCount == 1)
+
+        // Switching to a new custom keyword compiles the new entry.
+        #expect(steps[5].result.title == "开会")
+        #expect(steps[5].result.remindMinutesList == [0, 15])
+        #expect(steps[5].customCompiles == 2)
+        #expect(steps[5].customCacheCount == 2)
+
+        // Switching back to the previously cached custom keyword does not recompile.
+        #expect(steps[6].result.title == "开会")
+        #expect(steps[6].result.remindMinutesList == [0, 15])
+        #expect(steps[6].customCompiles == 2)
+        #expect(steps[6].customCacheCount == 2)
+
+        // Verify the 32-entry cap clears the custom cache before inserting the 33rd unique keyword.
+        var capInputs: [(text: String, config: QuickAddConfig)] = (0..<32).map { index in
+            ("交作业 kw\(index)", QuickAddConfig(remindKeyword: "kw\(index)"))
+        }
+        capInputs.append(("交作业 kw32", QuickAddConfig(remindKeyword: "kw32")))
+        capInputs.append(("交作业 kw32!", QuickAddConfig(remindKeyword: "kw32")))
+        capInputs.append(("交作业 kw0", QuickAddConfig(remindKeyword: "kw0")))
+
+        let capSteps = QuickAddParser.reminderRegexCompileStepsForTesting(parsing: capInputs, now: now)
+        #expect(capSteps[31].customCompiles == 32)
+        #expect(capSteps[31].customCacheCount == 32)
+
+        #expect(capSteps[32].result.title == "交作业")
+        #expect(capSteps[32].result.remindMinutesList == [0, 15])
+        #expect(capSteps[32].customCompiles == 33)
+        #expect(capSteps[32].customCacheCount == 1)
+
+        #expect(capSteps[33].result.remindPersistent)
+        #expect(capSteps[33].customCompiles == 33)
+        #expect(capSteps[33].customCacheCount == 1)
+
+        #expect(capSteps[34].result.title == "交作业")
+        #expect(capSteps[34].customCompiles == 34)
+        #expect(capSteps[34].customCacheCount == 2)
+    }
+
+    @Test("Concurrent reminder parsing with default and custom keywords is thread-safe")
+    func concurrentReminderParsingWithDefaultAndCustomKeywords() async {
+        let testNow = now
+        let cases: [(input: String, config: QuickAddConfig, title: String, offsets: [Int], persistent: Bool)] = [
+            ("明天下午3点 开会 提醒!", .default, "开会", [0, 15], true),
+            ("提前15分钟提醒 交作业", .default, "交作业", [15], false),
+            ("交作业 闹钟30分钟!", QuickAddConfig(remindKeyword: "闹钟"), "交作业", [30], true),
+            ("明天 开会 a+b", QuickAddConfig(remindKeyword: "a+b"), "开会", [0, 15], false),
+            ("提前10分钟[提醒]! 交作业", QuickAddConfig(remindKeyword: "[提醒]"), "交作业", [10], true),
+            ("开会 r.m?15m", QuickAddConfig(remindKeyword: "r.m?"), "开会", [15], false),
+            ("交作业 $alert^", QuickAddConfig(remindKeyword: "$alert^"), "交作业", [0, 15], false),
+            ("交作业 提醒", QuickAddConfig(remindKeyword: "   "), "交作业 提醒", [], false),
+        ]
+
+        let allMatched = await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
+            for worker in 0..<16 {
+                group.addTask {
+                    for iteration in 0..<25 {
+                        let sample = cases[(worker + iteration) % cases.count]
+                        let result = QuickAddParser.parse(sample.input, now: testNow, config: sample.config)
+                        if result.title != sample.title
+                            || result.remindMinutesList != sample.offsets
+                            || result.remindPersistent != sample.persistent
+                        {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            }
+            var ok = true
+            for await workerOK in group {
+                ok = ok && workerOK
+            }
+            return ok
+        }
+
+        #expect(allMatched)
+    }
+
+    @Test("Benchmark 1,000 simulated keystroke parses for default and custom remind keywords")
+    func benchmarkSimulatedKeystrokeParses() {
+        let keystrokePrefixes = [
+            "明",
+            "明天",
+            "明天 ",
+            "明天 下",
+            "明天 下午",
+            "明天 下午3",
+            "明天 下午3点",
+            "明天 下午3点 ",
+            "明天 下午3点 开",
+            "明天 下午3点 开会",
+            "明天 下午3点 开会 ",
+            "明天 下午3点 开会 提",
+            "明天 下午3点 开会 提醒",
+            "明天 下午3点 开会 提醒!",
+            "明天 下午3点 开会 提前15分钟提醒",
+            "明天 下午3点 开会 提醒30分钟!",
+            "明天 下午3点 开会 闹",
+            "明天 下午3点 开会 闹钟",
+            "明天 下午3点 开会 闹钟!",
+            "明天 下午3点 开会 提前10分钟闹钟",
+        ]
+        let iterations = 1_000
+        let customConfig = QuickAddConfig(remindKeyword: "闹钟")
+        let clock = ContinuousClock()
+
+        // Warm up static non-reminder regexes once.
+        _ = QuickAddParser.parse("明天 下午3点 开会 提醒!", now: now)
+        _ = QuickAddParser.parse("明天 下午3点 开会 闹钟!", now: now, config: customConfig)
+
+        var defaultTitleChars = 0
+        let defaultDuration = clock.measure {
+            for i in 0..<iterations {
+                let input = keystrokePrefixes[i % keystrokePrefixes.count]
+                let result = QuickAddParser.parse(input, now: now)
+                defaultTitleChars += result.title.count
+            }
+        }
+
+        var customTitleChars = 0
+        let customDuration = clock.measure {
+            for i in 0..<iterations {
+                let input = keystrokePrefixes[i % keystrokePrefixes.count]
+                let result = QuickAddParser.parse(input, now: now, config: customConfig)
+                customTitleChars += result.title.count
+            }
+        }
+
+        #expect(defaultTitleChars > 0)
+        #expect(customTitleChars > 0)
+        print(
+            "[QuickAddBenchmark] 1000 keystrokes — default: \(defaultDuration), custom: \(customDuration)"
+        )
+    }
 }

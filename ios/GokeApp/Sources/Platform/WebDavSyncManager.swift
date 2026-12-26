@@ -182,6 +182,7 @@ public final class WebDavSyncManager {
     @ObservationIgnored private var applyingRemote: Bool = false
     @ObservationIgnored private var localMutationGeneration: UInt64 = 0
     @ObservationIgnored private nonisolated(unsafe) var debounceTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var attachmentSyncTask: Task<Void, Never>?
 
     @ObservationIgnored var onRemoteApplied: (@MainActor (AppSnapshot) -> Void)?
 
@@ -202,6 +203,7 @@ public final class WebDavSyncManager {
 
     deinit {
         debounceTask?.cancel()
+        attachmentSyncTask?.cancel()
     }
 
     public func hydrateCredentialFlags() async {
@@ -451,6 +453,28 @@ public final class WebDavSyncManager {
             preferences = next
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
             lastError = nil
+            let mergedSnapshot = outcome.mergeResult.mergedSnapshot
+            let isIdle =
+                outcome.mergeResult.pulledCount == 0
+                && outcome.mergeResult.pushedCount == 0
+                && outcome.mergeResult.conflictCount == 0
+                && !outcome.mergeResult.discardPristineLocal
+            let referenced = AttachmentRefs.referencedFileNames(in: mergedSnapshot, includeDeleted: false)
+            let attachmentsDir = TodoAttachmentStore.directoryURL()
+            let needsAttachmentSync: Bool
+            if isIdle {
+                needsAttachmentSync = referenced.contains {
+                    !AttachmentFileStore.fileExists(fileName: $0, in: attachmentsDir)
+                }
+            } else {
+                needsAttachmentSync =
+                    !referenced.isEmpty
+                    || outcome.mergeResult.pulledCount > 0
+                    || outcome.mergeResult.pushedCount > 0
+            }
+            if needsAttachmentSync {
+                scheduleBackgroundAttachmentSync(config: config, snapshot: mergedSnapshot)
+            }
             return outcome
         } catch is CancellationError {
             return nil
@@ -471,6 +495,45 @@ public final class WebDavSyncManager {
             await errorLog.record(source: "WebDavSync.Sync", error: error)
             return nil
         }
+    }
+
+    /// Runs encrypted attachment upload/download/orphan-cleanup in the background after snapshot sync
+    /// so timetable rendering and initial snapshot sync are never blocked by large binaries.
+    private func scheduleBackgroundAttachmentSync(config: WebDavConfig, snapshot: AppSnapshot) {
+        guard let passphrase = config.passphrase, !passphrase.isEmpty else { return }
+        let client = self.client
+        let attachmentsDir = TodoAttachmentStore.directoryURL()
+        attachmentSyncTask?.cancel()
+        attachmentSyncTask = Task.detached(priority: .utility) {
+            _ = try? await client.syncAttachments(
+                config,
+                snapshot: snapshot,
+                hasLocal: { AttachmentFileStore.fileExists(fileName: $0, in: attachmentsDir) },
+                readLocal: { AttachmentFileStore.readData(fileName: $0, in: attachmentsDir) },
+                writeLocal: { AttachmentFileStore.writeData($1, fileName: $0, in: attachmentsDir) }
+            )
+        }
+    }
+
+    /// Lazily downloads a single encrypted attachment binary from WebDAV when missing locally.
+    public func ensureAttachmentDownloaded(fileName: String) async -> Bool {
+        let attachmentsDir = TodoAttachmentStore.directoryURL()
+        if AttachmentFileStore.fileExists(fileName: fileName, in: attachmentsDir) {
+            return true
+        }
+        guard let config = await buildActiveConfig(),
+            let passphrase = config.passphrase,
+            !passphrase.isEmpty
+        else {
+            return false
+        }
+        let client = self.client
+        return await Task.detached(priority: .userInitiated) {
+            guard let plain = try? await client.downloadAttachment(config, fileName: fileName), !plain.isEmpty else {
+                return false
+            }
+            return AttachmentFileStore.writeData(plain, fileName: fileName, in: attachmentsDir)
+        }.value
     }
 
     public func refreshRemoteBackups() async {

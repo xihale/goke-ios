@@ -309,26 +309,10 @@ struct CourseWeeksSection: View {
 struct CourseColorPaletteSection: View {
     @Binding var colorIndex: Int
 
-    @Environment(\.gokeTheme) private var theme
-
     var body: some View {
         Section("课程配色") {
-            HStack(spacing: 0) {
-                ForEach(theme.courseColors, id: \.index) { pair in
-                    let selected = colorIndex == pair.index
-                    Button {
-                        colorIndex = pair.index
-                    } label: {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(pair.foreground)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("配色 \(pair.name)")
-                }
-            }
+            GokeColorSwatchPicker(selection: $colorIndex)
+                .padding(.vertical, 2)
         }
     }
 }

@@ -1486,6 +1486,7 @@ public struct DataManagementView: View {
         let fullSnapshot = container.snapshot
         let liveSnapshot = container.liveSnapshot
         let includeTeacher = settingsStore.settings.showTeacher
+        let attachmentsDir = TodoAttachmentStore.directoryURL()
 
         let result = await Task.detached(priority: .userInitiated) {
             DataExportFileService.prepareExportFiles(
@@ -1493,7 +1494,8 @@ public struct DataManagementView: View {
                 liveSnapshot: liveSnapshot,
                 includeTeacher: includeTeacher,
                 nowMillis: nowMillis,
-                dateStamp: today
+                dateStamp: today,
+                attachmentsDirectory: attachmentsDir
             )
         }.value
 
@@ -1614,7 +1616,7 @@ public struct ImportFileView: View {
     private static let maxImportBytes = 10 * 1024 * 1024
 
     private enum ParsedPayload: Sendable {
-        case backup(ExportBundle, filename: String)
+        case backup(ExportBundle, filename: String, attachments: [String: Data])
         case sharedTimetable(SharedTimetableImport, filename: String, warnings: [String])
         case ics(IcsCalendar, filename: String, warnings: [String])
         case xlsx(TimetableImport, filename: String, warnings: [String], autoSemester: Semester?)
@@ -1662,6 +1664,7 @@ public struct ImportFileView: View {
     @State private var errorMessage: String?
     @State private var showReplaceConfirm: Bool = false
     @State private var preRestoreFailedBundle: ExportBundle?
+    @State private var preRestoreFailedAttachments: [String: Data] = [:]
     @State private var preRestoreFailedMessage: String?
 
     public init(initialURL: URL? = nil, targetSemesterId: String? = nil) {
@@ -1690,8 +1693,8 @@ public struct ImportFileView: View {
 
                 if let payload = parsedPayload {
                     switch payload {
-                    case .backup(let bundle, let filename):
-                        backupSections(bundle: bundle, filename: filename)
+                    case .backup(let bundle, let filename, let attachments):
+                        backupSections(bundle: bundle, filename: filename, attachments: attachments)
                     case .sharedTimetable(let imported, let filename, let warnings):
                         sharedTimetableSections(imported: imported, filename: filename, warnings: warnings)
                     case .ics(let calendar, let filename, let warnings):
@@ -1750,6 +1753,7 @@ public struct ImportFileView: View {
                 isPresented: $showFileImporter,
                 allowedContentTypes: [
                     .json,
+                    .zip,
                     .commaSeparatedText,
                     .html,
                     UTType(filenameExtension: "ics") ?? .calendarEvent,
@@ -1776,8 +1780,8 @@ public struct ImportFileView: View {
             titleVisibility: .visible
         ) {
             Button("覆盖恢复", role: .destructive) {
-                if case .backup(let bundle, _) = parsedPayload {
-                    Task { await replaceWithBackup(bundle) }
+                if case .backup(let bundle, _, let attachments) = parsedPayload {
+                    Task { await replaceWithBackup(bundle, attachments: attachments) }
                 }
             }
             Button("取消", role: .cancel) {}
@@ -1791,6 +1795,7 @@ public struct ImportFileView: View {
                 set: {
                     if !$0 {
                         preRestoreFailedBundle = nil
+                        preRestoreFailedAttachments = [:]
                         preRestoreFailedMessage = nil
                     }
                 }
@@ -1798,13 +1803,16 @@ public struct ImportFileView: View {
         ) {
             Button("重试") {
                 if let bundle = preRestoreFailedBundle {
+                    let attachments = preRestoreFailedAttachments
                     preRestoreFailedBundle = nil
+                    preRestoreFailedAttachments = [:]
                     preRestoreFailedMessage = nil
-                    Task { await replaceWithBackup(bundle) }
+                    Task { await replaceWithBackup(bundle, attachments: attachments) }
                 }
             }
             Button("取消", role: .cancel) {
                 preRestoreFailedBundle = nil
+                preRestoreFailedAttachments = [:]
                 preRestoreFailedMessage = nil
             }
         } message: {
@@ -1834,7 +1842,7 @@ public struct ImportFileView: View {
                         Text("选择课表或备份文件")
                             .font(.headline)
                             .foregroundStyle(theme.ink)
-                        Text("支持 .xlsx、.csv、.html、.wakeup_schedule、.ics 及 JSON 格式")
+                        Text("支持 .xlsx、.csv、.html、.wakeup_schedule、.ics、JSON 及 ZIP 备份格式")
                             .font(.footnote)
                             .foregroundStyle(theme.muted)
                     }
@@ -1975,12 +1983,16 @@ public struct ImportFileView: View {
     }
 
     @ViewBuilder
-    private func backupSections(bundle: ExportBundle, filename: String) -> some View {
+    private func backupSections(
+        bundle: ExportBundle,
+        filename: String,
+        attachments: [String: Data]
+    ) -> some View {
         let live = bundle.snapshot.live()
 
         Section("文件信息") {
             LabeledContent("文件名", value: filename)
-            LabeledContent("类型", value: "JSON 备份")
+            LabeledContent("类型", value: attachments.isEmpty ? "JSON 备份" : "ZIP 备份（含附件）")
             LabeledContent("来源", value: "\(bundle.app) · v\(bundle.version)")
             if bundle.exportedAt > 0 {
                 LabeledContent("导出时间") {
@@ -2007,11 +2019,17 @@ public struct ImportFileView: View {
                 Text("\(live.tasks.count)")
                     .monospacedDigit()
             }
+            if !attachments.isEmpty {
+                LabeledContent("附件") {
+                    Text("\(attachments.count)")
+                        .monospacedDigit()
+                }
+            }
         }
 
         Section {
             Button {
-                Task { await mergeBackup(bundle) }
+                Task { await mergeBackup(bundle, attachments: attachments) }
             } label: {
                 HStack {
                     Text(isImporting ? "正在导入..." : "合并导入")
@@ -2253,7 +2271,8 @@ public struct ImportFileView: View {
         let baseName = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         referenceTableName = baseName.isEmpty ? "参考课表" : baseName
 
-        let maxBytes = Self.maxImportBytes
+        let fileExt = url.pathExtension.lowercased()
+        let maxBytes = fileExt == "zip" ? BackupArchive.defaultMaxTotalBytes : Self.maxImportBytes
 
         Task {
             let outcome: Result<(ParsedPayload, IcsImportMode?), Error> = await Task.detached(priority: .userInitiated)
@@ -2269,7 +2288,8 @@ public struct ImportFileView: View {
                     let size = attrs[.size] as? NSNumber,
                     size.intValue > maxBytes
                 {
-                    return .failure(TimetableShareError("文件过大（超过 10 MB），无法导入。"))
+                    let limitMB = max(1, maxBytes / (1024 * 1024))
+                    return .failure(TimetableShareError("文件过大（超过 \(limitMB) MB），无法导入。"))
                 }
 
                 let data: Data
@@ -2279,17 +2299,38 @@ public struct ImportFileView: View {
                     return .failure(TimetableShareError("读取文件失败：\(error.localizedDescription)"))
                 }
                 if data.count > maxBytes {
-                    return .failure(TimetableShareError("文件过大（超过 10 MB），无法导入。"))
+                    let limitMB = max(1, maxBytes / (1024 * 1024))
+                    return .failure(TimetableShareError("文件过大（超过 \(limitMB) MB），无法导入。"))
                 }
 
                 let name = url.lastPathComponent
                 let ext = url.pathExtension.lowercased()
-                let isZipMagic =
-                    data.count >= 4
-                    && data[data.startIndex] == 0x50
-                    && data[data.startIndex + 1] == 0x4B
-                    && data[data.startIndex + 2] == 0x03
-                    && data[data.startIndex + 3] == 0x04
+                let isZipMagic = BackupArchive.isZipHeader(data)
+
+                if ext == "zip" {
+                    do {
+                        let archive = try BackupArchive.readZip(data)
+                        return .success(
+                            (
+                                .backup(archive.bundle, filename: name, attachments: archive.attachments),
+                                nil
+                            )
+                        )
+                    } catch {
+                        return .failure(TimetableShareError("ZIP 备份解析失败：\(error.localizedDescription)"))
+                    }
+                }
+
+                if isZipMagic && ext != "xlsx" {
+                    if let archive = try? BackupArchive.readZip(data) {
+                        return .success(
+                            (
+                                .backup(archive.bundle, filename: name, attachments: archive.attachments),
+                                nil
+                            )
+                        )
+                    }
+                }
 
                 if ext == "xlsx" || isZipMagic {
                     let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -2423,7 +2464,7 @@ public struct ImportFileView: View {
                 case .success(.sharedTimetable(let imported, let warnings)):
                     return .success((.sharedTimetable(imported, filename: name, warnings: warnings), nil))
                 case .success(.backup(let bundle)):
-                    return .success((.backup(bundle, filename: name), nil))
+                    return .success((.backup(bundle, filename: name, attachments: [:]), nil))
                 case .failure(let err):
                     if let codecError = err as? BackupCodecError {
                         return .failure(codecError)
@@ -2548,7 +2589,17 @@ public struct ImportFileView: View {
         }
     }
 
-    private func mergeBackup(_ bundle: ExportBundle) async {
+    private func restoreAttachments(_ attachments: [String: Data]) async {
+        guard !attachments.isEmpty else { return }
+        let dir = TodoAttachmentStore.directoryURL()
+        await Task.detached(priority: .userInitiated) {
+            for (fileName, bytes) in attachments {
+                _ = AttachmentFileStore.writeData(bytes, fileName: fileName, in: dir)
+            }
+        }.value
+    }
+
+    private func mergeBackup(_ bundle: ExportBundle, attachments: [String: Data]) async {
         isImporting = true
         defer { isImporting = false }
 
@@ -2559,11 +2610,18 @@ public struct ImportFileView: View {
         }
         let changes = SnapshotDiff.diff(before: container.snapshot, after: merged)
         guard !changes.isEmpty else {
+            if !attachments.isEmpty {
+                await restoreAttachments(attachments)
+                actions.showToast(message: "已恢复 \(attachments.count) 个附件文件")
+                dismiss()
+                return
+            }
             actions.showToast(message: "备份内容与本地完全一致，无需变更")
             return
         }
+        await restoreAttachments(attachments)
         let cs = ChangeSet(
-            description: "合并导入 JSON 备份",
+            description: attachments.isEmpty ? "合并导入 JSON 备份" : "合并导入 ZIP 备份",
             source: .IMPORT,
             createdAt: now,
             changes: changes
@@ -2578,7 +2636,7 @@ public struct ImportFileView: View {
         let underlying: Error
     }
 
-    private func replaceWithBackup(_ bundle: ExportBundle) async {
+    private func replaceWithBackup(_ bundle: ExportBundle, attachments: [String: Data]) async {
         isImporting = true
         defer { isImporting = false }
         let backupsDir = container.appGroup.backupsDirectoryURL
@@ -2597,7 +2655,11 @@ public struct ImportFileView: View {
                     throw PreRestoreSnapshotError(underlying: error)
                 }
             }
+            await restoreAttachments(attachments)
             let updated = await container.repository.snapshot
+            Task {
+                _ = await TodoAttachmentStore.pruneOrphansAsync(snapshot: updated)
+            }
             actions.refreshSideEffects(snapshot: updated, triggerSync: true)
             actions.showToast(message: "已保存恢复前快照，并从备份完全恢复本地数据")
             dismiss()
@@ -2607,6 +2669,7 @@ public struct ImportFileView: View {
             errorMessage = message
             preRestoreFailedMessage = message
             preRestoreFailedBundle = bundle
+            preRestoreFailedAttachments = attachments
         } catch {
             errorMessage = "恢复失败：\(error.localizedDescription)"
         }
