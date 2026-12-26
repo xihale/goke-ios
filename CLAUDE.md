@@ -29,15 +29,17 @@ git -C adapters rev-parse HEAD > .adapters-ref
 # 单元测试与构建
 (cd ios/GokeCore && swift test)
 (cd ios/GokeAdapterLoader && swift test)
+python3 scripts/check_adapters_ref.py
 python3 scripts/sync_ios_version.py --check
 python3 scripts/validate_altstore.py altstore.json
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 python3 -m py_compile scripts/*.py
 (cd ios && xtool dev build)
 
-# 本地 pre-commit 钩子（与 CI 门禁保持一致）
+# 本地 pre-commit 钩子（与 CI 门禁保持一致，含 check-adapters-ref / Ruff / swift format / SwiftLint）
 pre-commit install
 pre-commit run --all-files
+pre-commit run check-adapters-ref --all-files
 
 # 直接运行 Lint 与格式化检查（严格模式，非零退出码阻断 CI）
 swift format lint --strict --configuration .swift-format --recursive ios
