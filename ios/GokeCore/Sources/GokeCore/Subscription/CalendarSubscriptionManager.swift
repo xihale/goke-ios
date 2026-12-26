@@ -190,7 +190,7 @@ public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendabl
         var request = URLRequest(url: targetURL, timeoutInterval: timeoutSeconds)
         request.httpMethod = "GET"
         #if !os(Linux)
-        request.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
+            request.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
         #endif
         request.setValue("text/calendar, text/plain;q=0.9, */*;q=0.5", forHTTPHeaderField: "Accept")
         request.setValue("Goke-iOS/1.0", forHTTPHeaderField: "User-Agent")
@@ -236,9 +236,9 @@ public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendabl
             return .updated(body: body, etag: respEtag, lastModified: respLastModified)
         } catch let err as URLError {
             #if !os(Linux)
-            if err.networkUnavailableReason == .constrained {
-                return .failed(message: "省数据模式下已跳过自动刷新")
-            }
+                if err.networkUnavailableReason == .constrained {
+                    return .failed(message: "省数据模式下已跳过自动刷新")
+                }
             #endif
             if err.code == .timedOut {
                 return .failed(message: "请求超时（超过 15 秒）")
