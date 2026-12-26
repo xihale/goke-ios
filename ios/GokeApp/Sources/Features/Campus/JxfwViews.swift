@@ -838,10 +838,6 @@ public struct GradesView: View {
     @State private var showLoginSheet: Bool = false
     @State private var inspectedGrade: GradesDerivedRow?
     @State private var derivedCache = GradesDerivedCacheBox()
-    private enum GradesLoadAction {
-        case refresh
-        case transcript
-    }
 
     @State private var isLoading: Bool = false
     @State private var isTranscriptLoading: Bool = false
@@ -1093,7 +1089,7 @@ public struct GradesView: View {
         ) {
             let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
             // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-            Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
+            Task { await resumeAfterCaptcha(user: loginUser, allowCaptchaRetry: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
             loadCachedGrades()
@@ -1964,7 +1960,7 @@ public struct GradesView: View {
         ) {
             let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
             // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-            Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
+            Task { await resumeAfterCaptcha(user: loginUser, allowCaptchaRetry: true) }
         }
     }
 
@@ -2400,6 +2396,7 @@ public struct GradesView: View {
         isTranscriptLoading = true
         lastFailedAction = .transcript
         bannerError = nil
+        var needsCaptchaPreparation = false
         defer { isTranscriptLoading = false }
 
         do {
@@ -2414,8 +2411,16 @@ public struct GradesView: View {
             NotificationCenter.default.post(name: .gokeCampusGradesCacheDidChange, object: nil)
             GokeFeedback.play(.success)
             actions.showToast(message: "成绩单直查完成，已合并 \(rows.count) 门成绩")
+        } catch let err as JxfwError where err.kind == .captcha {
+            // 成绩单直查触发滑块验证码：保留 lastFailedAction = .transcript 并拉起验证码挑战。
+            needsCaptchaPreparation = true
         } catch {
             handleLoadError(error, source: "Jxfw.transcript")
+        }
+
+        if needsCaptchaPreparation {
+            isTranscriptLoading = false
+            await retryLoginWithCaptcha(user: user)
         }
     }
 
@@ -2498,15 +2503,53 @@ public struct GradesView: View {
         }
     }
 
+    private func resumeAfterCaptcha(user: String, allowCaptchaRetry: Bool) async {
+        if lastFailedAction == .transcript {
+            await completeTranscriptAfterCaptcha(user: user, allowCaptchaRetry: allowCaptchaRetry)
+            return
+        }
+        await completeLogin(user: user, resetSession: false, allowCaptchaRetry: allowCaptchaRetry)
+    }
+
+    private func completeTranscriptAfterCaptcha(user: String, allowCaptchaRetry: Bool) async {
+        isTranscriptLoading = true
+        bannerError = nil
+        var shouldFetchTranscript = false
+        var shouldRetryCaptcha = false
+
+        do {
+            try await loginAndPersistCredentials(user: user)
+            showLoginSheet = false
+            shouldFetchTranscript = true
+        } catch let err as JxfwError where err.kind == .captcha {
+            if allowCaptchaRetry {
+                shouldRetryCaptcha = true
+            } else {
+                handleLoadError(err, source: "Jxfw.transcript")
+                showLoginSheet = false
+            }
+        } catch {
+            handleLoadError(error, source: "Jxfw.transcript")
+            showLoginSheet = false
+        }
+
+        isTranscriptLoading = false
+        if shouldFetchTranscript {
+            await fetchGradesViaTranscript()
+        } else if shouldRetryCaptcha {
+            await retryLoginWithCaptcha(user: user)
+        }
+    }
+
     private func retryLoginWithCaptcha(user: String) async {
         do {
             if let challenge = try await container.jxfwClient.prepareLoginCaptcha(username: user) {
                 presentCaptcha(challenge)
                 return
             }
-            await completeLogin(user: user, resetSession: false, allowCaptchaRetry: false)
+            await resumeAfterCaptcha(user: user, allowCaptchaRetry: false)
         } catch {
-            handleLoadError(error)
+            handleLoadError(error, source: lastFailedAction.diagnosticSource)
             showLoginSheet = false
         }
     }
