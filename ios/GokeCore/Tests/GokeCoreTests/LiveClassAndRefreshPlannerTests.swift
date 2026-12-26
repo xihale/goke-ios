@@ -421,6 +421,10 @@ struct LiveClassAndRefreshPlannerTests {
         var withDigest = allDisabled
         withDigest.dailyDigest = true
         #expect(withDigest.hasAnyReminderEnabled)
+
+        var withEveningDigest = allDisabled
+        withEveningDigest.eveningDigest = true
+        #expect(withEveningDigest.hasAnyReminderEnabled)
     }
 
     @Test("BackgroundRefreshPlanner.nextMaintenanceDate gates on active capabilities, 20h throttle, and force")
