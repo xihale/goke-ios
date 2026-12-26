@@ -270,8 +270,11 @@ final class FocusTimerManager {
             let content = ActivityContent(state: state, staleDate: nil)
 
             if let existing = liveActivity, existing.attributes.taskId == timer.taskId {
-                Task {
-                    await existing.update(content)
+                let targetId = existing.id
+                Task.detached {
+                    await Activity<GokeFocusActivityAttributes>.activities
+                        .first(where: { $0.id == targetId })?
+                        .update(content)
                 }
             } else {
                 endLiveActivity()
@@ -288,9 +291,12 @@ final class FocusTimerManager {
     private func endLiveActivity() {
         #if canImport(ActivityKit)
             guard let existing = liveActivity else { return }
+            let targetId = existing.id
             liveActivity = nil
-            Task {
-                await existing.end(nil, dismissalPolicy: .immediate)
+            Task.detached {
+                await Activity<GokeFocusActivityAttributes>.activities
+                    .first(where: { $0.id == targetId })?
+                    .end(nil, dismissalPolicy: .immediate)
             }
         #endif
     }

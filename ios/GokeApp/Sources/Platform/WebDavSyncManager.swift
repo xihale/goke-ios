@@ -21,6 +21,8 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
     public var lastRemoteEtag: String?
     public var hasLocalChangesSinceSync: Bool
     public var lastSyncedExternalMutationMillis: Int64
+    public var consecutiveFailures: Int
+    public var nextRetryAfterMillis: Int64
 
     public init(
         enabled: Bool = false,
@@ -37,7 +39,9 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
         lastConflictCount: Int = 0,
         lastRemoteEtag: String? = nil,
         hasLocalChangesSinceSync: Bool = true,
-        lastSyncedExternalMutationMillis: Int64 = 0
+        lastSyncedExternalMutationMillis: Int64 = 0,
+        consecutiveFailures: Int = 0,
+        nextRetryAfterMillis: Int64 = 0
     ) {
         self.enabled = enabled
         self.serverUrl = serverUrl
@@ -54,6 +58,8 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
         self.lastRemoteEtag = lastRemoteEtag
         self.hasLocalChangesSinceSync = hasLocalChangesSinceSync
         self.lastSyncedExternalMutationMillis = lastSyncedExternalMutationMillis
+        self.consecutiveFailures = consecutiveFailures
+        self.nextRetryAfterMillis = nextRetryAfterMillis
     }
 
     public var isConfigured: Bool {
@@ -78,6 +84,8 @@ public enum WebDavSyncStorageKeys {
     public static let lastRemoteEtag = "app.goke.ios.webdav.lastRemoteEtag.v1"
     public static let hasLocalChangesSinceSync = "app.goke.ios.webdav.hasLocalChangesSinceSync.v1"
     public static let lastSyncedExternalMutationMillis = "app.goke.ios.webdav.lastSyncedExternalMutationMillis.v1"
+    public static let consecutiveFailures = "app.goke.ios.webdav.consecutiveFailures.v1"
+    public static let nextRetryAfterMillis = "app.goke.ios.webdav.nextRetryAfterMillis.v1"
 
     public static func loadPreferences(from defaults: UserDefaults) -> WebDavSyncPreferences {
         let autoSync: Bool =
@@ -116,7 +124,9 @@ public enum WebDavSyncStorageKeys {
             lastConflictCount: defaults.integer(forKey: lastConflictCount),
             lastRemoteEtag: normalizedEtag,
             hasLocalChangesSinceSync: hasLocalChanges,
-            lastSyncedExternalMutationMillis: defaults.object(forKey: lastSyncedExternalMutationMillis) as? Int64 ?? 0
+            lastSyncedExternalMutationMillis: defaults.object(forKey: lastSyncedExternalMutationMillis) as? Int64 ?? 0,
+            consecutiveFailures: max(0, defaults.integer(forKey: consecutiveFailures)),
+            nextRetryAfterMillis: defaults.object(forKey: nextRetryAfterMillis) as? Int64 ?? 0
         )
     }
 
@@ -140,6 +150,8 @@ public enum WebDavSyncStorageKeys {
         }
         defaults.set(prefs.hasLocalChangesSinceSync, forKey: hasLocalChangesSinceSync)
         defaults.set(prefs.lastSyncedExternalMutationMillis, forKey: lastSyncedExternalMutationMillis)
+        defaults.set(prefs.consecutiveFailures, forKey: consecutiveFailures)
+        defaults.set(prefs.nextRetryAfterMillis, forKey: nextRetryAfterMillis)
     }
 }
 
@@ -223,6 +235,8 @@ public final class WebDavSyncManager {
             next.lastRemoteEtag = nil
             next.hasLocalChangesSinceSync = true
         }
+        next.consecutiveFailures = 0
+        next.nextRetryAfterMillis = 0
 
         if let password, !password.isEmpty {
             try await keychain.set(password, for: .webDavPassword)
@@ -286,6 +300,7 @@ public final class WebDavSyncManager {
     }
 
     public func scheduleDebouncedSync() {
+        refreshPreferencesFromStorage()
         guard !applyingRemote else { return }
         localMutationGeneration &+= 1
         if !preferences.hasLocalChangesSinceSync {
@@ -295,6 +310,21 @@ public final class WebDavSyncManager {
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
         }
         guard preferences.enabled, preferences.autoSync else { return }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let perf = GokePerformancePolicy.current()
+        let decision = WebDavSyncGate.evaluate(
+            trigger: .debouncedLocalEdit,
+            lastSyncedAtMillis: preferences.lastSyncedAtMillis,
+            nextRetryAfterMillis: preferences.nextRetryAfterMillis,
+            nowMillis: nowMillis,
+            isLowPowerModeEnabled: perf.isLowPowerModeEnabled,
+            isThermallyThrottled: perf.isThermallyThrottled
+        )
+        guard decision.isAllowed else {
+            debounceTask?.cancel()
+            debounceTask = nil
+            return
+        }
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             do {
@@ -303,15 +333,33 @@ public final class WebDavSyncManager {
                 return
             }
             guard let self, !Task.isCancelled else { return }
-            _ = await self.syncNow(manual: false)
+            _ = await self.performSync(trigger: .debouncedLocalEdit)
         }
     }
 
     @discardableResult
     public func syncNow(manual: Bool = true) async -> WebDavSyncOutcome? {
+        await performSync(trigger: manual ? .manual : .automaticForeground)
+    }
+
+    private func performSync(trigger: WebDavSyncTrigger) async -> WebDavSyncOutcome? {
+        let manual = trigger == .manual
         guard !isSyncing else { return nil }
-        preferences = WebDavSyncStorageKeys.loadPreferences(from: appGroup.userDefaults)
+        refreshPreferencesFromStorage()
         guard preferences.enabled else { return nil }
+
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let perf = GokePerformancePolicy.current()
+        let decision = WebDavSyncGate.evaluate(
+            trigger: trigger,
+            lastSyncedAtMillis: preferences.lastSyncedAtMillis,
+            nextRetryAfterMillis: preferences.nextRetryAfterMillis,
+            nowMillis: nowMillis,
+            isLowPowerModeEnabled: perf.isLowPowerModeEnabled,
+            isThermallyThrottled: perf.isThermallyThrottled
+        )
+        guard decision.isAllowed else { return nil }
+
         guard let config = await buildActiveConfig() else {
             if manual {
                 lastError = MappedGokeError(
@@ -328,7 +376,6 @@ public final class WebDavSyncManager {
         }
         defer { isSyncing = false }
 
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let shouldWriteBackup =
             config.remoteBackupKeep > 0
             && (nowMillis - preferences.lastBackupAtMillis >= Self.remoteBackupIntervalMillis)
@@ -394,11 +441,27 @@ public final class WebDavSyncManager {
                 next.lastSyncedExternalMutationMillis,
                 externalMutationBeforeSync
             )
+            next.consecutiveFailures = 0
+            next.nextRetryAfterMillis = 0
             preferences = next
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
             lastError = nil
             return outcome
+        } catch is CancellationError {
+            return nil
         } catch {
+            if !manual {
+                var next = preferences
+                let failureMillis = Int64(Date().timeIntervalSince1970 * 1000)
+                let failureState = WebDavSyncGate.nextFailureState(
+                    consecutiveFailures: next.consecutiveFailures,
+                    nowMillis: failureMillis
+                )
+                next.consecutiveFailures = failureState.consecutiveFailures
+                next.nextRetryAfterMillis = failureState.nextRetryAfterMillis
+                preferences = next
+                WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
+            }
             lastError = Self.mapError(error)
             await errorLog.record(source: "WebDavSync.Sync", error: error)
             return nil
@@ -465,6 +528,8 @@ public final class WebDavSyncManager {
                 next.lastSyncedExternalMutationMillis,
                 externalMutationAtRestore
             )
+            next.consecutiveFailures = 0
+            next.nextRetryAfterMillis = 0
             preferences = next
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
             return true
@@ -509,6 +574,17 @@ public final class WebDavSyncManager {
     ) async -> Bool {
         let prefs = WebDavSyncStorageKeys.loadPreferences(from: appGroup.userDefaults)
         guard prefs.enabled, prefs.autoSync, prefs.isConfigured else { return true }
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let perf = GokePerformancePolicy.current()
+        let decision = WebDavSyncGate.evaluate(
+            trigger: .automaticBackground,
+            lastSyncedAtMillis: prefs.lastSyncedAtMillis,
+            nextRetryAfterMillis: prefs.nextRetryAfterMillis,
+            nowMillis: nowMillis,
+            isLowPowerModeEnabled: perf.isLowPowerModeEnabled,
+            isThermallyThrottled: perf.isThermallyThrottled
+        )
+        guard decision.isAllowed else { return true }
         guard let password = (try? await keychain.get(.webDavPassword)) ?? nil, !password.isEmpty else {
             return true
         }
@@ -522,19 +598,19 @@ public final class WebDavSyncManager {
             allowInsecureHttp: prefs.allowInsecureHttp,
             remoteBackupKeep: prefs.remoteBackupKeep
         )
-        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
         let shouldWriteBackup =
             config.remoteBackupKeep > 0
             && (nowMillis - prefs.lastBackupAtMillis >= remoteBackupIntervalMillis)
 
-        let client = WebDavClient()
+        let transport = URLSessionWebDavTransport.background()
+        defer { transport.invalidate() }
+        let client = WebDavClient(transport: transport)
         let externalMutationBeforeSync = appGroup.externalMutationMillis()
         let pendingPurgedBeforeSync = (try? await repository.pendingPurged()) ?? []
         let localHasChanges =
             prefs.hasLocalChangesSinceSync
             || !pendingPurgedBeforeSync.isEmpty
             || externalMutationBeforeSync > prefs.lastSyncedExternalMutationMillis
-
         do {
             let outcome = try await client.sync(
                 config: config,
@@ -573,15 +649,35 @@ public final class WebDavSyncManager {
                 updated.lastSyncedExternalMutationMillis,
                 externalMutationBeforeSync
             )
+            updated.consecutiveFailures = 0
+            updated.nextRetryAfterMillis = 0
             WebDavSyncStorageKeys.savePreferences(updated, to: appGroup.userDefaults)
             return true
+        } catch is CancellationError {
+            return false
         } catch {
+            var updated = prefs
+            let failureMillis = Int64(Date().timeIntervalSince1970 * 1000)
+            let failureState = WebDavSyncGate.nextFailureState(
+                consecutiveFailures: updated.consecutiveFailures,
+                nowMillis: failureMillis
+            )
+            updated.consecutiveFailures = failureState.consecutiveFailures
+            updated.nextRetryAfterMillis = failureState.nextRetryAfterMillis
+            WebDavSyncStorageKeys.savePreferences(updated, to: appGroup.userDefaults)
             await errorLog.record(source: "WebDavSync.Background", error: error)
             return false
         }
     }
 
     // MARK: - Helpers
+
+    private func refreshPreferencesFromStorage() {
+        let latest = WebDavSyncStorageKeys.loadPreferences(from: appGroup.userDefaults)
+        if latest != preferences {
+            preferences = latest
+        }
+    }
 
     private func buildActiveConfig() async -> WebDavConfig? {
         guard preferences.isConfigured else { return nil }

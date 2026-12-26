@@ -324,3 +324,149 @@ enum GokeForegroundMinuteClock {
         )
     }
 }
+
+/// Scoped foreground minute-clock wrapper that isolates 60-second `currentNow` updates to its leaf
+/// content view, synchronizes external `refreshNow` updates, and notifies `onDayChanged` on
+/// midnight rollover.
+struct GokeForegroundMinuteClockHost<Content: View>: View {
+    let isVisible: Bool
+    let shouldTick: Bool
+    let refreshNow: LocalDateTime
+    let today: LocalDate
+    let onDayChanged: (LocalDate) -> Void
+    let content: @MainActor (LocalDateTime) -> Content
+
+    @State private var currentNow: LocalDateTime
+
+    init(
+        isVisible: Bool,
+        shouldTick: Bool,
+        refreshNow: LocalDateTime,
+        today: LocalDate,
+        onDayChanged: @escaping (LocalDate) -> Void,
+        @ViewBuilder content: @escaping @MainActor (LocalDateTime) -> Content
+    ) {
+        self.isVisible = isVisible
+        self.shouldTick = shouldTick
+        self.refreshNow = refreshNow
+        self.today = today
+        self.onDayChanged = onDayChanged
+        self.content = content
+        self._currentNow = State(initialValue: refreshNow)
+    }
+
+    private var clockKey: GokeForegroundClockKey {
+        GokeForegroundClockKey(isVisible: isVisible, shouldTick: shouldTick)
+    }
+
+    var body: some View {
+        content(currentNow)
+            .task(id: clockKey) {
+                await GokeForegroundMinuteClock.run(key: clockKey) { freshNow in
+                    if freshNow != currentNow {
+                        currentNow = freshNow
+                    }
+                    if freshNow.date != today {
+                        onDayChanged(freshNow.date)
+                    }
+                }
+            }
+            .onChange(of: refreshNow) { _, newNow in
+                if newNow != currentNow {
+                    currentNow = newNow
+                }
+            }
+    }
+}
+
+// MARK: - Shared Agenda Detail Sheet
+
+enum AgendaDetailSheet: Identifiable {
+    case eventDetail(Event)
+    case subscribedEventDetail(Event, subscriptionTitle: String)
+    case coursePreview(CourseOccurrence)
+
+    var id: String {
+        switch self {
+        case .eventDetail(let event): "eventDetail:\(event.id)"
+        case .subscribedEventDetail(let event, _): "subscribedEventDetail:\(event.id)"
+        case .coursePreview(let occ): "coursePreview:\(occ.id)"
+        }
+    }
+}
+
+struct AgendaDetailSheetContent: View {
+    let sheet: AgendaDetailSheet
+    let onDismiss: () -> Void
+    let onQueueSheet: (GokeSheet) -> Void
+    var onManageSubscriptions: (() -> Void)?
+
+    @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
+    @Environment(ActionDispatcher.self) private var actions
+
+    var body: some View {
+        Group {
+            switch sheet {
+            case .eventDetail(let event):
+                GokeEventDetailSheet(
+                    event: event,
+                    snapshot: container.liveSnapshot,
+                    onDismiss: onDismiss,
+                    onEdit: {
+                        onQueueSheet(.eventEdit(eventId: event.id))
+                    },
+                    onOpenConvertedTask: { taskId in
+                        onQueueSheet(.todoEdit(taskId: taskId))
+                    }
+                )
+
+            case .subscribedEventDetail(let event, let subscriptionTitle):
+                GokeEventDetailSheet(
+                    event: event,
+                    snapshot: container.liveSnapshot,
+                    onDismiss: onDismiss,
+                    onEdit: nil,
+                    onOpenConvertedTask: { _ in },
+                    readOnly: true,
+                    subscriptionTitle: subscriptionTitle,
+                    onManageSubscriptions: onManageSubscriptions
+                )
+
+            case .coursePreview(let occ):
+                CourseQuickPreviewSheet(
+                    occurrence: occ,
+                    semester: CourseOccurrenceActions.semester(for: occ, in: container.liveSnapshot),
+                    onCancelWeek: { targetOcc in
+                        onDismiss()
+                        CourseOccurrenceActions.cancelSingleWeek(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onStartReschedule: { targetOcc in
+                        onDismiss()
+                        router.startTimetableReschedulePicking(
+                            courseId: targetOcc.course.id,
+                            preferredSourceWeek: targetOcc.originalWeek
+                        )
+                    },
+                    onRestoreOriginal: { targetOcc in
+                        onDismiss()
+                        CourseOccurrenceActions.restoreOriginalOccurrence(
+                            targetOcc,
+                            snapshot: container.liveSnapshot,
+                            actions: actions
+                        )
+                    },
+                    onOpenTask: { taskId in
+                        onQueueSheet(.todoEdit(taskId: taskId))
+                        onDismiss()
+                    }
+                )
+            }
+        }
+        .gokeSheet(detents: [.medium, .large])
+    }
+}

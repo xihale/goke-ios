@@ -276,11 +276,14 @@ public struct JxfwImportView: View {
         } message: {
             Text("输入 6 位学期代码（如 202601 表示 2026-2027 第一学期，02 表示第二学期）。")
         }
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            client: container.jxfwClient,
+            username: username
+        ) {
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            startPerformFetchAndPreview(retryLeft: 1)
         }
         .sheet(isPresented: $showDiffSheet) {
             if let plan = pendingPlan, let beforeSnap = pendingDiffBefore {
@@ -772,33 +775,6 @@ public struct JxfwImportView: View {
         }
     }
 
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
-        let client = container.jxfwClient
-        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                startPerformFetchAndPreview(retryLeft: 1)
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-            }
-        )
-    }
-
     private func commitPendingPlan(_ plan: JxfwPlan) async {
         isBusy = true
         defer { isBusy = false }
@@ -1108,11 +1084,16 @@ public struct GradesView: View {
                 await refreshGrades(allowPrompt: false)
             }
         }
-        .sheet(isPresented: $showRootCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showRootCaptchaSheet,
+            alsoDismiss: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            client: container.jxfwClient,
+            username: username
+        ) {
+            let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .gokeCampusGradesCacheDidChange)) { _ in
             loadCachedGrades()
@@ -1974,11 +1955,16 @@ public struct GradesView: View {
             }
         }
         .tint(theme.accent)
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            alsoDismiss: $showRootCaptchaSheet,
+            challenge: $captchaChallenge,
+            client: container.jxfwClient,
+            username: username
+        ) {
+            let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
         }
     }
 
@@ -2533,35 +2519,6 @@ public struct GradesView: View {
         } else {
             showRootCaptchaSheet = true
         }
-    }
-
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
-        let client = container.jxfwClient
-        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                showRootCaptchaSheet = false
-                captchaChallenge = nil
-                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                Task { await completeLogin(user: loginUser, resetSession: false, allowCaptchaRetry: true) }
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                showRootCaptchaSheet = false
-                captchaChallenge = nil
-            }
-        )
     }
 
     private func formatDecimal(_ value: Double) -> String {
@@ -3366,11 +3323,16 @@ public struct EmptyClassroomsView: View {
             casLoginSheet
                 .gokeSheet(detents: [.medium, .large])
         }
-        .sheet(isPresented: $showRootCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showRootCaptchaSheet,
+            alsoDismiss: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            continuation: $captchaContinuation,
+            client: container.jwcwxClient,
+            username: username
+        ) { continuation in
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await continueAfterCaptcha(continuation) }
         }
         .sheet(
             item: Binding(
@@ -3423,11 +3385,16 @@ public struct EmptyClassroomsView: View {
             }
         }
         .tint(theme.accent)
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            alsoDismiss: $showRootCaptchaSheet,
+            challenge: $captchaChallenge,
+            continuation: $captchaContinuation,
+            client: container.jwcwxClient,
+            username: username
+        ) { continuation in
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await continueAfterCaptcha(continuation) }
         }
     }
 
@@ -4152,38 +4119,5 @@ public struct EmptyClassroomsView: View {
         case .loadBuildings: "加载教学楼列表失败，请稍后重试"
         case .loadRooms: "加载空教室数据失败，请稍后重试"
         }
-    }
-
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
-        let client = container.jwcwxClient
-        let loginUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                showRootCaptchaSheet = false
-                captchaChallenge = nil
-                let continuation = captchaContinuation
-                captchaContinuation = nil
-                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                guard let continuation else { return }
-                Task { await continueAfterCaptcha(continuation) }
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                showRootCaptchaSheet = false
-                captchaChallenge = nil
-                captchaContinuation = nil
-            }
-        )
     }
 }

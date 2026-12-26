@@ -51,9 +51,11 @@ public struct SubscriptionRefreshSummary: Sendable, Hashable {
     }
 }
 
-private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let allowInsecureHttp: Bool
     let maxRedirects: Int
+    private let lock = NSLock()
+    private var redirectCounts: [Int: Int] = [:]
 
     init(allowInsecureHttp: Bool, maxRedirects: Int = 5) {
         self.allowInsecureHttp = allowInsecureHttp
@@ -67,6 +69,15 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        let exceeded = lock.withLock {
+            let next = (redirectCounts[task.taskIdentifier] ?? 0) + 1
+            redirectCounts[task.taskIdentifier] = next
+            return next > maxRedirects
+        }
+        if exceeded {
+            completionHandler(nil)
+            return
+        }
         guard let nextURL = request.url, let nextScheme = nextURL.scheme?.lowercased() else {
             completionHandler(nil)
             return
@@ -84,6 +95,16 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
             return
         }
         completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        lock.withLock {
+            redirectCounts.removeValue(forKey: task.taskIdentifier)
+        }
     }
 }
 
@@ -169,7 +190,7 @@ public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendabl
         var request = URLRequest(url: targetURL, timeoutInterval: timeoutSeconds)
         request.httpMethod = "GET"
         #if !os(Linux)
-        request.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
+            request.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
         #endif
         request.setValue("text/calendar, text/plain;q=0.9, */*;q=0.5", forHTTPHeaderField: "Accept")
         request.setValue("Goke-iOS/1.0", forHTTPHeaderField: "User-Agent")
@@ -215,9 +236,9 @@ public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendabl
             return .updated(body: body, etag: respEtag, lastModified: respLastModified)
         } catch let err as URLError {
             #if !os(Linux)
-            if err.networkUnavailableReason == .constrained {
-                return .failed(message: "省数据模式下已跳过自动刷新")
-            }
+                if err.networkUnavailableReason == .constrained {
+                    return .failed(message: "省数据模式下已跳过自动刷新")
+                }
             #endif
             if err.code == .timedOut {
                 return .failed(message: "请求超时（超过 15 秒）")

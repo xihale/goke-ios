@@ -175,11 +175,13 @@ struct ExamsView: View {
                 .accessibilityLabel(isSyncing ? "正在同步考试" : "同步考试安排")
             }
         }
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge {
-                sliderCaptchaSheet(challenge: challenge)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            client: container.jxfwClient,
+            username: savedUsername
+        ) {
+            Task { await syncExamsFromPortal(retryLeft: 0) }
         }
         .sheet(
             item: Binding(
@@ -843,32 +845,6 @@ struct ExamsView: View {
         } catch {
             syncBannerError = GokeErrorMapper.map(error, fallback: "准备登录验证失败，请稍后重试")
         }
-    }
-
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge) -> some View {
-        let client = container.jxfwClient
-        let loginUser = savedUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                Task { await syncExamsFromPortal(retryLeft: 0) }
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-            }
-        )
     }
 }
 
