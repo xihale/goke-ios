@@ -290,75 +290,91 @@ public enum PortalDiagnosticsFormatter: Sendable {
         }.joined(separator: " | ")
     }
 
+    private static let checkedAtFormat = Date.VerbatimFormatStyle(
+        format: """
+            \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \
+            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)
+            """,
+        locale: Locale(identifier: "en_US_POSIX"),
+        timeZone: .autoupdatingCurrent,
+        calendar: Calendar(identifier: .gregorian)
+    )
+
+    private static var javaStackLineRegex: Regex<Substring> {
+        #/(?m)^\s*at\s+[A-Za-z0-9_$.<>]+\([^)]*\)\s*$/#
+    }
+
+    private static var nativeStackLineRegex: Regex<Substring> {
+        #/(?m)^\s*[0-9]+\s+\S+\s+0x[0-9a-fA-F]+\s+.*$/#
+    }
+
+    private static var internalPathRegex: Regex<Substring> {
+        #/\/(?:Users|var\/mobile|private\/var|data\/user|storage\/emulated)\/[^\s,;:)\]}]+/#
+    }
+
+    private static var urlQueryFragmentRegex: Regex<(Substring, Substring)> {
+        ##/(https?://[^\s,;?#"')\]}]+)[?#][^\s,;"')\]}]+/##
+    }
+
+    private static var cookieAndTicketRegex: Regex<(Substring, Substring)> {
+        #/\b(JSESSIONID|CASTGC|route|SESSION|PHPSESSID|iPlanetDirectoryPro|MOD_AUTH_CAS|TGC|ST-[A-Za-z0-9._-]+)\s*=\s*[^\s;,]+/#
+            .ignoresCase()
+    }
+
+    private static var bearerTokenRegex: Regex<Substring> {
+        #/\bBearer\s+[A-Za-z0-9._\-+/=]+/#.ignoresCase()
+    }
+
+    private static var authorizationHeaderRegex: Regex<(Substring, Substring, Substring)> {
+        #/\b(authorization)\s*([:=])\s*(?:(?:Bearer|Basic|Token)\s+)?[^\s,;)\]}]+/#.ignoresCase()
+    }
+
+    private static var secretKeyValueRegex: Regex<(Substring, Substring, Substring)> {
+        #/\b(password|passwd|pwd|cookie|set-cookie|token|ticket|secret)\s*([:=])\s*[^\s,;)\]}]+/#.ignoresCase()
+    }
+
+    private static var studentIdRegex: Regex<Substring> {
+        #/\b(?:3[12][0-9]{8}|21[0-9]{8}|11[0-9]{8})\b/#
+    }
+
     /// Strips cookies, CAS tickets, tokens, passwords, student IDs, and internal stack/file paths.
     public static func sanitizeForSupport(_ raw: String) -> String {
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
         var text = raw
 
         // Strip stack trace lines (e.g. "0  GokeApp  0x... ..." or "at app.goke...")
-        let stackPatterns = [
-            #"(?m)^\s*at\s+[A-Za-z0-9_$.<>]+\([^)]*\)\s*$"#,
-            #"(?m)^\s*\d+\s+\S+\s+0x[0-9a-fA-F]+\s+.*$"#,
-        ]
-        for pattern in stackPatterns {
-            text = replacingMatches(in: text, pattern: pattern, with: "")
-        }
+        text = text.replacing(Self.javaStackLineRegex, with: "")
+        text = text.replacing(Self.nativeStackLineRegex, with: "")
 
         // Strip internal sandbox / user file paths
-        text = replacingMatches(
-            in: text,
-            pattern: #"/(?:Users|var/mobile|private/var|data/user|storage/emulated)/[^\s,;:)\]}]+"#,
-            with: "<path>"
-        )
+        text = text.replacing(Self.internalPathRegex, with: "<path>")
 
         // Strip URL query strings and fragments
-        text = replacingMatches(
-            in: text,
-            pattern: #"(https?://[^\s,;?#"')\]}]+)[?#][^\s,;"')\]}]+"#,
-            with: "$1"
-        )
+        text = text.replacing(Self.urlQueryFragmentRegex) { match in
+            String(match.output.1)
+        }
 
         // Strip known cookies & CAS tickets
-        let cookiePattern =
-            #"(?i)\b(JSESSIONID|CASTGC|route|SESSION|PHPSESSID|iPlanetDirectoryPro|"#
-            + #"MOD_AUTH_CAS|TGC|ST-[A-Za-z0-9._-]+)\s*=\s*[^\s;,]+"#
-        text = replacingMatches(
-            in: text,
-            pattern: cookiePattern,
-            with: "$1=<redacted>"
-        )
+        text = text.replacing(Self.cookieAndTicketRegex) { match in
+            "\(match.output.1)=<redacted>"
+        }
 
         // Strip Bearer tokens before generic key-value pairs so `Authorization: Bearer <token>`
         // never leaves the token body behind.
-        text = replacingMatches(
-            in: text,
-            pattern: #"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+"#,
-            with: "Bearer <redacted>"
-        )
+        text = text.replacing(Self.bearerTokenRegex, with: "Bearer <redacted>")
 
         // Strip Authorization headers including optional scheme prefix (e.g. Basic/Bearer/Token)
-        text = replacingMatches(
-            in: text,
-            pattern: #"(?i)\b(authorization)\s*([:=])\s*(?:(?:Bearer|Basic|Token)\s+)?[^\s,;)\]}]+"#,
-            with: "$1$2<redacted>"
-        )
+        text = text.replacing(Self.authorizationHeaderRegex) { match in
+            "\(match.output.1)\(match.output.2)<redacted>"
+        }
 
         // Strip generic secret key-value pairs
-        let secretPattern =
-            #"(?i)\b(password|passwd|pwd|cookie|set-cookie|token|"#
-            + #"ticket|secret)\s*([:=])\s*[^\s,;)\]}]+"#
-        text = replacingMatches(
-            in: text,
-            pattern: secretPattern,
-            with: "$1$2<redacted>"
-        )
+        text = text.replacing(Self.secretKeyValueRegex) { match in
+            "\(match.output.1)\(match.output.2)<redacted>"
+        }
 
         // Strip 10-digit GDUT student IDs (e.g. 312xxxxxxx, 322xxxxxxx, 21xxxxxxxx, 11xxxxxxxx)
-        text = replacingMatches(
-            in: text,
-            pattern: #"\b(?:3[12][0-9]{8}|21[0-9]{8}|11[0-9]{8})\b"#,
-            with: "<student-id>"
-        )
+        text = text.replacing(Self.studentIdRegex, with: "<student-id>")
 
         return
             text
@@ -377,10 +393,7 @@ public enum PortalDiagnosticsFormatter: Sendable {
         let checkedAtText: String
         if let millis = snapshot.checkedAtMillis {
             let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-            checkedAtText = formatter.string(from: date)
+            checkedAtText = Self.checkedAtFormat.format(date)
         } else {
             checkedAtText = "not_checked"
         }
@@ -398,11 +411,5 @@ public enum PortalDiagnosticsFormatter: Sendable {
             lines.append("LatestError: \(recentErrorSummary)")
         }
         return sanitizeForSupport(lines.joined(separator: "\n"))
-    }
-
-    private static func replacingMatches(in text: String, pattern: String, with template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
     }
 }

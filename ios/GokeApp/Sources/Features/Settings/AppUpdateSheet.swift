@@ -27,7 +27,7 @@ struct AppUpdateSheet: View {
 
     private var formattedSize: String? {
         guard update.ipaSizeBytes > 0 else { return nil }
-        return ByteCountFormatter.string(fromByteCount: update.ipaSizeBytes, countStyle: .file)
+        return update.ipaSizeBytes.formatted(.byteCount(style: .file))
     }
 
     private var notesText: String {

@@ -751,18 +751,17 @@ public final class WebDavClient: Sendable {
         )
     }
 
+    private static var backupNameRegex: Regex<Substring> {
+        #/backup-[0-9]{8}-[0-9]{6}\.json/#
+    }
+
     private static func extractBackupNames(from xml: String) -> [String] {
-        let pattern = #"backup-[0-9]{8}-[0-9]{6}\.json"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let range = NSRange(xml.startIndex..., in: xml)
         var seen = Set<String>()
         var names: [String] = []
-        for match in regex.matches(in: xml, range: range) {
-            if let r = Range(match.range, in: xml) {
-                let name = String(xml[r])
-                if seen.insert(name).inserted {
-                    names.append(name)
-                }
+        for match in xml.matches(of: backupNameRegex) {
+            let name = String(match.output)
+            if seen.insert(name).inserted {
+                names.append(name)
             }
         }
         return names.sorted(by: >)
