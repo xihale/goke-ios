@@ -17,8 +17,15 @@ public struct CalendarSubscriptionPayload: Codable, Sendable, Hashable {
     }
 }
 
+/// Persistence abstraction for remote ICS calendar subscriptions so production disk I/O and
+/// unit-test counting wrappers share a single `Sendable` contract.
+public protocol CalendarSubscriptionStoring: Sendable {
+    func load() -> CalendarSubscriptionPayload
+    func save(_ payload: CalendarSubscriptionPayload) throws
+}
+
 /// Atomic JSON file store for remote ICS calendar subscriptions.
-public struct CalendarSubscriptionStore: Sendable {
+public struct CalendarSubscriptionStore: CalendarSubscriptionStoring, Sendable {
     public let fileURL: URL
     private let onSave: (@Sendable () -> Void)?
 
@@ -51,6 +58,54 @@ public struct CalendarSubscriptionStore: Sendable {
         let data = try encoder.encode(payload)
         try data.write(to: fileURL, options: .atomic)
         onSave?()
+    }
+}
+
+/// Coalescing serialized background persistence queue for `CalendarSubscriptionPayload`.
+///
+/// Enqueuing a payload returns immediately on `@MainActor` without performing synchronous JSON
+/// encoding or file I/O. Rapid mutations overwrite the pending payload and drain sequentially on
+/// a single background task so disk writes never race or persist out of order.
+@MainActor
+public final class CalendarSubscriptionPersistenceQueue {
+    private let store: any CalendarSubscriptionStoring
+    private var pendingPayload: CalendarSubscriptionPayload?
+    private var writeTask: Task<Void, Never>?
+
+    public init(store: any CalendarSubscriptionStoring) {
+        self.store = store
+    }
+
+    /// Loads the persisted payload off `@MainActor`.
+    public func loadAsync() async -> CalendarSubscriptionPayload {
+        let store = self.store
+        return await Task.detached(priority: .utility) {
+            store.load()
+        }.value
+    }
+
+    /// Schedules an asynchronous atomic save of `payload`, coalescing superseded payloads while
+    /// an earlier disk write is in flight.
+    public func enqueue(_ payload: CalendarSubscriptionPayload) {
+        pendingPayload = payload
+        guard writeTask == nil else { return }
+        let store = self.store
+        writeTask = Task { @MainActor in
+            while let next = self.pendingPayload {
+                self.pendingPayload = nil
+                await Task.detached(priority: .utility) {
+                    try? store.save(next)
+                }.value
+            }
+            self.writeTask = nil
+        }
+    }
+
+    /// Awaits completion of all enqueued background disk writes.
+    public func flush() async {
+        while let task = writeTask {
+            await task.value
+        }
     }
 }
 

@@ -403,6 +403,7 @@ actor BackgroundRefreshOrchestrator {
                         dueOnly: true,
                         isLowPowerMode: perf.isLowPowerModeEnabled
                     )
+                    await subs.flushPendingPersist()
                 }
             }
 
