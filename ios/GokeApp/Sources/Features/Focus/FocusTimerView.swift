@@ -10,6 +10,8 @@ struct FocusTimerView: View {
     @Environment(AppContainer.self) private var container
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gokePerformance) private var performance
 
     @State private var selectedTaskId: String?
     @State private var selectedMode: FocusMode = .POMODORO
@@ -19,6 +21,10 @@ struct FocusTimerView: View {
 
     private let workPresets = [15, 25, 45, 60]
     private let breakPresets = [5, 10, 15]
+
+    private var simplifyMotion: Bool {
+        GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
+    }
 
     var body: some View {
         let manager = container.focusTimer
@@ -32,6 +38,7 @@ struct FocusTimerView: View {
             VStack(spacing: 16) {
                 if let banner = manager.completedBanner {
                     completedBannerCard(banner: banner, live: live, manager: manager)
+                        .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 taskHeaderCard(
@@ -43,11 +50,14 @@ struct FocusTimerView: View {
 
                 if manager.active == nil {
                     modeAndPresetCard
+                        .transition(simplifyMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 clockCard(manager: manager, selectedTask: selectedTask, course: course)
             }
             .padding(16)
+            .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.completedBanner)
+            .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.active != nil)
         }
         .navigationTitle("专注计时")
         .navigationBarTitleDisplayMode(.inline)
@@ -215,36 +225,40 @@ struct FocusTimerView: View {
             .pickerStyle(.segmented)
 
             if selectedMode == .POMODORO {
-                HStack {
-                    Text("专注时长")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    ForEach(workPresets, id: \.self) { mins in
-                        Button("\(mins)m") {
-                            workMinutes = mins
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("专注时长")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ForEach(workPresets, id: \.self) { mins in
+                            Button("\(mins)m") {
+                                workMinutes = mins
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(workMinutes == mins ? .accentColor : .secondary)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(workMinutes == mins ? .accentColor : .secondary)
+                    }
+                    HStack {
+                        Text("休息时长")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ForEach(breakPresets, id: \.self) { mins in
+                            Button("\(mins)m") {
+                                breakMinutes = mins
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(breakMinutes == mins ? .accentColor : .secondary)
+                        }
                     }
                 }
-                HStack {
-                    Text("休息时长")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    ForEach(breakPresets, id: \.self) { mins in
-                        Button("\(mins)m") {
-                            breakMinutes = mins
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(breakMinutes == mins ? .accentColor : .secondary)
-                    }
-                }
+                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(16)
         .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: selectedMode)
     }
 
     @ViewBuilder
@@ -273,15 +287,22 @@ struct FocusTimerView: View {
                 : "自由正计时 · 随时结束保存"
         }()
 
+        let activeMode = manager.active?.mode ?? selectedMode
+        let countsDown = activeMode == .POMODORO
+        let clockText = FocusTimerManager.formatClock(ms: displayMs)
+
         VStack(spacing: 18) {
             Text(statusText)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(.tint.opacity(0.14), in: Capsule())
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: statusText)
 
-            Text(FocusTimerManager.formatClock(ms: displayMs))
+            Text(clockText)
                 .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
+                .contentTransition(simplifyMotion ? .identity : .numericText(countsDown: countsDown))
+                .animation(GokeMotion.snappy(reduceMotion: simplifyMotion), value: clockText)
 
             if let active = manager.active {
                 HStack(spacing: 12) {
@@ -308,6 +329,7 @@ struct FocusTimerView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 Button {
                     guard let task = selectedTask else { return }
@@ -327,10 +349,12 @@ struct FocusTimerView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(selectedTask == nil)
+                .transition(simplifyMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
         }
         .frame(maxWidth: .infinity)
         .padding(24)
         .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+        .animation(GokeMotion.standard(reduceMotion: simplifyMotion), value: manager.active != nil)
     }
 }
