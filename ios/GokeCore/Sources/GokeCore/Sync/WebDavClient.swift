@@ -258,47 +258,102 @@ public final class WebDavClient: Sendable {
         localProvider: @Sendable () async throws -> (AppSnapshot, [Record]),
         onApplyRemote: @Sendable (MergeResult) async throws -> Void,
         shouldWriteRemoteBackup: Bool = false,
-        maxConflictRetries: Int = WebDavClient.maxConflictRetries
+        maxConflictRetries: Int = WebDavClient.maxConflictRetries,
+        knownEtag: String? = nil,
+        localHasChanges: Bool = true
     ) async throws -> WebDavSyncOutcome {
         let folderUrl = try resolveFolderUrl(config)
-        try await ensureCollection(config, collectionUrl: folderUrl)
+        var conditionalEtag = Self.normalizedEtag(knownEtag)
+        var collectionEnsured = false
+        if conditionalEtag == nil {
+            try await ensureCollection(config, collectionUrl: folderUrl)
+            collectionEnsured = true
+        }
         let syncFileUrl = "\(folderUrl)\(Self.syncFileName)"
 
         var attempt = 0
         while true {
             attempt += 1
+            var getHeaders = authHeaders(config)
+            if let conditionalEtag {
+                getHeaders["If-None-Match"] = conditionalEtag
+            }
             let getResp = try await transport.execute(
                 WebDavHttpRequest(
                     method: "GET",
                     url: syncFileUrl,
-                    headers: authHeaders(config)
+                    headers: getHeaders
                 )
             )
 
             let remoteBundle: ExportBundle?
             let remoteEtag: String?
+            let remoteUnchanged: Bool
             switch getResp.statusCode {
+            case 304:
+                remoteBundle = nil
+                remoteEtag = Self.normalizedEtag(getResp.header("ETag")) ?? conditionalEtag
+                remoteUnchanged = true
             case 200:
-                do {
-                    remoteBundle = try SyncCrypto.decodeBundle(getResp.body, passphrase: config.passphrase)
-                } catch let cryptoErr as SyncCryptoError {
-                    throw WebDavError.cryptoError(cryptoErr)
+                let responseEtag = Self.normalizedEtag(getResp.header("ETag"))
+                if let conditionalEtag, let responseEtag, responseEtag == conditionalEtag {
+                    remoteBundle = nil
+                    remoteEtag = responseEtag
+                    remoteUnchanged = true
+                } else {
+                    do {
+                        remoteBundle = try SyncCrypto.decodeBundle(getResp.body, passphrase: config.passphrase)
+                    } catch let cryptoErr as SyncCryptoError {
+                        throw WebDavError.cryptoError(cryptoErr)
+                    }
+                    remoteEtag = responseEtag
+                    remoteUnchanged = false
                 }
-                remoteEtag = getResp.header("ETag")
             case 404:
+                if !collectionEnsured {
+                    try await ensureCollection(config, collectionUrl: folderUrl)
+                    collectionEnsured = true
+                }
                 remoteBundle = nil
                 remoteEtag = nil
+                remoteUnchanged = false
             default:
                 throw mapErrorStatus(getResp.statusCode)
             }
 
             let (localSnapshot, localPurged) = try await localProvider()
-            let mergeResult = SnapshotMerger.merge(
-                local: localSnapshot,
-                remote: remoteBundle?.snapshot,
-                localPurged: localPurged
-            )
             let now = clock()
+
+            let mergeResult: MergeResult
+            if remoteUnchanged {
+                if !localHasChanges && localPurged.isEmpty {
+                    let noOpMerge = MergeResult(
+                        mergedSnapshot: localSnapshot,
+                        toApplyLocally: [],
+                        pulledCount: 0,
+                        pushedCount: 0,
+                        conflictCount: 0,
+                        remoteNeedsUpdate: false
+                    )
+                    return WebDavSyncOutcome(
+                        mergeResult: noOpMerge,
+                        etag: remoteEtag,
+                        syncedAt: now,
+                        remoteBackupCreated: false
+                    )
+                }
+                mergeResult = SnapshotMerger.merge(
+                    local: localSnapshot,
+                    remote: nil,
+                    localPurged: localPurged
+                )
+            } else {
+                mergeResult = SnapshotMerger.merge(
+                    local: localSnapshot,
+                    remote: remoteBundle?.snapshot,
+                    localPurged: localPurged
+                )
+            }
 
             if !mergeResult.remoteNeedsUpdate {
                 if !mergeResult.toApplyLocally.isEmpty || mergeResult.discardPristineLocal {
@@ -324,7 +379,7 @@ public final class WebDavClient: Sendable {
             putHeaders["Content-Type"] = "application/json; charset=utf-8"
             if let remoteEtag, !remoteEtag.isEmpty {
                 putHeaders["If-Match"] = remoteEtag
-            } else if remoteBundle == nil {
+            } else if !remoteUnchanged && remoteBundle == nil {
                 putHeaders["If-None-Match"] = "*"
             }
 
@@ -338,6 +393,7 @@ public final class WebDavClient: Sendable {
             )
 
             if putResp.statusCode == 412 || putResp.statusCode == 409 {
+                conditionalEtag = nil
                 if attempt <= maxConflictRetries {
                     continue
                 }
@@ -366,7 +422,7 @@ public final class WebDavClient: Sendable {
 
             return WebDavSyncOutcome(
                 mergeResult: mergeResult,
-                etag: putResp.header("ETag") ?? remoteEtag,
+                etag: Self.normalizedEtag(putResp.header("ETag")),
                 syncedAt: now,
                 remoteBackupCreated: backupCreated
             )
@@ -431,7 +487,7 @@ public final class WebDavClient: Sendable {
             WebDavHttpRequest(method: "PUT", url: syncFileUrl, headers: headers, body: payload)
         )
         try checkWriteStatus(resp)
-        return resp.header("ETag")
+        return Self.normalizedEtag(resp.header("ETag"))
     }
 
     private func writeRollingBackup(
@@ -548,5 +604,12 @@ public final class WebDavClient: Sendable {
     private static func isValidBackupFileName(_ name: String) -> Bool {
         let pattern = #"^backup-[0-9]{8}-[0-9]{6}\.json$"#
         return name.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func normalizedEtag(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

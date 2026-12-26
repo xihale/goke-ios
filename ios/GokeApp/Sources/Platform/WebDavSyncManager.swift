@@ -18,6 +18,9 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
     public var lastPulledCount: Int
     public var lastPushedCount: Int
     public var lastConflictCount: Int
+    public var lastRemoteEtag: String?
+    public var hasLocalChangesSinceSync: Bool
+    public var lastSyncedExternalMutationMillis: Int64
 
     public init(
         enabled: Bool = false,
@@ -31,7 +34,10 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
         lastBackupAtMillis: Int64 = 0,
         lastPulledCount: Int = 0,
         lastPushedCount: Int = 0,
-        lastConflictCount: Int = 0
+        lastConflictCount: Int = 0,
+        lastRemoteEtag: String? = nil,
+        hasLocalChangesSinceSync: Bool = true,
+        lastSyncedExternalMutationMillis: Int64 = 0
     ) {
         self.enabled = enabled
         self.serverUrl = serverUrl
@@ -45,6 +51,9 @@ public struct WebDavSyncPreferences: Sendable, Equatable {
         self.lastPulledCount = lastPulledCount
         self.lastPushedCount = lastPushedCount
         self.lastConflictCount = lastConflictCount
+        self.lastRemoteEtag = lastRemoteEtag
+        self.hasLocalChangesSinceSync = hasLocalChangesSinceSync
+        self.lastSyncedExternalMutationMillis = lastSyncedExternalMutationMillis
     }
 
     public var isConfigured: Bool {
@@ -66,6 +75,9 @@ public enum WebDavSyncStorageKeys {
     public static let lastPulledCount = "app.goke.ios.webdav.lastPulledCount.v1"
     public static let lastPushedCount = "app.goke.ios.webdav.lastPushedCount.v1"
     public static let lastConflictCount = "app.goke.ios.webdav.lastConflictCount.v1"
+    public static let lastRemoteEtag = "app.goke.ios.webdav.lastRemoteEtag.v1"
+    public static let hasLocalChangesSinceSync = "app.goke.ios.webdav.hasLocalChangesSinceSync.v1"
+    public static let lastSyncedExternalMutationMillis = "app.goke.ios.webdav.lastSyncedExternalMutationMillis.v1"
 
     public static func loadPreferences(from defaults: UserDefaults) -> WebDavSyncPreferences {
         let autoSync: Bool =
@@ -80,7 +92,15 @@ public enum WebDavSyncStorageKeys {
             } else {
                 WebDavConfig.defaultBackupKeep
             }
+        let hasLocalChanges: Bool =
+            if defaults.object(forKey: hasLocalChangesSinceSync) != nil {
+                defaults.bool(forKey: hasLocalChangesSinceSync)
+            } else {
+                true
+            }
         let rawPath = defaults.string(forKey: remotePath)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawEtag = defaults.string(forKey: lastRemoteEtag)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedEtag = (rawEtag?.isEmpty == false) ? rawEtag : nil
         return WebDavSyncPreferences(
             enabled: defaults.bool(forKey: enabled),
             serverUrl: defaults.string(forKey: serverUrl) ?? "",
@@ -93,7 +113,10 @@ public enum WebDavSyncStorageKeys {
             lastBackupAtMillis: defaults.object(forKey: lastBackupAtMillis) as? Int64 ?? 0,
             lastPulledCount: defaults.integer(forKey: lastPulledCount),
             lastPushedCount: defaults.integer(forKey: lastPushedCount),
-            lastConflictCount: defaults.integer(forKey: lastConflictCount)
+            lastConflictCount: defaults.integer(forKey: lastConflictCount),
+            lastRemoteEtag: normalizedEtag,
+            hasLocalChangesSinceSync: hasLocalChanges,
+            lastSyncedExternalMutationMillis: defaults.object(forKey: lastSyncedExternalMutationMillis) as? Int64 ?? 0
         )
     }
 
@@ -110,6 +133,13 @@ public enum WebDavSyncStorageKeys {
         defaults.set(prefs.lastPulledCount, forKey: lastPulledCount)
         defaults.set(prefs.lastPushedCount, forKey: lastPushedCount)
         defaults.set(prefs.lastConflictCount, forKey: lastConflictCount)
+        if let etag = prefs.lastRemoteEtag?.trimmingCharacters(in: .whitespacesAndNewlines), !etag.isEmpty {
+            defaults.set(etag, forKey: lastRemoteEtag)
+        } else {
+            defaults.removeObject(forKey: lastRemoteEtag)
+        }
+        defaults.set(prefs.hasLocalChangesSinceSync, forKey: hasLocalChangesSinceSync)
+        defaults.set(prefs.lastSyncedExternalMutationMillis, forKey: lastSyncedExternalMutationMillis)
     }
 }
 
@@ -138,6 +168,7 @@ public final class WebDavSyncManager {
     @ObservationIgnored private let client: WebDavClient
     @ObservationIgnored private let errorLog: GokeErrorLog
     @ObservationIgnored private var applyingRemote: Bool = false
+    @ObservationIgnored private var localMutationGeneration: UInt64 = 0
     @ObservationIgnored private nonisolated(unsafe) var debounceTask: Task<Void, Never>?
 
     @ObservationIgnored var onRemoteApplied: (@MainActor (AppSnapshot) -> Void)?
@@ -188,6 +219,10 @@ public final class WebDavSyncManager {
         next.autoSync = autoSync
         next.remoteBackupKeep = max(0, min(30, remoteBackupKeep))
         next.enabled = next.isConfigured
+        if next.serverUrl != preferences.serverUrl || next.remotePath != preferences.remotePath {
+            next.lastRemoteEtag = nil
+            next.hasLocalChangesSinceSync = true
+        }
 
         if let password, !password.isEmpty {
             try await keychain.set(password, for: .webDavPassword)
@@ -251,7 +286,15 @@ public final class WebDavSyncManager {
     }
 
     public func scheduleDebouncedSync() {
-        guard preferences.enabled, preferences.autoSync, !applyingRemote else { return }
+        guard !applyingRemote else { return }
+        localMutationGeneration &+= 1
+        if !preferences.hasLocalChangesSinceSync {
+            var next = preferences
+            next.hasLocalChangesSinceSync = true
+            preferences = next
+            WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
+        }
+        guard preferences.enabled, preferences.autoSync else { return }
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             do {
@@ -267,6 +310,7 @@ public final class WebDavSyncManager {
     @discardableResult
     public func syncNow(manual: Bool = true) async -> WebDavSyncOutcome? {
         guard !isSyncing else { return nil }
+        preferences = WebDavSyncStorageKeys.loadPreferences(from: appGroup.userDefaults)
         guard preferences.enabled else { return nil }
         guard let config = await buildActiveConfig() else {
             if manual {
@@ -290,6 +334,14 @@ public final class WebDavSyncManager {
             && (nowMillis - preferences.lastBackupAtMillis >= Self.remoteBackupIntervalMillis)
 
         let repo = self.repository
+        let mutationGenBeforeSync = localMutationGeneration
+        let externalMutationBeforeSync = appGroup.externalMutationMillis()
+        let pendingPurgedBeforeSync = (try? await repo.pendingPurged()) ?? []
+        let localHasChanges =
+            preferences.hasLocalChangesSinceSync
+            || !pendingPurgedBeforeSync.isEmpty
+            || externalMutationBeforeSync > preferences.lastSyncedExternalMutationMillis
+
         do {
             let outcome = try await client.sync(
                 config: config,
@@ -318,7 +370,9 @@ public final class WebDavSyncManager {
                         self?.onRemoteApplied?(updated)
                     }
                 },
-                shouldWriteRemoteBackup: shouldWriteBackup
+                shouldWriteRemoteBackup: shouldWriteBackup,
+                knownEtag: preferences.lastRemoteEtag,
+                localHasChanges: localHasChanges
             )
 
             let purgedAfter = (try? await repo.pendingPurged()) ?? []
@@ -334,6 +388,12 @@ public final class WebDavSyncManager {
             next.lastPulledCount = outcome.mergeResult.pulledCount
             next.lastPushedCount = outcome.mergeResult.pushedCount
             next.lastConflictCount = outcome.mergeResult.conflictCount
+            next.lastRemoteEtag = outcome.etag
+            next.hasLocalChangesSinceSync = localMutationGeneration != mutationGenBeforeSync
+            next.lastSyncedExternalMutationMillis = max(
+                next.lastSyncedExternalMutationMillis,
+                externalMutationBeforeSync
+            )
             preferences = next
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
             lastError = nil
@@ -383,13 +443,28 @@ public final class WebDavSyncManager {
             let updated = await repository.snapshot
             onRemoteApplied?(updated)
 
-            _ = try? await client.pushSnapshotDirect(config, snapshot: updated)
+            let externalMutationAtRestore = appGroup.externalMutationMillis()
+            let pushedEtag: String?
+            let pushSucceeded: Bool
+            do {
+                pushedEtag = try await client.pushSnapshotDirect(config, snapshot: updated)
+                pushSucceeded = true
+            } catch {
+                pushedEtag = nil
+                pushSucceeded = false
+            }
 
             var next = preferences
             next.lastSyncedAtMillis = Int64(Date().timeIntervalSince1970 * 1000)
             next.lastPulledCount = records.count
             next.lastPushedCount = 0
             next.lastConflictCount = 0
+            next.lastRemoteEtag = pushedEtag
+            next.hasLocalChangesSinceSync = !pushSucceeded
+            next.lastSyncedExternalMutationMillis = max(
+                next.lastSyncedExternalMutationMillis,
+                externalMutationAtRestore
+            )
             preferences = next
             WebDavSyncStorageKeys.savePreferences(next, to: appGroup.userDefaults)
             return true
@@ -453,6 +528,13 @@ public final class WebDavSyncManager {
             && (nowMillis - prefs.lastBackupAtMillis >= remoteBackupIntervalMillis)
 
         let client = WebDavClient()
+        let externalMutationBeforeSync = appGroup.externalMutationMillis()
+        let pendingPurgedBeforeSync = (try? await repository.pendingPurged()) ?? []
+        let localHasChanges =
+            prefs.hasLocalChangesSinceSync
+            || !pendingPurgedBeforeSync.isEmpty
+            || externalMutationBeforeSync > prefs.lastSyncedExternalMutationMillis
+
         do {
             let outcome = try await client.sync(
                 config: config,
@@ -469,7 +551,9 @@ public final class WebDavSyncManager {
                         _ = try await repository.applyRemote(merge.toApplyLocally)
                     }
                 },
-                shouldWriteRemoteBackup: shouldWriteBackup
+                shouldWriteRemoteBackup: shouldWriteBackup,
+                knownEtag: prefs.lastRemoteEtag,
+                localHasChanges: localHasChanges
             )
             let purgedAfter = (try? await repository.pendingPurged()) ?? []
             if !purgedAfter.isEmpty {
@@ -483,6 +567,12 @@ public final class WebDavSyncManager {
             updated.lastPulledCount = outcome.mergeResult.pulledCount
             updated.lastPushedCount = outcome.mergeResult.pushedCount
             updated.lastConflictCount = outcome.mergeResult.conflictCount
+            updated.lastRemoteEtag = outcome.etag
+            updated.hasLocalChangesSinceSync = false
+            updated.lastSyncedExternalMutationMillis = max(
+                updated.lastSyncedExternalMutationMillis,
+                externalMutationBeforeSync
+            )
             WebDavSyncStorageKeys.savePreferences(updated, to: appGroup.userDefaults)
             return true
         } catch {
