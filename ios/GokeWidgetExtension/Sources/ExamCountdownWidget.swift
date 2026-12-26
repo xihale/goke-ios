@@ -181,7 +181,7 @@ private struct ExamCountdownWidgetView: View {
                                 .minimumScaleFactor(0.75)
                                 .widgetAccentable()
 
-                            Text("共 \(entry.upcomingExams.count) 场待考")
+                            Text("共 \(entry.upcomingExamCount) 场待考")
                                 .font(.system(size: 10, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(isAccented ? Color.secondary : theme.muted)
