@@ -5430,8 +5430,7 @@ private struct TimetableSwitcherSheet: View {
                 Image(systemName: "ellipsis")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
+                    .gokeMinTapTarget(44)
             }
             .accessibilityLabel("更多操作")
         }

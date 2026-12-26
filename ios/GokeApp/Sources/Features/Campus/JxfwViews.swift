@@ -1154,7 +1154,7 @@ public struct GradesView: View {
 
                     Spacer(minLength: 8)
 
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: 2) {
                         Menu {
                             ForEach(GpaScale.allCases) { candidate in
                                 Button {
@@ -1180,6 +1180,7 @@ public struct GradesView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(theme.surfaceHighest, in: Capsule())
+                            .gokeMinTapTarget(44)
                         }
                         .accessibilityLabel("切换绩点制式")
 
@@ -1221,7 +1222,9 @@ public struct GradesView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(theme.surfaceHighest, in: Capsule())
+                                .gokeMinTapTarget(44)
                             }
+                            .accessibilityLabel("筛选学期")
                         }
                     }
                 }

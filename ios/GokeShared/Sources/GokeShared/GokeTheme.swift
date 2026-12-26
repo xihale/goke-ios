@@ -62,6 +62,21 @@ public struct CourseColorPair: Sendable, Equatable, Hashable {
         self.foreground = foreground
     }
 
+    /// Localized Chinese display name for UI labels and VoiceOver announcements.
+    public var displayName: String {
+        switch name {
+        case "Sky": "天蓝"
+        case "Mint": "薄荷"
+        case "Iris": "鸢尾"
+        case "Wheat": "麦穗"
+        case "Peach": "蜜桃"
+        case "Sage": "鼠尾草"
+        case "Rose": "玫瑰"
+        case "Mist": "雾蓝"
+        default: name
+        }
+    }
+
     // MARK: - Tonal Progress Wipe & Finished Dimming
 
     /// Subtle elapsed-portion blend opacity for ongoing timetable blocks (14%, no hard frontier line).

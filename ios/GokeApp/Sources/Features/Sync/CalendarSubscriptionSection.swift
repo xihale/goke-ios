@@ -89,6 +89,7 @@ struct CalendarSubscriptionSection: View {
                         .padding(.vertical, 5)
                         .background(theme.accent, in: Capsule())
                         .foregroundStyle(.white)
+                        .gokeMinTapTarget(44)
                 }
                 .buttonStyle(.plain)
                 .textCase(nil)
@@ -318,28 +319,13 @@ private struct CalendarSubscriptionEditorSheet: View {
                         }
                     }
 
-                    HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("颜色")
-                        Spacer()
-                        ForEach(0..<8, id: \.self) { idx in
-                            let color = theme.courseColor(index: idx).barColor
-                            Button {
-                                colorIndex = idx
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(color)
-                                        .frame(width: 24, height: 24)
-                                    if idx == colorIndex {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        GokeColorSwatchPicker(selection: $colorIndex)
                     }
+                    .padding(.vertical, 2)
                 }
                 .listRowBackground(theme.surface)
 
