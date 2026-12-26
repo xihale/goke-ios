@@ -823,6 +823,246 @@ struct WebDavSyncTests {
         #expect(decoded500.snapshot.tasks.count == 499)
         #expect(decoded500.snapshot.semesters.count == 1)
     }
+
+    @Test("WebDavSyncGate enforces foreground and background cooldowns while allowing debounced local edits")
+    func syncGateCooldownBehavior() {
+        let policy = WebDavSyncGatePolicy(
+            foregroundCooldownMillis: 5 * 60 * 1000,
+            backgroundCooldownMillis: 15 * 60 * 1000,
+            baseBackoffMillis: 2 * 60 * 1000,
+            maxBackoffMillis: 6 * 60 * 60 * 1000
+        )
+        let lastSync: Int64 = 1_000_000
+
+        let fgTooSoon = WebDavSyncGate.evaluate(
+            trigger: .automaticForeground,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync + 60_000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(fgTooSoon == .deferCooldown(remainingMillis: 4 * 60 * 1000))
+        #expect(!fgTooSoon.isAllowed)
+
+        let fgReady = WebDavSyncGate.evaluate(
+            trigger: .automaticForeground,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync + 5 * 60 * 1000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(fgReady == .allow)
+
+        let bgTooSoon = WebDavSyncGate.evaluate(
+            trigger: .automaticBackground,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync + 10 * 60 * 1000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(bgTooSoon == .deferCooldown(remainingMillis: 5 * 60 * 1000))
+
+        let bgReady = WebDavSyncGate.evaluate(
+            trigger: .automaticBackground,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync + 15 * 60 * 1000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(bgReady == .allow)
+
+        // Local debounced edits sync promptly even immediately after a recent sync.
+        let debouncedEdit = WebDavSyncGate.evaluate(
+            trigger: .debouncedLocalEdit,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync + 1_000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(debouncedEdit == .allow)
+
+        // Clock moving backwards does not permanently block sync.
+        let clockSkew = WebDavSyncGate.evaluate(
+            trigger: .automaticForeground,
+            lastSyncedAtMillis: lastSync,
+            nextRetryAfterMillis: 0,
+            nowMillis: lastSync - 10_000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(clockSkew == .allow)
+    }
+
+    @Test("WebDavSyncGate defers automatic and debounced sync under Low Power Mode and thermal throttling")
+    func syncGatePowerAndThermalDeferral() {
+        let triggers: [WebDavSyncTrigger] = [.automaticForeground, .automaticBackground, .debouncedLocalEdit]
+        for trigger in triggers {
+            let lowPower = WebDavSyncGate.evaluate(
+                trigger: trigger,
+                lastSyncedAtMillis: 0,
+                nextRetryAfterMillis: 0,
+                nowMillis: 1_000_000,
+                isLowPowerModeEnabled: true,
+                isThermallyThrottled: false
+            )
+            #expect(lowPower == .deferLowPower)
+
+            let thermal = WebDavSyncGate.evaluate(
+                trigger: trigger,
+                lastSyncedAtMillis: 0,
+                nextRetryAfterMillis: 0,
+                nowMillis: 1_000_000,
+                isLowPowerModeEnabled: false,
+                isThermallyThrottled: true
+            )
+            #expect(thermal == .deferThermal)
+        }
+    }
+
+    @Test("WebDavSyncGate applies capped exponential failure backoff and allows sync after retry window or reset")
+    func syncGateExponentialBackoffAndReset() {
+        let policy = WebDavSyncGatePolicy(
+            foregroundCooldownMillis: 5 * 60 * 1000,
+            backgroundCooldownMillis: 15 * 60 * 1000,
+            baseBackoffMillis: 2 * 60 * 1000,
+            maxBackoffMillis: 6 * 60 * 60 * 1000
+        )
+        let t0: Int64 = 10_000_000
+
+        let f1 = WebDavSyncGate.nextFailureState(consecutiveFailures: 0, nowMillis: t0, policy: policy)
+        #expect(f1.consecutiveFailures == 1)
+        #expect(f1.nextRetryAfterMillis == t0 + 2 * 60 * 1000)
+
+        let f2 = WebDavSyncGate.nextFailureState(
+            consecutiveFailures: f1.consecutiveFailures,
+            nowMillis: t0,
+            policy: policy
+        )
+        #expect(f2.consecutiveFailures == 2)
+        #expect(f2.nextRetryAfterMillis == t0 + 4 * 60 * 1000)
+
+        let f3 = WebDavSyncGate.nextFailureState(
+            consecutiveFailures: f2.consecutiveFailures,
+            nowMillis: t0,
+            policy: policy
+        )
+        #expect(f3.consecutiveFailures == 3)
+        #expect(f3.nextRetryAfterMillis == t0 + 8 * 60 * 1000)
+
+        // Large failure counts cap cleanly at maxBackoffMillis without integer overflow.
+        let capped = WebDavSyncGate.nextFailureState(consecutiveFailures: 50, nowMillis: t0, policy: policy)
+        #expect(capped.consecutiveFailures == 51)
+        #expect(capped.nextRetryAfterMillis == t0 + policy.maxBackoffMillis)
+
+        // Automatic and debounced triggers defer while inside the backoff window.
+        for trigger in [WebDavSyncTrigger.automaticForeground, .automaticBackground, .debouncedLocalEdit] {
+            let deferred = WebDavSyncGate.evaluate(
+                trigger: trigger,
+                lastSyncedAtMillis: 0,
+                nextRetryAfterMillis: f2.nextRetryAfterMillis,
+                nowMillis: f2.nextRetryAfterMillis - 1,
+                isLowPowerModeEnabled: false,
+                isThermallyThrottled: false,
+                policy: policy
+            )
+            #expect(deferred == .deferBackoff(retryAfterMillis: f2.nextRetryAfterMillis))
+        }
+
+        // Once the retry window elapses, automatic sync is allowed again.
+        let afterWindow = WebDavSyncGate.evaluate(
+            trigger: .automaticBackground,
+            lastSyncedAtMillis: 0,
+            nextRetryAfterMillis: f2.nextRetryAfterMillis,
+            nowMillis: f2.nextRetryAfterMillis,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(afterWindow == .allow)
+
+        // Resetting failure state (e.g., on success, saveConfiguration, or disconnect) immediately re-enables sync.
+        let afterReset = WebDavSyncGate.evaluate(
+            trigger: .automaticForeground,
+            lastSyncedAtMillis: 0,
+            nextRetryAfterMillis: 0,
+            nowMillis: t0 + 1_000,
+            isLowPowerModeEnabled: false,
+            isThermallyThrottled: false,
+            policy: policy
+        )
+        #expect(afterReset == .allow)
+    }
+
+    @Test("WebDavSyncGate always allows manual sync regardless of cooldown, power, thermal, or backoff")
+    func syncGateManualBypass() {
+        let now: Int64 = 5_000_000
+        let decision = WebDavSyncGate.evaluate(
+            trigger: .manual,
+            lastSyncedAtMillis: now - 500,
+            nextRetryAfterMillis: now + 3_600_000,
+            nowMillis: now,
+            isLowPowerModeEnabled: true,
+            isThermallyThrottled: true
+        )
+        #expect(decision == .allow)
+    }
+
+    @Test("URLSessionWebDavTransport configures background limits and invalidates idempotently")
+    func backgroundTransportTimeoutsAndInvalidation() async {
+        let defaultTransport = URLSessionWebDavTransport()
+        #expect(defaultTransport.requestTimeoutSeconds == 30)
+        #expect(defaultTransport.resourceTimeoutSeconds == 60)
+        #expect(defaultTransport.allowsConstrainedNetworkAccess)
+        #expect(!defaultTransport.isInvalidated)
+        defaultTransport.close()
+        #expect(defaultTransport.isInvalidated)
+
+        let bgTransport = URLSessionWebDavTransport.background()
+        #expect(bgTransport.requestTimeoutSeconds == 15)
+        #expect(bgTransport.resourceTimeoutSeconds == 30)
+        #expect(!bgTransport.allowsConstrainedNetworkAccess)
+        #expect(!bgTransport.isInvalidated)
+
+        bgTransport.invalidate()
+        #expect(bgTransport.isInvalidated)
+        // Repeated invalidation must be a safe no-op.
+        bgTransport.invalidate()
+        #expect(bgTransport.isInvalidated)
+
+        do {
+            _ = try await bgTransport.execute(
+                WebDavHttpRequest(method: "GET", url: "https://dav.example.com/goke-sync/goke-sync.json")
+            )
+            Issue.record("Expected invalidated transport to throw WebDavError.networkError")
+        } catch let error as WebDavError {
+            if case .networkError = error {
+                // Expected.
+            } else {
+                Issue.record("Unexpected WebDavError case: \(error)")
+            }
+        } catch {
+            Issue.record("Unexpected error type: \(error)")
+        }
+
+        weak var weakTransport: URLSessionWebDavTransport?
+        do {
+            let scoped = URLSessionWebDavTransport.background()
+            weakTransport = scoped
+            #expect(!scoped.isInvalidated)
+        }
+        #expect(weakTransport == nil)
+    }
 }
 
 // MARK: - Test Doubles
