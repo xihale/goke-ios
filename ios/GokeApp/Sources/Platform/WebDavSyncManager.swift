@@ -463,9 +463,14 @@ public final class WebDavSyncManager {
             let attachmentsDir = TodoAttachmentStore.directoryURL()
             let needsAttachmentSync: Bool
             if isIdle {
-                needsAttachmentSync = referenced.contains { !AttachmentFileStore.fileExists(fileName: $0, in: attachmentsDir) }
+                needsAttachmentSync = referenced.contains {
+                    !AttachmentFileStore.fileExists(fileName: $0, in: attachmentsDir)
+                }
             } else {
-                needsAttachmentSync = !referenced.isEmpty || outcome.mergeResult.pulledCount > 0 || outcome.mergeResult.pushedCount > 0
+                needsAttachmentSync =
+                    !referenced.isEmpty
+                    || outcome.mergeResult.pulledCount > 0
+                    || outcome.mergeResult.pushedCount > 0
             }
             if needsAttachmentSync {
                 scheduleBackgroundAttachmentSync(config: config, snapshot: mergedSnapshot)

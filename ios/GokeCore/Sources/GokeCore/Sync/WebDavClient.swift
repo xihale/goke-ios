@@ -932,8 +932,11 @@ public final class WebDavClient: Sendable {
                 includeDeleted: false
             )
             for orphan in orphans {
-                if (try? await deleteRemoteAttachment(config, fileName: orphan)) != nil {
+                do {
+                    try await deleteRemoteAttachment(config, fileName: orphan)
                     deletedRemote += 1
+                } catch {
+                    // Best-effort orphan cleanup; ignore individual deletion failures.
                 }
             }
         }
@@ -947,10 +950,12 @@ public final class WebDavClient: Sendable {
     }
 
     private static func extractRemoteAttachmentNames(from xml: String) -> Set<String> {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"<(?:[a-zA-Z0-9_-]+:)?href[^>]*>([^<]+)</(?:[a-zA-Z0-9_-]+:)?href>"#,
-            options: [.caseInsensitive]
-        ) else {
+        guard
+            let regex = try? NSRegularExpression(
+                pattern: #"<(?:[a-zA-Z0-9_-]+:)?href[^>]*>([^<]+)</(?:[a-zA-Z0-9_-]+:)?href>"#,
+                options: [.caseInsensitive]
+            )
+        else {
             return []
         }
         let nsXml = xml as NSString

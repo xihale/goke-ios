@@ -3,28 +3,22 @@ import GokeCore
 import GokeCoreModel
 import Testing
 
-private final class AttachmentWebDavServer: WebDavTransport, @unchecked Sendable {
-    private let lock = NSLock()
+private typealias GokeAttachment = GokeCoreModel.Attachment
+
+private actor AttachmentWebDavServer: WebDavTransport {
     private var files: [String: Data] = [:]
     private var collections: Set<String> = []
     private var requestLog: [String] = []
 
     var storedFiles: [String: Data] {
-        lock.lock()
-        defer { lock.unlock() }
-        return files
+        files
     }
 
     var loggedRequests: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return requestLog
+        requestLog
     }
 
     func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
-        lock.lock()
-        defer { lock.unlock() }
-
         requestLog.append("\(request.method) \(request.url)")
         switch request.method {
         case "MKCOL":
@@ -67,7 +61,7 @@ private final class AttachmentWebDavServer: WebDavTransport, @unchecked Sendable
 struct CourseAttachmentTests {
     private func makeSampleCourse(
         id: String = "c1",
-        attachments: [Attachment] = [],
+        attachments: [GokeAttachment] = [],
         deletedAt: Int64? = nil
     ) -> Course {
         Course(
@@ -75,12 +69,12 @@ struct CourseAttachmentTests {
             semesterId: "sem1",
             name: "数据结构",
             teacher: "张老师",
-            location: "主楼 101",
+            room: "主楼 101",
             dayOfWeek: 1,
             startPeriod: 1,
             endPeriod: 2,
             weeks: [1, 2, 3],
-            colorHex: "#4F46E5",
+            colorIndex: 1,
             attachments: attachments,
             updatedAt: 1_000,
             deletedAt: deletedAt
@@ -97,22 +91,22 @@ struct CourseAttachmentTests {
     @Test("Legacy Course JSON without attachments decodes to empty list and round-trips with attachments")
     func courseAttachmentJsonCompat() throws {
         let legacyJson = """
-        {
-          "id": "c-legacy",
-          "semesterId": "sem1",
-          "name": "高等数学",
-          "dayOfWeek": 2,
-          "startPeriod": 3,
-          "endPeriod": 4,
-          "weeks": [1, 2],
-          "colorHex": "#123456",
-          "updatedAt": 500
-        }
-        """
+            {
+              "id": "c-legacy",
+              "semesterId": "sem1",
+              "name": "高等数学",
+              "dayOfWeek": 2,
+              "startPeriod": 3,
+              "endPeriod": 4,
+              "weeks": [1, 2],
+              "colorIndex": 1,
+              "updatedAt": 500
+            }
+            """
         let decodedLegacy = try JSONDecoder().decode(Course.self, from: Data(legacyJson.utf8))
         #expect(decodedLegacy.attachments.isEmpty)
 
-        let att = Attachment(name: "课件.pdf", file: "a1b2c3.pdf", mime: "application/pdf")
+        let att = GokeAttachment(name: "课件.pdf", mime: "application/pdf", file: "a1b2c3.pdf")
         let course = makeSampleCourse(id: "c-with-att", attachments: [att])
         let encoded = try JSONEncoder().encode(course)
         let roundTripped = try JSONDecoder().decode(Course.self, from: encoded)
@@ -121,8 +115,8 @@ struct CourseAttachmentTests {
 
     @Test("BackupCodec.decode strips unsafe attachment filenames from courses and tasks")
     func backupCodecStripsUnsafeCourseAttachments() throws {
-        let safe = Attachment(name: "syllabus.pdf", file: "safe-1.pdf", mime: "application/pdf")
-        let traversal = Attachment(name: "evil.pdf", file: "../secret.pdf", mime: "application/pdf")
+        let safe = GokeAttachment(name: "syllabus.pdf", mime: "application/pdf", file: "safe-1.pdf")
+        let traversal = GokeAttachment(name: "evil.pdf", mime: "application/pdf", file: "../secret.pdf")
         let course = makeSampleCourse(id: "c1", attachments: [safe, traversal])
         let bundle = ExportBundle(exportedAt: 2_000, snapshot: AppSnapshot(courses: [course]))
         let encoded = try BackupCodec.encode(bundle, pretty: false)
@@ -134,10 +128,10 @@ struct CourseAttachmentTests {
 
     @Test("AttachmentRefs counts references across courses and tasks and detects orphans")
     func attachmentRefsCrossEntityAndOrphans() {
-        let shared = Attachment(name: "notes.pdf", file: "shared.pdf", mime: "application/pdf")
-        let courseOnly = Attachment(name: "slides.pdf", file: "slides.pdf", mime: "application/pdf")
-        let taskOnly = Attachment(name: "hw.png", file: "hw.png", mime: "image/png")
-        let deletedOnly = Attachment(name: "old.pdf", file: "old.pdf", mime: "application/pdf")
+        let shared = GokeAttachment(name: "notes.pdf", mime: "application/pdf", file: "shared.pdf")
+        let courseOnly = GokeAttachment(name: "slides.pdf", mime: "application/pdf", file: "slides.pdf")
+        let taskOnly = GokeAttachment(name: "hw.png", mime: "image/png", file: "hw.png")
+        let deletedOnly = GokeAttachment(name: "old.pdf", mime: "application/pdf", file: "old.pdf")
 
         let c1 = makeSampleCourse(id: "c1", attachments: [shared, courseOnly])
         let c2 = makeSampleCourse(id: "c2", attachments: [shared])
@@ -158,7 +152,7 @@ struct CourseAttachmentTests {
         #expect(counts["old.pdf"] == nil)
 
         let orphans = AttachmentRefs.orphanFileNames(
-            presentFileNames: ["shared.pdf", "slides.pdf", "hw.png", "old.pdf", "stray.jpg"],
+            storedFiles: ["shared.pdf", "slides.pdf", "hw.png", "old.pdf", "stray.jpg"],
             snapshot: snap,
             extraKeep: ["stray.jpg"]
         )
@@ -176,7 +170,7 @@ struct CourseAttachmentTests {
         #expect(AttachmentFileStore.writeData(orphanData, fileName: "orphan.pdf", in: dir))
         #expect(AttachmentFileStore.readData(fileName: "keep.pdf", in: dir) == keepData)
 
-        let oversized = Data(count: Attachment.maxAttachmentBytes + 1)
+        let oversized = Data(count: GokeAttachment.maxAttachmentBytes + 1)
         #expect(!AttachmentFileStore.writeData(oversized, fileName: "huge.bin", in: dir))
         #expect(!AttachmentFileStore.fileExists(fileName: "huge.bin", in: dir))
 
@@ -184,7 +178,7 @@ struct CourseAttachmentTests {
             courses: [
                 makeSampleCourse(
                     id: "c1",
-                    attachments: [Attachment(name: "keep.pdf", file: "keep.pdf", mime: "application/pdf")]
+                    attachments: [GokeAttachment(name: "keep.pdf", mime: "application/pdf", file: "keep.pdf")]
                 )
             ]
         )
@@ -196,8 +190,8 @@ struct CourseAttachmentTests {
 
     @Test("BackupArchive round-trips ZIP bundle with course and task attachments")
     func backupArchiveZipRoundTrip() throws {
-        let cAtt = Attachment(name: "syllabus.pdf", file: "course-1.pdf", mime: "application/pdf")
-        let tAtt = Attachment(name: "diagram.png", file: "task-1.png", mime: "image/png")
+        let cAtt = GokeAttachment(name: "syllabus.pdf", mime: "application/pdf", file: "course-1.pdf")
+        let tAtt = GokeAttachment(name: "diagram.png", mime: "image/png", file: "task-1.png")
         let snap = AppSnapshot(
             courses: [makeSampleCourse(id: "c1", attachments: [cAtt])],
             tasks: [GokeTask(id: "t1", title: "Lab 1", done: false, attachments: [tAtt], updatedAt: 1_000)]
@@ -260,14 +254,14 @@ struct CourseAttachmentTests {
         }
 
         let pdfBytes = Data("%PDF-1.7 Secret Course Notes".utf8)
-        let att = Attachment(name: "notes.pdf", file: "notes-1.pdf", mime: "application/pdf")
+        let att = GokeAttachment(name: "notes.pdf", mime: "application/pdf", file: "notes-1.pdf")
         #expect(AttachmentFileStore.writeData(pdfBytes, fileName: att.file, in: dirA))
 
         let snapWithAtt = AppSnapshot(courses: [makeSampleCourse(id: "c1", attachments: [att])])
 
         // Device A uploads encrypted attachment
         let uploadSummary = try await client.syncAttachments(
-            config: config,
+            config,
             snapshot: snapWithAtt,
             hasLocal: { AttachmentFileStore.fileExists(fileName: $0, in: dirA) },
             readLocal: { AttachmentFileStore.readData(fileName: $0, in: dirA) },
@@ -277,13 +271,13 @@ struct CourseAttachmentTests {
         #expect(uploadSummary.downloaded == 0)
 
         let remoteEncUrl = "https://dav.example.com/goke-sync/attachments/notes-1.pdf.enc"
-        let storedCipher = try #require(server.storedFiles[remoteEncUrl])
+        let storedCipher = try #require(await server.storedFiles[remoteEncUrl])
         let storedText = String(decoding: storedCipher, as: UTF8.self)
         #expect(!storedText.contains("Secret Course Notes"))
 
         // Device B downloads and decrypts the attachment
         let downloadSummary = try await client.syncAttachments(
-            config: config,
+            config,
             snapshot: snapWithAtt,
             hasLocal: { AttachmentFileStore.fileExists(fileName: $0, in: dirB) },
             readLocal: { AttachmentFileStore.readData(fileName: $0, in: dirB) },
@@ -296,16 +290,17 @@ struct CourseAttachmentTests {
         // After course attachment is removed, remote orphan is deleted
         let emptySnap = AppSnapshot(courses: [makeSampleCourse(id: "c1", attachments: [])])
         let cleanupSummary = try await client.syncAttachments(
-            config: config,
+            config,
             snapshot: emptySnap,
             hasLocal: { AttachmentFileStore.fileExists(fileName: $0, in: dirA) },
             readLocal: { AttachmentFileStore.readData(fileName: $0, in: dirA) },
             writeLocal: { AttachmentFileStore.writeData($1, fileName: $0, in: dirA) }
         )
         #expect(cleanupSummary.deletedRemote == 1)
-        #expect(server.storedFiles[remoteEncUrl] == nil)
+        #expect(await server.storedFiles[remoteEncUrl] == nil)
 
-        // Without passphrase, attachment sync is skipped cleanly
+        // Without passphrase, attachment sync is skipped cleanly without sending HTTP requests
+        let requestsBeforeSkip = await server.loggedRequests.count
         let unencryptedConfig = WebDavConfig(
             serverUrl: "https://dav.example.com",
             username: "alice",
@@ -314,12 +309,13 @@ struct CourseAttachmentTests {
             passphrase: nil
         )
         let skippedSummary = try await client.syncAttachments(
-            config: unencryptedConfig,
+            unencryptedConfig,
             snapshot: snapWithAtt,
             hasLocal: { AttachmentFileStore.fileExists(fileName: $0, in: dirA) },
             readLocal: { AttachmentFileStore.readData(fileName: $0, in: dirA) },
             writeLocal: { AttachmentFileStore.writeData($1, fileName: $0, in: dirA) }
         )
-        #expect(skippedSummary.skippedUnencrypted)
+        #expect(skippedSummary == AttachmentSyncSummary())
+        #expect(await server.loggedRequests.count == requestsBeforeSkip)
     }
 }

@@ -61,7 +61,7 @@ public enum BackupArchive {
     ) throws -> Data {
         let jsonText = try BackupCodec.encode(bundle, pretty: true)
         var entries: [(name: String, data: Data)] = [
-            (backupJsonEntry, Data(jsonText.utf8)),
+            (backupJsonEntry, Data(jsonText.utf8))
         ]
         let referenced = AttachmentRefs.referencedFileNames(in: bundle.snapshot, includeDeleted: false).sorted()
         for fileName in referenced where Attachment.isSafeFileName(fileName) {
