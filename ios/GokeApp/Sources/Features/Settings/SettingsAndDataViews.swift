@@ -1675,21 +1675,12 @@ public struct ImportFileView: View {
         self.targetSemesterId = targetSemesterId
     }
 
-    private var activeSemesters: [Semester] {
-        ImportDestinationPlanner.sortedActiveSemesters(from: container.liveSnapshot)
-    }
-
-    private var effectiveTargetMode: ImportTargetMode {
-        if activeSemesters.isEmpty && targetMode == .existingSemester {
-            return .autoPrimary
-        }
-        return targetMode
-    }
-
-    private var selectedExistingSemester: Semester? {
-        activeSemesters.first { $0.id == selectedSemesterId }
-            ?? container.liveSnapshot.currentSemester
-            ?? activeSemesters.first
+    private var targetResolution: ImportTargetResolution {
+        ImportTargetResolution(
+            liveSnapshot: container.liveSnapshot,
+            targetMode: targetMode,
+            selectedSemesterId: selectedSemesterId
+        )
     }
 
     public var body: some View {
@@ -2085,7 +2076,7 @@ public struct ImportFileView: View {
             }
 
             if icsMode == .timetable,
-                effectiveTargetMode != .autoPrimary,
+                targetResolution.effectiveTargetMode != .autoPrimary,
                 let suggestedMonday
             {
                 Toggle(
@@ -2097,7 +2088,7 @@ public struct ImportFileView: View {
 
         if icsMode == .timetable {
             ImportDestinationFormSection(
-                activeSemesters: activeSemesters,
+                activeSemesters: targetResolution.activeSemesters,
                 targetMode: $targetMode,
                 selectedSemesterId: $selectedSemesterId,
                 referenceTableName: $referenceTableName,
@@ -2107,21 +2098,8 @@ public struct ImportFileView: View {
             )
         }
 
-        Section {
-            Button {
-                Task { await commitICSImport(calendar: calendar, suggestedMonday: suggestedMonday) }
-            } label: {
-                HStack {
-                    Text(isImporting ? "正在导入..." : "确认导入")
-                        .font(.body.weight(.semibold))
-                    if isImporting {
-                        Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isImporting)
+        ImportConfirmButtonSection(isImporting: isImporting) {
+            Task { await commitICSImport(calendar: calendar, suggestedMonday: suggestedMonday) }
         }
     }
 
@@ -2140,47 +2118,17 @@ public struct ImportFileView: View {
             LabeledContent("类型", value: kindLabel)
         }
 
-        Section {
-            LabeledContent("解析课程") {
-                Text("\(imported.courses.count) 门")
-                    .monospacedDigit()
-            }
-            LabeledContent("最大周次") {
-                Text("第 \(imported.maxWeek) 周")
-                    .monospacedDigit()
-            }
-        } header: {
-            Text("解析统计")
-        } footer: {
-            if !warnings.isEmpty {
-                let preview = warnings.prefix(3).joined(separator: "；")
-                Text("跳过 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
-            }
-        }
+        ImportParsedStatsSection(
+            courseCount: imported.courses.count,
+            maxWeek: imported.maxWeek,
+            warnings: warnings,
+            warningPrefix: "跳过"
+        )
 
-        if !imported.courses.isEmpty {
-            Section("课程预览（前 \(min(imported.courses.count, 5)) 门）") {
-                ForEach(Array(imported.courses.prefix(5)), id: \.id) { course in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(course.name)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        let detail = [
-                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
-                            course.room.isEmpty ? nil : course.room,
-                            course.teacher.isEmpty ? nil : course.teacher,
-                        ].compactMap { $0 }.joined(separator: " · ")
-                        Text(detail)
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
+        ImportCoursePreviewSection(courses: imported.courses, limit: 5)
 
         ImportDestinationFormSection(
-            activeSemesters: activeSemesters,
+            activeSemesters: targetResolution.activeSemesters,
             targetMode: $targetMode,
             selectedSemesterId: $selectedSemesterId,
             referenceTableName: $referenceTableName,
@@ -2189,21 +2137,8 @@ public struct ImportFileView: View {
             autoPrimaryWeek1: autoSemester?.week1Monday ?? LocalDate.today().startOfWeekMonday
         )
 
-        Section {
-            Button {
-                Task { await commitTimetableImport(imported, autoSemester: autoSemester) }
-            } label: {
-                HStack {
-                    Text(isImporting ? "正在导入..." : "确认导入")
-                        .font(.body.weight(.semibold))
-                    if isImporting {
-                        Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isImporting)
+        ImportConfirmButtonSection(isImporting: isImporting) {
+            Task { await commitTimetableImport(imported, autoSemester: autoSemester) }
         }
     }
 
@@ -2217,41 +2152,17 @@ public struct ImportFileView: View {
             }
         }
 
-        Section {
-            LabeledContent("解析课程") {
-                Text("\(imported.timetable.courses.count) 门")
-                    .monospacedDigit()
-            }
-            LabeledContent("最大周次") {
-                Text("第 \(imported.timetable.maxWeek) 周")
-                    .monospacedDigit()
-            }
-            if let monday = imported.week1Monday {
-                LabeledContent("建议开学周一", value: monday.description)
-            }
-            if let tw = imported.totalWeeks {
-                LabeledContent("建议总周数") {
-                    Text("\(tw) 周")
-                        .monospacedDigit()
-                }
-            }
-            if !imported.periods.isEmpty {
-                LabeledContent("建议节次时间") {
-                    Text("\(imported.periods.count) 节")
-                        .monospacedDigit()
-                }
-            }
-        } header: {
-            Text("解析统计")
-        } footer: {
-            if !warnings.isEmpty {
-                let preview = warnings.prefix(3).joined(separator: "；")
-                Text("提示 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
-            }
-        }
+        ImportParsedStatsSection(
+            courseCount: imported.timetable.courses.count,
+            maxWeek: imported.timetable.maxWeek,
+            week1Monday: imported.week1Monday,
+            totalWeeks: imported.totalWeeks,
+            periodsCount: imported.periods.count,
+            warnings: warnings
+        )
 
         ImportDestinationFormSection(
-            activeSemesters: activeSemesters,
+            activeSemesters: targetResolution.activeSemesters,
             targetMode: $targetMode,
             selectedSemesterId: $selectedSemesterId,
             referenceTableName: $referenceTableName,
@@ -2260,7 +2171,7 @@ public struct ImportFileView: View {
             autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
         )
 
-        if effectiveTargetMode != .autoPrimary,
+        if targetResolution.effectiveTargetMode != .autoPrimary,
             imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
         {
             Section("学期设置") {
@@ -2268,42 +2179,10 @@ public struct ImportFileView: View {
             }
         }
 
-        if !imported.timetable.courses.isEmpty {
-            Section("课程预览（前 \(min(imported.timetable.courses.count, 8)) 门）") {
-                ForEach(Array(imported.timetable.courses.prefix(8)), id: \.id) { course in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(course.name)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        let detail = [
-                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
-                            course.room.isEmpty ? nil : course.room,
-                            course.teacher.isEmpty ? nil : course.teacher,
-                        ].compactMap { $0 }.joined(separator: " · ")
-                        Text(detail)
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
+        ImportCoursePreviewSection(courses: imported.timetable.courses, limit: 8)
 
-        Section {
-            Button {
-                Task { await commitWakeUpImport(imported) }
-            } label: {
-                HStack {
-                    Text(isImporting ? "正在导入..." : "确认导入")
-                        .font(.body.weight(.semibold))
-                    if isImporting {
-                        Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isImporting)
+        ImportConfirmButtonSection(isImporting: isImporting) {
+            Task { await commitWakeUpImport(imported) }
         }
     }
 
@@ -2322,47 +2201,18 @@ public struct ImportFileView: View {
             }
         }
 
-        Section {
-            LabeledContent("解析课程") {
-                Text("\(imported.courses.count) 门")
-                    .monospacedDigit()
-            }
-            if !imported.exceptions.isEmpty {
-                LabeledContent("调停课记录") {
-                    Text("\(imported.exceptions.count) 条")
-                        .monospacedDigit()
-                }
-            }
-            LabeledContent("最大周次") {
-                Text("第 \(imported.maxWeek) 周")
-                    .monospacedDigit()
-            }
-            if let monday = imported.week1Monday {
-                LabeledContent("建议开学周一", value: monday.description)
-            }
-            if let tw = imported.totalWeeks {
-                LabeledContent("建议总周数") {
-                    Text("\(tw) 周")
-                        .monospacedDigit()
-                }
-            }
-            if !imported.periods.isEmpty {
-                LabeledContent("建议节次时间") {
-                    Text("\(imported.periods.count) 节")
-                        .monospacedDigit()
-                }
-            }
-        } header: {
-            Text("解析统计")
-        } footer: {
-            if !warnings.isEmpty {
-                let preview = warnings.prefix(3).joined(separator: "；")
-                Text("提示 \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
-            }
-        }
+        ImportParsedStatsSection(
+            courseCount: imported.courses.count,
+            exceptionsCount: imported.exceptions.count,
+            maxWeek: imported.maxWeek,
+            week1Monday: imported.week1Monday,
+            totalWeeks: imported.totalWeeks,
+            periodsCount: imported.periods.count,
+            warnings: warnings
+        )
 
         ImportDestinationFormSection(
-            activeSemesters: activeSemesters,
+            activeSemesters: targetResolution.activeSemesters,
             targetMode: $targetMode,
             selectedSemesterId: $selectedSemesterId,
             referenceTableName: $referenceTableName,
@@ -2371,7 +2221,7 @@ public struct ImportFileView: View {
             autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
         )
 
-        if effectiveTargetMode == .existingSemester,
+        if targetResolution.effectiveTargetMode == .existingSemester,
             imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
         {
             Section("学期设置") {
@@ -2379,54 +2229,10 @@ public struct ImportFileView: View {
             }
         }
 
-        if !imported.courses.isEmpty {
-            Section("课程预览（前 \(min(imported.courses.count, 8)) 门）") {
-                ForEach(Array(imported.courses.prefix(8)), id: \.id) { course in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(course.name)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        let detail = [
-                            "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
-                            course.room.isEmpty ? nil : course.room,
-                            course.teacher.isEmpty ? nil : course.teacher,
-                        ].compactMap { $0 }.joined(separator: " · ")
-                        Text(detail)
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
+        ImportCoursePreviewSection(courses: imported.courses, limit: 8)
 
-        Section {
-            Button {
-                Task { await commitSharedTimetableImport(imported) }
-            } label: {
-                HStack {
-                    Text(isImporting ? "正在导入..." : "确认导入")
-                        .font(.body.weight(.semibold))
-                    if isImporting {
-                        Spacer()
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-            }
-            .disabled(isImporting)
-        }
-    }
-
-    private func dayLabel(_ dow: Int) -> String {
-        switch dow {
-        case 1: "一"
-        case 2: "二"
-        case 3: "三"
-        case 4: "四"
-        case 5: "五"
-        case 6: "六"
-        default: "日"
+        ImportConfirmButtonSection(isImporting: isImporting) {
+            Task { await commitSharedTimetableImport(imported) }
         }
     }
 
@@ -2436,7 +2242,7 @@ public struct ImportFileView: View {
         applyWakeUpSemesterMetadata = false
         applySharedSemesterMetadata = false
         isLoadingFile = true
-        let semesters = activeSemesters
+        let semesters = targetResolution.activeSemesters
         let semester = container.liveSnapshot.currentSemester
         targetMode = ImportDestinationPlanner.defaultTargetMode(
             activeSemesters: semesters,
@@ -2656,45 +2462,25 @@ public struct ImportFileView: View {
         isImporting = true
         defer { isImporting = false }
 
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackName =
-            !imported.name.isEmpty
-            ? imported.name
-            : (!imported.semesterName.isEmpty ? imported.semesterName : "参考课表")
-        let resolvedRefName = trimmedRef.isEmpty ? fallbackName : trimmedRef
-        let autoPrimaryName = imported.semesterName.isEmpty ? "默认学期" : imported.semesterName
-        let cs = ImportDestinationPlanner.planShareImport(
-            snapshot: container.snapshot,
-            mode: effectiveTargetMode,
-            existingSemester: selectedExistingSemester,
-            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
-            imported: imported,
-            now: now,
-            referenceName: resolvedRefName,
-            autoPrimaryName: autoPrimaryName,
-            fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
+        await SharedTimetableImportCommitter.commit(
+            imported,
+            container: container,
+            actions: actions,
+            router: router,
+            target: targetResolution,
+            referenceTableName: referenceTableName,
+            fallbackReferenceName: "参考课表",
             applySemesterMetadata: applySharedSemesterMetadata,
-            replaceImported: replaceImported
+            replaceImported: replaceImported,
+            dismiss: dismiss
         )
-        guard !cs.isEmpty else {
-            actions.showToast(message: "课表内容与本地一致，无需变更")
-            dismiss()
-            return
-        }
-        let label =
-            effectiveTargetMode == .newReference
-            ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
-            : "已导入 \(imported.courses.count) 门课程"
-        if await actions.commit(cs, label: label) {
-            router.finishTimetableImport()
-        }
     }
 
     private func commitWakeUpImport(_ imported: WakeUpImport) async {
         isImporting = true
         defer { isImporting = false }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let target = targetResolution
         let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedRefName =
             trimmedRef.isEmpty
@@ -2703,9 +2489,9 @@ public struct ImportFileView: View {
         let autoPrimaryName = (imported.tableName?.isEmpty == false ? imported.tableName! : "默认学期")
         let cs = ImportDestinationPlanner.planWakeUpImport(
             snapshot: container.snapshot,
-            mode: effectiveTargetMode,
-            existingSemester: selectedExistingSemester,
-            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            mode: target.effectiveTargetMode,
+            existingSemester: target.selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? target.selectedExistingSemester,
             imported: imported,
             now: now,
             referenceName: resolvedRefName,
@@ -2720,7 +2506,7 @@ public struct ImportFileView: View {
             return
         }
         let label =
-            effectiveTargetMode == .newReference
+            target.effectiveTargetMode == .newReference
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.timetable.courses.count) 门）"
             : "已导入 \(imported.timetable.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
@@ -2736,17 +2522,18 @@ public struct ImportFileView: View {
             errorMessage = "未在文件中找到可导入的课程。"
             return
         }
+        let target = targetResolution
         let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
         let label =
-            effectiveTargetMode == .newReference
+            target.effectiveTargetMode == .newReference
             ? "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
             : "已导入 \(imported.courses.count) 门课程"
         let cs = ImportDestinationPlanner.planTimetableCoursesImport(
             snapshot: container.snapshot,
-            mode: effectiveTargetMode,
-            existingSemester: selectedExistingSemester,
-            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            mode: target.effectiveTargetMode,
+            existingSemester: target.selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? target.selectedExistingSemester,
             courses: imported.courses,
             maxWeek: imported.maxWeek,
             now: now,
@@ -2839,17 +2626,18 @@ public struct ImportFileView: View {
         var changes: [Change] = []
         switch icsMode {
         case .timetable:
+            let target = targetResolution
             let trimmedName = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedName = trimmedName.isEmpty ? "参考课表" : trimmedName
             let targetSem = ImportDestinationPlanner.resolveTargetSemester(
-                mode: effectiveTargetMode,
-                existingSemester: selectedExistingSemester,
-                baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+                mode: target.effectiveTargetMode,
+                existingSemester: target.selectedExistingSemester,
+                baseFallbackSemester: container.liveSnapshot.currentSemester ?? target.selectedExistingSemester,
                 referenceName: resolvedName,
                 autoPrimaryName: "默认学期",
                 fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
                 now: now,
-                applyMetadata: effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
+                applyMetadata: target.effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
                 suggestedWeek1Monday: suggestedMonday
             )
             let result = ICSCodec.toCourses(calendar, semester: targetSem, now: now)
@@ -2862,14 +2650,14 @@ public struct ImportFileView: View {
                 return
             }
             let label =
-                effectiveTargetMode == .newReference
+                target.effectiveTargetMode == .newReference
                 ? "已导入参考课表「\(resolvedName)」（\(imported.courses.count) 门）"
                 : "导入 ICS 课表（\(imported.courses.count) 门）"
             let cs = ImportDestinationPlanner.planTimetableCoursesImport(
                 snapshot: container.snapshot,
-                mode: effectiveTargetMode,
-                existingSemester: selectedExistingSemester,
-                baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+                mode: target.effectiveTargetMode,
+                existingSemester: target.selectedExistingSemester,
+                baseFallbackSemester: container.liveSnapshot.currentSemester ?? target.selectedExistingSemester,
                 courses: imported.courses,
                 maxWeek: imported.maxWeek,
                 now: now,
@@ -2878,7 +2666,7 @@ public struct ImportFileView: View {
                 referenceName: resolvedName,
                 autoPrimaryName: "默认学期",
                 fallbackWeek1Monday: LocalDate.today().startOfWeekMonday,
-                applyMetadata: effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
+                applyMetadata: target.effectiveTargetMode == .autoPrimary ? true : updateWeek1Monday,
                 suggestedWeek1Monday: suggestedMonday,
                 replaceImported: replaceImported
             )
@@ -2947,21 +2735,12 @@ public struct ShareImportView: View {
         self.targetSemesterId = targetSemesterId
     }
 
-    private var activeSemesters: [Semester] {
-        ImportDestinationPlanner.sortedActiveSemesters(from: container.liveSnapshot)
-    }
-
-    private var effectiveTargetMode: ImportTargetMode {
-        if activeSemesters.isEmpty && targetMode == .existingSemester {
-            return .autoPrimary
-        }
-        return targetMode
-    }
-
-    private var selectedExistingSemester: Semester? {
-        activeSemesters.first { $0.id == selectedSemesterId }
-            ?? container.liveSnapshot.currentSemester
-            ?? activeSemesters.first
+    private var targetResolution: ImportTargetResolution {
+        ImportTargetResolution(
+            liveSnapshot: container.liveSnapshot,
+            targetMode: targetMode,
+            selectedSemesterId: selectedSemesterId
+        )
     }
 
     public var body: some View {
@@ -3036,35 +2815,18 @@ public struct ShareImportView: View {
                     }
                 }
 
-                Section {
-                    LabeledContent("课程数量") {
-                        Text("\(imported.courses.count) 门")
-                            .monospacedDigit()
-                    }
-                    if !imported.exceptions.isEmpty {
-                        LabeledContent("调停课记录") {
-                            Text("\(imported.exceptions.count) 条")
-                                .monospacedDigit()
-                        }
-                    }
-                    LabeledContent("最大周次") {
-                        Text("第 \(imported.maxWeek) 周")
-                            .monospacedDigit()
-                    }
-                    if let monday = imported.week1Monday {
-                        LabeledContent("来源开学周一", value: monday.description)
-                    }
-                } header: {
-                    Text("解析统计")
-                } footer: {
-                    if !imported.warnings.isEmpty {
-                        let preview = imported.warnings.prefix(3).joined(separator: "；")
-                        Text("提示 \(imported.warnings.count) 条：\(preview)\(imported.warnings.count > 3 ? "…" : "")")
-                    }
-                }
+                ImportParsedStatsSection(
+                    courseCountLabel: "课程数量",
+                    courseCount: imported.courses.count,
+                    exceptionsCount: imported.exceptions.count,
+                    maxWeek: imported.maxWeek,
+                    week1MondayLabel: "来源开学周一",
+                    week1Monday: imported.week1Monday,
+                    warnings: imported.warnings
+                )
 
                 ImportDestinationFormSection(
-                    activeSemesters: activeSemesters,
+                    activeSemesters: targetResolution.activeSemesters,
                     targetMode: $targetMode,
                     selectedSemesterId: $selectedSemesterId,
                     referenceTableName: $referenceTableName,
@@ -3073,7 +2835,7 @@ public struct ShareImportView: View {
                     autoPrimaryWeek1: imported.week1Monday ?? LocalDate.today().startOfWeekMonday
                 )
 
-                if effectiveTargetMode == .existingSemester,
+                if targetResolution.effectiveTargetMode == .existingSemester,
                     imported.week1Monday != nil || imported.totalWeeks != nil || !imported.periods.isEmpty
                 {
                     Section("学期设置") {
@@ -3081,42 +2843,10 @@ public struct ShareImportView: View {
                     }
                 }
 
-                if !imported.courses.isEmpty {
-                    Section("课程预览（前 \(min(imported.courses.count, 8)) 门）") {
-                        ForEach(Array(imported.courses.prefix(8)), id: \.id) { course in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(course.name)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                let detail = [
-                                    "周\(dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
-                                    course.room.isEmpty ? nil : course.room,
-                                    course.teacher.isEmpty ? nil : course.teacher,
-                                ].compactMap { $0 }.joined(separator: " · ")
-                                Text(detail)
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
+                ImportCoursePreviewSection(courses: imported.courses, limit: 8)
 
-                Section {
-                    Button {
-                        Task { await commitShareImport(imported) }
-                    } label: {
-                        HStack {
-                            Text(isImporting ? "正在导入..." : "确认导入")
-                                .font(.body.weight(.semibold))
-                            if isImporting {
-                                Spacer()
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-                    .disabled(isImporting)
+                ImportConfirmButtonSection(isImporting: isImporting) {
+                    Task { await commitShareImport(imported) }
                 }
             }
         }
@@ -3139,18 +2869,6 @@ public struct ShareImportView: View {
                 inputText = initial
                 await fetchShare()
             }
-        }
-    }
-
-    private func dayLabel(_ dow: Int) -> String {
-        switch dow {
-        case 1: "一"
-        case 2: "二"
-        case 3: "三"
-        case 4: "四"
-        case 5: "五"
-        case 6: "六"
-        default: "日"
         }
     }
 
@@ -3219,7 +2937,7 @@ public struct ShareImportView: View {
                 SharedTimetable.toImport(payload: payload, semester: parseSemester, now: now)
             }.value
             if let imported = converted.value {
-                let semesters = activeSemesters
+                let semesters = targetResolution.activeSemesters
                 targetMode = ImportDestinationPlanner.defaultTargetMode(
                     activeSemesters: semesters,
                     isShareImport: true,
@@ -3251,19 +2969,65 @@ public struct ShareImportView: View {
         isImporting = true
         defer { isImporting = false }
 
+        await SharedTimetableImportCommitter.commit(
+            imported,
+            container: container,
+            actions: actions,
+            router: router,
+            target: targetResolution,
+            referenceTableName: referenceTableName,
+            fallbackReferenceName: "同学的课表",
+            applySemesterMetadata: applySemesterMetadata,
+            replaceImported: replaceImported,
+            dismiss: dismiss
+        )
+    }
+}
+
+private struct ImportTargetResolution {
+    let activeSemesters: [Semester]
+    let effectiveTargetMode: ImportTargetMode
+    let selectedExistingSemester: Semester?
+
+    init(liveSnapshot: AppSnapshot, targetMode: ImportTargetMode, selectedSemesterId: String) {
+        let semesters = ImportDestinationPlanner.sortedActiveSemesters(from: liveSnapshot)
+        self.activeSemesters = semesters
+        self.effectiveTargetMode =
+            (semesters.isEmpty && targetMode == .existingSemester) ? .autoPrimary : targetMode
+        self.selectedExistingSemester =
+            semesters.first { $0.id == selectedSemesterId }
+            ?? liveSnapshot.currentSemester
+            ?? semesters.first
+    }
+}
+
+@MainActor
+private enum SharedTimetableImportCommitter {
+    static func commit(
+        _ imported: SharedTimetableImport,
+        container: AppContainer,
+        actions: ActionDispatcher,
+        router: AppRouter,
+        target: ImportTargetResolution,
+        referenceTableName: String,
+        fallbackReferenceName: String,
+        applySemesterMetadata: Bool,
+        replaceImported: Bool,
+        dismiss: DismissAction
+    ) async {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let trimmedRef = referenceTableName.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallbackName =
             !imported.name.isEmpty
             ? imported.name
-            : (!imported.semesterName.isEmpty ? imported.semesterName : "同学的课表")
+            : (!imported.semesterName.isEmpty ? imported.semesterName : fallbackReferenceName)
         let resolvedRefName = trimmedRef.isEmpty ? fallbackName : trimmedRef
         let autoPrimaryName = imported.semesterName.isEmpty ? "默认学期" : imported.semesterName
         let cs = ImportDestinationPlanner.planShareImport(
             snapshot: container.snapshot,
-            mode: effectiveTargetMode,
-            existingSemester: selectedExistingSemester,
-            baseFallbackSemester: container.liveSnapshot.currentSemester ?? selectedExistingSemester,
+            mode: target.effectiveTargetMode,
+            existingSemester: target.selectedExistingSemester,
+            baseFallbackSemester: container.liveSnapshot.currentSemester ?? target.selectedExistingSemester,
             imported: imported,
             now: now,
             referenceName: resolvedRefName,
@@ -3278,11 +3042,151 @@ public struct ShareImportView: View {
             return
         }
         let label =
-            effectiveTargetMode == .newReference
+            target.effectiveTargetMode == .newReference
             ? "已导入参考课表「\(resolvedRefName)」（\(imported.courses.count) 门）"
             : "已导入 \(imported.courses.count) 门课程"
         if await actions.commit(cs, label: label) {
             router.finishTimetableImport()
+        }
+    }
+}
+
+private struct ImportParsedStatsSection: View {
+    let courseCountLabel: String
+    let courseCount: Int
+    let exceptionsCount: Int
+    let maxWeek: Int
+    let week1MondayLabel: String
+    let week1Monday: LocalDate?
+    let totalWeeks: Int?
+    let periodsCount: Int
+    let warnings: [String]
+    let warningPrefix: String
+
+    init(
+        courseCountLabel: String = "解析课程",
+        courseCount: Int,
+        exceptionsCount: Int = 0,
+        maxWeek: Int,
+        week1MondayLabel: String = "建议开学周一",
+        week1Monday: LocalDate? = nil,
+        totalWeeks: Int? = nil,
+        periodsCount: Int = 0,
+        warnings: [String],
+        warningPrefix: String = "提示"
+    ) {
+        self.courseCountLabel = courseCountLabel
+        self.courseCount = courseCount
+        self.exceptionsCount = exceptionsCount
+        self.maxWeek = maxWeek
+        self.week1MondayLabel = week1MondayLabel
+        self.week1Monday = week1Monday
+        self.totalWeeks = totalWeeks
+        self.periodsCount = periodsCount
+        self.warnings = warnings
+        self.warningPrefix = warningPrefix
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent(courseCountLabel) {
+                Text("\(courseCount) 门")
+                    .monospacedDigit()
+            }
+            if exceptionsCount > 0 {
+                LabeledContent("调停课记录") {
+                    Text("\(exceptionsCount) 条")
+                        .monospacedDigit()
+                }
+            }
+            LabeledContent("最大周次") {
+                Text("第 \(maxWeek) 周")
+                    .monospacedDigit()
+            }
+            if let monday = week1Monday {
+                LabeledContent(week1MondayLabel, value: monday.description)
+            }
+            if let tw = totalWeeks {
+                LabeledContent("建议总周数") {
+                    Text("\(tw) 周")
+                        .monospacedDigit()
+                }
+            }
+            if periodsCount > 0 {
+                LabeledContent("建议节次时间") {
+                    Text("\(periodsCount) 节")
+                        .monospacedDigit()
+                }
+            }
+        } header: {
+            Text("解析统计")
+        } footer: {
+            if !warnings.isEmpty {
+                let preview = warnings.prefix(3).joined(separator: "；")
+                Text("\(warningPrefix) \(warnings.count) 条：\(preview)\(warnings.count > 3 ? "…" : "")")
+            }
+        }
+    }
+}
+
+private struct ImportCoursePreviewSection: View {
+    let courses: [Course]
+    let limit: Int
+
+    var body: some View {
+        if !courses.isEmpty {
+            Section("课程预览（前 \(min(courses.count, limit)) 门）") {
+                ForEach(Array(courses.prefix(limit)), id: \.id) { course in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(course.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        let detail = [
+                            "周\(Self.dayLabel(course.dayOfWeek)) 第\(course.startPeriod)-\(course.endPeriod)节",
+                            course.room.isEmpty ? nil : course.room,
+                            course.teacher.isEmpty ? nil : course.teacher,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        Text(detail)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func dayLabel(_ dow: Int) -> String {
+        switch dow {
+        case 1: "一"
+        case 2: "二"
+        case 3: "三"
+        case 4: "四"
+        case 5: "五"
+        case 6: "六"
+        default: "日"
+        }
+    }
+}
+
+private struct ImportConfirmButtonSection: View {
+    let isImporting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Section {
+            Button(action: action) {
+                HStack {
+                    Text(isImporting ? "正在导入..." : "确认导入")
+                        .font(.body.weight(.semibold))
+                    if isImporting {
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isImporting)
         }
     }
 }
