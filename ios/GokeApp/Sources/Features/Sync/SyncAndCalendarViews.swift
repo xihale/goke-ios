@@ -75,6 +75,13 @@ public struct CalendarSyncView: View {
     @State private var showResetLinksConfirm: Bool = false
 
     // MARK: - WebDAV Sync Form State
+    private enum FailedWebDavAction {
+        case testConnection
+        case sync
+        case refreshBackups
+        case restoreBackup(RemoteBackupInfo)
+    }
+
     @State private var webDavServerUrl: String = ""
     @State private var webDavUsername: String = ""
     @State private var webDavPassword: String = ""
@@ -86,6 +93,7 @@ public struct CalendarSyncView: View {
     @State private var webDavBackupKeep: Int = WebDavConfig.defaultBackupKeep
     @State private var showDisconnectWebDavConfirm: Bool = false
     @State private var pendingRestoreBackup: RemoteBackupInfo?
+    @State private var lastFailedWebDavAction: FailedWebDavAction = .sync
 
     public init() {}
 
@@ -112,10 +120,19 @@ public struct CalendarSyncView: View {
                     retryTitle: "重试",
                     onRetry: {
                         Task {
-                            _ = await container.webDavSync.syncNow(manual: true)
+                            switch lastFailedWebDavAction {
+                            case .testConnection:
+                                await runWebDavTestConnection()
+                            case .sync:
+                                await runWebDavSync()
+                            case .refreshBackups:
+                                await runWebDavRefreshBackups()
+                            case .restoreBackup(let backup):
+                                await runWebDavRestoreBackup(backup)
+                            }
                         }
                     },
-                    retryDisabled: container.webDavSync.isSyncing || container.webDavSync.isTestingConnection,
+                    retryDisabled: isWebDavRetryDisabled,
                     diagnosticSource: "WebDavSync",
                     diagnosticDetail: webDavError.diagnosticDetail
                 )
@@ -171,6 +188,7 @@ public struct CalendarSyncView: View {
             await container.calendarSubscriptions.refreshAll(dueOnly: false)
             await reloadEventKitState()
             if container.webDavSync.preferences.enabled {
+                lastFailedWebDavAction = .sync
                 _ = await container.webDavSync.syncNow(manual: true)
             }
         }
@@ -199,6 +217,7 @@ public struct CalendarSyncView: View {
             Button("断开并清除凭据", role: .destructive) {
                 Task {
                     await container.webDavSync.disconnect()
+                    lastFailedWebDavAction = .sync
                     loadWebDavFormState()
                     actions.showToast(message: "已断开 WebDAV 同步并清除钥匙串凭据")
                 }
@@ -219,13 +238,7 @@ public struct CalendarSyncView: View {
         ) {
             if let backup = pendingRestoreBackup {
                 Button("确认回滚", role: .destructive) {
-                    Task {
-                        let ok = await container.webDavSync.restoreRemoteBackup(backup)
-                        pendingRestoreBackup = nil
-                        if ok {
-                            actions.showToast(message: "已回滚到备份 \(backup.fileName)")
-                        }
-                    }
+                    Task { await runWebDavRestoreBackup(backup) }
                 }
             }
             Button("取消", role: .cancel) {
@@ -265,6 +278,22 @@ public struct CalendarSyncView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .hasPrefix("http://")
+    }
+
+    private var hasValidWebDavTestInputs: Bool {
+        !webDavServerUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !webDavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isWebDavRetryDisabled: Bool {
+        let mgr = container.webDavSync
+        if mgr.isSyncing || mgr.isTestingConnection || mgr.isLoadingBackups || mgr.isRestoringBackup {
+            return true
+        }
+        if case .testConnection = lastFailedWebDavAction {
+            return !hasValidWebDavTestInputs
+        }
+        return false
     }
 
     private var webDavConfigSection: some View {
@@ -326,18 +355,7 @@ public struct CalendarSyncView: View {
             )
 
             Button {
-                Task {
-                    let ok = await mgr.testConnection(
-                        serverUrl: webDavServerUrl,
-                        username: webDavUsername,
-                        passwordInput: webDavPassword,
-                        remotePath: webDavRemotePath,
-                        allowInsecureHttp: webDavAllowInsecureHttp
-                    )
-                    if ok {
-                        actions.showToast(message: "WebDAV 连接与目录写入验证成功")
-                    }
-                }
+                Task { await runWebDavTestConnection() }
             } label: {
                 HStack {
                     Label(
@@ -352,11 +370,7 @@ public struct CalendarSyncView: View {
                     }
                 }
             }
-            .disabled(
-                mgr.isTestingConnection
-                    || webDavServerUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || webDavUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            )
+            .disabled(mgr.isTestingConnection || !hasValidWebDavTestInputs)
 
             Button {
                 Task { await saveWebDavConfig() }
@@ -410,14 +424,7 @@ public struct CalendarSyncView: View {
             }
 
             Button {
-                Task {
-                    if let outcome = await mgr.syncNow(manual: true) {
-                        let m = outcome.mergeResult
-                        actions.showToast(
-                            message: "WebDAV 同步完成：拉取 \(m.pulledCount) · 推送 \(m.pushedCount)"
-                        )
-                    }
-                }
+                Task { await runWebDavSync() }
             } label: {
                 HStack {
                     Label {
@@ -450,7 +457,7 @@ public struct CalendarSyncView: View {
         let mgr = container.webDavSync
         return Section {
             Button {
-                Task { await mgr.refreshRemoteBackups() }
+                Task { await runWebDavRefreshBackups() }
             } label: {
                 HStack {
                     Label(
@@ -524,9 +531,53 @@ public struct CalendarSyncView: View {
             webDavPassword = ""
             webDavPassphrase = ""
             webDavClearPassphrase = false
+            lastFailedWebDavAction = .sync
             actions.showToast(message: "已保存 WebDAV 配置")
         } catch {
             actions.showToast(message: "保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func runWebDavTestConnection() async {
+        lastFailedWebDavAction = .testConnection
+        let ok = await container.webDavSync.testConnection(
+            serverUrl: webDavServerUrl,
+            username: webDavUsername,
+            passwordInput: webDavPassword,
+            remotePath: webDavRemotePath,
+            allowInsecureHttp: webDavAllowInsecureHttp
+        )
+        if ok {
+            lastFailedWebDavAction = .sync
+            actions.showToast(message: "WebDAV 连接与目录写入验证成功")
+        }
+    }
+
+    private func runWebDavSync() async {
+        lastFailedWebDavAction = .sync
+        if let outcome = await container.webDavSync.syncNow(manual: true) {
+            let m = outcome.mergeResult
+            actions.showToast(
+                message: "WebDAV 同步完成：拉取 \(m.pulledCount) · 推送 \(m.pushedCount)"
+            )
+        }
+    }
+
+    private func runWebDavRefreshBackups() async {
+        lastFailedWebDavAction = .refreshBackups
+        await container.webDavSync.refreshRemoteBackups()
+        if container.webDavSync.lastError == nil {
+            lastFailedWebDavAction = .sync
+        }
+    }
+
+    private func runWebDavRestoreBackup(_ backup: RemoteBackupInfo) async {
+        lastFailedWebDavAction = .restoreBackup(backup)
+        let ok = await container.webDavSync.restoreRemoteBackup(backup)
+        pendingRestoreBackup = nil
+        if ok {
+            lastFailedWebDavAction = .sync
+            actions.showToast(message: "已回滚到备份 \(backup.fileName)")
         }
     }
 
