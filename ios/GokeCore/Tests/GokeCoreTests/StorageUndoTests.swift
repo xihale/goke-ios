@@ -657,4 +657,39 @@ struct StorageUndoTests {
         let savedBundle = try BackupCodec.decode(try String(contentsOf: backupFiles[0].url, encoding: .utf8))
         #expect(savedBundle.snapshot.find(id: "orig-1") != nil)
     }
+
+    @Test("RepositoryActor debounces launch cache writes and cancels superseded tasks")
+    func repositoryActorLaunchCacheDebounceAndCancellation() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-debounce-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let nowDate = Date(timeIntervalSince1970: 1_772_438_400)
+        let repoCacheURL = dir.appendingPathComponent("launch_cache.plist")
+        let store = SQLiteStore(lazyPath: dir.appendingPathComponent("repo.db").path)
+        let repo = RepositoryActor(
+            store: store,
+            launchCacheURL: repoCacheURL,
+            clock: { Int64(nowDate.timeIntervalSince1970 * 1000) }
+        )
+        _ = try await repo.load()
+        try await repo.ensureDefaultSemester()
+        let semId = try #require(await repo.snapshot.live().currentSemester?.id)
+
+        // Two rapid commits: the first debounced task is cancelled and superseded by the second.
+        let c1 = Course(
+            id: "c-debounce-1", semesterId: semId, name: "课程一", dayOfWeek: 1, startPeriod: 1, endPeriod: 2, weeks: [1]
+        )
+        let c2 = Course(
+            id: "c-debounce-2", semesterId: semId, name: "课程二", dayOfWeek: 2, startPeriod: 1, endPeriod: 2, weeks: [1]
+        )
+        try await repo.commit(ChangeSet(id: "op-d1", description: "Add c1", changes: [.add(after: .course(c1))]))
+        try await repo.commit(ChangeSet(id: "op-d2", description: "Add c2", changes: [.add(after: .course(c2))]))
+
+        // Wait past the 150ms debounce window and confirm the final snapshot was persisted.
+        try await Task.sleep(for: .milliseconds(350))
+        let cached = try #require(LaunchTimetableCache.loadSync(from: repoCacheURL, now: nowDate))
+        #expect(Set(cached.courses.map(\.id)) == Set(["c-debounce-1", "c-debounce-2"]))
+    }
 }

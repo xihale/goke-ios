@@ -15,7 +15,7 @@ public actor RepositoryActor {
     public private(set) var trackPurges: Bool = false
 
     private static let trimOpsInterval = 32
-    private static let launchCacheDebounceNanoseconds: UInt64 = 150_000_000
+    private static let launchCacheDebounce: Duration = .milliseconds(150)
 
     private let launchCacheURL: URL?
     private var launchCacheTask: Task<Void, Never>?
@@ -92,10 +92,10 @@ public actor RepositoryActor {
         launchCacheTask?.cancel()
         let nowDate = Date(timeIntervalSince1970: Double(clock()) / 1000.0)
         let previous = lastWrittenCachePayload
-        let delay = immediate ? UInt64(0) : Self.launchCacheDebounceNanoseconds
+        let delay: Duration = immediate ? .zero : Self.launchCacheDebounce
         launchCacheTask = Task.detached(priority: .utility) { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: delay)
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled else { return }
             let written = Self.persistLaunchCache(

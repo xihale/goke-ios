@@ -824,6 +824,38 @@ struct WebDavSyncTests {
         #expect(decoded500.snapshot.semesters.count == 1)
     }
 
+    @Test("listRemoteBackups deduplicates PROPFIND backup names and sorts descending")
+    func listRemoteBackupsDeduplicatesAndSortsDescending() async throws {
+        let xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response><d:href>/goke-sync/backups/</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260101-080000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/notes.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260305-235959.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260101-080000.json</d:href></d:response>
+              <d:response><d:href>/goke-sync/backups/backup-20260215-120000.json</d:href></d:response>
+            </d:multistatus>
+            """
+        let transport = StaticPropfindTransport(xmlBody: xml)
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "u",
+            password: "p",
+            remotePath: "/goke-sync",
+            passphrase: "pw"
+        )
+        let client = WebDavClient(transport: transport)
+        let backups = try await client.listRemoteBackups(config)
+        #expect(
+            backups.map(\.fileName) == [
+                "backup-20260305-235959.json",
+                "backup-20260215-120000.json",
+                "backup-20260101-080000.json",
+            ]
+        )
+    }
+
     @Test("WebDavSyncGate enforces foreground and background cooldowns while allowing debounced local edits")
     func syncGateCooldownBehavior() {
         let policy = WebDavSyncGatePolicy(
@@ -1066,6 +1098,14 @@ struct WebDavSyncTests {
 }
 
 // MARK: - Test Doubles
+
+private struct StaticPropfindTransport: WebDavTransport {
+    let xmlBody: String
+
+    func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
+        WebDavHttpResponse(statusCode: 207, body: Data(xmlBody.utf8))
+    }
+}
 
 private final class ClockBox: @unchecked Sendable {
     private let lock = NSLock()

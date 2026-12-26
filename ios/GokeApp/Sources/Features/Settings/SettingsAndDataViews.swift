@@ -78,12 +78,6 @@ private enum SettingsUIHelpers {
         calendar: Calendar(identifier: .gregorian)
     )
 
-    private static let fileSizeFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-
     static func formatDateTime(millis: Int64) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
         return dateTimeFormat.format(date)
@@ -94,7 +88,7 @@ private enum SettingsUIHelpers {
     }
 
     static func formatFileSize(_ bytes: Int64) -> String {
-        fileSizeFormatter.string(fromByteCount: bytes)
+        bytes.formatted(.byteCount(style: .file))
     }
 
     static func entityTypeLabel(_ type: EntityType) -> String {

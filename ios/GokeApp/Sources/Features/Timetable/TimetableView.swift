@@ -129,6 +129,8 @@ private enum PendingTimetableSheetAction {
     case openShareImport(targetSemesterId: String?)
     case openImportShift
     case openCreateSemester
+    case openCreateReferenceSemester
+    case openEditSemester(Semester)
     case startReschedule(course: Course, preferredSourceWeek: Int?, initialRoom: String)
 }
 
@@ -500,24 +502,20 @@ struct TimetableView: View {
                         }
                     },
                     onCreatePersonal: {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            activeSheet = .createSemester
-                        }
+                        pendingSheetAction = .openCreateSemester
+                        activeSheet = nil
                     },
                     onCreateReference: {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            activeSheet = .createReferenceSemester
-                        }
+                        pendingSheetAction = .openCreateReferenceSemester
+                        activeSheet = nil
                     },
                     onEditSemester: { sem in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            activeSheet = .editSemester(sem)
-                        }
+                        pendingSheetAction = .openEditSemester(sem)
+                        activeSheet = nil
                     },
                     onManageAll: {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            router.push(.editTimetable(semesterId: viewedSemester?.id))
-                        }
+                        pendingSheetAction = .openEditTimetable(semesterId: viewedSemester?.id)
+                        activeSheet = nil
                     }
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
@@ -1018,6 +1016,10 @@ struct TimetableView: View {
             activeSheet = .importShift
         case .openCreateSemester:
             activeSheet = .createSemester
+        case .openCreateReferenceSemester:
+            activeSheet = .createReferenceSemester
+        case .openEditSemester(let semester):
+            activeSheet = .editSemester(semester)
         case .startReschedule(let course, let preferredSourceWeek, let initialRoom):
             beginReschedulePicking(
                 course: course,

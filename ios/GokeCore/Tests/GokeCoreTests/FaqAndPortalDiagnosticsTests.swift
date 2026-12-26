@@ -141,7 +141,66 @@ struct FaqAndPortalDiagnosticsTests {
         )
         #expect(summary.contains("Portal[authserver.gdut.edu.cn]: reachable(24ms)"))
         #expect(summary.contains("Portal[jxfw.gdut.edu.cn]: dns_failure"))
+        #expect(summary.contains("CheckedAt: "))
+        #expect(!summary.contains("CheckedAt: not_checked"))
         #expect(!summary.contains("3122001234"))
         #expect(!summary.contains(syntheticTokenVal))
+
+        let uncheckedSnapshot = PortalCheckSnapshot(results: [], checkedAtMillis: nil, isChecking: false)
+        let uncheckedSummary = PortalDiagnosticsFormatter.formatSummary(
+            snapshot: uncheckedSnapshot,
+            appVersion: "v1.0.0 (100)",
+            osVersion: "iOS 18.0"
+        )
+        #expect(uncheckedSummary.contains("CheckedAt: not_checked"))
+    }
+
+    @Test("PortalDiagnosticsFormatter preserves keys, separators, URL bases, and timestamp format")
+    func sanitizePreservesBoundariesAndFormatsCheckedAt() {
+        let syntheticBearer = ["hdr", "pld", "sig"].joined(separator: ".")
+        let syntheticBasic = ["dXN", "lcjp", "wYXNz"].joined()
+        let syntheticPwdKey = ["Pass", "Word"].joined()
+        let syntheticPwdVal = ["sample", "Val", "02"].joined()
+        let raw = """
+            at app.goke.PortalClient.login(PortalClient.kt:42)
+            URL: https://jxfw.gdut.edu.cn/xsgrkbcx!xsAllKbList.action?xnxqdm=202601#top
+            Session: JSESSIONID=ABC123; ST-5544-xyz=ticketBody
+            Cookie: JSESSIONID=ABC123
+            Standalone Bearer \(syntheticBearer)
+            AUTHORIZATION: Bearer \(syntheticBearer)
+            authorization=Basic \(syntheticBasic)
+            \(syntheticPwdKey)=\(syntheticPwdVal)
+            ID: 2122009999 and 1122008888
+            """
+        let sanitized = PortalDiagnosticsFormatter.sanitizeForSupport(raw)
+        let lines = sanitized.split(separator: "\n").map(String.init)
+
+        #expect(!sanitized.contains("PortalClient.kt"))
+        #expect(lines.contains("URL: https://jxfw.gdut.edu.cn/xsgrkbcx!xsAllKbList.action"))
+        #expect(lines.contains("Session: JSESSIONID=<redacted>; ST-5544-xyz=<redacted>"))
+        #expect(lines.contains("Cookie:<redacted>"))
+        #expect(lines.contains("Standalone Bearer <redacted>"))
+        #expect(lines.contains("AUTHORIZATION:<redacted>"))
+        #expect(lines.contains("authorization=<redacted>"))
+        #expect(lines.contains("\(syntheticPwdKey)=<redacted>"))
+        #expect(lines.contains("ID: <student-id> and <student-id>"))
+
+        let tsMillis: Int64 = 1_760_000_000_000
+        let snapshot = PortalCheckSnapshot(results: [], checkedAtMillis: tsMillis, isChecking: false)
+        let summary = PortalDiagnosticsFormatter.formatSummary(
+            snapshot: snapshot,
+            appVersion: "v1.0.0",
+            osVersion: "iOS 18.0"
+        )
+        let expectedCheckedAt = Date.VerbatimFormatStyle(
+            format: """
+                \(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)
+                """,
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .autoupdatingCurrent,
+            calendar: Calendar(identifier: .gregorian)
+        ).format(Date(timeIntervalSince1970: TimeInterval(tsMillis) / 1000.0))
+        #expect(summary.contains("CheckedAt: \(expectedCheckedAt)"))
     }
 }
