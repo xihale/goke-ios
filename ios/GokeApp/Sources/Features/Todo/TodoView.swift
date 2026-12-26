@@ -1919,8 +1919,7 @@ private struct TodoTaskRow: View {
                     Image(systemName: "play.circle.fill")
                         .font(.title3)
                         .foregroundStyle(.tint)
-                        .frame(minWidth: 36, minHeight: 44)
-                        .contentShape(Rectangle())
+                        .gokeMinTapTarget(44)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("开始专注「\(task.title)」")
