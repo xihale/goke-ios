@@ -10,6 +10,7 @@ import GokeCoreModel
 
 public enum SyncCryptoError: Error, Sendable, Equatable, LocalizedError {
     case passphraseRequired
+    case encryptionRequired
     case wrongPassphraseOrCorrupted
     case unsupportedFormat
     case invalidPayload
@@ -18,6 +19,8 @@ public enum SyncCryptoError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .passphraseRequired:
             "远端快照已加密，请输入端到端加密口令后再同步"
+        case .encryptionRequired:
+            "已设置端到端加密口令，但远端快照未加密，已拒绝加载；若为旧明文快照，请先清理远端文件或确认后再同步"
         case .wrongPassphraseOrCorrupted:
             "加密口令错误或远端快照已损坏，本地数据未受影响"
         case .unsupportedFormat:
@@ -134,6 +137,10 @@ public enum SyncCrypto {
             } catch {
                 throw SyncCryptoError.invalidPayload
             }
+        }
+
+        if let passphrase, !passphrase.isEmpty {
+            throw SyncCryptoError.encryptionRequired
         }
 
         guard let text = String(data: payload, encoding: .utf8) else {

@@ -107,8 +107,78 @@ struct WebDavSyncTests {
             snapshot: AppSnapshot(tasks: [Self.makeSampleTask(title: "普通任务")])
         )
         let encoded = try SyncCrypto.encodeBundle(bundle, passphrase: nil)
-        let decoded = try SyncCrypto.decodeBundle(encoded, passphrase: nil)
-        #expect(decoded.snapshot.tasks.first?.title == "普通任务")
+        let decodedNil = try SyncCrypto.decodeBundle(encoded, passphrase: nil)
+        #expect(decodedNil.snapshot.tasks.first?.title == "普通任务")
+        let decodedEmpty = try SyncCrypto.decodeBundle(encoded, passphrase: "")
+        #expect(decodedEmpty.snapshot.tasks.first?.title == "普通任务")
+    }
+
+    @Test("decodeBundle rejects unencrypted payloads when passphrase is configured")
+    func rejectUnencryptedPayloadWhenPassphraseSet() throws {
+        let markerTask = Self.makeSampleTask(id: "marker-task-1", title: "UNAUTHENTICATED_MARKER_TASK")
+        let bundle = ExportBundle(
+            exportedAt: 1_700_000_000_000,
+            snapshot: AppSnapshot(tasks: [markerTask])
+        )
+        let plaintext = try SyncCrypto.encodeBundle(bundle, passphrase: nil)
+        #expect(throws: SyncCryptoError.encryptionRequired) {
+            _ = try SyncCrypto.decodeBundle(plaintext, passphrase: "test-e2e-passphrase")
+        }
+
+        let downgradedEnvelope = Data(
+            """
+            {"format":"goke-webdav-sync","version":1,"encrypted":false,"kdf":"PBKDF2-HMAC-SHA256","iterations":10000,"salt":"AAECAwQFBgcICQoLDA0ODw==","cipher":"AES-256-GCM","nonce":"oKGio6Slpqeoqaqr","ciphertext":"AAAA"}
+            """.utf8
+        )
+        #expect(throws: SyncCryptoError.encryptionRequired) {
+            _ = try SyncCrypto.decodeBundle(downgradedEnvelope, passphrase: "test-e2e-passphrase")
+        }
+    }
+
+    @Test("WebDavClient sync and fetchRemoteBackup reject unencrypted payloads when passphrase is set")
+    func webDavClientRejectsUnencryptedPayloadWithPassphrase() async throws {
+        let server = InMemoryWebDavServer()
+        let plaintextBody = Data(
+            """
+            {"app":"goke","version":1,"exportedAt":1700000000000,"snapshot":{"tasks":[{"id":"marker-task-1","title":"UNAUTHENTICATED_MARKER_TASK","done":false,"updatedAt":2000000000000}]}}
+            """.utf8
+        )
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/goke-sync.json",
+            body: plaintextBody,
+            etag: "\"v1\""
+        )
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/backups/backup-20261225-100000.json",
+            body: plaintextBody,
+            etag: "\"b1\""
+        )
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "user",
+            password: "pass",
+            remotePath: "/goke-sync",
+            passphrase: "test-e2e-passphrase"
+        )
+        let client = WebDavClient(transport: server, clock: { 5000 })
+        let appliedBox = AppliedRecordsBox()
+
+        await #expect(throws: WebDavError.cryptoError(.encryptionRequired)) {
+            _ = try await client.sync(
+                config: config,
+                localProvider: { (AppSnapshot(), []) },
+                onApplyRemote: { merge in
+                    await appliedBox.record(merge.toApplyLocally)
+                },
+                shouldWriteRemoteBackup: false,
+                maxConflictRetries: 1
+            )
+        }
+        #expect((await appliedBox.records).isEmpty)
+
+        await #expect(throws: WebDavError.cryptoError(.encryptionRequired)) {
+            _ = try await client.fetchRemoteBackup(config, fileName: "backup-20261225-100000.json")
+        }
     }
 
     @Test("LWW merge preserves newer records, soft-deletes, and purged tombstones")
