@@ -116,11 +116,15 @@ public struct JxfwEvaluationView: View {
                     .gokeSheet(detents: [.medium, .large])
             }
         }
-        .sheet(isPresented: $showCaptchaSheet) {
-            if let challenge = captchaChallenge, let continuation = captchaContinuation {
-                sliderCaptchaSheet(challenge: challenge, continuation: continuation)
-                    .gokeSheet(detents: [.medium, .large])
-            }
+        .campusLoginCaptchaSheet(
+            isPresented: $showCaptchaSheet,
+            challenge: $captchaChallenge,
+            continuation: $captchaContinuation,
+            client: container.jxfwClient,
+            username: { $0.credentials.user }
+        ) { continuation in
+            // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
+            Task { await continueAfterCaptcha(continuation) }
         }
         .alert("一键教评", isPresented: $showBatchConfirm) {
             TextField("评语（选填）", text: $batchComment)
@@ -494,36 +498,6 @@ public struct JxfwEvaluationView: View {
         if CampusHelpers.isUnexpectedJxfwError(error) {
             container.recordError(source: source, error: error)
         }
-    }
-
-    @ViewBuilder
-    private func sliderCaptchaSheet(challenge: JxfwSliderChallenge, continuation: EvalCaptchaContinuation) -> some View
-    {
-        let client = container.jxfwClient
-        let loginUser = continuation.credentials.user
-        SliderCaptchaSheet(
-            challenge: challenge,
-            onVerify: { canvasLength, moveLength, tracks in
-                try await client.verifyLoginCaptcha(
-                    canvasLength: canvasLength,
-                    moveLength: moveLength,
-                    tracks: tracks
-                )
-            },
-            onReload: { try await client.prepareLoginCaptcha(username: loginUser) },
-            onSolved: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                captchaContinuation = nil
-                // 复用 prepareLoginCaptcha 准备好的会话，故不再 resetSession。
-                Task { await continueAfterCaptcha(continuation) }
-            },
-            onCancel: {
-                showCaptchaSheet = false
-                captchaChallenge = nil
-                captchaContinuation = nil
-            }
-        )
     }
 
     /// 从成绩页「去评教」跳进来：命中唯一同名课程就直接打开问卷，其余情况明确提示并停在列表。
