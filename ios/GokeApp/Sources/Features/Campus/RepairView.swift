@@ -1135,12 +1135,14 @@ private struct RepairSubmitSheet: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.caption)
                                         .foregroundStyle(theme.onError, theme.error)
+                                        .gokeMinTapTarget(44)
                                 }
-                                .offset(x: 4, y: -4)
+                                .buttonStyle(.plain)
+                                .offset(x: 16, y: -16)
                                 .accessibilityLabel("删除照片")
                             }
-                            .padding(.top, 4)
-                            .padding(.trailing, 4)
+                            .padding(.top, 16)
+                            .padding(.trailing, 16)
                         }
                     }
                 }

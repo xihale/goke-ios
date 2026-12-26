@@ -2365,45 +2365,7 @@ struct SemesterFormSheet: View {
                         Text("标识色")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button {
-                                accentColorIndex = nil
-                            } label: {
-                                Circle()
-                                    .strokeBorder(theme.outline, lineWidth: 1.5)
-                                    .background(Circle().fill(theme.surfaceHigh))
-                                    .overlay {
-                                        if accentColorIndex == nil {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(theme.ink)
-                                        }
-                                    }
-                                    .frame(width: 26, height: 26)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("默认标识色")
-
-                            ForEach(0..<8, id: \.self) { idx in
-                                let pair = theme.courseColor(index: idx)
-                                Button {
-                                    accentColorIndex = idx
-                                } label: {
-                                    Circle()
-                                        .fill(pair.foreground)
-                                        .overlay {
-                                            if accentColorIndex == idx {
-                                                Image(systemName: "checkmark")
-                                                    .font(.caption2.weight(.bold))
-                                                    .foregroundStyle(theme.onAccent)
-                                            }
-                                        }
-                                        .frame(width: 26, height: 26)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("标识色 \(idx + 1)")
-                            }
-                        }
+                        GokeColorSwatchPicker(selection: $accentColorIndex)
                     }
                     .padding(.vertical, 2)
                 }
