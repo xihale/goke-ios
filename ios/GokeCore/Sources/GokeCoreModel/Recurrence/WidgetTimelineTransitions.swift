@@ -15,15 +15,17 @@ public struct WidgetTimelineScope: OptionSet, Sendable {
     public static let todayAgenda = WidgetTimelineScope(rawValue: 1 << 1)
     public static let checklistTasks = WidgetTimelineScope(rawValue: 1 << 2)
     public static let weekLayout = WidgetTimelineScope(rawValue: 1 << 3)
-    public static let intraDayTicks = WidgetTimelineScope(rawValue: 1 << 4)
+    public static let intraDayBoundaries = WidgetTimelineScope(rawValue: 1 << 4)
     public static let examCountdown = WidgetTimelineScope(rawValue: 1 << 5)
+    public static let ongoingProgressTicks = WidgetTimelineScope(rawValue: 1 << 6)
 
     public static let all: WidgetTimelineScope = [
         .nextUp,
         .todayAgenda,
         .checklistTasks,
         .weekLayout,
-        .intraDayTicks,
+        .intraDayBoundaries,
+        .ongoingProgressTicks,
         .examCountdown,
     ]
 }
@@ -50,15 +52,19 @@ public enum WidgetTimelineTransitions {
         let localNow = LocalDateTime.fromDate(now, in: timeZone)
         let tomorrowStart = localNow.date.addingDays(1).atStartOfDay().toDate(in: timeZone)
 
-        // Scopes without intraday ticks, checklist deadlines, or exam countdowns only roll over at midnight.
-        if !scope.contains(.intraDayTicks) && !scope.contains(.checklistTasks) && !scope.contains(.examCountdown) {
+        let includeBoundaries = scope.contains(.intraDayBoundaries)
+        let includeOngoingTicks = scope.contains(.ongoingProgressTicks)
+        let hasIntraDay = includeBoundaries || includeOngoingTicks
+
+        // Scopes without intraday transitions, checklist deadlines, or exam countdowns only roll over at midnight.
+        if !hasIntraDay && !scope.contains(.checklistTasks) && !scope.contains(.examCountdown) {
             return tomorrowStart > now ? [tomorrowStart] : []
         }
 
         var boundaryCandidates: [Date] = []
         var tickCandidates: [Date] = []
 
-        if scope.contains(.intraDayTicks) {
+        if hasIntraDay {
             collectIntraDayTransitions(
                 now: now,
                 localNow: localNow,
@@ -66,6 +72,8 @@ public enum WidgetTimelineTransitions {
                 snapshot: snapshot,
                 settings: settings,
                 timeZone: timeZone,
+                includeBoundaries: includeBoundaries,
+                includeOngoingTicks: includeOngoingTicks,
                 boundaryCandidates: &boundaryCandidates,
                 tickCandidates: &tickCandidates
             )
@@ -135,16 +143,22 @@ public enum WidgetTimelineTransitions {
         tomorrowStart: Date,
         startDate: Date,
         endDate: Date,
+        includeBoundaries: Bool,
+        includeOngoingTicks: Bool,
         boundaryCandidates: inout [Date],
         tickCandidates: inout [Date]
     ) {
-        if startDate > now && startDate < tomorrowStart {
-            boundaryCandidates.append(startDate)
+        if includeBoundaries {
+            if startDate > now && startDate < tomorrowStart {
+                boundaryCandidates.append(startDate)
+            }
+            if endDate > now && endDate < tomorrowStart {
+                boundaryCandidates.append(endDate)
+            }
         }
-        if endDate > now && endDate < tomorrowStart {
-            boundaryCandidates.append(endDate)
+        if includeOngoingTicks {
+            appendOngoingTicks(now: now, start: startDate, end: endDate, into: &tickCandidates)
         }
-        appendOngoingTicks(now: now, start: startDate, end: endDate, into: &tickCandidates)
     }
 
     private static func collectIntraDayTransitions(
@@ -154,6 +168,8 @@ public enum WidgetTimelineTransitions {
         snapshot: AppSnapshot,
         settings: AppSettings,
         timeZone: TimeZone,
+        includeBoundaries: Bool,
+        includeOngoingTicks: Bool,
         boundaryCandidates: inout [Date],
         tickCandidates: inout [Date]
     ) {
@@ -171,6 +187,8 @@ public enum WidgetTimelineTransitions {
                     tomorrowStart: tomorrowStart,
                     startDate: occ.start.toDate(in: timeZone),
                     endDate: occ.end.toDate(in: timeZone),
+                    includeBoundaries: includeBoundaries,
+                    includeOngoingTicks: includeOngoingTicks,
                     boundaryCandidates: &boundaryCandidates,
                     tickCandidates: &tickCandidates
                 )
@@ -181,6 +199,8 @@ public enum WidgetTimelineTransitions {
                     tomorrowStart: tomorrowStart,
                     startDate: start.toDate(in: timeZone),
                     endDate: end.toDate(in: timeZone),
+                    includeBoundaries: includeBoundaries,
+                    includeOngoingTicks: includeOngoingTicks,
                     boundaryCandidates: &boundaryCandidates,
                     tickCandidates: &tickCandidates
                 )
@@ -192,6 +212,8 @@ public enum WidgetTimelineTransitions {
                     tomorrowStart: tomorrowStart,
                     startDate: start.toDate(in: timeZone),
                     endDate: end.toDate(in: timeZone),
+                    includeBoundaries: includeBoundaries,
+                    includeOngoingTicks: includeOngoingTicks,
                     boundaryCandidates: &boundaryCandidates,
                     tickCandidates: &tickCandidates
                 )

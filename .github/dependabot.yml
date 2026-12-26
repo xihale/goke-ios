@@ -4,3 +4,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # Block v3 (floating tag currently points to 3.0.0 Beta 1 with a Swiftly GPG verification regression) while allowing v2.x updates.
+      - dependency-name: "swift-actions/setup-swift"
+        update-types: ["version-update:semver-major"]

@@ -13,7 +13,7 @@ struct WeeklyTimetableWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(
             kind: Self.kind,
-            provider: WidgetSnapshotProvider(scope: [.weekLayout, .intraDayTicks])
+            provider: WidgetSnapshotProvider(scope: [.weekLayout, .intraDayBoundaries])
         ) { entry in
             WeeklyTimetableWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
@@ -242,14 +242,9 @@ private struct WeeklyTimetableWidgetView: View {
         RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(pillColor)
             .overlay {
-                if case .ongoing(let progress) = resolved.phase {
-                    if isAccented {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.primary.opacity(0.25))
-                    } else {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(pair.progressWipeGradient(progress: progress))
-                    }
+                if case .ongoing = resolved.phase {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isAccented ? Color.primary.opacity(0.25) : pair.elapsedTint)
                 }
             }
             .frame(width: width, height: height)
@@ -337,14 +332,9 @@ private struct WeeklyTimetableWidgetView: View {
             }
         }
         .overlay {
-            if case .ongoing(let progress) = resolved.phase {
-                if isAccented {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(Color.primary.opacity(0.14))
-                } else {
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .fill(pair.progressWipeGradient(progress: progress))
-                }
+            if case .ongoing = resolved.phase {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(isAccented ? Color.primary.opacity(0.14) : pair.elapsedTint)
             }
         }
         .offset(x: x, y: y)

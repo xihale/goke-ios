@@ -100,28 +100,61 @@ public enum SyncCrypto {
         return try MintJSON.makeEncoder().encode(envelope)
     }
 
+    private struct EnvelopeHeader: Decodable {
+        let format: String?
+        let encrypted: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case format
+            case encrypted
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.format = try? container.decodeIfPresent(String.self, forKey: .format)
+            self.encrypted = try? container.decodeIfPresent(Bool.self, forKey: .encrypted)
+        }
+
+        var isEncryptedSyncEnvelope: Bool {
+            format == SyncEnvelope.formatName && encrypted == true
+        }
+    }
+
+    private enum DecodedSyncPayload: Decodable {
+        case encrypted(SyncEnvelope)
+        case plaintext
+        case malformedEncrypted
+
+        init(from decoder: Decoder) throws {
+            let header = try EnvelopeHeader(from: decoder)
+            if header.isEncryptedSyncEnvelope {
+                do {
+                    self = .encrypted(try SyncEnvelope(from: decoder))
+                } catch {
+                    self = .malformedEncrypted
+                }
+            } else {
+                self = .plaintext
+            }
+        }
+    }
+
     public static func decodeBundle(
         _ payload: Data,
         passphrase: String?
     ) throws -> ExportBundle {
         let decoder = MintJSON.makeDecoder()
-        let root: JSONValue
+        let decodedPayload: DecodedSyncPayload
         do {
-            root = try decoder.decode(JSONValue.self, from: payload)
+            decodedPayload = try decoder.decode(DecodedSyncPayload.self, from: payload)
         } catch {
             throw SyncCryptoError.invalidPayload
         }
 
-        if let obj = root.objectValue,
-            obj["format"]?.stringValue == SyncEnvelope.formatName,
-            obj["encrypted"] == .bool(true)
-        {
-            let envelope: SyncEnvelope
-            do {
-                envelope = try decoder.decode(SyncEnvelope.self, from: payload)
-            } catch {
-                throw SyncCryptoError.invalidPayload
-            }
+        switch decodedPayload {
+        case .malformedEncrypted:
+            throw SyncCryptoError.invalidPayload
+        case .encrypted(let envelope):
             guard let passphrase, !passphrase.isEmpty else {
                 throw SyncCryptoError.passphraseRequired
             }
@@ -134,25 +167,23 @@ public enum SyncCrypto {
             } catch {
                 throw SyncCryptoError.invalidPayload
             }
-        }
-
-        guard let text = String(data: payload, encoding: .utf8) else {
-            throw SyncCryptoError.invalidPayload
-        }
-        do {
-            return try BackupCodec.decode(text)
-        } catch {
-            throw SyncCryptoError.invalidPayload
+        case .plaintext:
+            guard let text = String(data: payload, encoding: .utf8) else {
+                throw SyncCryptoError.invalidPayload
+            }
+            do {
+                return try BackupCodec.decode(text)
+            } catch {
+                throw SyncCryptoError.invalidPayload
+            }
         }
     }
 
     public static func isEncryptedPayload(_ payload: Data) -> Bool {
-        guard let root = try? MintJSON.makeDecoder().decode(JSONValue.self, from: payload),
-            let obj = root.objectValue
-        else {
+        guard let header = try? MintJSON.makeDecoder().decode(EnvelopeHeader.self, from: payload) else {
             return false
         }
-        return obj["format"]?.stringValue == SyncEnvelope.formatName && obj["encrypted"] == .bool(true)
+        return header.isEncryptedSyncEnvelope
     }
 
     public static func encryptBytes(

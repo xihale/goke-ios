@@ -74,6 +74,17 @@ public enum DataExportFileService {
     public static let preRestorePrefix = "pre-restore-"
     public static let defaultPreRestoreKeep = 10
 
+    /// Writes the 7-column UTF-8 BOM course CSV template into `directory` for one-tap sharing.
+    public static func prepareCourseCsvTemplate(
+        in directory: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(CourseCsvImporter.templateFilename, isDirectory: false)
+        try CourseCsvImporter.templateData.write(to: url, options: .atomic)
+        return url
+    }
+
     /// Encodes `snapshot` as a pretty-printed JSON backup and writes it atomically into `directory`.
     public static func createLocalBackup(
         snapshot: AppSnapshot,

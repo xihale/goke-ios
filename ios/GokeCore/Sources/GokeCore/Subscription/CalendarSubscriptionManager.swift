@@ -1,6 +1,10 @@
 import Foundation
-import GokeCore
+import GokeCoreModel
 import Observation
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 public enum IcsFetchOutcome: Sendable {
     case updated(body: String, etag: String?, lastModified: String?)
@@ -42,33 +46,44 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
         _ session: URLSession,
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
         guard let nextURL = request.url, let nextScheme = nextURL.scheme?.lowercased() else {
-            return nil
+            completionHandler(nil)
+            return
         }
         guard nextScheme == "https" || (nextScheme == "http" && allowInsecureHttp) else {
-            return nil
+            completionHandler(nil)
+            return
         }
         if let prevScheme = response.url?.scheme?.lowercased(),
             prevScheme == "https",
             nextScheme == "http",
             !allowInsecureHttp
         {
-            return nil
+            completionHandler(nil)
+            return
         }
-        return request
+        completionHandler(request)
     }
 }
 
 /// Default `URLSession` ICS feed fetcher with 15s timeout, 5 MB cap, conditional headers,
-/// 304 Not Modified handling, and safe redirect protection.
-public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
+/// 304 Not Modified handling, reusable dual-session connection pooling, and safe redirect protection.
+public final class URLSessionIcsFeedFetcher: IcsFeedFetching, @unchecked Sendable {
     public static let defaultTimeoutSeconds: TimeInterval = 15
     public static let maxResponseBytes: Int = 5 * 1024 * 1024
 
     public let timeoutSeconds: TimeInterval
     public let maxBytes: Int
+
+    private let httpsOnlySession: URLSession
+    private let httpAllowedSession: URLSession
+    private let httpsOnlyDelegate: SafeRedirectDelegate
+    private let httpAllowedDelegate: SafeRedirectDelegate
+    private let lifecycleLock = NSLock()
+    private var invalidated = false
 
     public init(
         timeoutSeconds: TimeInterval = defaultTimeoutSeconds,
@@ -76,7 +91,51 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
     ) {
         self.timeoutSeconds = timeoutSeconds
         self.maxBytes = maxBytes
+
+        let httpsConfig = URLSessionConfiguration.ephemeral
+        httpsConfig.timeoutIntervalForRequest = timeoutSeconds
+        httpsConfig.timeoutIntervalForResource = timeoutSeconds
+        httpsConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let httpsDel = SafeRedirectDelegate(allowInsecureHttp: false)
+        self.httpsOnlyDelegate = httpsDel
+        self.httpsOnlySession = URLSession(configuration: httpsConfig, delegate: httpsDel, delegateQueue: nil)
+
+        let httpConfig = URLSessionConfiguration.ephemeral
+        httpConfig.timeoutIntervalForRequest = timeoutSeconds
+        httpConfig.timeoutIntervalForResource = timeoutSeconds
+        httpConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let httpDel = SafeRedirectDelegate(allowInsecureHttp: true)
+        self.httpAllowedDelegate = httpDel
+        self.httpAllowedSession = URLSession(configuration: httpConfig, delegate: httpDel, delegateQueue: nil)
     }
+
+    deinit {
+        invalidate()
+    }
+
+    /// Invalidates both internal `URLSession` instances, allowing in-flight tasks to finish
+    /// while breaking session-to-delegate retention so resources are released deterministically.
+    public func invalidate() {
+        lifecycleLock.lock()
+        let shouldInvalidate = !invalidated
+        invalidated = true
+        lifecycleLock.unlock()
+
+        guard shouldInvalidate else { return }
+        httpsOnlySession.finishTasksAndInvalidate()
+        httpAllowedSession.finishTasksAndInvalidate()
+    }
+
+    internal var isInvalidated: Bool {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return invalidated
+    }
+
+    internal var debugHttpsOnlySession: URLSession { httpsOnlySession }
+    internal var debugHttpAllowedSession: URLSession { httpAllowedSession }
+    internal var debugHttpsOnlyDelegate: AnyObject { httpsOnlyDelegate }
+    internal var debugHttpAllowedDelegate: AnyObject { httpAllowedDelegate }
 
     public func fetch(
         url: String,
@@ -87,13 +146,7 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
         guard let targetURL = URL(string: url) else {
             return .failed(message: "订阅链接格式无效")
         }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let delegate = SafeRedirectDelegate(allowInsecureHttp: allowInsecureHttp)
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        let session = allowInsecureHttp ? httpAllowedSession : httpsOnlySession
 
         var request = URLRequest(url: targetURL, timeoutInterval: timeoutSeconds)
         request.httpMethod = "GET"
@@ -107,7 +160,7 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
         }
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await performDataRequest(request, on: session)
             guard let http = response as? HTTPURLResponse else {
                 return .failed(message: "无法解析服务器响应")
             }
@@ -151,6 +204,57 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
             return .failed(message: "刷新失败，请稍后重试")
         }
     }
+
+    private func performDataRequest(_ request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+        #if canImport(FoundationNetworking)
+            final class TaskBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var task: URLSessionDataTask?
+                private var cancelled = false
+
+                func store(_ task: URLSessionDataTask) {
+                    lock.lock()
+                    let shouldCancel = cancelled
+                    self.task = task
+                    lock.unlock()
+                    if shouldCancel {
+                        task.cancel()
+                    }
+                }
+
+                func cancel() {
+                    lock.lock()
+                    cancelled = true
+                    let current = task
+                    lock.unlock()
+                    current?.cancel()
+                }
+            }
+
+            let box = TaskBox()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let task = session.dataTask(with: request) { data, response, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        guard let response else {
+                            continuation.resume(throwing: URLError(.badServerResponse))
+                            return
+                        }
+                        continuation.resume(returning: (data ?? Data(), response))
+                    }
+                    box.store(task)
+                    task.resume()
+                }
+            } onCancel: {
+                box.cancel()
+            }
+        #else
+            return try await session.data(for: request)
+        #endif
+    }
 }
 
 /// Manages native in-app ICS URL calendar subscriptions independently of EventKit permissions
@@ -169,6 +273,7 @@ public final class CalendarSubscriptionManager {
     @ObservationIgnored private let fetcher: any IcsFeedFetching
     @ObservationIgnored private let clock: @Sendable () -> Int64
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var activeRefreshBatchId: UUID?
 
     public var enabledOverlayEvents: [SubscribedEvent] {
         var result: [SubscribedEvent] = []
@@ -325,6 +430,21 @@ public final class CalendarSubscriptionManager {
         return await refreshOneInternal(id: id, adoptFeedTitleIfEmpty: false)
     }
 
+    private static let maxConcurrentFetches = 4
+
+    private struct FeedFetchTarget: Sendable {
+        let id: String
+        let url: String
+        let etag: String?
+        let lastModified: String?
+        let allowInsecureHttp: Bool
+    }
+
+    private struct FeedFetchResult: Sendable {
+        let id: String
+        let outcome: IcsFetchOutcome
+    }
+
     @discardableResult
     public func refreshAll(dueOnly: Bool = false) async -> SubscriptionRefreshSummary {
         ensureLoaded()
@@ -335,25 +455,130 @@ public final class CalendarSubscriptionManager {
         guard !targets.isEmpty else {
             return SubscriptionRefreshSummary(refreshedCount: 0, notModifiedCount: 0, failedCount: 0)
         }
+        let fetchTargets = targets.map { sub in
+            FeedFetchTarget(
+                id: sub.id,
+                url: sub.url,
+                etag: sub.etag,
+                lastModified: sub.lastModified,
+                allowInsecureHttp: sub.allowInsecureHttp
+            )
+        }
+        let fetcher = self.fetcher
+        let targetIds = fetchTargets.map(\.id)
+        let batchId = UUID()
+
+        activeRefreshBatchId = batchId
         isRefreshingAll = true
-        defer { isRefreshingAll = false }
+        for id in targetIds {
+            refreshingIds.insert(id)
+        }
+        defer {
+            if activeRefreshBatchId == batchId {
+                activeRefreshBatchId = nil
+            }
+            isRefreshingAll = false
+            for id in targetIds {
+                refreshingIds.remove(id)
+            }
+        }
+
+        let results = await Self.fetchFeedsBounded(
+            targets: fetchTargets,
+            fetcher: fetcher,
+            maxConcurrent: Self.maxConcurrentFetches,
+            onFeedCompleted: { [weak self] completedId in
+                Task { @MainActor [weak self] in
+                    guard let self, self.activeRefreshBatchId == batchId else { return }
+                    self.refreshingIds.remove(completedId)
+                }
+            }
+        )
+
         var refreshed = 0
         var notModified = 0
         var failed = 0
-        for sub in targets {
-            let outcome = await refreshOneWithOutcome(id: sub.id, adoptFeedTitleIfEmpty: false)
+        var mutatedAny = false
+
+        for result in results {
+            refreshingIds.remove(result.id)
+            let outcome = applyFetchResult(
+                id: result.id,
+                result: result.outcome,
+                adoptFeedTitleIfEmpty: false,
+                shouldPersist: false
+            )
             switch outcome {
-            case .updated: refreshed += 1
-            case .notModified: notModified += 1
-            case .failed: failed += 1
-            case .missing: break
+            case .updated:
+                refreshed += 1
+                mutatedAny = true
+            case .notModified:
+                notModified += 1
+                mutatedAny = true
+            case .failed:
+                failed += 1
+                mutatedAny = true
+            case .missing:
+                break
             }
         }
+
+        if mutatedAny {
+            persist()
+        }
+
         return SubscriptionRefreshSummary(
             refreshedCount: refreshed,
             notModifiedCount: notModified,
             failedCount: failed
         )
+    }
+
+    private nonisolated static func fetchFeedsBounded(
+        targets: [FeedFetchTarget],
+        fetcher: any IcsFeedFetching,
+        maxConcurrent: Int,
+        onFeedCompleted: @escaping @Sendable (String) -> Void
+    ) async -> [FeedFetchResult] {
+        await withTaskGroup(of: FeedFetchResult.self) { group in
+            var nextIndex = 0
+            let initialCount = min(maxConcurrent, targets.count)
+            while nextIndex < initialCount {
+                let target = targets[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let outcome = await fetcher.fetch(
+                        url: target.url,
+                        etag: target.etag,
+                        lastModified: target.lastModified,
+                        allowInsecureHttp: target.allowInsecureHttp
+                    )
+                    return FeedFetchResult(id: target.id, outcome: outcome)
+                }
+            }
+
+            var results: [FeedFetchResult] = []
+            results.reserveCapacity(targets.count)
+            while let result = await group.next() {
+                results.append(result)
+                onFeedCompleted(result.id)
+
+                if nextIndex < targets.count {
+                    let target = targets[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        let outcome = await fetcher.fetch(
+                            url: target.url,
+                            etag: target.etag,
+                            lastModified: target.lastModified,
+                            allowInsecureHttp: target.allowInsecureHttp
+                        )
+                        return FeedFetchResult(id: target.id, outcome: outcome)
+                    }
+                }
+            }
+            return results
+        }
     }
 
     private enum InternalRefreshOutcome {
@@ -379,6 +604,20 @@ public final class CalendarSubscriptionManager {
             lastModified: target.lastModified,
             allowInsecureHttp: target.allowInsecureHttp
         )
+        return applyFetchResult(
+            id: id,
+            result: result,
+            adoptFeedTitleIfEmpty: adoptFeedTitleIfEmpty,
+            shouldPersist: true
+        )
+    }
+
+    private func applyFetchResult(
+        id: String,
+        result: IcsFetchOutcome,
+        adoptFeedTitleIfEmpty: Bool,
+        shouldPersist: Bool
+    ) -> InternalRefreshOutcome {
         let now = clock()
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
 
@@ -390,7 +629,9 @@ public final class CalendarSubscriptionManager {
             updated.lastCheckedAt = now
             updated.lastError = nil
             subscriptions[idx] = updated
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .notModified
 
         case .updated(let body, let etag, let lastModified):
@@ -406,7 +647,9 @@ public final class CalendarSubscriptionManager {
                 failedSub.lastCheckedAt = now
                 failedSub.lastError = "文件不是有效的 ICS 日历格式"
                 subscriptions[idx] = failedSub
-                persist()
+                if shouldPersist {
+                    persist()
+                }
                 return .failed
             }
             var updated = subscriptions[idx]
@@ -421,7 +664,9 @@ public final class CalendarSubscriptionManager {
             updated.eventCount = feed.events.count
             subscriptions[idx] = updated
             eventsBySubscription[id] = feed.events
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .updated
 
         case .failed(let message):
@@ -430,7 +675,9 @@ public final class CalendarSubscriptionManager {
             failedSub.lastCheckedAt = now
             failedSub.lastError = message
             subscriptions[idx] = failedSub
-            persist()
+            if shouldPersist {
+                persist()
+            }
             return .failed
         }
     }

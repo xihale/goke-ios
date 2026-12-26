@@ -562,6 +562,434 @@ struct WebDavSyncTests {
         }
         #expect(weakTransport == nil)
     }
+
+    @Test("Clean sync with matching knownEtag issues 0 PROPFIND, receives 304, transfers 0 bytes, and skips apply/PUT")
+    func cleanSyncConditionalGetShortCircuits() async throws {
+        let server = InMemoryWebDavServer()
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: "e2e-password"
+        )
+        let client = WebDavClient(transport: server, clock: { 10_000 })
+
+        let snapshot = AppSnapshot(
+            semesters: [Self.makeSampleSemester()],
+            tasks: [Self.makeSampleTask(id: "t-1", title: "已同步任务", updatedAt: 1000)]
+        )
+        let payload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: snapshot),
+            passphrase: config.passphrase,
+            iterations: 10_000
+        )
+        await server.seedFile(
+            url: "https://dav.example.com/goke-sync/goke-sync.json",
+            body: payload,
+            etag: "\"v1\""
+        )
+        await server.resetMetrics()
+
+        let appliedBox = AppliedRecordsBox()
+        let outcome = try await client.sync(
+            config: config,
+            localProvider: { (snapshot, []) },
+            onApplyRemote: { merge in
+                await appliedBox.record(merge.toApplyLocally)
+            },
+            knownEtag: "\"v1\"",
+            localHasChanges: false
+        )
+
+        let metrics = await server.metrics()
+        #expect(metrics.propfindCount == 0)
+        #expect(metrics.getCount == 1)
+        #expect(metrics.notModifiedCount == 1)
+        #expect(metrics.putCount == 0)
+        #expect(metrics.bytesDownloaded == 0)
+        #expect(metrics.bytesUploaded == 0)
+        #expect(outcome.etag == "\"v1\"")
+        #expect(!outcome.mergeResult.remoteNeedsUpdate)
+        #expect((await appliedBox.records).isEmpty)
+    }
+
+    @Test("Dirty local sync with matching knownEtag skips remote decryption, pushes with If-Match, and merges on 412")
+    func dirtySyncConditionalGetSkipsDecryptionAndFallsBackOn412() async throws {
+        let server = InMemoryWebDavServer()
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: "e2e-password"
+        )
+        let client = WebDavClient(transport: server, clock: { 20_000 })
+        let syncUrl = "https://dav.example.com/goke-sync/goke-sync.json"
+
+        // Seed remote with a different passphrase to prove remote decryption is never attempted on HTTP 304.
+        let opaqueSeed = try SyncCrypto.encodeBundle(
+            ExportBundle(
+                exportedAt: 1000,
+                snapshot: AppSnapshot(semesters: [Self.makeSampleSemester()])
+            ),
+            passphrase: "other-passphrase-never-decrypted",
+            iterations: 10_000
+        )
+        await server.seedFile(url: syncUrl, body: opaqueSeed, etag: "\"v1\"")
+        await server.resetMetrics()
+
+        let localTask = Self.makeSampleTask(id: "a-1", title: "本地编辑", updatedAt: 2000)
+        let purgedTask = Self.makeSampleTask(id: "p-1", title: "已彻底删除", updatedAt: 2500, deletedAt: 2500)
+        let localSnap = AppSnapshot(semesters: [Self.makeSampleSemester()], tasks: [localTask])
+
+        let firstOutcome = try await client.sync(
+            config: config,
+            localProvider: { (localSnap, [.task(purgedTask)]) },
+            onApplyRemote: { _ in },
+            knownEtag: "\"v1\"",
+            localHasChanges: true
+        )
+
+        let firstMetrics = await server.metrics()
+        #expect(firstMetrics.propfindCount == 0)
+        #expect(firstMetrics.getCount == 1)
+        #expect(firstMetrics.notModifiedCount == 1)
+        #expect(firstMetrics.putCount == 1)
+        #expect(firstMetrics.bytesDownloaded == 0)
+        #expect(firstMetrics.lastPutIfMatch == "\"v1\"")
+        let pushedEtag = try #require(firstOutcome.etag)
+        #expect(pushedEtag != "\"v1\"")
+
+        // Verify uploaded snapshot includes both local edit and purged tombstone.
+        let storedAfterFirst = try #require(await server.fileBody(url: syncUrl))
+        let decodedAfterFirst = try SyncCrypto.decodeBundle(storedAfterFirst, passphrase: config.passphrase)
+        let firstIds = Set(decodedAfterFirst.snapshot.tasks.map(\.id))
+        #expect(firstIds == Set(["a-1", "p-1"]))
+
+        // Part 2: Inject concurrent Device B edit triggering HTTP 412 on conditional PUT.
+        let concurrentBundle = ExportBundle(
+            exportedAt: 3000,
+            snapshot: AppSnapshot(
+                semesters: [Self.makeSampleSemester()],
+                tasks: [
+                    localTask,
+                    Self.makeSampleTask(id: "b-concurrent", title: "设备B并发新增", updatedAt: 3000),
+                ]
+            )
+        )
+        let concurrentPayload = try SyncCrypto.encodeBundle(
+            concurrentBundle,
+            passphrase: config.passphrase,
+            iterations: 10_000
+        )
+        await server.injectConflictOnce(
+            url: syncUrl,
+            replacementBody: concurrentPayload,
+            replacementEtag: "\"v-concurrent\""
+        )
+        await server.resetMetrics()
+
+        let localSnap2 = AppSnapshot(
+            semesters: [Self.makeSampleSemester()],
+            tasks: [
+                localTask,
+                Self.makeSampleTask(id: "a-2", title: "设备A并发编辑", updatedAt: 3500),
+            ]
+        )
+        let appliedBox = AppliedRecordsBox()
+        let secondOutcome = try await client.sync(
+            config: config,
+            localProvider: { (localSnap2, []) },
+            onApplyRemote: { merge in
+                await appliedBox.record(merge.toApplyLocally)
+            },
+            knownEtag: pushedEtag,
+            localHasChanges: true
+        )
+
+        let secondMetrics = await server.metrics()
+        #expect(secondMetrics.propfindCount == 0)
+        #expect(secondMetrics.getCount == 2)  // 1st conditional GET (304), 2nd unconditional GET (200)
+        #expect(secondMetrics.notModifiedCount == 1)
+        #expect(secondMetrics.putCount == 2)  // 1st PUT (412), 2nd PUT (201)
+        #expect(secondMetrics.bytesDownloaded == concurrentPayload.count)
+        let mergedIds = Set(secondOutcome.mergeResult.mergedSnapshot.tasks.map(\.id))
+        #expect(mergedIds == Set(["a-1", "a-2", "b-concurrent"]))
+        let appliedIds = Set((await appliedBox.records).map(\.id))
+        #expect(appliedIds.contains("b-concurrent"))
+    }
+
+    @Test("Server compatibility: unchanged 200 skips decrypt, missing PUT ETag returns nil, 404 ensures collection")
+    func serverCompatibilityUnchanged200MissingPutEtagAndLazy404() async throws {
+        let server = InMemoryWebDavServer()
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: "e2e-password"
+        )
+        let client = WebDavClient(transport: server, clock: { 30_000 })
+        let syncUrl = "https://dav.example.com/goke-sync/goke-sync.json"
+
+        // Server ignores If-None-Match and returns 200 with unchanged ETag.
+        await server.setIgnoreIfNoneMatch(true)
+        let opaqueSeed = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: AppSnapshot(semesters: [Self.makeSampleSemester()])),
+            passphrase: "different-passphrase",
+            iterations: 10_000
+        )
+        await server.seedFile(url: syncUrl, body: opaqueSeed, etag: "\"v-same\"")
+        await server.resetMetrics()
+
+        let localSnap = AppSnapshot(semesters: [Self.makeSampleSemester()])
+        let unchanged200Outcome = try await client.sync(
+            config: config,
+            localProvider: { (localSnap, []) },
+            onApplyRemote: { _ in },
+            knownEtag: "\"v-same\"",
+            localHasChanges: false
+        )
+        #expect(unchanged200Outcome.etag == "\"v-same\"")
+        #expect(!unchanged200Outcome.mergeResult.remoteNeedsUpdate)
+        #expect((await server.metrics()).putCount == 0)
+
+        // Server omits ETag on PUT -> outcome.etag must be nil (not stale pre-PUT ETag).
+        await server.setIgnoreIfNoneMatch(false)
+        await server.setOmitPutEtag(true)
+        let missingPutEtagOutcome = try await client.sync(
+            config: config,
+            localProvider: { (localSnap, []) },
+            onApplyRemote: { _ in },
+            knownEtag: "\"v-same\"",
+            localHasChanges: true
+        )
+        #expect(missingPutEtagOutcome.etag == nil)
+
+        // Remote file & collection missing (404) with non-nil knownEtag -> lazy ensureCollection runs.
+        let freshServer = InMemoryWebDavServer()
+        let freshClient = WebDavClient(transport: freshServer, clock: { 40_000 })
+        let createdOutcome = try await freshClient.sync(
+            config: config,
+            localProvider: { (localSnap, []) },
+            onApplyRemote: { _ in },
+            knownEtag: "\"stale-etag\"",
+            localHasChanges: false
+        )
+        let freshMetrics = await freshServer.metrics()
+        #expect(freshMetrics.propfindCount == 1)
+        #expect(freshMetrics.getCount == 1)
+        #expect(freshMetrics.putCount == 1)
+        #expect(createdOutcome.etag != nil)
+    }
+
+    @Test("SyncCrypto single-pass decode and isEncryptedPayload preserve all error cases and plaintext fallback")
+    func singlePassDecodeAndIsEncryptedPayloadErrorCases() throws {
+        let task = Self.makeSampleTask(id: "t-crypto", title: "加密测试")
+        let bundle = ExportBundle(
+            exportedAt: 1_700_000_000_000,
+            snapshot: AppSnapshot(semesters: [Self.makeSampleSemester()], tasks: [task])
+        )
+        let encrypted = try SyncCrypto.encodeBundle(bundle, passphrase: "pw", iterations: 10_000)
+        let plaintext = try SyncCrypto.encodeBundle(bundle, passphrase: nil)
+
+        #expect(SyncCrypto.isEncryptedPayload(encrypted))
+        #expect(!SyncCrypto.isEncryptedPayload(plaintext))
+        #expect(!SyncCrypto.isEncryptedPayload(Data("{\"format\":\"goke-webdav-sync\",\"encrypted\":false}".utf8)))
+        #expect(!SyncCrypto.isEncryptedPayload(Data("not-json".utf8)))
+        #expect(!SyncCrypto.isEncryptedPayload(Data("[1,2,3]".utf8)))
+
+        // Plaintext fallback
+        let decodedPlain = try SyncCrypto.decodeBundle(plaintext, passphrase: "ignored")
+        #expect(decodedPlain.snapshot.tasks == [task])
+
+        // passphraseRequired
+        #expect(throws: SyncCryptoError.passphraseRequired) {
+            _ = try SyncCrypto.decodeBundle(encrypted, passphrase: nil)
+        }
+        #expect(throws: SyncCryptoError.passphraseRequired) {
+            _ = try SyncCrypto.decodeBundle(encrypted, passphrase: "")
+        }
+
+        // wrongPassphraseOrCorrupted (wrong passphrase + tampered ciphertext)
+        #expect(throws: SyncCryptoError.wrongPassphraseOrCorrupted) {
+            _ = try SyncCrypto.decodeBundle(encrypted, passphrase: "wrong")
+        }
+        var tamperedEnvelope = try MintJSON.makeDecoder().decode(SyncEnvelope.self, from: encrypted)
+        var rawCipher = try #require(Data(base64Encoded: tamperedEnvelope.ciphertext))
+        rawCipher[0] ^= 0xff
+        tamperedEnvelope.ciphertext = rawCipher.base64EncodedString()
+        let tamperedData = try MintJSON.makeEncoder().encode(tamperedEnvelope)
+        #expect(throws: SyncCryptoError.wrongPassphraseOrCorrupted) {
+            _ = try SyncCrypto.decodeBundle(tamperedData, passphrase: "pw")
+        }
+
+        // unsupportedFormat (future version, unknown kdf, out-of-range iterations)
+        var futureVersion = try MintJSON.makeDecoder().decode(SyncEnvelope.self, from: encrypted)
+        futureVersion.version = 2
+        let futureData = try MintJSON.makeEncoder().encode(futureVersion)
+        #expect(throws: SyncCryptoError.unsupportedFormat) {
+            _ = try SyncCrypto.decodeBundle(futureData, passphrase: "pw")
+        }
+
+        var lowIter = try MintJSON.makeDecoder().decode(SyncEnvelope.self, from: encrypted)
+        lowIter.iterations = 100
+        let lowIterData = try MintJSON.makeEncoder().encode(lowIter)
+        #expect(throws: SyncCryptoError.unsupportedFormat) {
+            _ = try SyncCrypto.decodeBundle(lowIterData, passphrase: "pw")
+        }
+
+        // invalidPayload (malformed JSON, non-object JSON, incomplete encrypted envelope)
+        #expect(throws: SyncCryptoError.invalidPayload) {
+            _ = try SyncCrypto.decodeBundle(Data("{broken".utf8), passphrase: "pw")
+        }
+        #expect(throws: SyncCryptoError.invalidPayload) {
+            _ = try SyncCrypto.decodeBundle(Data("[1,2,3]".utf8), passphrase: "pw")
+        }
+        #expect(throws: SyncCryptoError.invalidPayload) {
+            _ = try SyncCrypto.decodeBundle(
+                Data("{\"format\":\"goke-webdav-sync\",\"encrypted\":true}".utf8),
+                passphrase: "pw"
+            )
+        }
+    }
+
+    @Test("Benchmark: 500-record snapshot across 10 unchanged syncs and 10 local-edit pushes")
+    func benchmarkConditionalGetAndSinglePassDecode() async throws {
+        let server = InMemoryWebDavServer()
+        let config = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: "benchmark-passphrase"
+        )
+        let clockBox = ClockBox(initial: 1_700_000_000_000)
+        let client = WebDavClient(transport: server, clock: { clockBox.next() })
+        let syncUrl = "https://dav.example.com/goke-sync/goke-sync.json"
+
+        let semester = Self.makeSampleSemester()
+        let initialTasks = (0..<499).map { idx in
+            Self.makeSampleTask(id: "t-\(idx)", title: "任务 \(idx)", updatedAt: Int64(1000 + idx))
+        }
+        let snapshot500 = AppSnapshot(semesters: [semester], tasks: initialTasks)
+        let seededPayload = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: snapshot500),
+            passphrase: config.passphrase,
+            iterations: 10_000
+        )
+        await server.seedFile(url: syncUrl, body: seededPayload, etag: "\"v1\"")
+
+        // 1. Before: 10 consecutive unchanged syncs without knownEtag (unconditional PROPFIND + GET + decrypt).
+        await server.resetMetrics()
+        let beforeUnchangedStart = ContinuousClock.now
+        for _ in 0..<10 {
+            _ = try await client.sync(
+                config: config,
+                localProvider: { (snapshot500, []) },
+                onApplyRemote: { _ in },
+                knownEtag: nil,
+                localHasChanges: true
+            )
+        }
+        let beforeUnchangedElapsed = beforeUnchangedStart.duration(to: .now)
+        let beforeUnchangedMetrics = await server.metrics()
+
+        // 2. After: 10 consecutive unchanged syncs with knownEtag + clean local state (0 PROPFIND, 0 bytes, 0 decrypt).
+        await server.resetMetrics()
+        let afterUnchangedStart = ContinuousClock.now
+        for _ in 0..<10 {
+            let outcome = try await client.sync(
+                config: config,
+                localProvider: { (snapshot500, []) },
+                onApplyRemote: { _ in },
+                knownEtag: "\"v1\"",
+                localHasChanges: false
+            )
+            #expect(outcome.etag == "\"v1\"")
+        }
+        let afterUnchangedElapsed = afterUnchangedStart.duration(to: .now)
+        let afterUnchangedMetrics = await server.metrics()
+
+        #expect(beforeUnchangedMetrics.propfindCount == 10)
+        #expect(beforeUnchangedMetrics.bytesDownloaded == seededPayload.count * 10)
+        #expect(afterUnchangedMetrics.propfindCount == 0)
+        #expect(afterUnchangedMetrics.getCount == 10)
+        #expect(afterUnchangedMetrics.notModifiedCount == 10)
+        #expect(afterUnchangedMetrics.putCount == 0)
+        #expect(afterUnchangedMetrics.bytesDownloaded == 0)
+        #expect(afterUnchangedElapsed < beforeUnchangedElapsed)
+
+        // 3. Before vs After: 10 local-edit pushes on the 500-record snapshot.
+        // Use plaintext config for the 10-push loop so Linux PureSwiftCrypto debug runs stay fast while
+        // still measuring exact request counts, downloaded bytes, and decode overhead, plus 1 encrypted push pair.
+        let plainConfig = WebDavConfig(
+            serverUrl: "https://dav.example.com",
+            username: "alice",
+            password: "secret",
+            remotePath: "/goke-sync",
+            passphrase: nil
+        )
+        let seededPlain = try SyncCrypto.encodeBundle(
+            ExportBundle(exportedAt: 1000, snapshot: snapshot500),
+            passphrase: nil
+        )
+        await server.seedFile(url: syncUrl, body: seededPlain, etag: "\"p1\"")
+
+        await server.resetMetrics()
+        let beforePushStart = ContinuousClock.now
+        var rollingTasks = initialTasks
+        for step in 0..<10 {
+            rollingTasks[0].title = "Before edit \(step)"
+            rollingTasks[0].updatedAt = Int64(10_000 + step)
+            let editedSnap = AppSnapshot(semesters: [semester], tasks: rollingTasks)
+            _ = try await client.sync(
+                config: plainConfig,
+                localProvider: { (editedSnap, []) },
+                onApplyRemote: { _ in },
+                knownEtag: nil,
+                localHasChanges: true
+            )
+        }
+        let beforePushElapsed = beforePushStart.duration(to: .now)
+        let beforePushMetrics = await server.metrics()
+
+        await server.seedFile(url: syncUrl, body: seededPlain, etag: "\"p1\"")
+        await server.resetMetrics()
+        let afterPushStart = ContinuousClock.now
+        var currentEtag: String? = "\"p1\""
+        rollingTasks = initialTasks
+        for step in 0..<10 {
+            rollingTasks[0].title = "After edit \(step)"
+            rollingTasks[0].updatedAt = Int64(20_000 + step)
+            let editedSnap = AppSnapshot(semesters: [semester], tasks: rollingTasks)
+            let outcome = try await client.sync(
+                config: plainConfig,
+                localProvider: { (editedSnap, []) },
+                onApplyRemote: { _ in },
+                knownEtag: currentEtag,
+                localHasChanges: true
+            )
+            currentEtag = outcome.etag
+        }
+        let afterPushElapsed = afterPushStart.duration(to: .now)
+        let afterPushMetrics = await server.metrics()
+
+        #expect(beforePushMetrics.propfindCount == 10)
+        #expect(beforePushMetrics.bytesDownloaded > 0)
+        #expect(afterPushMetrics.propfindCount == 0)
+        #expect(afterPushMetrics.getCount == 10)
+        #expect(afterPushMetrics.notModifiedCount == 10)
+        #expect(afterPushMetrics.putCount == 10)
+        #expect(afterPushMetrics.bytesDownloaded == 0)
+        #expect(afterPushElapsed < beforePushElapsed)
+
+        // 4. Verify single-pass decode on the 500-record encrypted snapshot.
+        let decoded500 = try SyncCrypto.decodeBundle(seededPayload, passphrase: config.passphrase)
+        #expect(decoded500.snapshot.tasks.count == 499)
+        #expect(decoded500.snapshot.semesters.count == 1)
+    }
 }
 
 // MARK: - Test Doubles
@@ -596,23 +1024,57 @@ private actor InMemoryWebDavServer: WebDavTransport {
         var etag: String
     }
 
+    struct Metrics: Sendable, Equatable {
+        var propfindCount: Int = 0
+        var getCount: Int = 0
+        var notModifiedCount: Int = 0
+        var putCount: Int = 0
+        var bytesDownloaded: Int = 0
+        var bytesUploaded: Int = 0
+        var lastPutIfMatch: String?
+    }
+
     private var collections: Set<String> = ["https://dav.example.com/"]
     private var files: [String: StoredFile] = [:]
     private var etagSeq = 1
     private var pendingConflict: (url: String, body: Data, etag: String)?
+    private var ignoreIfNoneMatch = false
+    private var omitPutEtag = false
+    private var recordedMetrics = Metrics()
 
     func seedFile(url: String, body: Data, etag: String) {
         collections.insert("https://dav.example.com/goke-sync/")
         files[url] = StoredFile(body: body, etag: etag)
     }
 
+    func fileBody(url: String) -> Data? {
+        files[url]?.body
+    }
+
     func injectConflictOnce(url: String, replacementBody: Data, replacementEtag: String) {
         pendingConflict = (url, replacementBody, replacementEtag)
+    }
+
+    func setIgnoreIfNoneMatch(_ ignore: Bool) {
+        ignoreIfNoneMatch = ignore
+    }
+
+    func setOmitPutEtag(_ omit: Bool) {
+        omitPutEtag = omit
+    }
+
+    func resetMetrics() {
+        recordedMetrics = Metrics()
+    }
+
+    func metrics() -> Metrics {
+        recordedMetrics
     }
 
     func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
         switch request.method {
         case "PROPFIND":
+            recordedMetrics.propfindCount += 1
             if request.url.hasSuffix("/backups/") {
                 let prefix = request.url
                 let matching = files.keys.filter { $0.hasPrefix(prefix) }.sorted()
@@ -637,9 +1099,18 @@ private actor InMemoryWebDavServer: WebDavTransport {
             return WebDavHttpResponse(statusCode: 201)
 
         case "GET":
+            recordedMetrics.getCount += 1
             guard let file = files[request.url] else {
                 return WebDavHttpResponse(statusCode: 404)
             }
+            if !ignoreIfNoneMatch,
+                let ifNoneMatch = request.headers["If-None-Match"],
+                ifNoneMatch == file.etag
+            {
+                recordedMetrics.notModifiedCount += 1
+                return WebDavHttpResponse(statusCode: 304, headers: ["ETag": file.etag])
+            }
+            recordedMetrics.bytesDownloaded += file.body.count
             return WebDavHttpResponse(
                 statusCode: 200,
                 headers: ["ETag": file.etag],
@@ -647,6 +1118,9 @@ private actor InMemoryWebDavServer: WebDavTransport {
             )
 
         case "PUT":
+            recordedMetrics.putCount += 1
+            recordedMetrics.bytesUploaded += request.body?.count ?? 0
+            recordedMetrics.lastPutIfMatch = request.headers["If-Match"]
             if let conflict = pendingConflict, conflict.url == request.url {
                 pendingConflict = nil
                 files[request.url] = StoredFile(body: conflict.body, etag: conflict.etag)
@@ -664,7 +1138,8 @@ private actor InMemoryWebDavServer: WebDavTransport {
             etagSeq += 1
             let nextEtag = "\"v\(etagSeq)\""
             files[request.url] = StoredFile(body: request.body ?? Data(), etag: nextEtag)
-            return WebDavHttpResponse(statusCode: 201, headers: ["ETag": nextEtag])
+            let respHeaders = omitPutEtag ? [:] : ["ETag": nextEtag]
+            return WebDavHttpResponse(statusCode: 201, headers: respHeaders)
 
         case "DELETE":
             files.removeValue(forKey: request.url)
