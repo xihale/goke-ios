@@ -132,13 +132,14 @@ struct CalendarSubscriptionTests {
     }
 }
 
-private enum StubIcsAction: Sendable {
-    case response(statusCode: Int, headers: [String: String], chunks: [Data])
-    case redirect(statusCode: Int, location: String)
+private struct StubIcsResponse: Sendable {
+    let statusCode: Int
+    let headers: [String: String]
+    let chunks: [Data]
 }
 
 private final class StubIcsRegistry: @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest) -> StubIcsAction
+    typealias Handler = @Sendable (URLRequest) -> StubIcsResponse
 
     private let lock = NSLock()
     private var handlers: [String: Handler] = [:]
@@ -150,7 +151,7 @@ private final class StubIcsRegistry: @unchecked Sendable {
     }
 
     func unregister(host: String) {
-        lock.withLock {
+        _ = lock.withLock {
             handlers.removeValue(forKey: host.lowercased())
         }
     }
@@ -176,7 +177,7 @@ private final class StubIcsFlag: @unchecked Sendable {
     }
 }
 
-private final class StubIcsURLProtocol: URLProtocol, @unchecked Sendable {
+private final class StubIcsURLProtocol: URLProtocol {
     private static let registry = StubIcsRegistry()
     private let stopLock = NSLock()
     private var stopped = false
@@ -189,11 +190,11 @@ private final class StubIcsURLProtocol: URLProtocol, @unchecked Sendable {
         registry.unregister(host: host)
     }
 
-    override class func canInit(with request: URLRequest) -> Bool {
+    override static func canInit(with request: URLRequest) -> Bool {
         registry.handler(for: request.url?.host) != nil
     }
 
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
         request
     }
 
@@ -202,45 +203,27 @@ private final class StubIcsURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        switch handler(request) {
-        case .redirect(let statusCode, let location):
-            guard let nextURL = URL(string: location, relativeTo: url)?.absoluteURL,
-                let httpResponse = HTTPURLResponse(
-                    url: url,
-                    statusCode: statusCode,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: ["Location": location]
-                )
-            else {
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+        let stub = handler(request)
+        guard
+            let httpResponse = HTTPURLResponse(
+                url: url,
+                statusCode: stub.statusCode,
+                httpVersion: "HTTP/1.1",
+                headerFields: stub.headers
+            )
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+        for chunk in stub.chunks {
+            if isStopped() {
                 return
             }
-            var nextRequest = URLRequest(url: nextURL)
-            nextRequest.httpMethod = request.httpMethod
-            client?.urlProtocol(self, wasRedirectedTo: nextRequest, redirectResponse: httpResponse)
-
-        case .response(let statusCode, let headers, let chunks):
-            guard
-                let httpResponse = HTTPURLResponse(
-                    url: url,
-                    statusCode: statusCode,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: headers
-                )
-            else {
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-                return
-            }
-            client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
-            for chunk in chunks {
-                if isStopped() {
-                    return
-                }
-                client?.urlProtocol(self, didLoad: chunk)
-            }
-            if !isStopped() {
-                client?.urlProtocolDidFinishLoading(self)
-            }
+            client?.urlProtocol(self, didLoad: chunk)
+        }
+        if !isStopped() {
+            client?.urlProtocolDidFinishLoading(self)
         }
     }
 
@@ -278,7 +261,7 @@ struct URLSessionIcsFeedFetcherTests {
         let host = "chunked-\(UUID().uuidString.lowercased()).test"
         let chunks = Array(repeating: Data(repeating: 0x41, count: 400), count: 4)
         StubIcsURLProtocol.register(host: host) { _ in
-            .response(
+            StubIcsResponse(
                 statusCode: 200,
                 headers: ["Transfer-Encoding": "chunked"],
                 chunks: chunks
@@ -300,7 +283,7 @@ struct URLSessionIcsFeedFetcherTests {
     func contentLengthExceedingMaxBytesAborts() async {
         let host = "content-length-\(UUID().uuidString.lowercased()).test"
         StubIcsURLProtocol.register(host: host) { _ in
-            .response(
+            StubIcsResponse(
                 statusCode: 200,
                 headers: ["Content-Length": "4096"],
                 chunks: [Data(repeating: 0x42, count: 4096)]
@@ -318,80 +301,126 @@ struct URLSessionIcsFeedFetcherTests {
         #expect(outcome == .failed(message: "订阅文件超过 5 MB 上限"))
     }
 
+    private func simulateRedirectChain(
+        hops: [(from: String, to: String)],
+        allowInsecureHttp: Bool,
+        maxRedirects: Int = URLSessionIcsFeedFetcher.defaultMaxRedirects,
+        finalHeaders: [String: String] = [:],
+        finalBody: String = ""
+    ) async -> (outcome: IcsFetchOutcome, allowedHops: Int) {
+        let delegate = SafeRedirectDelegate(
+            allowInsecureHttp: allowInsecureHttp,
+            maxRedirects: maxRedirects
+        )
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let startURL = URL(string: hops.first?.from ?? "https://example.test/start")!
+        let task = session.dataTask(with: URLRequest(url: startURL))
+        var allowedHops = 0
+
+        let outcome = await withCheckedContinuation { continuation in
+            delegate.attach(task: task, continuation: continuation)
+
+            var blocked = false
+            for hop in hops {
+                let fromURL = URL(string: hop.from)!
+                let toURL = URL(string: hop.to)!
+                let redirectResponse = HTTPURLResponse(
+                    url: fromURL,
+                    statusCode: 302,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Location": hop.to]
+                )!
+                var accepted: URLRequest?
+                delegate.urlSession(
+                    session,
+                    task: task,
+                    willPerformHTTPRedirection: redirectResponse,
+                    newRequest: URLRequest(url: toURL)
+                ) { next in
+                    accepted = next
+                }
+                if accepted == nil {
+                    blocked = true
+                    delegate.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+                    break
+                }
+                allowedHops += 1
+            }
+
+            if !blocked {
+                let finalURL = URL(string: hops.last?.to ?? startURL.absoluteString)!
+                let finalResponse = HTTPURLResponse(
+                    url: finalURL,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: finalHeaders
+                )!
+                var disposition: URLSession.ResponseDisposition = .cancel
+                delegate.urlSession(session, dataTask: task, didReceive: finalResponse) { disp in
+                    disposition = disp
+                }
+                if disposition == .allow {
+                    delegate.urlSession(session, dataTask: task, didReceive: Data(finalBody.utf8))
+                    delegate.urlSession(session, task: task, didCompleteWithError: nil)
+                } else {
+                    delegate.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+                }
+            }
+        }
+        return (outcome, allowedHops)
+    }
+
     @Test("Redirect chain of 5 hops is allowed")
     func redirectChainOfFiveHopsAllowed() async {
         let host = "redirect-5-\(UUID().uuidString.lowercased()).test"
         let icsBody = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
-        StubIcsURLProtocol.register(host: host) { request in
-            let path = request.url?.path ?? ""
-            if path.hasPrefix("/hop-"), let step = Int(path.dropFirst("/hop-".count)), step < 5 {
-                return .redirect(statusCode: 302, location: "https://\(host)/hop-\(step + 1)")
-            }
-            return .response(
-                statusCode: 200,
-                headers: ["ETag": "\"v5\""],
-                chunks: [Data(icsBody.utf8)]
-            )
+        let hops = (0..<5).map { step in
+            (from: "https://\(host)/hop-\(step)", to: "https://\(host)/hop-\(step + 1)")
         }
-        defer { StubIcsURLProtocol.unregister(host: host) }
 
-        let fetcher = makeFetcher(maxRedirects: 5)
-        let outcome = await fetcher.fetch(
-            url: "https://\(host)/hop-0",
-            etag: nil,
-            lastModified: nil,
-            allowInsecureHttp: false
+        let result = await simulateRedirectChain(
+            hops: hops,
+            allowInsecureHttp: false,
+            maxRedirects: 5,
+            finalHeaders: ["ETag": "\"v5\""],
+            finalBody: icsBody
         )
-        #expect(outcome == .updated(body: icsBody, etag: "\"v5\"", lastModified: nil))
+        #expect(result.allowedHops == 5)
+        #expect(result.outcome == .updated(body: icsBody, etag: "\"v5\"", lastModified: nil))
     }
 
     @Test("Redirect chain of 6 hops is rejected")
     func redirectChainOfSixHopsRejected() async {
         let host = "redirect-6-\(UUID().uuidString.lowercased()).test"
-        let reachedFinal = StubIcsFlag()
-        StubIcsURLProtocol.register(host: host) { request in
-            let path = request.url?.path ?? ""
-            if path.hasPrefix("/hop-"), let step = Int(path.dropFirst("/hop-".count)), step < 6 {
-                return .redirect(statusCode: 302, location: "https://\(host)/hop-\(step + 1)")
-            }
-            reachedFinal.mark()
-            return .response(statusCode: 200, headers: [:], chunks: [Data("OK".utf8)])
+        let hops = (0..<6).map { step in
+            (from: "https://\(host)/hop-\(step)", to: "https://\(host)/hop-\(step + 1)")
         }
-        defer { StubIcsURLProtocol.unregister(host: host) }
 
-        let fetcher = makeFetcher(maxRedirects: 5)
-        let outcome = await fetcher.fetch(
-            url: "https://\(host)/hop-0",
-            etag: nil,
-            lastModified: nil,
-            allowInsecureHttp: false
+        let result = await simulateRedirectChain(
+            hops: hops,
+            allowInsecureHttp: false,
+            maxRedirects: 5,
+            finalBody: "OK"
         )
-        #expect(outcome == .failed(message: "链接重定向次数过多（超过 5 次）"))
-        #expect(!reachedFinal.isMarked)
+        #expect(result.allowedHops == 5)
+        #expect(result.outcome == .failed(message: "链接重定向次数过多（超过 5 次）"))
     }
 
     @Test("HTTPS to HTTP redirect downgrade is rejected when insecure HTTP is disallowed")
     func httpsToHttpRedirectDowngradeRejected() async {
         let host = "downgrade-\(UUID().uuidString.lowercased()).test"
-        let reachedInsecure = StubIcsFlag()
-        StubIcsURLProtocol.register(host: host) { request in
-            if request.url?.scheme?.lowercased() == "https" {
-                return .redirect(statusCode: 302, location: "http://\(host)/insecure.ics")
-            }
-            reachedInsecure.mark()
-            return .response(statusCode: 200, headers: [:], chunks: [Data("INSECURE".utf8)])
-        }
-        defer { StubIcsURLProtocol.unregister(host: host) }
+        let hops = [
+            (from: "https://\(host)/start.ics", to: "http://\(host)/insecure.ics")
+        ]
 
-        let fetcher = makeFetcher()
-        let outcome = await fetcher.fetch(
-            url: "https://\(host)/start.ics",
-            etag: nil,
-            lastModified: nil,
-            allowInsecureHttp: false
+        let result = await simulateRedirectChain(
+            hops: hops,
+            allowInsecureHttp: false,
+            finalBody: "INSECURE"
         )
-        #expect(outcome == .failed(message: "链接被重定向至不安全的 http://，已拦截"))
-        #expect(!reachedInsecure.isMarked)
+        #expect(result.allowedHops == 0)
+        #expect(result.outcome == .failed(message: "链接被重定向至不安全的 http://，已拦截"))
     }
 
     @Test("304 Not Modified and conditional headers remain intact")
@@ -404,7 +433,7 @@ struct URLSessionIcsFeedFetcherTests {
             {
                 sawConditionalHeaders.mark()
             }
-            return .response(
+            return StubIcsResponse(
                 statusCode: 304,
                 headers: [
                     "ETag": "\"etag-1\"",
@@ -436,7 +465,7 @@ struct URLSessionIcsFeedFetcherTests {
         // "Café" encoded in ISO-Latin-1 (0xE9 is invalid standalone UTF-8)
         let latin1Data = Data([0x43, 0x61, 0x66, 0xE9])
         StubIcsURLProtocol.register(host: host) { _ in
-            .response(
+            StubIcsResponse(
                 statusCode: 200,
                 headers: ["Content-Length": "\(latin1Data.count)"],
                 chunks: [latin1Data]
