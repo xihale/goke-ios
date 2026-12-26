@@ -46,6 +46,7 @@ public struct CalendarSyncView: View {
     @Environment(\.gokeTheme) private var theme
     @Environment(\.gokePerformance) private var performance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private var simplifyMotion: Bool {
         GokeMotion.simplify(reduceMotion: reduceMotion, policy: performance)
@@ -69,6 +70,7 @@ public struct CalendarSyncView: View {
 
     @State private var isSyncing: Bool = false
     @State private var isExportingCourses: Bool = false
+    @State private var foregroundRefreshTask: Task<Void, Never>?
     @State private var lastSyncResult: EventKitSyncResult?
     @State private var bannerError: MappedGokeError?
     @State private var lastFailedAction: FailedSyncAction = .sync
@@ -241,6 +243,17 @@ public struct CalendarSyncView: View {
             await container.webDavSync.hydrateCredentialFlags()
             loadWebDavFormState()
             await reloadEventKitState()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            foregroundRefreshTask?.cancel()
+            foregroundRefreshTask = Task {
+                await reloadEventKitState()
+            }
+        }
+        .onDisappear {
+            foregroundRefreshTask?.cancel()
+            foregroundRefreshTask = nil
         }
     }
 
@@ -854,11 +867,18 @@ public struct CalendarSyncView: View {
     }
 
     private func reloadEventKitState() async {
-        authState = await container.eventKitBridge.authorizationStatus()
+        let status = await container.eventKitBridge.authorizationStatus()
+        guard !Task.isCancelled else { return }
+        authState = status
         await container.refreshEventKitObserverLifecycle()
-        linkedCount = await container.eventKitBridge.loadLinks().count
-        if authState == .fullAccess {
-            calendars = await container.eventKitBridge.listCalendars()
+        guard !Task.isCancelled else { return }
+        let links = await container.eventKitBridge.loadLinks()
+        guard !Task.isCancelled else { return }
+        linkedCount = links.count
+        if status == .fullAccess {
+            let fetchedCalendars = await container.eventKitBridge.listCalendars()
+            guard !Task.isCancelled else { return }
+            calendars = fetchedCalendars
             calendarColors = Self.loadSystemCalendarColors()
             if targetCalendarId == nil || !writableCalendars.contains(where: { $0.id == targetCalendarId }) {
                 targetCalendarId = writableCalendars.first(where: \.isDefault)?.id ?? writableCalendars.first?.id
