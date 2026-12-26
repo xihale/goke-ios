@@ -288,6 +288,7 @@ jobs:
     # ADAPTERS_SSH_KEY 存放在仓库级 Actions Secret（与仅存放发布凭据的 release 环境隔离）
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      SWIFT_VERSION: "6.2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,7 +298,7 @@ jobs:
       - name: Setup Swift
         uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
-          swift-version: "6.2"
+          swift-version: ${{ env.SWIFT_VERSION }}
 
       - name: Install SQLite development headers
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
@@ -338,9 +339,9 @@ jobs:
             ios/GokeCore/.build
             ios/GokeAdapterLoader/.build
             adapters/ios/GokeAdapters/.build
-          key: ${{ runner.os }}-spm-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
+          key: ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/GokeCore/Package.swift', 'ios/GokeCore/Package.resolved', 'ios/GokeCore/**/*.swift', 'ios/GokeAdapterLoader/Package.swift', 'ios/GokeAdapterLoader/Package.resolved', 'ios/GokeAdapterLoader/**/*.swift', 'adapters/ios/GokeAdapters/Package.swift', 'adapters/ios/GokeAdapters/Package.resolved', 'adapters/ios/GokeAdapters/**/*.swift') }}
           restore-keys: |
-            ${{ runner.os }}-spm-
+            ${{ runner.os }}-spm-swift-${{ env.SWIFT_VERSION }}-adapters-${{ steps.adapters_secret.outputs.available }}-
 
       - name: Run SwiftPM tests
         run: |
@@ -422,7 +423,7 @@ jobs:
           # resolved package graph flips when adapters/ios/GokeAdapters is
           # checked out, and restoring DerivedData across that boundary fails
           # with "Missing package product 'GokeAdapters' (in target 'GokeApp')".
-          key: ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/*.swift') }}
+          key: ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-${{ hashFiles('ios/project.yml', 'ios/**/Package.swift', 'ios/**/*.swift', 'adapters/ios/**/Package.swift', 'adapters/ios/**/*.swift') }}
           restore-keys: |
             ${{ runner.os }}-dd-debug-arm64-v3-${{ steps.adapters_secret.outputs.available }}-
 
