@@ -274,6 +274,14 @@ private struct CalendarSubscriptionEditorSheet: View {
         url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://")
     }
 
+    private var isDirty: Bool {
+        url != (initial?.url ?? "")
+            || title != (initial?.title ?? "")
+            || colorIndex != (initial?.colorIndex ?? 4)
+            || refreshInterval != (initial?.refreshInterval ?? .HOURS_12)
+            || allowInsecureHttp != (initial?.allowInsecureHttp ?? false)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -372,39 +380,36 @@ private struct CalendarSubscriptionEditorSheet: View {
             }
             .scrollContentBackground(.hidden)
             .gokeRootScreen(background: .grouped)
-            .navigationTitle(initial == nil ? "添加日历订阅" : "编辑日历订阅")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                        .disabled(isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "保存中…" : "保存") {
-                        Task {
-                            isSaving = true
-                            let result = await onSave(url, title, colorIndex, refreshInterval, allowInsecureHttp)
-                            isSaving = false
-                            switch result {
-                            case .success:
-                                dismiss()
-                            case .failure(let err):
-                                validationError = err.message
-                            }
+            .gokeKeyboardDoneToolbar()
+            .gokeEditorToolbar(
+                title: initial == nil ? "添加日历订阅" : "编辑日历订阅",
+                canSave: true,
+                isDirty: isDirty,
+                isSaving: isSaving,
+                onCancel: { dismiss() },
+                onSave: {
+                    Task {
+                        isSaving = true
+                        let result = await onSave(url, title, colorIndex, refreshInterval, allowInsecureHttp)
+                        isSaving = false
+                        switch result {
+                        case .success:
+                            dismiss()
+                        case .failure(let err):
+                            validationError = err.message
                         }
                     }
-                    .disabled(isSaving)
                 }
+            )
+        }
+        .confirmationDialog("取消订阅？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("取消订阅", role: .destructive) {
+                onDelete?()
+                dismiss()
             }
-            .confirmationDialog("取消订阅？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("取消订阅", role: .destructive) {
-                    onDelete?()
-                    dismiss()
-                }
-                Button("保留", role: .cancel) {}
-            } message: {
-                Text("将移除此订阅链接及其本地缓存的所有只读日程。")
-            }
+            Button("保留", role: .cancel) {}
+        } message: {
+            Text("将移除此订阅链接及其本地缓存的所有只读日程。")
         }
     }
 }

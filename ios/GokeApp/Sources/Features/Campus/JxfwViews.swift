@@ -2163,6 +2163,10 @@ public struct GradesView: View {
         let trimmedScore = hypScore.trimmingCharacters(in: .whitespacesAndNewlines)
         let previewGpa = JxfwParse.deriveGpaFromScore(trimmedScore, scale: selectedScale)
         let canSave = !trimmedName.isEmpty && (parsedCredit ?? 0) > 0 && previewGpa != nil
+        let baselineName = editingHypothetical?.name ?? ""
+        let baselineCredit = editingHypothetical.map { formatDecimal($0.credit) } ?? "3"
+        let baselineScore = editingHypothetical?.score ?? "90"
+        let isDirty = hypName != baselineName || hypCredit != baselineCredit || hypScore != baselineScore
 
         return NavigationStack {
             Form {
@@ -2213,45 +2217,40 @@ public struct GradesView: View {
             .gokeRootScreen(background: .grouped)
             .scrollDismissesKeyboard(.interactively)
             .gokeKeyboardDoneToolbar()
-            .navigationTitle(editingHypothetical == nil ? "添加计划课程" : "编辑计划课程")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        editingHypothetical = nil
-                        showAddHypotheticalSheet = false
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(editingHypothetical == nil ? "加入试算" : "保存修改") {
-                        guard let credit = parsedCredit, credit > 0 else { return }
-                        isSimulatorMode = true
-                        withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
-                            if let existing = editingHypothetical,
-                                let idx = hypotheticals.firstIndex(where: { $0.id == existing.id })
-                            {
-                                hypotheticals[idx].name = trimmedName
-                                hypotheticals[idx].credit = credit
-                                hypotheticals[idx].score = trimmedScore
-                            } else {
-                                hypotheticals.append(
-                                    JxfwHypotheticalGrade(
-                                        name: trimmedName,
-                                        credit: credit,
-                                        score: trimmedScore,
-                                        term: selectedTerm ?? ""
-                                    )
+            .gokeEditorToolbar(
+                title: editingHypothetical == nil ? "添加计划课程" : "编辑计划课程",
+                canSave: canSave,
+                isDirty: isDirty,
+                saveLabel: editingHypothetical == nil ? "加入试算" : "保存修改",
+                onCancel: {
+                    editingHypothetical = nil
+                    showAddHypotheticalSheet = false
+                },
+                onSave: {
+                    guard let credit = parsedCredit, credit > 0 else { return }
+                    isSimulatorMode = true
+                    withAnimation(GokeMotion.snappy(reduceMotion: simplifyMotion)) {
+                        if let existing = editingHypothetical,
+                            let idx = hypotheticals.firstIndex(where: { $0.id == existing.id })
+                        {
+                            hypotheticals[idx].name = trimmedName
+                            hypotheticals[idx].credit = credit
+                            hypotheticals[idx].score = trimmedScore
+                        } else {
+                            hypotheticals.append(
+                                JxfwHypotheticalGrade(
+                                    name: trimmedName,
+                                    credit: credit,
+                                    score: trimmedScore,
+                                    term: selectedTerm ?? ""
                                 )
-                            }
+                            )
                         }
-                        editingHypothetical = nil
-                        showAddHypotheticalSheet = false
                     }
-                    .disabled(!canSave)
+                    editingHypothetical = nil
+                    showAddHypotheticalSheet = false
                 }
-            }
+            )
         }
         .tint(theme.accent)
     }

@@ -1243,6 +1243,7 @@ private struct CalendarDatePickerSheet: View {
             .listStyle(.insetGrouped)
             .navigationTitle("跳转日期")
             .navigationBarTitleDisplayMode(.inline)
+            // swiftlint:disable:next no_raw_editor_toolbar - 日期跳转选择器，非表单编辑器
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", action: onCancel)
