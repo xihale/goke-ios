@@ -553,6 +553,14 @@ struct WebDavSyncTests {
         } catch {
             Issue.record("Unexpected error type: \(error)")
         }
+
+        weak var weakTransport: URLSessionWebDavTransport?
+        do {
+            let scoped = URLSessionWebDavTransport.background()
+            weakTransport = scoped
+            #expect(!scoped.isInvalidated)
+        }
+        #expect(weakTransport == nil)
     }
 }
 
