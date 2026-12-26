@@ -29,6 +29,8 @@ git -C adapters rev-parse HEAD > .adapters-ref
 # 单元测试与构建
 (cd ios/GokeCore && swift test)
 (cd ios/GokeAdapterLoader && swift test)
+# GokeShared 测试依赖 UIKit，需在 macOS 上通过可用 iPhone 模拟器运行（先用 xcrun simctl list devices available 获取 <UDID>）
+(cd ios/GokeShared && xcodebuild test -scheme GokeShared -destination "platform=iOS Simulator,id=<UDID>" -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/GokeShared-Tests")
 python3 scripts/sync_ios_version.py --check
 python3 scripts/validate_altstore.py altstore.json
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
