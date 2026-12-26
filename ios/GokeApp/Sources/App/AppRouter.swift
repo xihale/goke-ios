@@ -76,6 +76,8 @@ enum GokeRoute: Hashable, Sendable {
     case reminders
     case faq(initialArticleId: String? = nil, initialCategory: String? = nil)
     case about
+    case focusTimer(taskId: String? = nil)
+    case focusStats
 }
 
 /// Modal sheets presented from the root shell regardless of active tab.
@@ -508,6 +510,11 @@ public final class AppRouter {
         case "event":
             selectTab(.calendar, popToRoot: false)
             present(.eventEdit(eventId: targetId))
+            return true
+
+        case "focus":
+            selectTab(.todo, popToRoot: false)
+            push(.focusTimer(taskId: targetId), in: .todo)
             return true
 
         case "add", "quickadd":
