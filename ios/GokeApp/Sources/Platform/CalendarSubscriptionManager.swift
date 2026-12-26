@@ -13,8 +13,26 @@ public protocol IcsFeedFetching: Sendable {
         url: String,
         etag: String?,
         lastModified: String?,
-        allowInsecureHttp: Bool
+        allowInsecureHttp: Bool,
+        allowsConstrainedNetworkAccess: Bool
     ) async -> IcsFetchOutcome
+}
+
+extension IcsFeedFetching {
+    public func fetch(
+        url: String,
+        etag: String?,
+        lastModified: String?,
+        allowInsecureHttp: Bool
+    ) async -> IcsFetchOutcome {
+        await fetch(
+            url: url,
+            etag: etag,
+            lastModified: lastModified,
+            allowInsecureHttp: allowInsecureHttp,
+            allowsConstrainedNetworkAccess: true
+        )
+    }
 }
 
 public struct SubscriptionRefreshSummary: Sendable, Hashable {
@@ -62,13 +80,16 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
 }
 
 /// Default `URLSession` ICS feed fetcher with 15s timeout, 5 MB cap, conditional headers,
-/// 304 Not Modified handling, and safe redirect protection.
-public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
+/// 304 Not Modified handling, safe redirect protection, and long-lived session reuse.
+public final class URLSessionIcsFeedFetcher: IcsFeedFetching {
     public static let defaultTimeoutSeconds: TimeInterval = 15
     public static let maxResponseBytes: Int = 5 * 1024 * 1024
 
     public let timeoutSeconds: TimeInterval
     public let maxBytes: Int
+
+    private let secureSession: URLSession
+    private let insecureAllowedSession: URLSession
 
     public init(
         timeoutSeconds: TimeInterval = defaultTimeoutSeconds,
@@ -76,27 +97,39 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
     ) {
         self.timeoutSeconds = timeoutSeconds
         self.maxBytes = maxBytes
+        self.secureSession = Self.makeSession(timeoutSeconds: timeoutSeconds, allowInsecureHttp: false)
+        self.insecureAllowedSession = Self.makeSession(timeoutSeconds: timeoutSeconds, allowInsecureHttp: true)
+    }
+
+    deinit {
+        secureSession.finishTasksAndInvalidate()
+        insecureAllowedSession.finishTasksAndInvalidate()
+    }
+
+    private static func makeSession(timeoutSeconds: TimeInterval, allowInsecureHttp: Bool) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let delegate = SafeRedirectDelegate(allowInsecureHttp: allowInsecureHttp)
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 
     public func fetch(
         url: String,
         etag: String?,
         lastModified: String?,
-        allowInsecureHttp: Bool
+        allowInsecureHttp: Bool,
+        allowsConstrainedNetworkAccess: Bool
     ) async -> IcsFetchOutcome {
         guard let targetURL = URL(string: url) else {
             return .failed(message: "订阅链接格式无效")
         }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let delegate = SafeRedirectDelegate(allowInsecureHttp: allowInsecureHttp)
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        let session = allowInsecureHttp ? insecureAllowedSession : secureSession
 
         var request = URLRequest(url: targetURL, timeoutInterval: timeoutSeconds)
         request.httpMethod = "GET"
+        request.allowsConstrainedNetworkAccess = allowsConstrainedNetworkAccess
         request.setValue("text/calendar, text/plain;q=0.9, */*;q=0.5", forHTTPHeaderField: "Accept")
         request.setValue("Goke-iOS/1.0", forHTTPHeaderField: "User-Agent")
         if let etag, !etag.isEmpty {
@@ -140,6 +173,9 @@ public struct URLSessionIcsFeedFetcher: IcsFeedFetching {
             }
             return .updated(body: body, etag: respEtag, lastModified: respLastModified)
         } catch let err as URLError {
+            if err.networkUnavailableReason == .constrained {
+                return .failed(message: "省数据模式下已跳过自动刷新")
+            }
             if err.code == .timedOut {
                 return .failed(message: "请求超时（超过 15 秒）")
             }
@@ -289,6 +325,8 @@ public final class CalendarSubscriptionManager {
             updated.etag = nil
             updated.lastModified = nil
             updated.lastError = nil
+            updated.consecutiveFailures = 0
+            updated.retryAfterMillis = nil
         }
         subscriptions[idx] = updated
         if var existingEvents = eventsBySubscription[id] {
@@ -326,22 +364,31 @@ public final class CalendarSubscriptionManager {
     }
 
     @discardableResult
-    public func refreshAll(dueOnly: Bool = false) async -> SubscriptionRefreshSummary {
+    public func refreshAll(
+        dueOnly: Bool = false,
+        isLowPowerMode: Bool = false
+    ) async -> SubscriptionRefreshSummary {
         ensureLoaded()
         let now = clock()
         let targets = subscriptions.filter { sub in
-            dueOnly ? sub.isDue(nowMillis: now) : sub.enabled
+            dueOnly ? sub.isDue(nowMillis: now, isLowPowerMode: isLowPowerMode) : sub.enabled
         }
         guard !targets.isEmpty else {
             return SubscriptionRefreshSummary(refreshedCount: 0, notModifiedCount: 0, failedCount: 0)
         }
+        let allowsConstrainedNetworkAccess = !dueOnly
         isRefreshingAll = true
         defer { isRefreshingAll = false }
         var refreshed = 0
         var notModified = 0
         var failed = 0
         for sub in targets {
-            let outcome = await refreshOneWithOutcome(id: sub.id, adoptFeedTitleIfEmpty: false)
+            let outcome = await refreshOneWithOutcome(
+                id: sub.id,
+                adoptFeedTitleIfEmpty: false,
+                allowsConstrainedNetworkAccess: allowsConstrainedNetworkAccess,
+                isLowPowerMode: isLowPowerMode
+            )
             switch outcome {
             case .updated: refreshed += 1
             case .notModified: notModified += 1
@@ -363,12 +410,27 @@ public final class CalendarSubscriptionManager {
         case missing
     }
 
-    private func refreshOneInternal(id: String, adoptFeedTitleIfEmpty: Bool) async -> CalendarSubscription? {
-        _ = await refreshOneWithOutcome(id: id, adoptFeedTitleIfEmpty: adoptFeedTitleIfEmpty)
+    private func refreshOneInternal(
+        id: String,
+        adoptFeedTitleIfEmpty: Bool,
+        allowsConstrainedNetworkAccess: Bool = true,
+        isLowPowerMode: Bool = false
+    ) async -> CalendarSubscription? {
+        _ = await refreshOneWithOutcome(
+            id: id,
+            adoptFeedTitleIfEmpty: adoptFeedTitleIfEmpty,
+            allowsConstrainedNetworkAccess: allowsConstrainedNetworkAccess,
+            isLowPowerMode: isLowPowerMode
+        )
         return subscriptions.first { $0.id == id }
     }
 
-    private func refreshOneWithOutcome(id: String, adoptFeedTitleIfEmpty: Bool) async -> InternalRefreshOutcome {
+    private func refreshOneWithOutcome(
+        id: String,
+        adoptFeedTitleIfEmpty: Bool,
+        allowsConstrainedNetworkAccess: Bool,
+        isLowPowerMode: Bool
+    ) async -> InternalRefreshOutcome {
         guard let target = subscriptions.first(where: { $0.id == id }) else { return .missing }
         refreshingIds.insert(id)
         defer { refreshingIds.remove(id) }
@@ -377,7 +439,8 @@ public final class CalendarSubscriptionManager {
             url: target.url,
             etag: target.etag,
             lastModified: target.lastModified,
-            allowInsecureHttp: target.allowInsecureHttp
+            allowInsecureHttp: target.allowInsecureHttp,
+            allowsConstrainedNetworkAccess: allowsConstrainedNetworkAccess
         )
         let now = clock()
         guard let idx = subscriptions.firstIndex(where: { $0.id == id }) else { return .missing }
@@ -389,6 +452,8 @@ public final class CalendarSubscriptionManager {
             updated.lastModified = lastModified ?? updated.lastModified
             updated.lastCheckedAt = now
             updated.lastError = nil
+            updated.consecutiveFailures = 0
+            updated.retryAfterMillis = nil
             subscriptions[idx] = updated
             persist()
             return .notModified
@@ -403,8 +468,15 @@ public final class CalendarSubscriptionManager {
             )
             guard let feed = parsed.value else {
                 var failedSub = subscriptions[idx]
+                let nextFailures = failedSub.consecutiveFailures + 1
                 failedSub.lastCheckedAt = now
                 failedSub.lastError = "文件不是有效的 ICS 日历格式"
+                failedSub.consecutiveFailures = nextFailures
+                failedSub.retryAfterMillis = CalendarSubscriptionBackoff.nextFailureRetryAtMillis(
+                    nowMillis: now,
+                    consecutiveFailures: nextFailures,
+                    isLowPowerMode: isLowPowerMode
+                )
                 subscriptions[idx] = failedSub
                 persist()
                 return .failed
@@ -418,6 +490,8 @@ public final class CalendarSubscriptionManager {
             updated.lastSyncedAt = now
             updated.lastCheckedAt = now
             updated.lastError = nil
+            updated.consecutiveFailures = 0
+            updated.retryAfterMillis = nil
             updated.eventCount = feed.events.count
             subscriptions[idx] = updated
             eventsBySubscription[id] = feed.events
@@ -427,8 +501,15 @@ public final class CalendarSubscriptionManager {
         case .failed(let message):
             // Retain previously cached events and record non-blocking error.
             var failedSub = subscriptions[idx]
+            let nextFailures = failedSub.consecutiveFailures + 1
             failedSub.lastCheckedAt = now
             failedSub.lastError = message
+            failedSub.consecutiveFailures = nextFailures
+            failedSub.retryAfterMillis = CalendarSubscriptionBackoff.nextFailureRetryAtMillis(
+                nowMillis: now,
+                consecutiveFailures: nextFailures,
+                isLowPowerMode: isLowPowerMode
+            )
             subscriptions[idx] = failedSub
             persist()
             return .failed

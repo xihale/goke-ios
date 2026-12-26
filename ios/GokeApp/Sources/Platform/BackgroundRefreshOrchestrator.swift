@@ -397,7 +397,13 @@ actor BackgroundRefreshOrchestrator {
             }
 
             if !Task.isCancelled, let subs = calendarSubscriptions {
-                _ = await subs.refreshAll(dueOnly: true)
+                let perf = GokePerformancePolicy.current()
+                if !perf.isThermallyThrottled {
+                    _ = await subs.refreshAll(
+                        dueOnly: true,
+                        isLowPowerMode: perf.isLowPowerModeEnabled
+                    )
+                }
             }
 
             resetConsecutiveFailures()

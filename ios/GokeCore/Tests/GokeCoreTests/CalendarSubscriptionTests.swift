@@ -127,4 +127,162 @@ struct CalendarSubscriptionTests {
         #expect(reloaded.subscriptions == [sub])
         #expect(reloaded.eventsBySubscription["sub-1"]?.count == 1)
     }
+
+    @Test("CalendarSubscription decodes legacy JSON payloads without backoff fields")
+    func legacyJsonDecodingDefaultsBackoffFields() throws {
+        let legacyJSON = """
+            {
+              "subscriptions": [
+                {
+                  "id": "legacy-sub-1",
+                  "url": "https://example.edu/legacy.ics",
+                  "title": "Legacy Calendar",
+                  "colorIndex": 2,
+                  "enabled": true,
+                  "refreshInterval": "HOURS_6",
+                  "allowInsecureHttp": false,
+                  "etag": "\\"v0\\"",
+                  "lastSyncedAt": 1760000000000,
+                  "lastCheckedAt": 1760000000000,
+                  "eventCount": 4
+                }
+              ],
+              "eventsBySubscription": {}
+            }
+            """
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goke-legacy-sub-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try Data(legacyJSON.utf8).write(to: tmp, options: .atomic)
+
+        let store = CalendarSubscriptionStore(fileURL: tmp)
+        let payload = store.load()
+        #expect(payload.subscriptions.count == 1)
+        guard let decoded = payload.subscriptions.first else { return }
+        #expect(decoded.id == "legacy-sub-1")
+        #expect(decoded.url == "https://example.edu/legacy.ics")
+        #expect(decoded.refreshInterval == .HOURS_6)
+        #expect(decoded.consecutiveFailures == 0)
+        #expect(decoded.retryAfterMillis == nil)
+
+        var withBackoff = decoded
+        withBackoff.consecutiveFailures = 3
+        withBackoff.retryAfterMillis = 1_760_003_600_000
+        try store.save(CalendarSubscriptionPayload(subscriptions: [withBackoff], eventsBySubscription: [:]))
+        let roundTripped = store.load().subscriptions.first
+        #expect(roundTripped == withBackoff)
+        #expect(roundTripped?.consecutiveFailures == 3)
+        #expect(roundTripped?.retryAfterMillis == 1_760_003_600_000)
+    }
+
+    @Test("CalendarSubscriptionBackoff scales exponentially, caps in normal/Low Power Mode, and checks boundaries")
+    func exponentialBackoffProgressionAndCaps() {
+        let minute: Int64 = 60 * 1000
+        let hour: Int64 = 60 * minute
+
+        // Normal mode: 15m -> 30m -> 1h -> 2h -> 4h -> 8h -> 16h -> 24h cap
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: -1) == 0)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 0) == 0)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 1) == 15 * minute)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 2) == 30 * minute)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 3) == 1 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 4) == 2 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 5) == 4 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 6) == 8 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 7) == 16 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 8) == 24 * hour)
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 100) == 24 * hour)
+
+        // Low Power Mode: 15m -> ... -> 16h -> 32h -> 48h cap
+        #expect(CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 0, isLowPowerMode: true) == 0)
+        #expect(
+            CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 1, isLowPowerMode: true)
+                == 15 * minute
+        )
+        #expect(
+            CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 7, isLowPowerMode: true) == 16 * hour
+        )
+        #expect(
+            CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 8, isLowPowerMode: true) == 32 * hour
+        )
+        #expect(
+            CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 9, isLowPowerMode: true) == 48 * hour
+        )
+        #expect(
+            CalendarSubscriptionBackoff.failureBackoffMillis(consecutiveFailures: 100, isLowPowerMode: true)
+                == 48 * hour
+        )
+
+        let t0: Int64 = 1_760_000_000_000
+        let retryAfter = CalendarSubscriptionBackoff.nextFailureRetryAtMillis(nowMillis: t0, consecutiveFailures: 2)
+        #expect(retryAfter == t0 + 30 * minute)
+        #expect(CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: retryAfter))
+        #expect(CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: retryAfter - 1, retryAfterMillis: retryAfter))
+        #expect(!CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: retryAfter, retryAfterMillis: retryAfter))
+        #expect(
+            !CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: retryAfter + 1, retryAfterMillis: retryAfter)
+        )
+        #expect(!CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: nil))
+        #expect(!CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: 0))
+        #expect(
+            !CalendarSubscriptionBackoff.isInFailureBackoff(nowMillis: t0, retryAfterMillis: retryAfter, bypass: true)
+        )
+    }
+
+    @Test("CalendarSubscription.isDue respects failure backoff, reset, and 2x Low Power Mode scaling")
+    func isDueRespectsBackoffAndLowPowerScaling() {
+        let hour: Int64 = 60 * 60 * 1000
+        let t0: Int64 = 1_760_000_000_000
+
+        // Disabled and manual subscriptions are never due.
+        let disabled = CalendarSubscription(
+            id: "disabled",
+            url: "https://example.edu/a.ics",
+            title: "Disabled",
+            enabled: false,
+            refreshInterval: .HOURS_6
+        )
+        #expect(!disabled.isDue(nowMillis: t0))
+
+        let manual = CalendarSubscription(
+            id: "manual",
+            url: "https://example.edu/b.ics",
+            title: "Manual",
+            enabled: true,
+            refreshInterval: .MANUAL
+        )
+        #expect(!manual.isDue(nowMillis: t0))
+
+        // 2x Low Power Mode interval scaling (6h -> 12h).
+        var sub = CalendarSubscription(
+            id: "sub-6h",
+            url: "https://example.edu/c.ics",
+            title: "Every 6h",
+            enabled: true,
+            refreshInterval: .HOURS_6,
+            lastSyncedAt: t0,
+            lastCheckedAt: t0
+        )
+        #expect(!sub.isDue(nowMillis: t0 + 6 * hour - 1, isLowPowerMode: false))
+        #expect(sub.isDue(nowMillis: t0 + 6 * hour, isLowPowerMode: false))
+        #expect(!sub.isDue(nowMillis: t0 + 6 * hour, isLowPowerMode: true))
+        #expect(!sub.isDue(nowMillis: t0 + 12 * hour - 1, isLowPowerMode: true))
+        #expect(sub.isDue(nowMillis: t0 + 12 * hour, isLowPowerMode: true))
+
+        // Active failure backoff suppresses due check even after normal interval elapses.
+        sub.consecutiveFailures = 7
+        sub.retryAfterMillis = CalendarSubscriptionBackoff.nextFailureRetryAtMillis(
+            nowMillis: t0,
+            consecutiveFailures: 7,
+            isLowPowerMode: false
+        )
+        #expect(!sub.isDue(nowMillis: t0 + 6 * hour, isLowPowerMode: false))
+        #expect(!sub.isDue(nowMillis: t0 + 16 * hour - 1, isLowPowerMode: false))
+        #expect(sub.isDue(nowMillis: t0 + 16 * hour, isLowPowerMode: false))
+
+        // Resetting backoff fields restores normal cadence immediately.
+        sub.consecutiveFailures = 0
+        sub.retryAfterMillis = nil
+        #expect(sub.isDue(nowMillis: t0 + 6 * hour, isLowPowerMode: false))
+    }
 }

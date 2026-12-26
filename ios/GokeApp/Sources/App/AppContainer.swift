@@ -562,7 +562,13 @@ public final class AppContainer {
             }
             await self.syncHotWaterWidgetSnapshotIfBound()
             await self.checkHotWaterArrearsIfBound()
-            await self.calendarSubscriptions.refreshAll(dueOnly: true)
+            let perf = GokePerformancePolicy.current()
+            if !perf.isThermallyThrottled {
+                await self.calendarSubscriptions.refreshAll(
+                    dueOnly: true,
+                    isLowPowerMode: perf.isLowPowerModeEnabled
+                )
+            }
             await self.maybePingTelemetryDaily()
         }
     }
