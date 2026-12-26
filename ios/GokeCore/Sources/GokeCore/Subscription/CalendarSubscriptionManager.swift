@@ -51,9 +51,11 @@ public struct SubscriptionRefreshSummary: Sendable, Hashable {
     }
 }
 
-private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let allowInsecureHttp: Bool
     let maxRedirects: Int
+    private let lock = NSLock()
+    private var redirectCounts: [Int: Int] = [:]
 
     init(allowInsecureHttp: Bool, maxRedirects: Int = 5) {
         self.allowInsecureHttp = allowInsecureHttp
@@ -67,6 +69,15 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        let exceeded = lock.withLock {
+            let next = (redirectCounts[task.taskIdentifier] ?? 0) + 1
+            redirectCounts[task.taskIdentifier] = next
+            return next > maxRedirects
+        }
+        if exceeded {
+            completionHandler(nil)
+            return
+        }
         guard let nextURL = request.url, let nextScheme = nextURL.scheme?.lowercased() else {
             completionHandler(nil)
             return
@@ -84,6 +95,16 @@ private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, Send
             return
         }
         completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        lock.withLock {
+            redirectCounts.removeValue(forKey: task.taskIdentifier)
+        }
     }
 }
 
