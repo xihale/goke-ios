@@ -120,7 +120,7 @@ public enum WebDavSyncStorageKeys {
 @Observable
 public final class WebDavSyncManager {
     public static let debounceDelay: Duration = .seconds(3)
-    public static let remoteBackupIntervalMillis: Int64 = 24 * 60 * 60 * 1000
+    public nonisolated static let remoteBackupIntervalMillis: Int64 = 24 * 60 * 60 * 1000
 
     public private(set) var preferences: WebDavSyncPreferences
     public private(set) var isSyncing: Bool = false
