@@ -414,18 +414,79 @@ public enum QuickAddParser {
         return true
     }
 
+    private struct ReminderRegexSet: @unchecked Sendable {
+        let prefix: Regex<AnyRegexOutput>?
+        let suffix: Regex<AnyRegexOutput>?
+        let standalone: Regex<AnyRegexOutput>?
+    }
+
+    private final class ReminderRegexCache: @unchecked Sendable {
+        static let shared = ReminderRegexCache()
+        static let maxCustomEntries = 32
+
+        private let defaultEntry: ReminderRegexSet
+        private let lock = NSLock()
+        private var customEntries: [String: ReminderRegexSet] = [:]
+        private var customCompileCount = 0
+
+        init() {
+            self.defaultEntry = QuickAddParser.buildReminderRegexSet(for: QuickAddConfig.defaultRemindKeyword)
+        }
+
+        func regexSet(for normalizedKeyword: String) -> ReminderRegexSet {
+            if normalizedKeyword == QuickAddConfig.defaultRemindKeyword {
+                return defaultEntry
+            }
+
+            lock.lock()
+            defer { lock.unlock() }
+
+            if let cached = customEntries[normalizedKeyword] {
+                return cached
+            }
+            if customEntries.count >= Self.maxCustomEntries {
+                customEntries.removeAll(keepingCapacity: true)
+            }
+            let compiled = QuickAddParser.buildReminderRegexSet(for: normalizedKeyword)
+            customEntries[normalizedKeyword] = compiled
+            customCompileCount += 1
+            return compiled
+        }
+
+        var stats: (defaultCompiles: Int, customCompiles: Int, customCacheCount: Int) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (1, customCompileCount, customEntries.count)
+        }
+    }
+
+    private static func buildReminderRegexSet(for normalizedKeyword: String) -> ReminderRegexSet {
+        let escKw = escapeRegexPattern(normalizedKeyword)
+        let kwPattern = "(?:重要提醒|持续提醒|\(escKw))"
+        let prefixPattern =
+            "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
+        let suffixPattern =
+            "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
+        let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
+        return ReminderRegexSet(
+            prefix: try? Regex(prefixPattern).ignoresCase().asciiOnlyDigits(),
+            suffix: try? Regex(suffixPattern).ignoresCase().asciiOnlyDigits(),
+            standalone: try? Regex(standalonePattern)
+        )
+    }
+
     private static func parseReminders(
         text: inout String,
         config: QuickAddConfig,
         tokens: inout [QuickToken],
         remindOffsets: inout [Int],
-        remindPersistent: inout Bool
+        remindPersistent: inout Bool,
+        reminderRegexCache: ReminderRegexCache = .shared
     ) {
         let kw = config.normalizedKeyword
         guard !kw.isEmpty else { return }
 
-        let escKw = escapeRegexPattern(kw)
-        let kwPattern = "(?:重要提醒|持续提醒|\(escKw))"
+        let regexSet = reminderRegexCache.regexSet(for: kw)
         func isPersistentAlias(_ tokenText: String) -> Bool {
             tokenText.contains("重要提醒") || tokenText.contains("持续提醒")
         }
@@ -435,14 +496,8 @@ public enum QuickAddParser {
             text.replaceSubrange(range, with: " ")
         }
 
-        let prefixPattern =
-            "\(remindLB)(提前\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\\s*\(kwPattern)\(remindBang))\(remindRB)"
-        let suffixPattern =
-            "\(remindLB)(\(kwPattern)\\s*(?:(半)\\s*(?:小时|时)|\(durNum)\\s*\(durUnit))\(remindBang))\(remindRB)"
-        let standalonePattern = "\(remindLB)(\(kwPattern)\(remindBang))\(remindRB)"
-
-        func consumeOffsetPattern(_ pattern: String) {
-            guard let regex = try? Regex(pattern).ignoresCase().asciiOnlyDigits() else { return }
+        func consumeOffsetPattern(_ regex: Regex<AnyRegexOutput>?) {
+            guard let regex else { return }
             var searchStart = text.startIndex
             while searchStart <= text.endIndex {
                 guard let m = text[searchStart...].firstMatch(of: regex) else {
@@ -476,10 +531,10 @@ public enum QuickAddParser {
             }
         }
 
-        consumeOffsetPattern(prefixPattern)
-        consumeOffsetPattern(suffixPattern)
+        consumeOffsetPattern(regexSet.prefix)
+        consumeOffsetPattern(regexSet.suffix)
 
-        if let standaloneRegex = try? Regex(standalonePattern) {
+        if let standaloneRegex = regexSet.standalone {
             while let m = text.firstMatch(of: standaloneRegex), let tokenRange = m.output[2].range {
                 let hasBang = !captureString(m, 3).isEmpty || isPersistentAlias(captureString(m, 2))
                 if hasBang {
@@ -912,6 +967,40 @@ public enum QuickAddParser {
         config: QuickAddConfig = .default,
         ignoredTokens: Set<QuickToken> = []
     ) -> QuickAddResult {
+        parseImpl(
+            input,
+            now: now,
+            config: config,
+            ignoredTokens: ignoredTokens,
+            reminderRegexCache: .shared
+        )
+    }
+
+    internal static func reminderRegexCompileStepsForTesting(
+        parsing inputs: [(text: String, config: QuickAddConfig)],
+        now: LocalDateTime
+    ) -> [(result: QuickAddResult, defaultCompiles: Int, customCompiles: Int, customCacheCount: Int)] {
+        let cache = ReminderRegexCache()
+        return inputs.map { item in
+            let result = parseImpl(
+                item.text,
+                now: now,
+                config: item.config,
+                ignoredTokens: [],
+                reminderRegexCache: cache
+            )
+            let stats = cache.stats
+            return (result, stats.defaultCompiles, stats.customCompiles, stats.customCacheCount)
+        }
+    }
+
+    private static func parseImpl(
+        _ input: String,
+        now: LocalDateTime,
+        config: QuickAddConfig,
+        ignoredTokens: Set<QuickToken>,
+        reminderRegexCache: ReminderRegexCache
+    ) -> QuickAddResult {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         var priority = 0
         var listName: String?
@@ -932,7 +1021,8 @@ public enum QuickAddParser {
             config: config,
             tokens: &tokens,
             remindOffsets: &remindOffsets,
-            remindPersistent: &remindPersistent
+            remindPersistent: &remindPersistent,
+            reminderRegexCache: reminderRegexCache
         )
 
         // 2. Priority
