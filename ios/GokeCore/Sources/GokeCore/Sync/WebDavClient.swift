@@ -74,6 +74,39 @@ public enum WebDavError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
+public enum WebDavRollbackError: Error, Sendable, Equatable, LocalizedError {
+    case preRestoreSnapshotFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .preRestoreSnapshotFailed:
+            "未能保存本地恢复前快照，已中止回滚以保护当前数据。请清理设备存储空间后重试。"
+        }
+    }
+}
+
+public struct WebDavRollbackOutcome: Sendable, Equatable {
+    public let snapshot: AppSnapshot
+    public let restoredRecordCount: Int
+    public let pushedEtag: String?
+    public let preRestoreSnapshotURL: URL
+    public let restoredAt: Int64
+
+    public init(
+        snapshot: AppSnapshot,
+        restoredRecordCount: Int,
+        pushedEtag: String?,
+        preRestoreSnapshotURL: URL,
+        restoredAt: Int64
+    ) {
+        self.snapshot = snapshot
+        self.restoredRecordCount = restoredRecordCount
+        self.pushedEtag = pushedEtag
+        self.preRestoreSnapshotURL = preRestoreSnapshotURL
+        self.restoredAt = restoredAt
+    }
+}
+
 public struct WebDavHttpRequest: Sendable, Equatable {
     public var method: String
     public var url: String
@@ -712,6 +745,61 @@ public final class WebDavClient: Sendable {
         )
         try checkWriteStatus(resp)
         return Self.normalizedEtag(resp.header("ETag"))
+    }
+
+    /// Rolls back both remote and local state to a historical remote backup safely.
+    ///
+    /// Order of operations:
+    /// 1. Fetch and decode the remote backup without mutating local or remote state.
+    /// 2. Write a local `pre-restore-` safety snapshot into `backupsDirectory`.
+    /// 3. Push the decoded backup snapshot to remote `goke-sync.json` directly.
+    /// 4. Replace local SQLite records atomically via `RepositoryActor.replaceAll`.
+    public func restoreRemoteBackup(
+        _ config: WebDavConfig,
+        fileName: String,
+        repository: RepositoryActor,
+        backupsDirectory: URL,
+        preRestoreStamp: String? = nil,
+        preRestoreKeep: Int = DataExportFileService.defaultPreRestoreKeep,
+        onReplacingLocal: (@Sendable (@Sendable () async throws -> Void) async throws -> Void)? = nil
+    ) async throws -> WebDavRollbackOutcome {
+        let bundle = try await fetchRemoteBackup(config, fileName: fileName)
+        let currentSnapshot = await repository.snapshot
+        let now = clock()
+        let stamp = preRestoreStamp ?? Self.formatBackupStamp(millis: now)
+
+        let preRestoreURL: URL
+        do {
+            preRestoreURL = try DataExportFileService.createPreRestoreSnapshot(
+                snapshot: currentSnapshot,
+                nowMillis: now,
+                stamp: stamp,
+                directory: backupsDirectory,
+                keep: preRestoreKeep
+            )
+        } catch {
+            throw WebDavRollbackError.preRestoreSnapshotFailed(String(describing: error))
+        }
+
+        let pushedEtag = try await pushSnapshotDirect(config, snapshot: bundle.snapshot)
+
+        let replaceLocal: @Sendable () async throws -> Void = {
+            try await repository.replaceAll(with: bundle.snapshot)
+        }
+        if let onReplacingLocal {
+            try await onReplacingLocal(replaceLocal)
+        } else {
+            try await replaceLocal()
+        }
+
+        let updated = await repository.snapshot
+        return WebDavRollbackOutcome(
+            snapshot: updated,
+            restoredRecordCount: bundle.snapshot.allRecords().count,
+            pushedEtag: pushedEtag,
+            preRestoreSnapshotURL: preRestoreURL,
+            restoredAt: now
+        )
     }
 
     private func writeRollingBackup(
