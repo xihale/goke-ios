@@ -147,15 +147,155 @@ public struct WebDavSyncOutcome: Sendable, Equatable {
     }
 }
 
-/// Standard `URLSession` WebDAV transport.
-public final class URLSessionWebDavTransport: WebDavTransport {
-    private let session: URLSession
+private final class WebDavSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class TaskState {
+        var continuation: CheckedContinuation<WebDavHttpResponse, Error>?
+        var response: HTTPURLResponse?
+        var data = Data()
+        var overrideError: WebDavError?
+        let maxResponseBytes: Int
 
-    public init(timeoutSeconds: TimeInterval = 30) {
+        init(
+            continuation: CheckedContinuation<WebDavHttpResponse, Error>,
+            maxResponseBytes: Int
+        ) {
+            self.continuation = continuation
+            self.maxResponseBytes = maxResponseBytes
+        }
+    }
+
+    private let lock = NSLock()
+    private var states: [Int: TaskState] = [:]
+
+    func register(
+        taskIdentifier: Int,
+        continuation: CheckedContinuation<WebDavHttpResponse, Error>,
+        maxResponseBytes: Int
+    ) {
+        lock.lock()
+        states[taskIdentifier] = TaskState(continuation: continuation, maxResponseBytes: maxResponseBytes)
+        lock.unlock()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        lock.lock()
+        if let state = states[task.taskIdentifier], state.response == nil {
+            state.response = response
+        }
+        lock.unlock()
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        var shouldCancel = false
+        lock.lock()
+        if let state = states[dataTask.taskIdentifier] {
+            if let http = response as? HTTPURLResponse {
+                state.response = http
+                if http.expectedContentLength > Int64(state.maxResponseBytes) {
+                    state.overrideError = WebDavError.networkError(
+                        "WebDAV response exceeds maximum allowed size (\(state.maxResponseBytes) bytes)"
+                    )
+                    shouldCancel = true
+                }
+            } else {
+                state.overrideError = WebDavError.networkError("Non-HTTP response")
+                shouldCancel = true
+            }
+        }
+        lock.unlock()
+        completionHandler(shouldCancel ? .cancel : .allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        var shouldCancel = false
+        lock.lock()
+        if let state = states[dataTask.taskIdentifier], state.overrideError == nil {
+            if state.data.count + data.count > state.maxResponseBytes {
+                state.overrideError = WebDavError.networkError(
+                    "WebDAV response exceeds maximum allowed size (\(state.maxResponseBytes) bytes)"
+                )
+                state.data.removeAll(keepingCapacity: false)
+                shouldCancel = true
+            } else {
+                state.data.append(data)
+            }
+        }
+        lock.unlock()
+        if shouldCancel {
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let state = states.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+
+        guard let state, let continuation = state.continuation else { return }
+        state.continuation = nil
+
+        if let overrideError = state.overrideError {
+            continuation.resume(throwing: overrideError)
+            return
+        }
+        if let error {
+            continuation.resume(throwing: WebDavError.networkError(error.localizedDescription))
+            return
+        }
+        guard let http = state.response ?? (task.response as? HTTPURLResponse) else {
+            continuation.resume(throwing: WebDavError.networkError("Non-HTTP response"))
+            return
+        }
+        var headers: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            if let key = k as? String, let val = v as? String {
+                headers[key] = val
+            }
+        }
+        continuation.resume(
+            returning: WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: state.data)
+        )
+    }
+}
+
+/// Standard `URLSession` WebDAV transport that blocks HTTP redirects and enforces a response body size cap.
+public final class URLSessionWebDavTransport: WebDavTransport {
+    public static let defaultMaxResponseBytes: Int = 16 * 1024 * 1024
+
+    private let session: URLSession
+    private let delegate: WebDavSessionDelegate
+    private let maxResponseBytes: Int
+
+    internal var debugDelegate: AnyObject { delegate }
+
+    public init(
+        timeoutSeconds: TimeInterval = 30,
+        maxResponseBytes: Int = URLSessionWebDavTransport.defaultMaxResponseBytes
+    ) {
+        precondition(maxResponseBytes > 0, "maxResponseBytes must be positive")
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeoutSeconds
         config.timeoutIntervalForResource = timeoutSeconds * 2
-        self.session = URLSession(configuration: config)
+        let sessionDelegate = WebDavSessionDelegate()
+        self.delegate = sessionDelegate
+        self.maxResponseBytes = maxResponseBytes
+        self.session = URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     public func execute(_ request: WebDavHttpRequest) async throws -> WebDavHttpResponse {
@@ -168,22 +308,49 @@ public final class URLSessionWebDavTransport: WebDavTransport {
         for (key, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
-        do {
-            let (data, response) = try await session.data(for: urlRequest)
-            guard let http = response as? HTTPURLResponse else {
-                throw WebDavError.networkError("Non-HTTP response")
-            }
-            var headers: [String: String] = [:]
-            for (k, v) in http.allHeaderFields {
-                if let key = k as? String, let val = v as? String {
-                    headers[key] = val
+
+        final class TaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var task: URLSessionDataTask?
+            private var cancelled = false
+
+            func store(_ task: URLSessionDataTask) {
+                lock.lock()
+                let shouldCancel = cancelled
+                self.task = task
+                lock.unlock()
+                if shouldCancel {
+                    task.cancel()
                 }
             }
-            return WebDavHttpResponse(statusCode: http.statusCode, headers: headers, body: data)
-        } catch let err as WebDavError {
-            throw err
-        } catch {
-            throw WebDavError.networkError(error.localizedDescription)
+
+            func cancel() {
+                lock.lock()
+                cancelled = true
+                let current = task
+                lock.unlock()
+                current?.cancel()
+            }
+        }
+
+        let box = TaskBox()
+        let session = self.session
+        let delegate = self.delegate
+        let maxBytes = self.maxResponseBytes
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: urlRequest)
+                delegate.register(
+                    taskIdentifier: task.taskIdentifier,
+                    continuation: continuation,
+                    maxResponseBytes: maxBytes
+                )
+                box.store(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
         }
     }
 }
