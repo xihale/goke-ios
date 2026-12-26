@@ -23,6 +23,8 @@ public final class HotWaterStore: Sendable {
     private static let keyValveOpenedAt = "app.goke.ios.hotwater.valveOpenedAt.v1"
     private static let keyLastActionAt = "app.goke.ios.hotwater.lastActionAt.v1"
     private static let keyShowerRecords = "app.goke.ios.hotwater.showerRecords.v1"
+    private static let keyCurrentBillsCache = "app.goke.ios.hotwater.bills.current.v1"
+    private static let keyAllBillsCache = "app.goke.ios.hotwater.bills.all.v1"
     private static let keyConsecutiveFailures = "app.goke.ios.hotwater.consecutiveFailures.v1"
     private static let keyFailureRetryAfterMillis = "app.goke.ios.hotwater.failureRetryAfterMillis.v1"
     public static let staleValveOpenTimeoutMs: Int64 = 2 * 60 * 60 * 1000
@@ -181,6 +183,34 @@ public final class HotWaterStore: Sendable {
         }
     }
 
+    public func readCachedBills(all: Bool) -> HotWaterBillCacheSnapshot? {
+        let key = all ? Self.keyAllBillsCache : Self.keyCurrentBillsCache
+        guard let data = appGroup.userDefaults.data(forKey: key),
+            let decoded = Self.decodeJSON(HotWaterBillCacheSnapshot.self, from: data)
+        else {
+            return nil
+        }
+        return decoded
+    }
+
+    public func writeCachedBills(
+        all: Bool,
+        page: HotWaterOrderPage,
+        cachedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        let key = all ? Self.keyAllBillsCache : Self.keyCurrentBillsCache
+        let snapshot = HotWaterBillCacheSnapshot(page: page, cachedAtMs: cachedAtMs)
+        if let data = Self.encodeJSON(snapshot) {
+            appGroup.userDefaults.set(data, forKey: key)
+        }
+    }
+
+    public func clearCachedBills() {
+        let ud = appGroup.userDefaults
+        ud.removeObject(forKey: Self.keyCurrentBillsCache)
+        ud.removeObject(forKey: Self.keyAllBillsCache)
+    }
+
     public func syncWidgetSnapshot(
         from state: HotWaterState,
         source: WidgetReloadSource = .userMutation
@@ -252,6 +282,8 @@ public final class HotWaterStore: Sendable {
             Self.keyValveOpenedAt,
             Self.keyLastActionAt,
             Self.keyShowerRecords,
+            Self.keyCurrentBillsCache,
+            Self.keyAllBillsCache,
             Self.keyConsecutiveFailures,
             Self.keyFailureRetryAfterMillis,
         ] {
@@ -539,6 +571,10 @@ public final class HotWaterClient {
         store.readShowerRecords()
     }
 
+    public func cachedBillPage(all: Bool) -> HotWaterBillCacheSnapshot? {
+        store.readCachedBills(all: all)
+    }
+
     // MARK: - Status, Bills & Arrears
 
     @discardableResult
@@ -660,11 +696,15 @@ public final class HotWaterClient {
         guard let userId = await store.userId() else {
             return .err(code: .notBound)
         }
-        return await backend.fetchOrders(
+        let result = await backend.fetchOrders(
             userId: userId,
             all: all,
             pageIndex: pageIndex
         )
+        if pageIndex == 1, case .ok(let page) = result {
+            store.writeCachedBills(all: all, page: page)
+        }
+        return result
     }
 
     // MARK: - BLE Valve Toggle

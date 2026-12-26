@@ -390,4 +390,158 @@ struct HotWaterTests {
             ) == 24 * 3600
         )
     }
+
+    @Test("HotWaterOrderPage and HotWaterBillSummaryFormatter render honest partial vs exact counts")
+    func billSummaryLabelsAndOrderPageBackwardCompat() throws {
+        // Legacy JSON without totalCount decodes with totalCount == nil
+        let legacyJSON = Data(
+            #"{"orders":[{"orderId":"ORD-1","usePrice":"1.50","status":0,"createTime":"2026-12-20 21:00","payTime":""}],"totalAmount":5.50,"hasMore":true}"#
+                .utf8
+        )
+        let decodedLegacy = try JSONDecoder().decode(HotWaterOrderPage.self, from: legacyJSON)
+        #expect(decodedLegacy.orders.count == 1)
+        #expect(decodedLegacy.totalAmount == 5.50)
+        #expect(decodedLegacy.hasMore == true)
+        #expect(decodedLegacy.totalCount == nil)
+
+        // When hasMore == true and totalCount == nil, label qualifies partial count with N+
+        #expect(
+            HotWaterBillSummaryFormatter.countLabel(loadedCount: 2, totalCount: nil, hasMore: true)
+                == "已加载 2+ 笔"
+        )
+        // When totalCount is present, show exact total count even if hasMore == true
+        #expect(
+            HotWaterBillSummaryFormatter.countLabel(loadedCount: 2, totalCount: 12, hasMore: true)
+                == "未结算共 12 笔"
+        )
+        // When hasMore == false and totalCount == nil, show exact loaded count
+        #expect(
+            HotWaterBillSummaryFormatter.countLabel(loadedCount: 3, totalCount: nil, hasMore: false)
+                == "未结算共 3 笔"
+        )
+        // Fallback total amount sums order prices when totalAmount is nil
+        let orders = [
+            HotWaterOrder(orderId: "O1", usePrice: "1.50", status: 0, createTime: "", payTime: ""),
+            HotWaterOrder(orderId: "O2", usePrice: "2.25", status: 0, createTime: "", payTime: ""),
+        ]
+        #expect(abs(HotWaterBillSummaryFormatter.resolvedTotalAmount(orders: orders, totalAmount: nil) - 3.75) < 0.001)
+        #expect(
+            abs(HotWaterBillSummaryFormatter.resolvedTotalAmount(orders: orders, totalAmount: 9.90) - 9.90) < 0.001
+        )
+    }
+
+    @Test("HotWaterBillPageState routes failed refresh retries to page 1 and separates loading indicators")
+    func billPageStateRetryRoutingAndLoadingSeparation() {
+        let page1 = HotWaterOrderPage(
+            orders: [
+                HotWaterOrder(orderId: "O1", usePrice: "1.50", status: 0, createTime: "2026-12-20 21:00", payTime: ""),
+                HotWaterOrder(orderId: "O2", usePrice: "2.20", status: 0, createTime: "2026-12-21 21:00", payTime: ""),
+            ],
+            totalAmount: 5.50,
+            hasMore: true,
+            totalCount: nil
+        )
+        let page2 = HotWaterOrderPage(
+            orders: [
+                HotWaterOrder(orderId: "O2", usePrice: "2.20", status: 0, createTime: "2026-12-21 21:00", payTime: ""),
+                HotWaterOrder(orderId: "O3", usePrice: "1.80", status: 0, createTime: "2026-12-22 21:00", payTime: ""),
+            ],
+            totalAmount: nil,
+            hasMore: false,
+            totalCount: 3
+        )
+
+        var state = HotWaterBillPageState()
+        // Initial load sets initialLoading only
+        state.beginLoad(pageIndex: 1, append: false, isPullToRefresh: false)
+        #expect(state.initialLoading == true)
+        #expect(state.refreshing == false)
+        #expect(state.loadingMore == false)
+        #expect(state.isBusy == true)
+
+        state.applySuccess(page: page1, pageIndex: 1, append: false)
+        #expect(state.loaded == true)
+        #expect(state.isBusy == false)
+        #expect(state.hasMore == true)
+        #expect(state.failedRequest == nil)
+
+        // Pull-to-refresh sets refreshing only (not loadingMore)
+        state.beginLoad(pageIndex: 1, append: false, isPullToRefresh: true)
+        #expect(state.refreshing == true)
+        #expect(state.loadingMore == false)
+        #expect(state.initialLoading == false)
+
+        // Failed pull-to-refresh while hasMore == true MUST record pageIndex: 1, append: false
+        state.applyFailure(code: .networkError, pageIndex: 1, append: false)
+        #expect(state.isBusy == false)
+        #expect(state.hasMore == true)
+        #expect(state.error == .networkError)
+        #expect(state.failedRequest == HotWaterBillRequest(pageIndex: 1, append: false))
+        #expect(state.retryTarget == HotWaterBillRequest(pageIndex: 1, append: false))
+
+        // Retrying page 1 clears failedRequest on success
+        state.beginLoad(pageIndex: state.retryTarget.pageIndex, append: state.retryTarget.append)
+        state.applySuccess(page: page1, pageIndex: 1, append: false)
+        #expect(state.error == nil)
+        #expect(state.failedRequest == nil)
+
+        // Load-more sets loadingMore only (not refreshing)
+        state.beginLoad(pageIndex: 2, append: true, isPullToRefresh: false)
+        #expect(state.loadingMore == true)
+        #expect(state.refreshing == false)
+        #expect(state.initialLoading == false)
+
+        // Failed load-more records pageIndex: 2, append: true
+        state.applyFailure(code: .networkError, pageIndex: 2, append: true)
+        #expect(state.retryTarget == HotWaterBillRequest(pageIndex: 2, append: true))
+
+        // Retrying page 2 deduplicates orders and preserves totalAmount when page 2 omits it
+        state.beginLoad(pageIndex: 2, append: true)
+        state.applySuccess(page: page2, pageIndex: 2, append: true)
+        #expect(state.orders.map(\.orderId) == ["O1", "O2", "O3"])
+        #expect(state.totalAmount == 5.50)
+        #expect(state.totalCount == 3)
+        #expect(state.hasMore == false)
+        #expect(state.failedRequest == nil)
+    }
+
+    @Test("HotWaterBillCacheSnapshot hydrates offline state and tolerates partial or corrupt JSON")
+    func billCacheSnapshotHydrationAndOfflineFallback() throws {
+        let page1 = HotWaterOrderPage(
+            orders: [
+                HotWaterOrder(orderId: "C1", usePrice: "1.20", status: 0, createTime: "2026-12-20 20:00", payTime: "")
+            ],
+            totalAmount: 4.80,
+            hasMore: true,
+            totalCount: nil
+        )
+        let snapshot = HotWaterBillCacheSnapshot(page: page1, cachedAtMs: 1_700_000_000_000)
+        let encoded = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(HotWaterBillCacheSnapshot.self, from: encoded)
+        #expect(decoded == snapshot)
+
+        // Corrupt JSON fails cleanly (returns nil via try?)
+        let corrupt = try? JSONDecoder().decode(HotWaterBillCacheSnapshot.self, from: Data("{bad".utf8))
+        #expect(corrupt == nil)
+
+        // Hydrating from cached page 1 displays orders immediately while still triggering initial network fetch
+        var state = HotWaterBillPageState.hydrated(from: decoded)
+        #expect(state.loaded == true)
+        #expect(state.attemptedInitialFetch == false)
+        #expect(state.orders.map(\.orderId) == ["C1"])
+        #expect(state.hasMore == true)
+
+        // Offline initial fetch failure preserves cached orders and routes retry to page 1
+        state.beginLoad(pageIndex: 1, append: false)
+        #expect(state.initialLoading == false)
+        state.applyFailure(code: .networkError, pageIndex: 1, append: false)
+        #expect(state.orders.map(\.orderId) == ["C1"])
+        #expect(state.error == .networkError)
+        #expect(state.retryTarget == HotWaterBillRequest(pageIndex: 1, append: false))
+
+        // Nil cache snapshot hydrates cleanly to empty state (e.g. after unbind clear)
+        let emptyState = HotWaterBillPageState.hydrated(from: nil)
+        #expect(emptyState.loaded == false)
+        #expect(emptyState.orders.isEmpty)
+    }
 }

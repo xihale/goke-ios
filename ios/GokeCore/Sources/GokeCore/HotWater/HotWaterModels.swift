@@ -130,15 +130,18 @@ public struct HotWaterOrderPage: Sendable, Hashable, Codable {
     public var orders: [HotWaterOrder]
     public var totalAmount: Double?
     public var hasMore: Bool
+    public var totalCount: Int?
 
     public init(
         orders: [HotWaterOrder] = [],
         totalAmount: Double? = nil,
-        hasMore: Bool = false
+        hasMore: Bool = false,
+        totalCount: Int? = nil
     ) {
         self.orders = orders
         self.totalAmount = totalAmount
         self.hasMore = hasMore
+        self.totalCount = totalCount
     }
 }
 
