@@ -271,7 +271,7 @@ final class FocusTimerManager {
 
             if let existing = liveActivity, existing.attributes.taskId == timer.taskId {
                 let targetId = existing.id
-                Task {
+                Task.detached {
                     await Activity<GokeFocusActivityAttributes>.activities
                         .first(where: { $0.id == targetId })?
                         .update(content)
@@ -293,7 +293,7 @@ final class FocusTimerManager {
             guard let existing = liveActivity else { return }
             let targetId = existing.id
             liveActivity = nil
-            Task {
+            Task.detached {
                 await Activity<GokeFocusActivityAttributes>.activities
                     .first(where: { $0.id == targetId })?
                     .end(nil, dismissalPolicy: .immediate)
