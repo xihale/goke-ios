@@ -461,7 +461,8 @@ struct TodoView: View {
                 todoMatrixContent(
                     visibleTopTasks: visibleTopTasks,
                     effectiveDueByTaskId: derived.effectiveDueByTaskId,
-                    now: nowMinute
+                    now: nowMinute,
+                    simplifyMotion: simplifyMotion
                 )
             } else {
                 todoList(
@@ -1498,7 +1499,8 @@ struct TodoView: View {
     private func todoMatrixContent(
         visibleTopTasks: [GokeTask],
         effectiveDueByTaskId: [String: LocalDateTime],
-        now: LocalDateTime
+        now: LocalDateTime,
+        simplifyMotion: Bool
     ) -> some View {
         let matrixSections = TaskLogic.eisenhowerMatrix(
             visibleTopTasks,
