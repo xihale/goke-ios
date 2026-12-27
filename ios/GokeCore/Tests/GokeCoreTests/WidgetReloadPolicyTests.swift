@@ -9,13 +9,13 @@ struct WidgetReloadPolicyTests {
 
     // MARK: - Per-Kind 24h Background Budget Guard
 
-    @Test("Background reload of 5 schedule kinds consumes 5 slots and caps total individual reloads at 36")
+    @Test("Background reload of 6 schedule kinds consumes 6 slots and caps total individual reloads at 36")
     func backgroundBudgetChargesPerKindAndCapsAt36() {
         var timestamps: [Int64] = []
         var totalReloaded = 0
 
-        // 7 full batches of 5 kinds = 35 reloads
-        for step in 0..<7 {
+        // 6 full batches of 6 kinds = 36 reloads
+        for step in 0..<6 {
             let now = baseNow.addingTimeInterval(TimeInterval(step * 600))
             let decision = WidgetReloadBudget.evaluate(
                 requestedKinds: GokeWidgetKind.allScheduleKinds,
@@ -23,45 +23,28 @@ struct WidgetReloadPolicyTests {
                 existingTimestamps: timestamps,
                 now: now
             )
-            #expect(decision.allowedKinds.count == 5)
+            #expect(decision.allowedKinds.count == 6)
             #expect(decision.droppedKinds.isEmpty)
             timestamps = decision.updatedTimestamps
             totalReloaded += decision.allowedKinds.count
-            #expect(timestamps.count == (step + 1) * 5)
-            #expect(decision.remainingBudget == 36 - (step + 1) * 5)
+            #expect(timestamps.count == (step + 1) * 6)
+            #expect(decision.remainingBudget == 36 - (step + 1) * 6)
         }
 
-        #expect(totalReloaded == 35)
-
-        // 8th batch of 5 kinds: only 1 slot remains -> only highest-priority (.today) reloads
-        let eighthNow = baseNow.addingTimeInterval(7 * 600)
-        let eighth = WidgetReloadBudget.evaluate(
-            requestedKinds: GokeWidgetKind.allScheduleKinds,
-            source: .background,
-            existingTimestamps: timestamps,
-            now: eighthNow
-        )
-        #expect(eighth.allowedKinds == [.today])
-        #expect(eighth.droppedKinds == [.nextClass, .todoChecklist, .weeklyTimetable, .examCountdown])
-        #expect(eighth.updatedTimestamps.count == 36)
-        #expect(eighth.remainingBudget == 0)
-
-        timestamps = eighth.updatedTimestamps
-        totalReloaded += eighth.allowedKinds.count
         #expect(totalReloaded == 36)
 
-        // 9th batch within 24h window: 0 slots remain -> nothing reloads
-        let ninthNow = baseNow.addingTimeInterval(8 * 600)
-        let ninth = WidgetReloadBudget.evaluate(
+        // 7th batch within 24h window: 0 slots remain -> nothing reloads
+        let seventhNow = baseNow.addingTimeInterval(6 * 600)
+        let seventh = WidgetReloadBudget.evaluate(
             requestedKinds: GokeWidgetKind.allScheduleKinds,
             source: .background,
             existingTimestamps: timestamps,
-            now: ninthNow
+            now: seventhNow
         )
-        #expect(ninth.allowedKinds.isEmpty)
-        #expect(ninth.droppedKinds.count == 5)
-        #expect(ninth.updatedTimestamps.count == 36)
-        #expect(ninth.remainingBudget == 0)
+        #expect(seventh.allowedKinds.isEmpty)
+        #expect(seventh.droppedKinds.count == 6)
+        #expect(seventh.updatedTimestamps.count == 36)
+        #expect(seventh.remainingBudget == 0)
     }
 
     @Test("Partial remaining background budget trims kinds in deterministic priority order")
@@ -78,7 +61,7 @@ struct WidgetReloadPolicyTests {
         )
 
         #expect(decision.allowedKinds == [.today, .nextClass, .todoChecklist])
-        #expect(decision.droppedKinds == [.weeklyTimetable, .examCountdown])
+        #expect(decision.droppedKinds == [.weeklyTimetable, .examCountdown, .milestoneCountdown])
         #expect(decision.updatedTimestamps.count == 36)
         #expect(decision.remainingBudget == 0)
     }
@@ -96,10 +79,10 @@ struct WidgetReloadPolicyTests {
             now: baseNow
         )
 
-        #expect(decision.allowedKinds.count == 5)
+        #expect(decision.allowedKinds.count == 6)
         #expect(decision.droppedKinds.isEmpty)
-        #expect(decision.updatedTimestamps.count == 7)
-        #expect(decision.remainingBudget == 29)
+        #expect(decision.updatedTimestamps.count == 8)
+        #expect(decision.remainingBudget == 28)
     }
 
     @Test("Foreground user mutations and settings changes are exempt from background budget guard")
@@ -114,7 +97,7 @@ struct WidgetReloadPolicyTests {
                 existingTimestamps: exhausted,
                 now: baseNow
             )
-            #expect(decision.allowedKinds.count == 5)
+            #expect(decision.allowedKinds.count == 6)
             #expect(decision.droppedKinds.isEmpty)
             #expect(decision.updatedTimestamps.count == 36)
             #expect(decision.remainingBudget == 0)
@@ -206,6 +189,15 @@ struct WidgetReloadPolicyTests {
             kind: .EXAM,
             updatedAt: 1000
         )
+        let countdownEvent = Event(
+            id: "ev-3",
+            title: "考研初试",
+            start: day.addingDays(60).atStartOfDay(),
+            end: day.addingDays(60).atTime(.endOfDay),
+            allDay: true,
+            kind: .COUNTDOWN,
+            updatedAt: 1000
+        )
         let list = TaskList(id: "list-1", name: "学习", colorIndex: 1, updatedAt: 1000)
         let course = Course(
             id: "c-1",
@@ -224,7 +216,11 @@ struct WidgetReloadPolicyTests {
         )
         #expect(
             GokeWidgetKind.affectedKinds(for: ChangeSet(changes: [.add(after: .event(examEvent))]))
-                == [.today, .weeklyTimetable, .examCountdown]
+                == [.today, .weeklyTimetable, .examCountdown, .milestoneCountdown]
+        )
+        #expect(
+            GokeWidgetKind.affectedKinds(for: ChangeSet(changes: [.add(after: .event(countdownEvent))]))
+                == [.today, .weeklyTimetable, .milestoneCountdown]
         )
         #expect(
             GokeWidgetKind.affectedKinds(for: ChangeSet(changes: [.add(after: .taskList(list))]))

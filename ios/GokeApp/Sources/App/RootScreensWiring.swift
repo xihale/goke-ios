@@ -96,6 +96,8 @@ struct GokeRouteDestinationView: View {
             CourseSelectionView()
         case .exams:
             ExamsView()
+        case .countdowns(let openCreate):
+            CountdownsView(openCreateOnAppear: openCreate)
         case .grades:
             GradesView()
         case .evaluation(let courseName):
