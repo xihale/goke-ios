@@ -900,15 +900,7 @@ public struct HotWaterBillsView: View {
         }
     }
 
-    private struct TabPageState {
-        var loaded: Bool = false
-        var loading: Bool = false
-        var orders: [HotWaterOrder] = []
-        var totalAmount: Double?
-        var hasMore: Bool = false
-        var pageIndex: Int = 1
-        var error: HotWaterErrorCode?
-    }
+    private typealias TabPageState = HotWaterBillPageState
 
     @Environment(\.gokeTheme) private var theme
 
@@ -941,11 +933,17 @@ public struct HotWaterBillsView: View {
 
             if selectedTab == .current && activeState.loaded && !activeState.orders.isEmpty {
                 Section {
-                    let total =
-                        activeState.totalAmount
-                        ?? activeState.orders.reduce(0.0) { $0 + (Double($1.usePrice) ?? 0.0) }
+                    let total = HotWaterBillSummaryFormatter.resolvedTotalAmount(
+                        orders: activeState.orders,
+                        totalAmount: activeState.totalAmount
+                    )
+                    let countLabel = HotWaterBillSummaryFormatter.countLabel(
+                        loadedCount: activeState.orders.count,
+                        totalCount: activeState.totalCount,
+                        hasMore: activeState.hasMore
+                    )
                     HStack {
-                        Text("未结算共 \(activeState.orders.count) 笔")
+                        Text(countLabel)
                             .font(.subheadline)
                             .monospacedDigit()
                             .foregroundStyle(theme.muted)
@@ -959,7 +957,7 @@ public struct HotWaterBillsView: View {
                 .listRowBackground(theme.surface)
             }
 
-            if activeState.loading && activeState.orders.isEmpty {
+            if activeState.initialLoading && activeState.orders.isEmpty {
                 Section {
                     HStack {
                         Spacer()
@@ -977,7 +975,10 @@ public struct HotWaterBillsView: View {
                         Text(HotWaterUIFormat.errorMessage(code: err))
                     } actions: {
                         Button("重试") {
-                            Task { await loadPage(for: selectedTab, pageIndex: 1, append: false) }
+                            Task {
+                                localRecords = client.cachedShowerRecords()
+                                await loadPage(for: selectedTab, pageIndex: 1, append: false)
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -1001,38 +1002,46 @@ public struct HotWaterBillsView: View {
                         GokeErrorBannerCard(
                             message: HotWaterUIFormat.errorMessage(code: err),
                             onRetry: {
+                                guard !activeState.isBusy else { return }
+                                let targetTab = selectedTab
+                                let retry = activeState.retryTarget
                                 Task {
+                                    if !retry.append {
+                                        localRecords = client.cachedShowerRecords()
+                                    }
                                     await loadPage(
-                                        for: selectedTab,
-                                        pageIndex: activeState.pageIndex + (activeState.hasMore ? 1 : 0),
-                                        append: activeState.hasMore
+                                        for: targetTab,
+                                        pageIndex: retry.pageIndex,
+                                        append: retry.append
                                     )
                                 }
                             },
-                            retryDisabled: activeState.loading
+                            retryDisabled: activeState.isBusy
                         )
                     }
 
                     if activeState.hasMore {
                         Button {
-                            guard !activeState.loading else { return }
+                            guard !activeState.isBusy else { return }
+                            let targetTab = selectedTab
+                            let nextPage = activeState.pageIndex + 1
                             Task {
                                 await loadPage(
-                                    for: selectedTab,
-                                    pageIndex: activeState.pageIndex + 1,
+                                    for: targetTab,
+                                    pageIndex: nextPage,
                                     append: true
                                 )
                             }
                         } label: {
                             HStack(spacing: 8) {
-                                if activeState.loading {
+                                if activeState.loadingMore {
                                     ProgressView().controlSize(.small)
                                 }
-                                Text(activeState.loading ? "加载中…" : "加载更多")
+                                Text(activeState.loadingMore ? "加载中…" : "加载更多")
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .disabled(activeState.loading)
+                        .disabled(activeState.isBusy)
                     }
                 }
                 .listRowBackground(theme.surface)
@@ -1044,12 +1053,18 @@ public struct HotWaterBillsView: View {
         .gokeDetailScreen(title: "账单")
         .refreshable {
             localRecords = client.cachedShowerRecords()
-            await loadPage(for: selectedTab, pageIndex: 1, append: false)
+            await loadPage(for: selectedTab, pageIndex: 1, append: false, isPullToRefresh: true)
         }
         .task(id: selectedTab) {
             localRecords = client.cachedShowerRecords()
-            let st = selectedTab == .current ? currentTabState : allTabState
-            if !st.loaded && !st.loading {
+            var st = selectedTab == .current ? currentTabState : allTabState
+            if !st.loaded && client.state.isBound,
+                let cached = client.cachedBillPage(all: selectedTab == .all)
+            {
+                st = TabPageState.hydrated(from: cached)
+                setTabState(selectedTab, st)
+            }
+            if !st.attemptedInitialFetch && !st.isBusy {
                 await loadPage(for: selectedTab, pageIndex: 1, append: false)
             }
         }
@@ -1120,42 +1135,27 @@ public struct HotWaterBillsView: View {
         }
     }
 
-    private func loadPage(for tab: BillTab, pageIndex: Int, append: Bool) async {
+    private func loadPage(
+        for tab: BillTab,
+        pageIndex: Int,
+        append: Bool,
+        isPullToRefresh: Bool = false
+    ) async {
         var prev = tab == .current ? currentTabState : allTabState
-        prev.loading = true
-        prev.error = nil
+        guard !prev.isBusy else { return }
+        prev.beginLoad(pageIndex: pageIndex, append: append, isPullToRefresh: isPullToRefresh)
         setTabState(tab, prev)
 
         switch await client.fetchOrders(all: tab == .all, pageIndex: pageIndex) {
         case .ok(let page):
-            let merged: [HotWaterOrder]
-            if append {
-                var seen = Set(prev.orders.map(\.orderId))
-                var combined = prev.orders
-                for item in page.orders where seen.insert(item.orderId).inserted {
-                    combined.append(item)
-                }
-                merged = combined
-            } else {
-                merged = page.orders
-            }
-            setTabState(
-                tab,
-                TabPageState(
-                    loaded: true,
-                    loading: false,
-                    orders: merged,
-                    totalAmount: page.totalAmount ?? prev.totalAmount,
-                    hasMore: page.hasMore,
-                    pageIndex: pageIndex,
-                    error: nil
-                )
-            )
+            var next = tab == .current ? currentTabState : allTabState
+            next.applySuccess(page: page, pageIndex: pageIndex, append: append)
+            setTabState(tab, next)
 
         case .err(let code, _):
-            prev.loading = false
-            prev.error = code
-            setTabState(tab, prev)
+            var next = tab == .current ? currentTabState : allTabState
+            next.applyFailure(code: code, pageIndex: pageIndex, append: append)
+            setTabState(tab, next)
         }
     }
 }
