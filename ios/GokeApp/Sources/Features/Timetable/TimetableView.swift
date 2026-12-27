@@ -72,6 +72,7 @@ private struct ReschedulePickDraft: Identifiable, Hashable {
 private enum TimetableActiveSheet: Identifiable {
     case weekPicker
     case quickSettings
+    case dayOverrides
     case timetableSwitcher
     case importHub
     case export
@@ -94,6 +95,7 @@ private enum TimetableActiveSheet: Identifiable {
         switch self {
         case .weekPicker: "weekPicker"
         case .quickSettings: "quickSettings"
+        case .dayOverrides: "dayOverrides"
         case .timetableSwitcher: "timetableSwitcher"
         case .importHub: "importHub"
         case .export: "export"
@@ -598,6 +600,15 @@ struct TimetableView: View {
                 )
                 .gokeSheet(detents: Set([.medium, .large]))
 
+            case .dayOverrides:
+                if let sem = viewedSemester {
+                    let cal = SemesterCalendar(semester: sem)
+                    let focusedWeek = min(max(displayedWeek, 1), max(1, sem.totalWeeks))
+                    let initial = cal.dateOf(week: focusedWeek, dayOfWeek: LocalDate.today().dayOfWeek)
+                    DayOverrideSheet(semesterId: sem.id, initialDate: initial)
+                        .gokeSheet(detents: Set([.medium, .large]))
+                }
+
             case .previewCourse(let occ):
                 CourseQuickPreviewSheet(
                     occurrence: occ,
@@ -977,6 +988,11 @@ struct TimetableView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        activeSheet = .dayOverrides
+                    } label: {
+                        Label("节假日调课", systemImage: "calendar.badge.clock")
+                    }
                     Button {
                         activeSheet = .importHub
                     } label: {

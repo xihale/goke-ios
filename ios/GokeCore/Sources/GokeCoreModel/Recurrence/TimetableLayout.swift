@@ -368,6 +368,7 @@ public enum TimetableLayout {
                 exByKey[CourseExpander.ExceptionKey(courseId: ex.courseId, week: ex.week)] = ex
             }
         }
+        let dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
         var result = Set<Int>()
         result.reserveCapacity(total)
         for c in snapshot.courses where c.deletedAt == nil && c.semesterId == semester.id {
@@ -395,10 +396,26 @@ public enum TimetableLayout {
                     }
                 } else {
                     guard baseHasClock else { continue }
-                    let resolvedWeek =
-                        (1...7).contains(c.dayOfWeek) ? w : cal.weekOf(cal.dateOf(week: w, dayOfWeek: c.dayOfWeek))
-                    if resolvedWeek >= 1 && resolvedWeek <= total {
-                        result.insert(resolvedWeek)
+                    let baseDate = cal.dateOf(week: w, dayOfWeek: c.dayOfWeek)
+                    if let ov = dayOverridesBySource.isEmpty ? nil : dayOverridesBySource[baseDate],
+                        ov.appliesTo(c)
+                    {
+                        switch ov.mode {
+                        case .CANCEL:
+                            continue
+                        case .MOVE:
+                            guard let targetDate = ov.targetDate else { continue }
+                            let resolvedWeek = cal.weekOf(targetDate)
+                            if resolvedWeek >= 1 && resolvedWeek <= total {
+                                result.insert(resolvedWeek)
+                            }
+                        }
+                    } else {
+                        let resolvedWeek =
+                            (1...7).contains(c.dayOfWeek) ? w : cal.weekOf(baseDate)
+                        if resolvedWeek >= 1 && resolvedWeek <= total {
+                            result.insert(resolvedWeek)
+                        }
                     }
                 }
             }
