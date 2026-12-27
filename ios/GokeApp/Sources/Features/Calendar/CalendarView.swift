@@ -741,6 +741,14 @@ struct CalendarView: View {
             }
             .accessibilityLabel("切换日历视图，当前为\(mode.subtitle)")
         }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                router.presentGlobalSearch()
+            } label: {
+                Label("全局搜索", systemImage: "magnifyingglass")
+            }
+            .accessibilityLabel("全局搜索")
+        }
         GokeAddToolbarMenu(
             label: "添加",
             accessibilityLabel: "添加待办、日程或考试"

@@ -518,6 +518,14 @@ struct TodoView: View {
                     .accessibilityLabel("切换待办清单")
                 }
                 // Hidden while multi-selecting.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        router.presentGlobalSearch()
+                    } label: {
+                        Label("全局搜索", systemImage: "magnifyingglass")
+                    }
+                    .accessibilityLabel("全局搜索")
+                }
                 GokeAddToolbarItem(
                     label: "快速添加",
                     accessibilityLabel: "快速添加待办"

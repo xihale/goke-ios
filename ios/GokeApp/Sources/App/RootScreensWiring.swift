@@ -213,6 +213,9 @@ struct GokeSheetContentView: View {
         case .timetableExport(let semesterId):
             TimetableExportSheet(semesterId: semesterId)
                 .gokeSheet(detents: [.medium, .large])
+        case .globalSearch:
+            GlobalSearchSheet()
+                .gokeSheet(detents: [.large])
         }
     }
 }

@@ -103,6 +103,7 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
     case importFile(url: URL)
     case shareImport(initialInput: String? = nil)
     case timetableExport(semesterId: String? = nil)
+    case globalSearch
 
     var id: String {
         switch self {
@@ -126,6 +127,8 @@ enum GokeSheet: Identifiable, Hashable, Sendable {
             "shareImport:\(initialInput ?? "")"
         case .timetableExport(let semesterId):
             "timetableExport:\(semesterId ?? "")"
+        case .globalSearch:
+            "globalSearch"
         }
     }
 }
@@ -174,6 +177,7 @@ public final class AppRouter {
     var mePath = NavigationPath()
 
     var activeSheet: GokeSheet?
+    var pendingSheetAfterDismiss: GokeSheet?
     var quickAddContext: QuickAddContext?
 
     /// Incremented whenever the user re-taps an already-selected root tab at depth 0 (scroll-to-top / jump-to-today).
@@ -354,6 +358,15 @@ public final class AppRouter {
     func present(_ sheet: GokeSheet) {
         quickAddContext = nil
         activeSheet = sheet
+    }
+
+    func presentGlobalSearch() {
+        present(.globalSearch)
+    }
+
+    func dismissAndPresent(_ sheet: GokeSheet) {
+        pendingSheetAfterDismiss = sheet
+        dismissSheet()
     }
 
     /// Presents the native QuickAdd sheet with rich default placement context.
@@ -595,6 +608,10 @@ public final class AppRouter {
 
         case "me", "settings":
             selectTab(.me, popToRoot: true)
+            return true
+
+        case "search":
+            presentGlobalSearch()
             return true
 
         default:

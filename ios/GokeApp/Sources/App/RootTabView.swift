@@ -196,7 +196,10 @@ struct RootTabView: View {
                 .sheet(
                     item: router.sheetBinding,
                     onDismiss: {
-                        if let draft = pendingQuickAddHandoffDraft {
+                        if let nextSheet = router.pendingSheetAfterDismiss {
+                            router.pendingSheetAfterDismiss = nil
+                            router.present(nextSheet)
+                        } else if let draft = pendingQuickAddHandoffDraft {
                             pendingQuickAddHandoffDraft = nil
                             quickAddHandoffDraft = draft
                         } else if let eventDraft = pendingEventHandoffDraft {

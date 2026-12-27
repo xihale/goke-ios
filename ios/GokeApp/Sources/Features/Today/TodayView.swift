@@ -1348,6 +1348,14 @@ struct TodayView: View {
                 Button("回今天") { jumpToToday() }
             }
         }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                router.presentGlobalSearch()
+            } label: {
+                Label("全局搜索", systemImage: "magnifyingglass")
+            }
+            .accessibilityLabel("全局搜索")
+        }
         GokeAddToolbarItem(
             label: "快速添加",
             accessibilityLabel: "快速添加待办"
