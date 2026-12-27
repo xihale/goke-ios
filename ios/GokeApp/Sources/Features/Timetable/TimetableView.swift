@@ -945,6 +945,14 @@ struct TimetableView: View {
                 .accessibilityLabel("回到本周")
             }
         }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                router.presentGlobalSearch()
+            } label: {
+                Label("全局搜索", systemImage: "magnifyingglass")
+            }
+            .accessibilityLabel("全局搜索")
+        }
         if !container.liveSnapshot.semesters.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
