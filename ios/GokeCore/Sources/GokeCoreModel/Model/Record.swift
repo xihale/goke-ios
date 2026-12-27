@@ -27,6 +27,71 @@ public enum ExceptionType: String, Sendable, Hashable, Codable, CaseIterable {
     case RESCHEDULE
 }
 
+public enum DayScheduleOverrideMode: String, Sendable, Hashable, Codable, CaseIterable {
+    case MOVE
+    case CANCEL
+}
+
+/// Semester-level full-day move or cancel override (e.g. statutory holiday makeup schedules).
+/// Single-course `CourseException` records take precedence; exams and shifts are excluded by default.
+public struct DayScheduleOverride: Sendable, Hashable, Codable, Identifiable {
+    public var id: String
+    public var mode: DayScheduleOverrideMode
+    public var sourceDate: LocalDate
+    public var targetDate: LocalDate?
+    public var label: String?
+    public var includeExamsAndShifts: Bool
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        mode: DayScheduleOverrideMode,
+        sourceDate: LocalDate,
+        targetDate: LocalDate? = nil,
+        label: String? = nil,
+        includeExamsAndShifts: Bool = false
+    ) {
+        self.id = id
+        self.mode = mode
+        self.sourceDate = sourceDate
+        self.targetDate = targetDate
+        self.label = label
+        self.includeExamsAndShifts = includeExamsAndShifts
+    }
+
+    public func appliesTo(_ course: Course) -> Bool {
+        switch course.kind {
+        case .EXAM, .SHIFT:
+            return includeExamsAndShifts
+        default:
+            return true
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, mode, sourceDate, targetDate, label, includeExamsAndShifts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.mode = try c.decode(DayScheduleOverrideMode.self, forKey: .mode)
+        self.sourceDate = try c.decode(LocalDate.self, forKey: .sourceDate)
+        self.targetDate = try c.decodeIfPresent(LocalDate.self, forKey: .targetDate)
+        self.label = try c.decodeIfPresent(String.self, forKey: .label)
+        self.includeExamsAndShifts = try c.decodeIfPresent(Bool.self, forKey: .includeExamsAndShifts) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(sourceDate, forKey: .sourceDate)
+        try c.encode(targetDate, forKey: .targetDate)
+        try c.encode(label, forKey: .label)
+        try c.encode(includeExamsAndShifts, forKey: .includeExamsAndShifts)
+    }
+}
+
 public enum EntityType: String, Sendable, Hashable, Codable, CaseIterable {
     case SEMESTER
     case COURSE
@@ -269,6 +334,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
     public var isReference: Bool
     public var accentColorIndex: Int?
     public var showWeekendOverride: Bool?
+    public var dayOverrides: [DayScheduleOverride]
     public var updatedAt: Int64
     public var deletedAt: Int64?
     public var userId: String?
@@ -283,6 +349,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         isReference: Bool = false,
         accentColorIndex: Int? = nil,
         showWeekendOverride: Bool? = nil,
+        dayOverrides: [DayScheduleOverride] = [],
         updatedAt: Int64 = 0,
         deletedAt: Int64? = nil,
         userId: String? = nil
@@ -296,6 +363,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         self.isReference = isReference
         self.accentColorIndex = accentColorIndex
         self.showWeekendOverride = showWeekendOverride
+        self.dayOverrides = dayOverrides
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.userId = userId
@@ -310,7 +378,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, week1Monday, totalWeeks, periods, isCurrent, isReference, accentColorIndex, showWeekendOverride,
-            updatedAt, deletedAt, userId
+            dayOverrides, updatedAt, deletedAt, userId
     }
 
     public init(from decoder: Decoder) throws {
@@ -324,6 +392,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         self.isReference = try c.decodeIfPresent(Bool.self, forKey: .isReference) ?? false
         self.accentColorIndex = try c.decodeIfPresent(Int.self, forKey: .accentColorIndex)
         self.showWeekendOverride = try c.decodeIfPresent(Bool.self, forKey: .showWeekendOverride)
+        self.dayOverrides = try c.decodeIfPresent([DayScheduleOverride].self, forKey: .dayOverrides) ?? []
         self.updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
         self.deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
         self.userId = try c.decodeIfPresent(String.self, forKey: .userId)
@@ -340,6 +409,7 @@ public struct Semester: Sendable, Hashable, Codable, Identifiable {
         try c.encode(isReference, forKey: .isReference)
         try c.encode(accentColorIndex, forKey: .accentColorIndex)
         try c.encode(showWeekendOverride, forKey: .showWeekendOverride)
+        try c.encode(dayOverrides, forKey: .dayOverrides)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(deletedAt, forKey: .deletedAt)
         try c.encode(userId, forKey: .userId)

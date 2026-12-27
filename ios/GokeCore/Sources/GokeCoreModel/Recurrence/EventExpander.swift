@@ -139,6 +139,7 @@ public struct CourseOccurrenceIndex: Sendable {
         }
         self.exceptionsByKey = exMap
 
+        let dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
         var bySession: [SessionKey: CourseOccurrence] = [:]
         var sortedByGroup: [GroupKey: [CourseOccurrence]] = [:]
         sortedByGroup.reserveCapacity(byGroup.count)
@@ -149,7 +150,15 @@ public struct CourseOccurrenceIndex: Sendable {
             for c in groupCourses {
                 for w in c.weeks {
                     let ex = exMap.isEmpty ? nil : exMap[CourseExpander.ExceptionKey(courseId: c.id, week: w)]
-                    guard let occ = CourseExpander.expandOne(cal: cal, course: c, week: w, exception: ex) else {
+                    guard
+                        let occ = CourseExpander.expandOne(
+                            cal: cal,
+                            course: c,
+                            week: w,
+                            exception: ex,
+                            dayOverridesBySource: dayOverridesBySource
+                        )
+                    else {
                         continue
                     }
                     bySession[SessionKey(courseId: c.id, originalWeek: w)] = occ
@@ -240,17 +249,43 @@ public enum CourseExpander {
         cal: SemesterCalendar,
         course c: Course,
         week w: Int,
-        exception ex: CourseException?
+        exception ex: CourseException?,
+        dayOverridesBySource: [LocalDate: DayScheduleOverride] = [:]
     ) -> CourseOccurrence? {
         testExpansionCounter?.increment()
         if ex?.type == .CANCEL { return nil }
-        let isRescheduled = ex?.type == .RESCHEDULE
-        let week = isRescheduled ? (ex?.newWeek ?? w) : w
-        let dow = isRescheduled ? (ex?.newDayOfWeek ?? c.dayOfWeek) : c.dayOfWeek
-        let sp = isRescheduled ? (ex?.newStartPeriod ?? c.startPeriod) : c.startPeriod
-        let ep = isRescheduled ? (ex?.newEndPeriod ?? c.endPeriod) : c.endPeriod
-        let date = cal.dateOf(week: week, dayOfWeek: dow)
-        let useCustomClock = !isRescheduled || (ex?.newStartPeriod == nil && ex?.newEndPeriod == nil)
+        let isSingleReschedule = ex?.type == .RESCHEDULE
+        let sp = isSingleReschedule ? (ex?.newStartPeriod ?? c.startPeriod) : c.startPeriod
+        let ep = isSingleReschedule ? (ex?.newEndPeriod ?? c.endPeriod) : c.endPeriod
+        let week: Int
+        let date: LocalDate
+        let rescheduled: Bool
+        if isSingleReschedule {
+            week = ex?.newWeek ?? w
+            let dow = ex?.newDayOfWeek ?? c.dayOfWeek
+            date = cal.dateOf(week: week, dayOfWeek: dow)
+            rescheduled = true
+        } else {
+            let baseDate = cal.dateOf(week: w, dayOfWeek: c.dayOfWeek)
+            if let dayOverride = dayOverridesBySource.isEmpty ? nil : dayOverridesBySource[baseDate],
+                dayOverride.appliesTo(c)
+            {
+                switch dayOverride.mode {
+                case .CANCEL:
+                    return nil
+                case .MOVE:
+                    guard let targetDate = dayOverride.targetDate else { return nil }
+                    date = targetDate
+                    week = cal.weekOf(targetDate)
+                    rescheduled = true
+                }
+            } else {
+                week = w
+                date = baseDate
+                rescheduled = false
+            }
+        }
+        let useCustomClock = !isSingleReschedule || (ex?.newStartPeriod == nil && ex?.newEndPeriod == nil)
         let startClock = (useCustomClock ? c.startLocalTime : nil) ?? cal.startTime(period: sp)
         let endClock = (useCustomClock ? c.endLocalTime : nil) ?? cal.endTime(period: ep)
         guard let st = startClock, let et = endClock else { return nil }
@@ -262,8 +297,8 @@ public enum CourseExpander {
             endPeriod: ep,
             start: date.atTime(st),
             end: date.atTime(et),
-            room: (isRescheduled ? ex?.newRoom : nil) ?? c.room,
-            rescheduled: isRescheduled,
+            room: (isSingleReschedule ? ex?.newRoom : nil) ?? c.room,
+            rescheduled: rescheduled,
             originalWeek: w
         )
     }
@@ -351,20 +386,67 @@ public enum CourseExpander {
                 rescheduledOutsideByCourse[ex.courseId, default: []].append(ex.week)
             }
         }
+        let dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
+        var overrideExtraWeeks = Set<Int>()
+        if !dayOverridesBySource.isEmpty {
+            for ov in dayOverridesBySource.values where ov.mode == .MOVE {
+                guard let targetDate = ov.targetDate else { continue }
+                if targetDate >= from && targetDate <= to {
+                    let sourceWeek = cal.weekOf(ov.sourceDate)
+                    if sourceWeek < minWeek || sourceWeek > maxWeek {
+                        overrideExtraWeeks.insert(sourceWeek)
+                    }
+                }
+            }
+        }
         let weekSpan = maxWeek - minWeek + 1
         var out: [CourseOccurrence] = []
         for c in courses where c.deletedAt == nil && c.semesterId == semester.id {
             if weekSpan <= c.weeks.count {
                 for w in minWeek...maxWeek where c.weeks.contains(w) {
                     let ex = exByKey.isEmpty ? nil : exByKey[ExceptionKey(courseId: c.id, week: w)]
-                    guard let occ = expandOne(cal: cal, course: c, week: w, exception: ex) else { continue }
+                    guard
+                        let occ = expandOne(
+                            cal: cal,
+                            course: c,
+                            week: w,
+                            exception: ex,
+                            dayOverridesBySource: dayOverridesBySource
+                        )
+                    else { continue }
                     if occ.date < from || occ.date > to { continue }
                     out.append(occ)
                 }
-                if let extraWeeks = rescheduledOutsideByCourse[c.id] {
+                let extraWeeks = rescheduledOutsideByCourse[c.id]
+                if let extraWeeks {
                     for w in extraWeeks where c.weeks.contains(w) {
                         let ex = exByKey[ExceptionKey(courseId: c.id, week: w)]
-                        guard let occ = expandOne(cal: cal, course: c, week: w, exception: ex) else { continue }
+                        guard
+                            let occ = expandOne(
+                                cal: cal,
+                                course: c,
+                                week: w,
+                                exception: ex,
+                                dayOverridesBySource: dayOverridesBySource
+                            )
+                        else { continue }
+                        if occ.date < from || occ.date > to { continue }
+                        out.append(occ)
+                    }
+                }
+                if !overrideExtraWeeks.isEmpty {
+                    for w in overrideExtraWeeks where c.weeks.contains(w) {
+                        if let extraWeeks, extraWeeks.contains(w) { continue }
+                        let ex = exByKey.isEmpty ? nil : exByKey[ExceptionKey(courseId: c.id, week: w)]
+                        guard
+                            let occ = expandOne(
+                                cal: cal,
+                                course: c,
+                                week: w,
+                                exception: ex,
+                                dayOverridesBySource: dayOverridesBySource
+                            )
+                        else { continue }
                         if occ.date < from || occ.date > to { continue }
                         out.append(occ)
                     }
@@ -373,8 +455,16 @@ public enum CourseExpander {
                 for w in c.weeks {
                     let inRange = w >= minWeek && w <= maxWeek
                     let ex = exByKey.isEmpty ? nil : exByKey[ExceptionKey(courseId: c.id, week: w)]
-                    if !inRange && ex?.type != .RESCHEDULE { continue }
-                    guard let occ = expandOne(cal: cal, course: c, week: w, exception: ex) else { continue }
+                    if !inRange && ex?.type != .RESCHEDULE && !overrideExtraWeeks.contains(w) { continue }
+                    guard
+                        let occ = expandOne(
+                            cal: cal,
+                            course: c,
+                            week: w,
+                            exception: ex,
+                            dayOverridesBySource: dayOverridesBySource
+                        )
+                    else { continue }
                     if occ.date < from || occ.date > to { continue }
                     out.append(occ)
                 }
@@ -403,7 +493,14 @@ public enum CourseExpander {
             return nil
         }
         let ex = exceptions.last { $0.deletedAt == nil && $0.courseId == c.id && $0.week == originalWeek }
-        return expandOne(cal: SemesterCalendar(semester: semester), course: c, week: originalWeek, exception: ex)
+        let dayOverridesBySource = DayScheduleOverrides.indexBySourceDate(semester.dayOverrides)
+        return expandOne(
+            cal: SemesterCalendar(semester: semester),
+            course: c,
+            week: originalWeek,
+            exception: ex,
+            dayOverridesBySource: dayOverridesBySource
+        )
     }
 
     public static func occurrencesInWeek(
