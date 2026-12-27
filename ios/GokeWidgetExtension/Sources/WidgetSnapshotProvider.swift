@@ -264,6 +264,7 @@ private final class WidgetTimelineBuilder {
         }
 
         let upcomingExams: [WidgetExamItem]
+        let upcomingExamCount: Int
         if scope.contains(.examCountdown) {
             let allExams: [WidgetExamItem]
             if let cached = allExamsCache {
@@ -277,17 +278,18 @@ private final class WidgetTimelineBuilder {
                 allExamsCache = built
                 allExams = built
             }
-            upcomingExams = Array(
+            let filteredUpcoming =
                 allExams
-                    .filter { $0.end > localNow }
-                    .sorted { lhs, rhs in
-                        if lhs.start != rhs.start { return lhs.start < rhs.start }
-                        return lhs.title < rhs.title
-                    }
-                    .prefix(6)
-            )
+                .filter { $0.end > localNow }
+                .sorted { lhs, rhs in
+                    if lhs.start != rhs.start { return lhs.start < rhs.start }
+                    return lhs.title < rhs.title
+                }
+            upcomingExamCount = filteredUpcoming.count
+            upcomingExams = Array(filteredUpcoming.prefix(6))
         } else {
             upcomingExams = []
+            upcomingExamCount = 0
         }
 
         return GokeWidgetEntry(
@@ -310,7 +312,8 @@ private final class WidgetTimelineBuilder {
             effectiveDueByTaskId: effectiveDueByTaskId,
             overdueTaskIds: overdueTaskIds,
             currentWeekLayout: weekLayout,
-            upcomingExams: upcomingExams
+            upcomingExams: upcomingExams,
+            upcomingExamCount: upcomingExamCount
         )
     }
 
@@ -450,8 +453,10 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
     /// Precomputed overdue task IDs matching `TaskLogic.isOverdue(..., due: effectiveDue, now: localNow)`.
     let overdueTaskIds: Set<String>
     let currentWeekLayout: TimetableWeekLayout?
-    /// Upcoming / in-progress exams sorted chronologically for `ExamCountdownWidget`.
+    /// Upcoming / in-progress exams sorted chronologically for `ExamCountdownWidget` (bounded to 6 items).
     let upcomingExams: [WidgetExamItem]
+    /// Full count of upcoming / in-progress exams before display truncation.
+    let upcomingExamCount: Int
 
     init(
         date: Date,
@@ -473,7 +478,8 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         effectiveDueByTaskId: [String: LocalDateTime] = [:],
         overdueTaskIds: Set<String> = [],
         currentWeekLayout: TimetableWeekLayout?,
-        upcomingExams: [WidgetExamItem] = []
+        upcomingExams: [WidgetExamItem] = [],
+        upcomingExamCount: Int? = nil
     ) {
         self.date = date
         self.localNow = localNow
@@ -495,6 +501,7 @@ struct GokeWidgetEntry: TimelineEntry, Sendable {
         self.overdueTaskIds = overdueTaskIds
         self.currentWeekLayout = currentWeekLayout
         self.upcomingExams = upcomingExams
+        self.upcomingExamCount = upcomingExamCount ?? upcomingExams.count
     }
 
     init(
