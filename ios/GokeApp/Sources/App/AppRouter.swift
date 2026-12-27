@@ -140,6 +140,7 @@ struct QuickAddContext: Equatable, Hashable, Sendable {
     var defaultStartDate: LocalDate?
     var defaultDueDate: LocalDate?
     var defaultBucket: TaskBucket?
+    var defaultQuadrant: MatrixQuadrant?
     var defaultListId: String?
     var defaultBlockStart: LocalDateTime?
     var defaultBlockMinutes: Int?
@@ -148,6 +149,7 @@ struct QuickAddContext: Equatable, Hashable, Sendable {
         defaultStartDate: LocalDate? = nil,
         defaultDueDate: LocalDate? = nil,
         defaultBucket: TaskBucket? = nil,
+        defaultQuadrant: MatrixQuadrant? = nil,
         defaultListId: String? = nil,
         defaultBlockStart: LocalDateTime? = nil,
         defaultBlockMinutes: Int? = nil
@@ -155,6 +157,7 @@ struct QuickAddContext: Equatable, Hashable, Sendable {
         self.defaultStartDate = defaultStartDate
         self.defaultDueDate = defaultDueDate
         self.defaultBucket = defaultBucket
+        self.defaultQuadrant = defaultQuadrant
         self.defaultListId = defaultListId
         self.defaultBlockStart = defaultBlockStart
         self.defaultBlockMinutes = defaultBlockMinutes
@@ -377,6 +380,7 @@ public final class AppRouter {
         defaultStartDate: LocalDate? = nil,
         defaultDueDate: LocalDate? = nil,
         defaultBucket: TaskBucket? = nil,
+        defaultQuadrant: MatrixQuadrant? = nil,
         defaultListId: String? = nil,
         defaultBlockStart: LocalDateTime? = nil,
         defaultBlockMinutes: Int? = nil
@@ -385,6 +389,7 @@ public final class AppRouter {
             defaultStartDate: defaultStartDate,
             defaultDueDate: defaultDueDate,
             defaultBucket: defaultBucket,
+            defaultQuadrant: defaultQuadrant,
             defaultListId: defaultListId,
             defaultBlockStart: defaultBlockStart,
             defaultBlockMinutes: defaultBlockMinutes

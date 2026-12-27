@@ -30,6 +30,44 @@ public struct TimelineSection: Sendable, Hashable, Identifiable {
     }
 }
 
+/// Four quadrants of the Eisenhower Matrix (important x urgent), matching Android `MatrixQuadrant`.
+public enum MatrixQuadrant: String, Sendable, Hashable, CaseIterable, Identifiable {
+    case Q1
+    case Q2
+    case Q3
+    case Q4
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .Q1: "重要且紧急"
+        case .Q2: "重要不紧急"
+        case .Q3: "紧急不重要"
+        case .Q4: "不重要不紧急"
+        }
+    }
+
+    public var isImportant: Bool {
+        self == .Q1 || self == .Q2
+    }
+
+    public var isUrgent: Bool {
+        self == .Q1 || self == .Q3
+    }
+}
+
+public struct MatrixSection: Sendable, Hashable, Identifiable {
+    public var id: MatrixQuadrant { quadrant }
+    public let quadrant: MatrixQuadrant
+    public let tasks: [GokeTask]
+
+    public init(quadrant: MatrixQuadrant, tasks: [GokeTask]) {
+        self.quadrant = quadrant
+        self.tasks = tasks
+    }
+}
+
 /// Pure task filtering, bucketing, completion/recurrence, and effective-due logic matching Android `TaskLogic`.
 public enum TaskLogic {
     /// Sentinel returned by `dropDate` when a bucket cannot accept drops.
@@ -284,6 +322,119 @@ public enum TaskLogic {
         case .INBOX: return nil
         case .OVERDUE, .DONE: return noDrop
         }
+    }
+
+    // MARK: - Eisenhower Matrix
+
+    /// Default urgency window in days (2 = overdue, today, and tomorrow), matching Android `TaskLogic`.
+    public static let defaultUrgencyWindowDays: Int = 2
+
+    public static func isMatrixImportant(_ task: GokeTask) -> Bool {
+        task.isImportant || task.priority >= 2
+    }
+
+    public static func isMatrixUrgent(
+        _ task: GokeTask,
+        due: LocalDateTime?,
+        now: LocalDateTime,
+        urgencyWindowDays: Int = defaultUrgencyWindowDays
+    ) -> Bool {
+        let cutoff = now.date.addingDays(max(urgencyWindowDays - 1, 0))
+        if let due {
+            let hasTime = task.dueHasTime || task.dueBeforeNextClass
+            return (hasTime && due < now) || due.date <= cutoff
+        }
+        if let start = task.startDate ?? task.blockStart?.date {
+            return start <= cutoff
+        }
+        return false
+    }
+
+    public static func quadrantOf(
+        task: GokeTask,
+        due: LocalDateTime?,
+        now: LocalDateTime,
+        urgencyWindowDays: Int = defaultUrgencyWindowDays
+    ) -> MatrixQuadrant {
+        let important = isMatrixImportant(task)
+        let urgent = isMatrixUrgent(task, due: due, now: now, urgencyWindowDays: urgencyWindowDays)
+        switch (important, urgent) {
+        case (true, true): return .Q1
+        case (true, false): return .Q2
+        case (false, true): return .Q3
+        case (false, false): return .Q4
+        }
+    }
+
+    public static func eisenhowerMatrix(
+        _ tasks: [GokeTask],
+        now: LocalDateTime,
+        urgencyWindowDays: Int = defaultUrgencyWindowDays,
+        dueOf: (GokeTask) -> LocalDateTime? = { $0.due }
+    ) -> [MatrixSection] {
+        var groups: [MatrixQuadrant: [(task: GokeTask, due: LocalDateTime?)]] = [:]
+        for task in topLevel(tasks) where !task.done && !task.dropped {
+            let resolvedDue = dueOf(task)
+            let quadrant = quadrantOf(
+                task: task,
+                due: resolvedDue,
+                now: now,
+                urgencyWindowDays: urgencyWindowDays
+            )
+            groups[quadrant, default: []].append((task: task, due: resolvedDue))
+        }
+        return MatrixQuadrant.allCases.map { quadrant in
+            let sorted =
+                (groups[quadrant] ?? [])
+                .sorted { lhs, rhs in
+                    let ld = lhs.due
+                    let rd = rhs.due
+                    if (ld == nil) != (rd == nil) { return ld != nil }
+                    if let ld, let rd, ld != rd { return ld < rd }
+                    if lhs.task.priority != rhs.task.priority { return lhs.task.priority > rhs.task.priority }
+                    return lhs.task.sortOrder < rhs.task.sortOrder
+                }
+                .map(\.task)
+            return MatrixSection(quadrant: quadrant, tasks: sorted)
+        }
+    }
+
+    /// Returns a copy of `task` updated so it belongs to `target` quadrant while preserving `isExam` markers.
+    public static func movedToQuadrant(
+        _ task: GokeTask,
+        to target: MatrixQuadrant,
+        now: LocalDateTime,
+        nowMillis: Int64,
+        urgencyWindowDays: Int = defaultUrgencyWindowDays,
+        due: LocalDateTime? = nil
+    ) -> GokeTask {
+        let effectiveDue = due ?? task.due
+        let currentImportant = isMatrixImportant(task)
+        let currentUrgent = isMatrixUrgent(
+            task,
+            due: effectiveDue,
+            now: now,
+            urgencyWindowDays: urgencyWindowDays
+        )
+
+        var updated = task
+        if target.isImportant && !currentImportant {
+            updated.important = true
+            updated.priority = max(updated.priority, 2)
+        } else if !target.isImportant && currentImportant {
+            updated.important = false
+            updated.extra.removeValue(forKey: "important")
+            updated.priority = min(updated.priority, 1)
+        }
+
+        if target.isUrgent && !currentUrgent {
+            updated = rescheduled(updated, to: now.date, nowMillis: nowMillis, clearTimeIfPast: now).task
+        } else if !target.isUrgent && currentUrgent {
+            updated = rescheduled(updated, to: nil, nowMillis: nowMillis).task
+        } else {
+            updated.updatedAt = nowMillis
+        }
+        return updated
     }
 
     /// Marks `task` done and, if repeating, spawns the next occurrence instance.

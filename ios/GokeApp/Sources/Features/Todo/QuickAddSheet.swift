@@ -248,6 +248,7 @@ struct QuickAddSheet: View {
         var blockStart: LocalDateTime?
         var blockMinutes: Int?
         var priority: Int
+        var important: Bool
         var listId: String?
         var pendingListName: String?
         var courseId: String?
@@ -264,6 +265,8 @@ struct QuickAddSheet: View {
         var startDate: LocalDate?
         var blockStart: LocalDateTime?
         var blockMinutes: Int?
+        var priority: Int?
+        var important: Bool
     }
 
     // MARK: Derived state
@@ -295,6 +298,7 @@ struct QuickAddSheet: View {
     private func contextDefaults(today: LocalDate) -> ContextDefaults {
         let ctx = router.quickAddContext
         let bucket = defaultBucket ?? ctx?.defaultBucket
+        let quadrant = ctx?.defaultQuadrant
         let listId = defaultListId ?? ctx?.defaultListId
         let start = ctx?.defaultStartDate ?? (bucket == .TODAY ? today : nil)
         let blockStart = ctx?.defaultBlockStart
@@ -304,6 +308,7 @@ struct QuickAddSheet: View {
             if blockStart != nil { return nil }
             if start != nil || bucket == .TODAY { return nil }
             if let d = initialDate { return d }
+            if let quadrant, quadrant.isUrgent { return today }
             switch bucket {
             case .TOMORROW: return today.addingDays(1)
             case .THIS_WEEK: return today.addingDays(2)
@@ -311,12 +316,23 @@ struct QuickAddSheet: View {
             default: return nil
             }
         }()
+        let defaultPriority: Int? = {
+            guard let quadrant else { return nil }
+            switch quadrant {
+            case .Q1: return 3
+            case .Q2: return 2
+            case .Q3: return 1
+            case .Q4: return 0
+            }
+        }()
         return ContextDefaults(
             listId: listId,
             dueDate: due,
             startDate: start,
             blockStart: blockStart,
-            blockMinutes: blockMinutes
+            blockMinutes: blockMinutes,
+            priority: defaultPriority,
+            important: quadrant?.isImportant ?? false
         )
     }
 
@@ -409,6 +425,9 @@ struct QuickAddSheet: View {
             return appliedRepeatRule ?? parsedRepeat
         }()
 
+        let resolvedPriority =
+            manualPriorityOverride
+            ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0))
         return Resolved(
             title: resolvedTitle,
             due: due,
@@ -416,8 +435,8 @@ struct QuickAddSheet: View {
             startDate: start,
             blockStart: resolvedBlockStart,
             blockMinutes: resolvedBlockMinutes,
-            priority: manualPriorityOverride
-                ? priority : (priority != 0 ? priority : (useParsed ? parsed.priority : 0)),
+            priority: resolvedPriority,
+            important: defaults.important && (!manualPriorityOverride || resolvedPriority >= 2),
             listId: resolvedListId,
             pendingListName: resolvedPending,
             courseId: resolvedCourseId,
@@ -1168,6 +1187,9 @@ struct QuickAddSheet: View {
         guard !didInit else { return }
         didInit = true
         listId = defaults.listId
+        if let defaultPriority = defaults.priority {
+            priority = defaultPriority
+        }
         seededDueDate = defaults.blockStart?.date ?? defaults.dueDate
         seededBlockStart = defaults.blockStart
         hasManualDateOverride = false
@@ -1315,7 +1337,8 @@ struct QuickAddSheet: View {
             sortOrder: maxSort + 1,
             source: .MANUAL,
             updatedAt: nowMillis,
-            remindMinutesList: r.remindList
+            remindMinutesList: r.remindList,
+            important: r.important
         )
         let task = baseTask.withCourseLink(
             courseId: r.courseId,
