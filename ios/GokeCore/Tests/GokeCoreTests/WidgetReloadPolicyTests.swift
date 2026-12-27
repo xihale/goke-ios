@@ -257,8 +257,20 @@ struct WidgetReloadPolicyTests {
         accumulator.merge(changeSet: ChangeSet(changes: [.add(after: .event(generalEvent))]))
         #expect(accumulator.pendingKinds == [.today, .todoChecklist, .examCountdown, .weeklyTimetable])
 
-        // Edit 3 (within debounce): course-linked task -> unions nextClass (now all 5 schedule kinds)
+        // Edit 3 (within debounce): course-linked task -> unions nextClass (5 of 6 schedule kinds)
         accumulator.merge(changeSet: ChangeSet(changes: [.add(after: .task(courseTask))]))
+        #expect(accumulator.pendingKinds == [.nextClass, .today, .weeklyTimetable, .todoChecklist, .examCountdown])
+
+        // Edit 4 (within debounce): countdown event -> unions milestoneCountdown (now all 6 schedule kinds)
+        let countdownEvent = Event(
+            id: "ev-cd",
+            title: "考研初试",
+            start: day.atTime(hour: 8, minute: 30),
+            end: day.atTime(hour: 11, minute: 30),
+            kind: .COUNTDOWN,
+            updatedAt: 1000
+        )
+        accumulator.merge(changeSet: ChangeSet(changes: [.add(after: .event(countdownEvent))]))
         #expect(accumulator.pendingKinds == GokeWidgetKind.allScheduleKinds)
 
         // Reset after flush
