@@ -277,10 +277,11 @@ struct CalendarSubscriptionOverlayCacheTests {
             refreshInterval: .HOURS_12,
             allowInsecureHttp: false
         )
-        guard case .success(let addedSub) = addResult else {
+        guard case .success(let addOutcome) = addResult else {
             Issue.record("Expected addSubscription to succeed")
             return
         }
+        let addedSub = addOutcome.subscription
         let afterAdd = manager.enabledOverlayEvents
         #expect(afterAdd.count == 6)
         #expect(afterAdd.contains { $0.subscriptionId == addedSub.id && $0.event.colorIndex == 3 })
