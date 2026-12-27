@@ -225,8 +225,8 @@ struct DayOverrideSheet: View {
             desc = "节假日停课：\(override.sourceDate.description)"
         }
         let cs = ChangeSet(
-            source: .MANUAL,
             description: desc,
+            source: .MANUAL,
             changes: [.modify(before: .semester(sem), after: .semester(updated))],
             createdAt: nowMillis
         )
@@ -243,8 +243,8 @@ struct DayOverrideSheet: View {
         updated.updatedAt = nowMillis
         let desc = "恢复整天调课：\(override.sourceDate.description)"
         let cs = ChangeSet(
-            source: .MANUAL,
             description: desc,
+            source: .MANUAL,
             changes: [.modify(before: .semester(sem), after: .semester(updated))],
             createdAt: nowMillis
         )
