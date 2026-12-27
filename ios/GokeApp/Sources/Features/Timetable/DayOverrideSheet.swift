@@ -227,8 +227,8 @@ struct DayOverrideSheet: View {
         let cs = ChangeSet(
             description: desc,
             source: .MANUAL,
-            changes: [.modify(before: .semester(sem), after: .semester(updated))],
-            createdAt: nowMillis
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(sem), after: .semester(updated))]
         )
         label = ""
         Task {
@@ -245,8 +245,8 @@ struct DayOverrideSheet: View {
         let cs = ChangeSet(
             description: desc,
             source: .MANUAL,
-            changes: [.modify(before: .semester(sem), after: .semester(updated))],
-            createdAt: nowMillis
+            createdAt: nowMillis,
+            changes: [.modify(before: .semester(sem), after: .semester(updated))]
         )
         Task {
             _ = await container.actions.commit(cs, label: "已恢复原日程安排")
