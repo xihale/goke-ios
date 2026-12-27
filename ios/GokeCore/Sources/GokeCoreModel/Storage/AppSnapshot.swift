@@ -133,6 +133,12 @@ public struct AppSnapshot: Sendable, Hashable, Codable {
         windowStart: LocalDate,
         windowEnd: LocalDate
     ) -> Bool {
+        if ev.kind == .COUNTDOWN {
+            return true
+        }
+        if ev.kind == .EXAM && ev.end.date >= windowStart {
+            return true
+        }
         if let rec = ev.recurrence {
             if let until = rec.until, until < windowStart { return false }
             return ev.start.date <= windowEnd

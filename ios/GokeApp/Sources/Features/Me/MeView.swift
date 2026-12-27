@@ -93,6 +93,10 @@ struct MeView: View {
         ).upcoming.count
     }
 
+    private var activeCountdownCount: Int {
+        CountdownSchedule.build(snapshot: live, today: .today()).allActive.count
+    }
+
     private var appearanceName: String {
         switch settingsStore.settings.darkMode {
         case .SYSTEM: "跟随系统"
@@ -398,6 +402,15 @@ struct MeView: View {
                 detail: upcomingExams > 0 ? "\(upcomingExams) 场待考" : nil,
                 detailColor: upcomingExams > 0 ? theme.accent : nil,
                 route: .exams
+            )
+            let activeCountdowns = activeCountdownCount
+            navRow(
+                "倒数日",
+                systemImage: "hourglass",
+                tint: academicTint,
+                detail: activeCountdowns > 0 ? "\(activeCountdowns) 个进行中" : nil,
+                detailColor: activeCountdowns > 0 ? theme.accent : nil,
+                route: .countdowns()
             )
             let unreadNotices = JxfwNoticesStore.shared.activeUnreadCount
             navRow(
@@ -1077,6 +1090,16 @@ private enum MeSettingsSearchCatalog {
             keywords: ["学期", "开学日期", "周数", "课表管理", "复制学期"],
             systemImage: "tablecells",
             route: .editTimetable(),
+            isTopLevel: true
+        ),
+        MeSettingsSearchItem(
+            id: "countdowns",
+            title: "倒数日",
+            section: "学业",
+            subtitle: "重要日程与考试倒计时",
+            keywords: ["倒数日", "倒计时", "纪念日", "考研", "重要日期", "里程碑", "countdown", "milestone"],
+            systemImage: "hourglass",
+            route: .countdowns(),
             isTopLevel: true
         ),
         MeSettingsSearchItem(

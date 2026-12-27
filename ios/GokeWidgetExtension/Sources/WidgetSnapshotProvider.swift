@@ -820,6 +820,8 @@ enum WidgetDeepLink {
     static let timetable = URL(string: "goke://timetable")!
     static let todo = URL(string: "goke://todo")!
     static let exams = URL(string: "goke://exams")!
+    static let countdowns = URL(string: "goke://countdowns")!
+    static let countdownsCreate = URL(string: "goke://countdowns?create=1")!
     static let quickAdd = URL(string: "goke://quickadd")!
 
     static func todoItem(_ id: String) -> URL {

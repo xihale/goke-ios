@@ -52,6 +52,7 @@ enum GokeRoute: Hashable, Sendable {
     case jxfwNotices
     case courseSelection
     case exams
+    case countdowns(openCreate: Bool = false)
     case grades
     /// 教评页；`courseName` 非空表示从成绩页「去评教」跳进来，命中唯一同名课程时由教评页直接打开问卷。
     case evaluation(courseName: String? = nil)
@@ -566,6 +567,12 @@ public final class AppRouter {
 
         case "exams", "exam":
             setRoutes([.exams], in: .me)
+            return true
+
+        case "countdowns", "countdown":
+            let createRaw = queryValue("create")?.lowercased()
+            let shouldCreate = createRaw == "1" || createRaw == "true"
+            setRoutes([.countdowns(openCreate: shouldCreate)], in: .me)
             return true
 
         case "grades":

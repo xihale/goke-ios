@@ -28,6 +28,7 @@ public struct EventEditView: View {
     @State private var location: String = ""
     @State private var category: String = ""
     @State private var colorIndex: Int = 4
+    @State private var important: Bool = false
     @State private var remindMinutesList: [Int] = [15]
     @State private var note: String = ""
 
@@ -80,14 +81,25 @@ public struct EventEditView: View {
     }
 
     private var navTitle: String {
-        if existingEvent != nil { return "编辑日程" }
-        return kind == .EXAM ? "新建考试" : "新建日程"
+        if existingEvent != nil {
+            switch kind {
+            case .COUNTDOWN: return "编辑倒数日"
+            case .EXAM: return "编辑考试"
+            default: return "编辑日程"
+            }
+        }
+        switch kind {
+        case .COUNTDOWN: return "新建倒数日"
+        case .EXAM: return "新建考试"
+        default: return "新建日程"
+        }
     }
 
     private var signature: String {
         [
             title, "\(kind)", "\(allDay)", "\(startDate.timeIntervalSince1970)", "\(endDate.timeIntervalSince1970)",
-            location, category, "\(colorIndex)", "\(remindMinutesList)", note, "\(repeatEnabled)", "\(repeatFreq)",
+            location, category, "\(colorIndex)", "\(important)", "\(remindMinutesList)", note, "\(repeatEnabled)",
+            "\(repeatFreq)",
             "\(repeatInterval)", "\(repeatWeekdays.sorted())", repeatEndMode.rawValue,
             "\(repeatUntilDate.timeIntervalSince1970)", "\(repeatCount)",
         ].joined(separator: "\u{1F}")
@@ -239,6 +251,8 @@ public struct EventEditView: View {
 
             Section {
                 colorPicker
+
+                Toggle("置顶显示", isOn: $important)
 
                 HStack(spacing: 8) {
                     TextField("分类", text: $category)
@@ -495,6 +509,7 @@ public struct EventEditView: View {
             location = existing.location
             category = existing.category
             colorIndex = existing.colorIndex
+            important = existing.important
             remindMinutesList = existing.effectiveRemindMinutes
             note = existing.note
             if let rule = existing.recurrence {
@@ -646,6 +661,7 @@ public struct EventEditView: View {
             updated.remindMinutesList = normalizedReminds
             updated.recurrence = recurrence
             updated.kind = kind
+            updated.important = important
             updated.updatedAt = nowMillis
             changeSet = ChangeSet(
                 description: "更新日程「\(trimmedTitle)」",
@@ -669,7 +685,8 @@ public struct EventEditView: View {
                 kind: kind,
                 source: .MANUAL,
                 updatedAt: nowMillis,
-                remindMinutesList: normalizedReminds
+                remindMinutesList: normalizedReminds,
+                important: important
             )
             changeSet = ChangeSet(
                 description: "添加日程「\(trimmedTitle)」",
