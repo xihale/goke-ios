@@ -458,40 +458,10 @@ struct TodoView: View {
 
         Group {
             if viewMode == .matrix {
-                let matrixSections = TaskLogic.eisenhowerMatrix(
-                    visibleTopTasks,
-                    now: nowMinute,
-                    dueOf: { derived.effectiveDueByTaskId[$0.id] }
-                )
-                TodoMatrixView(
-                    sections: matrixSections,
+                todoMatrixContent(
+                    visibleTopTasks: visibleTopTasks,
                     effectiveDueByTaskId: derived.effectiveDueByTaskId,
-                    now: nowMinute,
-                    simplifyMotion: simplifyMotion,
-                    onToggleDone: { task in
-                        toggleTaskCompletion(task, now: nowMinute)
-                    },
-                    onTapTask: { task in
-                        router.present(.todoEdit(taskId: task.id))
-                    },
-                    onQuickAdd: { quadrant in
-                        router.presentQuickAdd(
-                            defaultQuadrant: quadrant,
-                            defaultListId: activeListIdForQuickAdd
-                        )
-                    },
-                    onMoveToQuadrant: { taskId, target in
-                        if let task = visibleTopTasks.first(where: { $0.id == taskId })
-                            ?? live.tasks.first(where: { $0.id == taskId && $0.deletedAt == nil })
-                        {
-                            moveTaskToQuadrant(
-                                task,
-                                to: target,
-                                effectiveDue: derived.effectiveDueByTaskId[task.id],
-                                now: nowMinute
-                            )
-                        }
-                    }
+                    now: nowMinute
                 )
             } else {
                 todoList(
@@ -1524,6 +1494,48 @@ struct TodoView: View {
     }
 
     // MARK: - Mutations (Single-Undo Atomic ChangeSets)
+
+    private func todoMatrixContent(
+        visibleTopTasks: [GokeTask],
+        effectiveDueByTaskId: [String: LocalDateTime],
+        now: LocalDateTime
+    ) -> some View {
+        let matrixSections = TaskLogic.eisenhowerMatrix(
+            visibleTopTasks,
+            now: now,
+            dueOf: { effectiveDueByTaskId[$0.id] }
+        )
+        return TodoMatrixView(
+            sections: matrixSections,
+            effectiveDueByTaskId: effectiveDueByTaskId,
+            now: now,
+            simplifyMotion: simplifyMotion,
+            onToggleDone: { task in
+                toggleTaskCompletion(task, now: now)
+            },
+            onTapTask: { task in
+                router.present(.todoEdit(taskId: task.id))
+            },
+            onQuickAdd: { quadrant in
+                router.presentQuickAdd(
+                    defaultQuadrant: quadrant,
+                    defaultListId: activeListIdForQuickAdd
+                )
+            },
+            onMoveToQuadrant: { taskId, target in
+                let found =
+                    visibleTopTasks.first(where: { $0.id == taskId })
+                    ?? container.liveSnapshot.tasks.first(where: { $0.id == taskId && $0.deletedAt == nil })
+                guard let task = found else { return }
+                moveTaskToQuadrant(
+                    task,
+                    to: target,
+                    effectiveDue: effectiveDueByTaskId[task.id],
+                    now: now
+                )
+            }
+        )
+    }
 
     private func moveTaskToQuadrant(
         _ task: GokeTask,
