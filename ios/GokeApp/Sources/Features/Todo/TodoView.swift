@@ -12,6 +12,11 @@ private enum TodoFilter: Hashable, Sendable {
     case course(String)
 }
 
+private enum TodoViewMode: String, Hashable, Sendable {
+    case list
+    case matrix
+}
+
 private enum TodoSortMode: String, Hashable, Sendable, CaseIterable {
     case standard
     case priority
@@ -352,6 +357,7 @@ struct TodoView: View {
 
     @State private var derivedCache = TodoDerivedCacheBox()
     @State private var clockTick: Int = 0
+    @AppStorage("goke.todo.viewMode") private var viewModeRaw: String = TodoViewMode.list.rawValue
 
     @State private var selectedFilter: TodoFilter = .timeline
     @State private var selectedTag: String?
@@ -402,6 +408,10 @@ struct TodoView: View {
         hasNonSearchFilter || hasSearchQuery
     }
 
+    private var viewMode: TodoViewMode {
+        TodoViewMode(rawValue: viewModeRaw) ?? .list
+    }
+
     private var activeListIdForQuickAdd: String? {
         if case .list(let id) = selectedFilter { return id }
         return nil
@@ -446,18 +456,29 @@ struct TodoView: View {
                 activeFilterTitle(listsById: listsById, coursesById: coursesById)
             }
 
-        todoList(
-            derived: derived,
-            now: nowMinute,
-            focus: focus,
-            coursesById: coursesById
-        )
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-        .scrollDismissesKeyboard(.interactively)
-        .overlay {
-            if visibleTopTasks.isEmpty {
-                emptyStateView(focus: focus)
+        Group {
+            if viewMode == .matrix {
+                todoMatrixContent(
+                    visibleTopTasks: visibleTopTasks,
+                    effectiveDueByTaskId: derived.effectiveDueByTaskId,
+                    now: nowMinute,
+                    simplifyMotion: simplifyMotion
+                )
+            } else {
+                todoList(
+                    derived: derived,
+                    now: nowMinute,
+                    focus: focus,
+                    coursesById: coursesById
+                )
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(.compact)
+                .scrollDismissesKeyboard(.interactively)
+                .overlay {
+                    if visibleTopTasks.isEmpty {
+                        emptyStateView(focus: focus)
+                    }
+                }
             }
         }
         .animation(simplifyMotion ? nil : GokeMotion.snappy, value: container.snapshotRevision)
@@ -518,6 +539,21 @@ struct TodoView: View {
                     .accessibilityLabel("切换待办清单")
                 }
                 // Hidden while multi-selecting.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        let next: TodoViewMode = viewMode == .matrix ? .list : .matrix
+                        viewModeRaw = next.rawValue
+                        if next == .matrix, isSelecting {
+                            exitSelectionMode()
+                        }
+                    } label: {
+                        Label(
+                            viewMode == .matrix ? "列表视图" : "四象限视图",
+                            systemImage: viewMode == .matrix ? "list.bullet" : "square.grid.2x2"
+                        )
+                    }
+                    .accessibilityLabel(viewMode == .matrix ? "切换为列表视图" : "切换为四象限视图")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         router.presentGlobalSearch()
@@ -1459,6 +1495,74 @@ struct TodoView: View {
     }
 
     // MARK: - Mutations (Single-Undo Atomic ChangeSets)
+
+    private func todoMatrixContent(
+        visibleTopTasks: [GokeTask],
+        effectiveDueByTaskId: [String: LocalDateTime],
+        now: LocalDateTime,
+        simplifyMotion: Bool
+    ) -> some View {
+        let matrixSections = TaskLogic.eisenhowerMatrix(
+            visibleTopTasks,
+            now: now,
+            dueOf: { effectiveDueByTaskId[$0.id] }
+        )
+        return TodoMatrixView(
+            sections: matrixSections,
+            effectiveDueByTaskId: effectiveDueByTaskId,
+            now: now,
+            simplifyMotion: simplifyMotion,
+            onToggleDone: { task in
+                toggleTaskCompletion(task, now: now)
+            },
+            onTapTask: { task in
+                router.present(.todoEdit(taskId: task.id))
+            },
+            onQuickAdd: { quadrant in
+                router.presentQuickAdd(
+                    defaultQuadrant: quadrant,
+                    defaultListId: activeListIdForQuickAdd
+                )
+            },
+            onMoveToQuadrant: { taskId, target in
+                let found =
+                    visibleTopTasks.first(where: { $0.id == taskId })
+                    ?? container.liveSnapshot.tasks.first(where: { $0.id == taskId && $0.deletedAt == nil })
+                guard let task = found else { return }
+                moveTaskToQuadrant(
+                    task,
+                    to: target,
+                    effectiveDue: effectiveDueByTaskId[task.id],
+                    now: now
+                )
+            }
+        )
+    }
+
+    private func moveTaskToQuadrant(
+        _ task: GokeTask,
+        to target: MatrixQuadrant,
+        effectiveDue: LocalDateTime?,
+        now: LocalDateTime
+    ) {
+        let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+        let updated = TaskLogic.movedToQuadrant(
+            task,
+            to: target,
+            now: now,
+            nowMillis: nowMillis,
+            due: effectiveDue
+        )
+        let cs = ChangeSet(
+            description: "移至\(target.title)「\(task.title)」",
+            source: .MANUAL,
+            createdAt: nowMillis,
+            changes: [.modify(before: .task(task), after: .task(updated))]
+        )
+        Task {
+            await actions.commit(cs, label: "已移至\(target.title)")
+        }
+    }
 
     private func toggleTaskCompletion(_ task: GokeTask, now: LocalDateTime) {
         let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
