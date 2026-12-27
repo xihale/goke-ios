@@ -603,7 +603,7 @@ struct TimetableView: View {
             case .dayOverrides:
                 if let sem = viewedSemester {
                     let cal = SemesterCalendar(semester: sem)
-                    let focusedWeek = min(max(displayedWeek, 1), max(1, sem.totalWeeks))
+                    let focusedWeek = min(max(selectedWeek, 1), max(1, sem.totalWeeks))
                     let initial = cal.dateOf(week: focusedWeek, dayOfWeek: LocalDate.today().dayOfWeek)
                     DayOverrideSheet(semesterId: sem.id, initialDate: initial)
                         .gokeSheet(detents: Set([.medium, .large]))
