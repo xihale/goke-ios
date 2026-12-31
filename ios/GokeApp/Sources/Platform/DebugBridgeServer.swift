@@ -205,6 +205,8 @@
                 return handleScreenshot()
             case "/debug/dismiss-telemetry-notice":
                 return handleDismissTelemetryNotice()
+            case "/debug/seed-demo":
+                return await handleSeedDemo()
             default:
                 return .json(
                     status: 404, reason: "Not Found", object: ["ok": false, "error": "unknown endpoint", "path": path])
@@ -366,6 +368,342 @@
                 "ok": true,
                 "telemetryEnabled": container.settingsStore.settings.telemetryEnabled,
                 "telemetryNoticeSeen": container.settingsStore.settings.telemetryNoticeSeen,
+            ])
+        }
+
+        private func handleSeedDemo() async -> HTTPResponse {
+            guard let container else {
+                return .json(
+                    status: 503, reason: "Service Unavailable",
+                    object: ["ok": false, "error": "container not attached"])
+            }
+            if !container.isBootstrapped {
+                await container.bootstrap()
+            }
+            let semesterId = "demo-semester-1"
+            if container.snapshot.semesters.contains(where: { $0.id == semesterId && $0.deletedAt == nil }) {
+                return .json(object: ["ok": true, "seeded": false, "reason": "already seeded"])
+            }
+
+            let nowMillis = Int64(Date().timeIntervalSince1970 * 1000)
+            let today = LocalDate.today()
+            let week1Monday = today.startOfWeekMonday.addingWeeks(-7)
+            let allWeeks = Set(1...16)
+            let oddWeeks = Set(stride(from: 1, through: 16, by: 2))
+
+            var changes: [Change] = []
+            changes.append(
+                .add(
+                    after: .semester(
+                        Semester(
+                            id: semesterId,
+                            name: "2026-2027 第一学期",
+                            week1Monday: week1Monday,
+                            totalWeeks: 20,
+                            isCurrent: true,
+                            updatedAt: nowMillis
+                        )
+                    )
+                )
+            )
+
+            let demoCourses: [Course] = [
+                Course(
+                    id: "demo-course-math-mon",
+                    semesterId: semesterId,
+                    name: "高等数学（上）",
+                    teacher: "陈老师",
+                    room: "教1-302",
+                    dayOfWeek: 1,
+                    startPeriod: 1,
+                    endPeriod: 2,
+                    weeks: allWeeks,
+                    colorIndex: 0,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-ds-mon",
+                    semesterId: semesterId,
+                    name: "数据结构与算法",
+                    teacher: "林老师",
+                    room: "工学一号馆201",
+                    dayOfWeek: 1,
+                    startPeriod: 5,
+                    endPeriod: 6,
+                    weeks: allWeeks,
+                    colorIndex: 1,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-os-tue",
+                    semesterId: semesterId,
+                    name: "操作系统原理",
+                    teacher: "张老师",
+                    room: "教3-401",
+                    dayOfWeek: 2,
+                    startPeriod: 3,
+                    endPeriod: 4,
+                    weeks: allWeeks,
+                    colorIndex: 2,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-pe-tue",
+                    semesterId: semesterId,
+                    name: "体育（羽毛球）",
+                    teacher: "王老师",
+                    room: "体育馆2号场",
+                    dayOfWeek: 2,
+                    startPeriod: 5,
+                    endPeriod: 6,
+                    weeks: allWeeks,
+                    colorIndex: 7,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-net-tue",
+                    semesterId: semesterId,
+                    name: "计算机网络",
+                    teacher: "刘老师",
+                    room: "实验楼2-108",
+                    dayOfWeek: 2,
+                    startPeriod: 7,
+                    endPeriod: 8,
+                    weeks: allWeeks,
+                    colorIndex: 3,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-eng-wed",
+                    semesterId: semesterId,
+                    name: "大学英语（三）",
+                    teacher: "李老师",
+                    room: "教2-215",
+                    dayOfWeek: 3,
+                    startPeriod: 1,
+                    endPeriod: 2,
+                    weeks: allWeeks,
+                    colorIndex: 4,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-math-wed",
+                    semesterId: semesterId,
+                    name: "高等数学（上）",
+                    teacher: "陈老师",
+                    room: "教1-302",
+                    dayOfWeek: 3,
+                    startPeriod: 3,
+                    endPeriod: 4,
+                    weeks: allWeeks,
+                    colorIndex: 0,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-ds-thu",
+                    semesterId: semesterId,
+                    name: "数据结构与算法",
+                    teacher: "林老师",
+                    room: "工学一号馆201",
+                    dayOfWeek: 4,
+                    startPeriod: 1,
+                    endPeriod: 2,
+                    weeks: allWeeks,
+                    colorIndex: 1,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-disc-thu",
+                    semesterId: semesterId,
+                    name: "离散数学",
+                    teacher: "赵老师",
+                    room: "教3-205",
+                    dayOfWeek: 4,
+                    startPeriod: 5,
+                    endPeriod: 6,
+                    weeks: oddWeeks,
+                    colorIndex: 5,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-os-fri",
+                    semesterId: semesterId,
+                    name: "操作系统原理",
+                    teacher: "张老师",
+                    room: "教3-401",
+                    dayOfWeek: 5,
+                    startPeriod: 1,
+                    endPeriod: 2,
+                    weeks: allWeeks,
+                    colorIndex: 2,
+                    updatedAt: nowMillis
+                ),
+                Course(
+                    id: "demo-course-se-fri",
+                    semesterId: semesterId,
+                    name: "软件工程导论",
+                    teacher: "周老师",
+                    room: "教4-106",
+                    dayOfWeek: 5,
+                    startPeriod: 3,
+                    endPeriod: 4,
+                    weeks: allWeeks,
+                    colorIndex: 6,
+                    updatedAt: nowMillis
+                ),
+            ]
+            for course in demoCourses {
+                changes.append(.add(after: .course(course)))
+            }
+
+            let listStudy = TaskList(id: "demo-list-study", name: "学业", colorIndex: 1, sort: 0, updatedAt: nowMillis)
+            let listLife = TaskList(id: "demo-list-life", name: "日常", colorIndex: 4, sort: 1, updatedAt: nowMillis)
+            changes.append(.add(after: .taskList(listStudy)))
+            changes.append(.add(after: .taskList(listLife)))
+
+            let demoTasks: [GokeTask] = [
+                GokeTask(
+                    id: "demo-task-1",
+                    title: "完成数据结构链表实验报告",
+                    note: "包含复杂度分析与测试截图",
+                    listId: listStudy.id,
+                    priority: 3,
+                    due: today.atTime(hour: 22, minute: 0),
+                    dueHasTime: true,
+                    estimateMinutes: 60,
+                    courseId: "demo-course-ds-mon",
+                    updatedAt: nowMillis,
+                    important: true
+                ),
+                GokeTask(
+                    id: "demo-task-2",
+                    title: "预习操作系统进程调度章节",
+                    listId: listStudy.id,
+                    priority: 2,
+                    due: today.atTime(hour: 19, minute: 30),
+                    dueHasTime: true,
+                    estimateMinutes: 40,
+                    courseId: "demo-course-os-tue",
+                    updatedAt: nowMillis
+                ),
+                GokeTask(
+                    id: "demo-task-3",
+                    title: "复习高数第三章定积分习题",
+                    listId: listStudy.id,
+                    priority: 3,
+                    due: today.addingDays(1).atTime(hour: 21, minute: 0),
+                    dueHasTime: false,
+                    courseId: "demo-course-math-mon",
+                    updatedAt: nowMillis
+                ),
+                GokeTask(
+                    id: "demo-task-4",
+                    title: "整理计算机网络抓包实验截图",
+                    listId: listStudy.id,
+                    priority: 2,
+                    due: today.addingDays(3).atTime(hour: 20, minute: 0),
+                    dueHasTime: false,
+                    courseId: "demo-course-net-tue",
+                    updatedAt: nowMillis
+                ),
+                GokeTask(
+                    id: "demo-task-5",
+                    title: "图书馆归还《深入理解计算机系统》",
+                    listId: listLife.id,
+                    priority: 1,
+                    due: today.addingDays(5).atTime(hour: 17, minute: 0),
+                    dueHasTime: false,
+                    updatedAt: nowMillis
+                ),
+                GokeTask(
+                    id: "demo-task-6",
+                    title: "确认羽毛球选课分组名单",
+                    listId: listLife.id,
+                    priority: 0,
+                    due: today.atTime(hour: 12, minute: 0),
+                    dueHasTime: false,
+                    done: true,
+                    doneAt: nowMillis,
+                    updatedAt: nowMillis
+                ),
+            ]
+            for task in demoTasks {
+                changes.append(.add(after: .task(task)))
+            }
+
+            let demoEvents: [Event] = [
+                Event(
+                    id: "demo-event-acm",
+                    title: "ACM 算法小组例会",
+                    start: today.atTime(hour: 16, minute: 30),
+                    end: today.atTime(hour: 18, minute: 0),
+                    location: "工学一号馆305",
+                    colorIndex: 4,
+                    category: "社团",
+                    updatedAt: nowMillis
+                ),
+                Event(
+                    id: "demo-event-badminton",
+                    title: "羽毛球社团友谊赛",
+                    start: today.addingDays(1).atTime(hour: 19, minute: 0),
+                    end: today.addingDays(1).atTime(hour: 21, minute: 0),
+                    location: "体育馆",
+                    colorIndex: 2,
+                    category: "运动",
+                    updatedAt: nowMillis
+                ),
+                Event(
+                    id: "demo-event-cet4",
+                    title: "英语四级模拟考试",
+                    start: today.addingDays(12).atTime(hour: 9, minute: 0),
+                    end: today.addingDays(12).atTime(hour: 11, minute: 20),
+                    location: "教1-101",
+                    colorIndex: 5,
+                    category: "考试",
+                    kind: .EXAM,
+                    updatedAt: nowMillis,
+                    important: true
+                ),
+                Event(
+                    id: "demo-event-ds-midterm",
+                    title: "数据结构期中测验",
+                    start: today.addingDays(24).atTime(hour: 14, minute: 0),
+                    end: today.addingDays(24).atTime(hour: 16, minute: 0),
+                    location: "教3-201",
+                    colorIndex: 1,
+                    category: "考试",
+                    kind: .EXAM,
+                    updatedAt: nowMillis,
+                    important: true
+                ),
+                Event(
+                    id: "demo-event-winter-break",
+                    title: "寒假放假",
+                    start: today.addingDays(56).atStartOfDay(),
+                    end: today.addingDays(56).atTime(hour: 23, minute: 59),
+                    allDay: true,
+                    colorIndex: 6,
+                    category: "节假日",
+                    updatedAt: nowMillis,
+                    important: true
+                ),
+            ]
+            for event in demoEvents {
+                changes.append(.add(after: .event(event)))
+            }
+
+            let changeSet = ChangeSet(
+                id: "demo-seed-changeset",
+                description: "注入演示数据",
+                source: .MANUAL,
+                createdAt: nowMillis,
+                changes: changes
+            )
+            let committed = await container.actions.commit(changeSet, label: "注入演示数据")
+            return .json(object: [
+                "ok": committed,
+                "seeded": committed,
+                "count": changes.count,
             ])
         }
 

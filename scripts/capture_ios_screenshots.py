@@ -309,7 +309,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Dismissed telemetry notice: {json.dumps(dismiss_resp, ensure_ascii=False)}")
     except Exception as exc:  # noqa: BLE001
         print(f"WARN: could not dismiss telemetry notice: {exc}", file=sys.stderr)
-    time.sleep(0.5)
+
+    try:
+        seed_resp = call_json(args.host, args.port, "/debug/seed-demo", {})
+        print(f"Seeded demo data: {json.dumps(seed_resp, ensure_ascii=False)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARN: could not seed demo data: {exc}", file=sys.stderr)
+    time.sleep(0.8)
 
     entries: list[dict[str, object]] = []
     failures: list[str] = []
