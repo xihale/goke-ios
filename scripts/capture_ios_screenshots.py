@@ -304,6 +304,13 @@ def main(argv: list[str] | None = None) -> int:
     ping_info = wait_for_bridge(args.host, args.port, args.startup_timeout)
     print(f"Bridge ready: {json.dumps(ping_info, ensure_ascii=False)}")
 
+    try:
+        dismiss_resp = call_json(args.host, args.port, "/debug/dismiss-telemetry-notice", {})
+        print(f"Dismissed telemetry notice: {json.dumps(dismiss_resp, ensure_ascii=False)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARN: could not dismiss telemetry notice: {exc}", file=sys.stderr)
+    time.sleep(0.5)
+
     entries: list[dict[str, object]] = []
     failures: list[str] = []
 

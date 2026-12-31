@@ -203,6 +203,8 @@
                 return handlePerf(mode: queryValue("mode"))
             case "/screenshot":
                 return handleScreenshot()
+            case "/debug/dismiss-telemetry-notice":
+                return handleDismissTelemetryNotice()
             default:
                 return .json(
                     status: 404, reason: "Not Found", object: ["ok": false, "error": "unknown endpoint", "path": path])
@@ -348,6 +350,23 @@
                 body: pngData,
                 extraHeaders: ["X-Capture-Method": usedDrawHierarchy ? "drawHierarchy" : "layerRender"]
             )
+        }
+
+        private func handleDismissTelemetryNotice() -> HTTPResponse {
+            guard let container else {
+                return .json(
+                    status: 503, reason: "Service Unavailable",
+                    object: ["ok": false, "error": "container not attached"])
+            }
+            container.settingsStore.update {
+                $0.telemetryEnabled = false
+                $0.telemetryNoticeSeen = true
+            }
+            return .json(object: [
+                "ok": true,
+                "telemetryEnabled": container.settingsStore.settings.telemetryEnabled,
+                "telemetryNoticeSeen": container.settingsStore.settings.telemetryNoticeSeen,
+            ])
         }
 
         // MARK: - Campus Login & Sync Debug Triggers
